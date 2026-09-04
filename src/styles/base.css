@@ -16,6 +16,13 @@
 
 * { box-sizing: border-box; }
 
+/* Pairs with the inline anti-FOUC boot splash in index.html: while the app
+   stylesheet is unavailable the shell stays hidden behind rising embers; once
+   it applies, dismiss the splash and reveal the app. Keep the reveal selector
+   identical to the inline one. */
+body > * { visibility: visible; }
+#bootSplash { display: none; }
+
 * {
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--text) 28%, transparent) transparent;
