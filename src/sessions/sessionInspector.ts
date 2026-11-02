@@ -23,6 +23,28 @@ type InspectorOptions = {
   setUnread: (sessionId: string, unread: boolean) => void;
 };
 
+// Opening on pointerup can put a new action under the browser's compatibility
+// click. Consume that click at document capture, not on the now-covered tab.
+// A new press or keyboard action belongs to the user, even within this window.
+export function consumeTouchHoldClick() {
+  const clear = () => {
+    window.clearTimeout(timeout);
+    document.removeEventListener("click", onClick, true);
+    document.removeEventListener("pointerdown", clear, true);
+    document.removeEventListener("keydown", clear, true);
+  };
+  const onClick = (event: MouseEvent) => {
+    if (event.detail === 0) return;
+    clear();
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  const timeout = window.setTimeout(clear, 800);
+  document.addEventListener("click", onClick, true);
+  document.addEventListener("pointerdown", clear, true);
+  document.addEventListener("keydown", clear, true);
+}
+
 export function buildSessionInspector(options: InspectorOptions) {
   let backdrop: HTMLDivElement | undefined;
   let suppressClickUntil = 0;
@@ -89,7 +111,7 @@ export function buildSessionInspector(options: InspectorOptions) {
       }, holdDelayMs);
     });
     element.addEventListener("pointermove", (event) => { if ((timer !== undefined || touchHoldReady) && Math.hypot(event.clientX - startX, event.clientY - startY) > 10) cancel(); });
-    element.addEventListener("pointerup", () => { if (touchHoldReady) show(startX, startY, options.item(sessionId), context); cancel(); });
+    element.addEventListener("pointerup", () => { if (touchHoldReady) { consumeTouchHoldClick(); show(startX, startY, options.item(sessionId), context); } cancel(); });
     element.addEventListener("pointercancel", cancel);
     element.addEventListener("contextmenu", (event) => { if ((event.target as Element | null)?.closest(".sessionLaneDragHandle,.sessionLaneDrawerActions,.sessionBarTabAction")) return; event.preventDefault(); cancel(); if (context === "tab" && element.classList.contains("touch-gesture-active")) return; show(event.clientX, event.clientY, options.item(sessionId), context); });
     element.addEventListener("click", (event) => { if (performance.now() < suppressClickUntil) { event.preventDefault(); event.stopPropagation(); } }, true);
