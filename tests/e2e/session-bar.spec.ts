@@ -4,6 +4,22 @@ import { seedSessionUiState } from "./helpers/sessionUiState.js";
 import { nextRealtimeHello } from "./helpers/realtimeReady.js";
 import { sessionTabBox } from "./helpers/sessionBar.js";
 
+async function readyBox(locator: import("@playwright/test").Locator) {
+  let box: { x: number; y: number; width: number; height: number } | undefined;
+  await expect.poll(async () => {
+    box = await locator.evaluateAll((elements) => {
+      const element = elements[0];
+      if (!element?.isConnected) return undefined;
+      const rect = element.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0
+        ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+        : undefined;
+    });
+    return Boolean(box);
+  }).toBe(true);
+  return box!;
+}
+
 async function seedServerSessionUiState(page: import("@playwright/test").Page, state: {
   pinnedSessions?: Array<{ id: string; cwd?: string }>;
   lanes?: Array<{ sessionId: string; lane: "pinned" | "parked" | "bookmarks"; cwd?: string; since: string }>;
@@ -256,21 +272,59 @@ test.describe("session quick bar", () => {
     await expect(page.locator(".sessionBarTab.dragging, .sessionBarTab.reorder-ready")).toHaveCount(0);
   });
 
-  test("trusted stationary touch hold opens inspector only on release", async ({ page }) => {
+  for (const activation of ["touch", "keyboard"] as const) {
+  test(`trusted stationary touch hold opens inspector only on release; next ${activation} action works`, async ({ page }, testInfo) => {
     await seedServerPinned(page, { id: "mock-current" }, { id: "mock-older" });
     await page.goto("/");
     const tab = page.locator('.sessionBarTab[data-session-id="mock-current"]');
     const box = await sessionTabBox(tab);
     const cdp = await page.context().newCDPSession(page);
+    const clicks: Array<{ trusted: boolean; detail: number; prevented: boolean }> = [];
+    await page.exposeFunction("recordHoldClick", (click: typeof clicks[number]) => clicks.push(click));
+    await page.evaluate(() => {
+      document.addEventListener("click", (event) => {
+        // Read after dispatch: the production capture listener runs after this
+        // observer, and must consume Chromium's actual compatibility click.
+        setTimeout(() => {
+          void (window as unknown as { recordHoldClick: (click: unknown) => Promise<void> }).recordHoldClick({
+            trusted: event.isTrusted, detail: event.detail, prevented: event.defaultPrevented,
+          });
+        }, 0);
+      }, { capture: true, once: true });
+    });
     const point = { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 };
     await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ ...point, id: 9 }] });
     await page.waitForTimeout(320);
     await expect(tab).toHaveClass(/\breorder-ready\b/);
     await expect(page.locator(".sessionInspectorBackdrop")).toHaveCount(0);
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    await expect(page.locator(".sessionInspector")).toBeVisible();
-    await expect(tab).not.toHaveClass(/dragging|reorder-ready|touch-gesture-active/);
+    try {
+      await expect(page.locator(".sessionInspector")).toBeVisible();
+      await expect(tab).not.toHaveClass(/dragging|reorder-ready|touch-gesture-active/);
+      await expect.poll(() => clicks).toEqual([{ trusted: true, detail: 1, prevented: true }]);
+      await expect(tab).toHaveClass(/\bpinned\b/);
+      await expect(page.locator(".sessionInspector")).toBeVisible();
+    } finally {
+      // Publish matched post-release UI evidence on both baseline failure and
+      // success, without tracking screenshots or changing the gesture timing.
+      const screenshot = testInfo.outputPath("touch-hold-release.png");
+      await page.screenshot({ path: screenshot });
+      await testInfo.attach("touch-hold-release", { path: screenshot, contentType: "image/png" });
+    }
+    const remove = page.getByRole("button", { name: "Remove", exact: true });
+    if (activation === "touch") {
+      const removeBox = await readyBox(remove);
+      const nextPoint = { x: removeBox.x + removeBox.width / 2, y: removeBox.y + removeBox.height / 2 };
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ ...nextPoint, id: 11 }] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    } else {
+      await remove.focus();
+      await page.keyboard.press("Enter");
+    }
+    await expect(tab).toHaveClass(/\btemporary\b/);
+    await expect(page.locator(".sessionInspectorBackdrop")).toHaveCount(0);
   });
+  }
 
   test("trusted stationary touch hold opens the temporary-tab inspector only on release", async ({ page }) => {
     await page.goto("/");
