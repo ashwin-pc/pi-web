@@ -351,6 +351,21 @@ describe("scoped extension HTTP credentials", () => {
     const client = registry.createClient({}, "parent", () => true, { name: "orchestrator", scopes: ["sessions.create", "sessions.read", "sessions.write"] });
     expect(await (await client.request("POST", "/api/new-chat")).json()).toMatchObject({ via: "extension", sessionId: "child" });
     expect((await client.request("GET", "/api/state?sessionId=child")).ok).toBe(true);
+    const reader = registry.createClient({}, "parent", () => true, { name: "validator", scopes: ["sessions.read"] });
+    expect(await (await reader.request("POST", "/api/prompt/validate", {
+      body: { message: "literal", dispatchId: "12345678-1234-1234-1234-123456789abc" },
+    })).json()).toMatchObject({ ok: true, via: "extension" });
+    const readerAuth = authHeader;
+    expect((await fetch(origin + "/api/prompt", {
+      method: "POST", headers: { Authorization: readerAuth, "content-type": "application/json" },
+      body: JSON.stringify({ sessionId: "parent", message: "must not dispatch" }),
+    })).status).toBe(403);
+    reader.dispose();
+    expect((await fetch(origin + "/api/prompt/validate", {
+      method: "POST", headers: { Authorization: readerAuth, "content-type": "application/json" },
+      body: JSON.stringify({ sessionId: "parent" }),
+    })).status).toBe(401);
+    expect((await client.request("GET", "/api/state")).ok).toBe(true);
     expect((await fetch(origin + "/api/auth/tokens", { method: "POST", headers: { Authorization: authHeader } })).status).toBe(403);
     expect((await store.read()).sessions).toHaveLength(0);
     client.dispose();

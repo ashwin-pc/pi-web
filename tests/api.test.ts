@@ -876,6 +876,25 @@ describe("pi-web mock API", () => {
     ws.close();
   });
 
+  it("keeps read-only prompt validation behind browser POST admission", async () => {
+    const body = JSON.stringify({ sessionId: "mock-current", message: "literal", dispatchId: randomUUID() });
+    const before = await (await fetch(`${baseUrl}/api/messages`)).json();
+    const deniedHeaders: Record<string, string>[] = [
+      { "content-type": "application/json" },
+      { "content-type": "application/json", origin: baseUrl },
+      { "content-type": "application/json", origin: "https://other.example.test", "x-pi-web-client-id": "browser" },
+    ];
+    for (const headers of deniedHeaders) {
+      expect((await nativeFetch(`${baseUrl}/api/prompt/validate`, { method: "POST", headers, body })).status).toBe(403);
+    }
+    const valid = await nativeFetch(`${baseUrl}/api/prompt/validate`, {
+      method: "POST", headers: { "content-type": "application/json", origin: baseUrl, "x-pi-web-client-id": "browser" }, body,
+    });
+    expect(valid.status).toBe(200);
+    expect(await valid.json()).toEqual({ ok: true, valid: true });
+    expect(await (await fetch(`${baseUrl}/api/messages`)).json()).toEqual(before);
+  });
+
   it("validates tracked prompt text without dispatching it", async () => {
     const post = (path: string, body: unknown) => fetch(`${baseUrl}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     const before = await (await fetch(`${baseUrl}/api/messages`)).json();
@@ -1268,6 +1287,19 @@ describe("artifact serving", () => {
       });
       expect(diagnostics.status).toBe(200);
       expect(await diagnostics.json()).toMatchObject({ ok: true, liveSessions: expect.any(Array) });
+      const validate = (authorization?: string) => nativeFetch(`${tokenBaseUrl}/api/prompt/validate`, {
+        method: "POST", headers: { "content-type": "application/json", ...(authorization ? { authorization } : {}) },
+        body: JSON.stringify({ sessionId: "mock-current", message: "literal", dispatchId: randomUUID() }),
+      });
+      expect((await validate()).status).toBe(401);
+      expect((await validate("Bearer retired-legacy-token")).status).toBe(401);
+      const validation = await validate(`Bearer ${minted.secret}`);
+      expect(validation.status).toBe(200); // Originless named API clients remain supported.
+      expect(await validation.json()).toEqual({ ok: true, valid: true });
+      await new AuthStore(authEnv.PI_WEB_AUTH_STORE!).update(state => {
+        state.apiTokens.find(token => token.id === minted.id)!.revokedAt = Date.now();
+      });
+      expect((await validate(`Bearer ${minted.secret}`)).status).toBe(401);
     } finally {
       tokenChild.kill();
     }
