@@ -749,6 +749,83 @@ describe("issue 190 durable delivery", () => {
     expect(pi.sendMessage).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [409, "recoveryRequired"],
+    [503, "session identity is uncertain"],
+  ])("isolates persisted delivery HTTP %s failures from other deliveries and worker observation", async (status, reason) => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const ctx = makeCtx();
+    completionPending = true;
+    await spawn(ctx, { name: "blocked", task: "old task" }); finalReply();
+    await vi.advanceTimersByTimeAsync(7500);
+    const blocked = journal().pending[0];
+    await spawn(ctx, { name: "other pending", task: "task" }); finalReply("worker-2");
+    await vi.advanceTimersByTimeAsync(7500);
+    const other = journal().pending[1];
+    expect(other).toBeDefined();
+    await tools.get("sessions_prompt").execute("renew", { id: "worker-1", message: "new task" });
+    const renewed = journal().watches.find((w: any) => w.id === "worker-1").watchId;
+    await spawn(ctx, { name: "new completion", task: "task" }); finalReply("worker-3", "NEW COMPLETION");
+    await spawn(ctx, { name: "lost worker", task: "task" });
+    const fetch = globalThis.fetch;
+    let failing = true;
+    globalThis.fetch = (async (url: any, init: any) => {
+      const body = init?.body ? JSON.parse(init.body) : undefined;
+      if (String(url) === "/api/session/completion" && body.deliveryId === blocked.deliveryId && failing) {
+        calls.push({ method: "POST", path: String(url), body });
+        return { ok: false, status, json: async () => ({ ok: false, error: reason + "x".repeat(2000) }) };
+      }
+      if (String(url) === "/api/state?sessionId=worker-1") {
+        return { ok: true, status: 200, json: async () => ({ runtime: { isRunning: true } }) };
+      }
+      if (String(url) === "/api/state?sessionId=worker-4") {
+        return { ok: false, status: 404, json: async () => ({ ok: false, error: "session not found" }) };
+      }
+      return fetch(url, init);
+    }) as any;
+    completionPending = false;
+    await restart(ctx);
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(saved.has(other.deliveryId)).toBe(true);
+    expect([...saved.values()].some((body) => body.message.content.includes("NEW COMPLETION"))).toBe(true);
+    expect([...saved.values()].some((body) => body.message.content.includes('Lost track of worker "lost worker"'))).toBe(true);
+    expect(journal().pending).toEqual([blocked]);
+    expect(journal().watches.map((w: any) => w.watchId)).toEqual([renewed]);
+    const retries = calls.filter((c) => c.path === "/api/session/completion" && c.body.deliveryId === blocked.deliveryId);
+    expect(retries.length).toBeGreaterThan(3);
+    for (const retry of retries) expect(retry.body).toEqual({ sessionId: "parent-1", deliveryId: blocked.deliveryId, message: blocked.message });
+    const deliveryErrors = errors.mock.calls.filter(([message]) => String(message).includes("completion delivery failed"));
+    expect(deliveryErrors.length).toBeGreaterThan(0);
+    for (const args of deliveryErrors) expect(args.join(" ").length).toBeLessThan(700);
+    failing = false;
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(saved.has(blocked.deliveryId)).toBe(true);
+    expect(journal().pending).toEqual([]);
+    expect(journal().watches.map((w: any) => w.watchId)).toEqual([renewed]);
+  });
+
+  it("does not classify saved-receipt journal failures as delivery failures", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const ctx = makeCtx();
+    await spawn(ctx, { name: "work", task: "task" }); finalReply();
+    completionPending = true;
+    await vi.advanceTimersByTimeAsync(7500);
+    const fetch = globalThis.fetch;
+    globalThis.fetch = (async (url: any, init: any) => {
+      const response = await fetch(url, init);
+      if (String(url) === "/api/session/completion") {
+        const invalid = join(stateDir, "not-a-directory"); writeFileSync(invalid, "file");
+        vi.stubEnv("PI_WEB_ORCHESTRATOR_STATE_DIR", invalid);
+      }
+      return response;
+    }) as any;
+    completionPending = false;
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(saved.size).toBe(1);
+    expect(errors).toHaveBeenCalledWith("[session-orchestrator] durable completion retry pending", expect.any(Error));
+    expect(errors.mock.calls.some(([message]) => String(message).includes("completion delivery failed"))).toBe(false);
+  });
+
   it("shares reload and timer completion claims", async () => {
     const ctx = makeCtx();
     await spawn(ctx, { name: "work", task: "task" }); finalReply();

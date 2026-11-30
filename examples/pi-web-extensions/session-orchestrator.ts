@@ -862,9 +862,18 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
     for (const delivery of [...pending]) {
       if (!isActive(expectedGeneration)) return;
       // Deliver on the active parent branch. Old reports cannot resolve renewed watches.
-      const receipt = await api("POST", "/api/session/completion", {
-        sessionId: selfSessionId, deliveryId: delivery.deliveryId, message: delivery.message,
-      });
+      let receipt;
+      try {
+        receipt = await api("POST", "/api/session/completion", {
+          sessionId: selfSessionId, deliveryId: delivery.deliveryId, message: delivery.message,
+        });
+      } catch (error) {
+        if (!isActive(expectedGeneration)) return;
+        // Keep this batch immutable for retry, without starving other deliveries
+        // or worker observations. Journal failures below must still fail closed.
+        console.error(`[session-orchestrator] completion delivery failed (${delivery.deliveryId}); batch retained: ${trunc(error instanceof Error ? error.message : error, 500)}`);
+        continue;
+      }
       if (!isActive(expectedGeneration)) return;
       if (receipt.state !== "saved") continue;
       for (const member of delivery.members) {
