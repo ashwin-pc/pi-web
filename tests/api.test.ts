@@ -2,7 +2,6 @@ import { isolatedAuthEnv as baseAuthEnv } from "./auth-isolation.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { randomUUID } from "node:crypto";
 import { createServer } from "node:net";
 import { mkdir, mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -876,37 +875,15 @@ describe("pi-web mock API", () => {
     ws.close();
   });
 
-  it("keeps read-only prompt validation behind browser POST admission", async () => {
-    const body = JSON.stringify({ sessionId: "mock-current", message: "literal", dispatchId: randomUUID() });
-    const before = await (await fetch(`${baseUrl}/api/messages`)).json();
-    const deniedHeaders: Record<string, string>[] = [
-      { "content-type": "application/json" },
-      { "content-type": "application/json", origin: baseUrl },
-      { "content-type": "application/json", origin: "https://other.example.test", "x-pi-web-client-id": "browser" },
-    ];
-    for (const headers of deniedHeaders) {
-      expect((await nativeFetch(`${baseUrl}/api/prompt/validate`, { method: "POST", headers, body })).status).toBe(403);
+  it("removes validation and custom-message HTTP authority without bypassing browser intent", async () => {
+    for (const path of ["/api/prompt/validate", "/api/session/completion"]) {
+      const body = JSON.stringify({ sessionId: "mock-current", message: { customType: "forged", content: "no" } });
+      const denied = await nativeFetch(`${baseUrl}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body });
+      expect(denied.status).toBe(403);
+      const removed = await fetch(`${baseUrl}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body });
+      expect(removed.status).toBe(404);
     }
-    const valid = await nativeFetch(`${baseUrl}/api/prompt/validate`, {
-      method: "POST", headers: { "content-type": "application/json", origin: baseUrl, "x-pi-web-client-id": "browser" }, body,
-    });
-    expect(valid.status).toBe(200);
-    expect(await valid.json()).toEqual({ ok: true, valid: true });
-    expect(await (await fetch(`${baseUrl}/api/messages`)).json()).toEqual(before);
-  });
-
-  it("validates tracked prompt text without dispatching it", async () => {
-    const post = (path: string, body: unknown) => fetch(`${baseUrl}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    const before = await (await fetch(`${baseUrl}/api/messages`)).json();
-    const input = { sessionId: "mock-current", message: " /unknown literal ", dispatchId: "11111111-1111-4111-8111-111111111111" };
-    const valid = await post("/api/prompt/validate", input);
-    expect(valid.status).toBe(200);
-    expect(await valid.json()).toEqual({ ok: true, valid: true });
-    for (const invalid of [{ ...input, dispatchId: "bad" }, { ...input, message: "" }, { ...input, message: 42 }, { ...input, dispatchId: undefined }]) {
-      expect((await post("/api/prompt/validate", invalid)).status).toBe(400);
-    }
-    expect((await post("/api/prompt/validate", { ...input, sessionId: "missing-session" })).status).toBe(404);
-    expect(await (await fetch(`${baseUrl}/api/messages`)).json()).toEqual(before);
+    expect((await fetch(`${baseUrl}/api/session/history?dispatchId=anything`)).status).toBe(404);
   });
 
   it("rejects empty prompts", async () => {
@@ -1287,15 +1264,15 @@ describe("artifact serving", () => {
       });
       expect(diagnostics.status).toBe(200);
       expect(await diagnostics.json()).toMatchObject({ ok: true, liveSessions: expect.any(Array) });
-      const validate = (authorization?: string) => nativeFetch(`${tokenBaseUrl}/api/prompt/validate`, {
+      const validate = (authorization?: string) => nativeFetch(`${tokenBaseUrl}/api/abort`, {
         method: "POST", headers: { "content-type": "application/json", ...(authorization ? { authorization } : {}) },
-        body: JSON.stringify({ sessionId: "mock-current", message: "literal", dispatchId: randomUUID() }),
+        body: JSON.stringify({ sessionId: "mock-current", waitFor: "idle" }),
       });
       expect((await validate()).status).toBe(401);
       expect((await validate("Bearer retired-legacy-token")).status).toBe(401);
       const validation = await validate(`Bearer ${minted.secret}`);
       expect(validation.status).toBe(200); // Originless named API clients remain supported.
-      expect(await validation.json()).toEqual({ ok: true, valid: true });
+      expect(await validation.json()).toMatchObject({ ok: true, idle: true });
       await new AuthStore(authEnv.PI_WEB_AUTH_STORE!).update(state => {
         state.apiTokens.find(token => token.id === minted.id)!.revokedAt = Date.now();
       });
@@ -1349,23 +1326,20 @@ describe("additional API coverage", () => {
   });
 
   it("offers explicit prompt admission and awaited idle receipts without changing legacy 202", async () => {
-    const dispatchId = "12345678-1234-1234-1234-123456789abc";
     const admitted = await fetch(`${baseUrl}/api/prompt`, {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ message: "slow admission receipt", waitFor: "admission", dispatchId }),
+      body: JSON.stringify({ message: "slow admission receipt", waitFor: "admission" }),
     });
     expect(admitted.status).toBe(200);
-    expect(await admitted.json()).toMatchObject({ ok: true, admission: "accepted", dispatchId });
+    expect(await admitted.json()).toMatchObject({ ok: true, admission: "accepted" });
     const messages = await (await fetch(`${baseUrl}/api/messages`)).json();
-    expect(JSON.stringify(messages)).toContain(`[pi-web-dispatch:${dispatchId}]`);
-    const history = await fetch(`${baseUrl}/api/session/history?dispatchId=${dispatchId}`);
-    expect(history.status).toBe(200);
-    expect(JSON.stringify(await history.json())).toContain(`[pi-web-dispatch:${dispatchId}]`);
-    const invalidCompletion = await fetch(`${baseUrl}/api/session/completion`, {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ deliveryId: 123, message: { customType: "wakeup", content: "Done", display: true } }),
-    });
-    expect(invalidCompletion.status).toBe(400);
+    expect(JSON.stringify(messages)).not.toContain("pi-web-dispatch");
+    const branch = await fetch(`${baseUrl}/api/messages?scope=branch`);
+    expect(branch.status).toBe(200);
+    expect(await branch.json()).toMatchObject({ ok: true, messages: expect.any(Array) });
+    for (const query of ["scope=all", "scope=", "scope=branch&scope=branch"]) {
+      expect((await fetch(`${baseUrl}/api/messages?${query}`)).status).toBe(400);
+    }
     const idle = await fetch(`${baseUrl}/api/abort`, {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ waitFor: "idle" }),
     });
@@ -1373,32 +1347,9 @@ describe("additional API coverage", () => {
     expect(await idle.json()).toMatchObject({ ok: true, idle: true });
     const invalid = await fetch(`${baseUrl}/api/prompt`, {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ message: "must not submit", waitFor: "admission", dispatchId: "invalid" }),
+      body: JSON.stringify({ message: "must not submit", waitFor: "invalid" }),
     });
     expect(invalid.status).toBe(400);
-  });
-
-  it("accepts tracked path-led and unregistered slash literals without rewriting", async () => {
-    for (const message of ["/src/foo.ts fails, fix it", "/my-command args", "/template args", "/skill:foo", "  /unknown args", "/help explain this"]) {
-      const dispatchId = randomUUID();
-      try {
-        const response = await fetch(`${baseUrl}/api/prompt`, {
-          method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ message, dispatchId, waitFor: "admission" }),
-        });
-        expect(response.status).toBe(200);
-        expect(await response.json()).toMatchObject({ ok: true, admission: "accepted", dispatchId });
-        const history = await fetch(`${baseUrl}/api/session/history?dispatchId=${dispatchId}`);
-        expect(history.status).toBe(200);
-        expect(JSON.stringify(await history.json())).toContain(JSON.stringify(`${message}\n\n[pi-web-dispatch:${dispatchId}]`).slice(1, -1));
-      } finally {
-        const idle = await fetch(`${baseUrl}/api/abort`, {
-          method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ waitFor: "idle" }),
-        });
-        expect(idle.status).toBe(200);
-      }
-    }
   });
 
   it("aborts the current session via POST /api/abort", async () => {

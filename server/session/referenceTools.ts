@@ -1,18 +1,12 @@
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
-import { entryMessage, simplifyMessage, textFromContent } from "./projection.js";
+import { entryMessage, simplifyMessage } from "./projection.js";
 import type { MessageDto } from "./dto.js";
 import { isSessionReferenceId, parseSessionReference, sessionReferenceHref, type SessionReference } from "../shared/sessionReference.js";
 
-/** Uncompacted active lineage from a consumed dispatch; not a disk-flush receipt. */
-export function dispatchHistory(branch: unknown[], dispatchId: string): MessageDto[] {
-  const marker = `[pi-web-dispatch:${dispatchId}]`;
-  const start = branch.findIndex(entry => {
-    const message = entryMessage(entry);
-    return message?.role === "user" && textFromContent(message.content).includes(marker);
-  });
-  if (start < 0) return [];
-  return branch.slice(start).flatMap(entry => {
+/** Uncompacted active lineage, not a disk-flush receipt. */
+export function branchMessages(branch: unknown[]): MessageDto[] {
+  return branch.flatMap(entry => {
     const message = entryMessage(entry);
     if (!message) return [];
     // Historic image indices differ from compacted /api/messages indices.

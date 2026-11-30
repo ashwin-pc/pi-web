@@ -59,29 +59,25 @@ describe("scoped extension HTTP credentials", () => {
     expect((await h.registry.authenticate(request(h.auth, "/api/prompt?unknown=x", "POST"))).ok).toBe(false);
   });
 
-  it("permits dispatch-scoped history reads with exactly one validated selector", async () => {
+  it("permits generic branch reads only with read scope and authorized targets", async () => {
     const h = harness();
-    const dispatchId = "12345678-1234-1234-1234-123456789abc";
-    const path = `/api/session/history?dispatchId=${dispatchId}`;
+    const path = "/api/messages?scope=branch";
     await h.client.request("GET", path);
     expect((await h.registry.authenticate(request(h.auth, `${path}&sessionId=parent`))).ok).toBe(true);
     expect((await h.registry.authenticate(request(h.auth, `${path}&sessionId=other`))).ok).toBe(false);
-    for (const query of ["", "?dispatchId=invalid", `?dispatchId=${dispatchId}&dispatchId=${dispatchId}`, `?dispatchId=${dispatchId}&unknown=x`]) {
-      await expect(h.client.request("GET", `/api/session/history${query}`)).rejects.toThrow();
+    for (const query of ["scope=all", "scope=branch&scope=branch", "scope=branch&unknown=x"]) {
+      await expect(h.client.request("GET", `/api/messages?${query}`)).rejects.toThrow();
     }
     const writeOnly = h.registry.createClient({}, "parent", () => true, { name: "writer", scopes: ["sessions.write"] });
     await expect(writeOnly.request("GET", path)).rejects.toThrow("scope");
   });
 
-  it("permits completion delivery only with write scope and an authorized target", async () => {
+  it("rejects removed custom-message and dispatch routes even with every session scope", async () => {
     const h = harness();
-    await h.client.request("POST", "/api/session/completion", { body: { deliveryId: "completion-1", message: { customType: "wakeup", content: "Done", display: true } } });
-    expect((await h.registry.authenticate(request(h.auth, "/api/session/completion", "POST"))).ok).toBe(true);
-    h.body.sessionId = "other";
-    expect(await h.registry.authenticate(request(h.auth, "/api/session/completion", "POST"))).toEqual({ ok: false, status: 403 });
-    await expect(h.client.request("POST", "/api/session/completion?unknown=x")).rejects.toThrow();
-    const readOnly = h.registry.createClient({}, "parent", () => true, { name: "reader", scopes: ["sessions.read"] });
-    await expect(readOnly.request("POST", "/api/session/completion")).rejects.toThrow("scope");
+    for (const [method, path] of [["POST", "/api/session/completion"], ["POST", "/api/prompt/validate"], ["GET", "/api/session/history?dispatchId=anything"]] as const) {
+      await expect(h.client.request(method, path)).rejects.toThrow();
+      expect((await h.registry.authenticate(request(h.auth, path, method))).ok).toBe(false);
+    }
   });
 
   it("checks IPv4, IPv6 and mapped socket peers without trusting forwarding headers", async () => {
@@ -212,27 +208,6 @@ describe("scoped extension HTTP credentials", () => {
     await expect(writeOnly.request("GET", `/api/messages/image?imageId=${imageId}`)).rejects.toThrow("scope");
   });
 
-  it("permits read-only prompt validation only for authorized session targets", async () => {
-    const h = harness();
-    const path = "/api/prompt/validate";
-    const reader = h.registry.createClient({}, "parent", () => true, { name: "validation", scopes: ["sessions.read"] });
-    await reader.request("POST", path, { body: { message: "literal", dispatchId: "12345678-1234-1234-1234-123456789abc" } });
-    expect((await h.registry.authenticate(request(h.auth, path, "POST"))).ok).toBe(true);
-    await expect(reader.request("POST", path, { body: { sessionId: "other" } })).rejects.toThrow("targets");
-    h.body.sessionId = "other";
-    expect((await h.registry.authenticate(request(h.auth, path, "POST"))).ok).toBe(false);
-    h.body.sessionId = "parent";
-    for (const invalid of [`${path}?sessionId=parent`, `${path}?extra=1`]) {
-      await expect(reader.request("POST", invalid)).rejects.toThrow();
-      expect((await h.registry.authenticate(request(h.auth, invalid, "POST"))).ok).toBe(false);
-    }
-    const writer = h.registry.createClient({}, "parent", () => true, { name: "writer", scopes: ["sessions.write"] });
-    await expect(writer.request("POST", path)).rejects.toThrow("scope");
-    await expect(reader.request("POST", "/api/prompt")).rejects.toThrow("scope");
-    await expect(reader.request("GET", "/api/commands?sessionId=parent")).rejects.toThrow("scope");
-    expect((await h.registry.authenticate(request(h.auth, "/api/commands?sessionId=parent"))).ok).toBe(false);
-  });
-
   it("adds created sessions only after server-authorized creation and supports explicit all-session tools", async () => {
     const h = harness();
     await h.client.request("POST", "/api/new-chat");
@@ -351,17 +326,15 @@ describe("scoped extension HTTP credentials", () => {
     const client = registry.createClient({}, "parent", () => true, { name: "orchestrator", scopes: ["sessions.create", "sessions.read", "sessions.write"] });
     expect(await (await client.request("POST", "/api/new-chat")).json()).toMatchObject({ via: "extension", sessionId: "child" });
     expect((await client.request("GET", "/api/state?sessionId=child")).ok).toBe(true);
-    const reader = registry.createClient({}, "parent", () => true, { name: "validator", scopes: ["sessions.read"] });
-    expect(await (await reader.request("POST", "/api/prompt/validate", {
-      body: { message: "literal", dispatchId: "12345678-1234-1234-1234-123456789abc" },
-    })).json()).toMatchObject({ ok: true, via: "extension" });
+    const reader = registry.createClient({}, "parent", () => true, { name: "reader", scopes: ["sessions.read"] });
+    expect(await (await reader.request("GET", "/api/messages?scope=branch")).json()).toMatchObject({ ok: true, via: "extension" });
     const readerAuth = authHeader;
     expect((await fetch(origin + "/api/prompt", {
       method: "POST", headers: { Authorization: readerAuth, "content-type": "application/json" },
       body: JSON.stringify({ sessionId: "parent", message: "must not dispatch" }),
     })).status).toBe(403);
     reader.dispose();
-    expect((await fetch(origin + "/api/prompt/validate", {
+    expect((await fetch(origin + "/api/abort", {
       method: "POST", headers: { Authorization: readerAuth, "content-type": "application/json" },
       body: JSON.stringify({ sessionId: "parent" }),
     })).status).toBe(401);

@@ -1108,19 +1108,15 @@ const server = createServer(withAccessLog(async (req, res, url) => {
       }
 
       if (method === "GET" && url.pathname === "/api/messages") {
+        const scopes = url.searchParams.getAll("scope");
+        if (scopes.length > 1 || (scopes.length === 1 && scopes[0] !== "branch")) throw new SessionServiceError("scope must be branch");
+        const scope = scopes.length ? "branch" as const : undefined;
         const requestedSessionId = resolveSessionId(url.searchParams.get("sessionId"));
         const target = await sessionService.require(requestedSessionId);
-        const messages = decorateMessages(await sessionService.messages(target.sessionId), target.sessionFile);
+        const messages = decorateMessages(await sessionService.messages(target.sessionId, scope), target.sessionFile);
         // Explicit compatibility opt-in for API clients that consume embedded images.
         const wireMessages = url.searchParams.get("images") === "inline" ? messages : referenceTranscriptImages(messages, target.sessionId);
         return await sendNegotiatedJson(req, res, 200, { ok: true, messages: wireMessages });
-      }
-
-      if (method === "GET" && url.pathname === "/api/session/history") {
-        const dispatchIds = url.searchParams.getAll("dispatchId");
-        if (dispatchIds.length !== 1) throw new SessionServiceError("Exactly one dispatchId is required");
-        const messages = await sessionService.history(resolveSessionId(url.searchParams.get("sessionId")), dispatchIds[0]);
-        return await sendNegotiatedJson(req, res, 200, { ok: true, messages });
       }
 
       if (method === "GET" && url.pathname === "/api/messages/image") {
@@ -1440,21 +1436,10 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         return sendJson(res, 201, { ok: true, attachment });
       }
 
-      if (method === "POST" && url.pathname === "/api/prompt/validate") {
-        const body = await readBody(req) as { sessionId?: unknown; message?: unknown; dispatchId?: unknown };
-        if (typeof body.message !== "string") throw new SessionServiceError("message is required");
-        if (typeof body.dispatchId !== "string") throw new SessionServiceError("dispatchId must be a UUID");
-        return sendJson(res, 200, { ok: true, ...await sessionService.validatePrompt(resolveSessionId(body.sessionId), { message: body.message, dispatchId: body.dispatchId }) });
-      }
-
       if (method === "POST" && url.pathname === "/api/prompt") {
-        const body = await readBody(req) as { sessionId?: unknown; clientMessageId?: unknown; message?: unknown; mode?: unknown; attachments?: unknown; images?: unknown; waitFor?: unknown; dispatchId?: unknown };
+        const body = await readBody(req) as { sessionId?: unknown; clientMessageId?: unknown; message?: unknown; mode?: unknown; attachments?: unknown; images?: unknown; waitFor?: unknown };
         if (body.waitFor !== undefined && body.waitFor !== "admission") throw new SessionServiceError("waitFor must be admission");
-        if (body.dispatchId !== undefined && typeof body.dispatchId !== "string") throw new SessionServiceError("dispatchId must be a UUID");
-        const rawMessage = String(body.message || "");
-        const trimmedMessage = rawMessage.trim();
-        // Preserve literal tracked text for core validation and dispatch; retain legacy UI trimming.
-        const message = body.dispatchId && trimmedMessage ? rawMessage : trimmedMessage;
+        const message = String(body.message || "").trim();
         const target = await sessionService.require(resolveSessionId(body.sessionId));
         const attachments = normalizeSubmittedAttachments(sessionService.cwdForSession(target), body.attachments);
         if (!message && attachments.length === 0) return sendJson(res, 400, { ok: false, error: "message or attachment is required" });
@@ -1473,7 +1458,6 @@ const server = createServer(withAccessLog(async (req, res, url) => {
           clientMessageId,
           sourceClientId,
           ...(body.waitFor === "admission" ? { waitFor: "admission" as const } : {}),
-          ...(typeof body.dispatchId === "string" ? { dispatchId: body.dispatchId } : {}),
         });
         return sendJson(res, body.waitFor === "admission" ? 200 : 202, { ok: true, ...result });
       }
@@ -1487,14 +1471,6 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         const body = await readBody(req) as { sessionId?: unknown; waitFor?: unknown };
         if (body.waitFor !== undefined && body.waitFor !== "idle") throw new SessionServiceError("waitFor must be idle");
         return sendJson(res, body.waitFor === "idle" ? 200 : 202, { ok: true, ...await sessionService.abort(resolveSessionId(body.sessionId), body.waitFor) });
-      }
-
-      if (method === "POST" && url.pathname === "/api/session/completion") {
-        const body = await readBody(req) as { sessionId?: unknown; deliveryId: string; message: import("./server/session/completionOutbox.js").CompletionMessage };
-        const result = await sessionService.deliverCompletion(resolveSessionId(body.sessionId), {
-          deliveryId: body.deliveryId, message: body.message,
-        });
-        return sendJson(res, 200, { ok: true, ...result });
       }
 
       if (method === "POST" && url.pathname === "/api/compaction/abort") {
