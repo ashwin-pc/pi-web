@@ -303,7 +303,7 @@ describe("configurable accent color", () => {
     expect(composerCss).toContain("--thinking-accent: var(--accent);");
     expect(sessionsCss).toContain(".sessionUnreadDot {");
     expect(sessionsCss).toContain("background: var(--accent);");
-    expect(sessionsCss).toContain(".sessionBarTab.active {\n  border-top-color: var(--accent);");
+    expect(sessionsCss).toContain('.sessionBarTab.active,\n:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard.current {\n  border-top-color: var(--accent);');
   });
 
   it("keeps bucket colors prominent on marked session tabs", () => {
@@ -323,9 +323,9 @@ describe("configurable accent color", () => {
     expect(sessionsCss).toContain("@keyframes sessionBarRunFireworkSpark");
     expect(sessionsCss).toContain("@keyframes sessionBarRunPulse");
     expect(sessionsCss).toContain("@keyframes sessionBarRunFlame");
-    expect(sessionsCss).toContain(':root[data-loading-animation="fireworks"] .sessionBarTab.running .sessionBarTabSpark');
-    expect(sessionsCss).toContain(':root[data-loading-animation="pulse"] .sessionBarTab.running::before');
-    expect(sessionsCss).toContain(':root[data-loading-animation="glow"] .sessionBarTab.running::after');
+    expect(sessionsCss).toContain(':root[data-loading-animation="fireworks"] .sessionActivity.running .sessionBarTabSpark');
+    expect(sessionsCss).toContain(':root[data-loading-animation="pulse"] .sessionActivity.running::before');
+    expect(sessionsCss).toContain(':root[data-loading-animation="glow"] .sessionActivity.running::after');
     expect(sessionsCss).not.toContain("linear-gradient(\n    60deg,");
   });
 });

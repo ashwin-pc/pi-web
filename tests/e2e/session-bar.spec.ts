@@ -3,6 +3,7 @@ import { openLauncherAction } from "./helpers/actionLauncher.js";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
 import { nextRealtimeHello } from "./helpers/realtimeReady.js";
 import { sessionTabBox } from "./helpers/sessionBar.js";
+import { openAllLaneOverview } from "./helpers/sessionOverview.js";
 
 async function seedServerSessionUiState(page: import("@playwright/test").Page, state: {
   pinnedSessions?: Array<{ id: string; cwd?: string }>;
@@ -529,7 +530,7 @@ test.describe("session quick bar", () => {
     expect(new Set(boxes.map((box) => box.y)).size).toBe(1);
 
     await page.keyboard.press("Escape");
-    await page.locator(".sessionLayersButton").click();
+    await openAllLaneOverview(page);
     await page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"] .sessionLaneDrawerActions').click();
     footer = page.locator(".sessionInspector > footer");
     await expect(footer.getByRole("button")).toHaveCount(3);
@@ -621,7 +622,7 @@ test.describe("session quick bar", () => {
     await expect(page.locator(".sessionNoteEditorBackdrop")).toHaveCount(0);
 
     // The lane-card menu is the same shared Inspector and launches the same editor.
-    await page.locator(".sessionLayersButton").click();
+    await openAllLaneOverview(page);
     let row = page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"]');
     await row.locator(".sessionLaneDrawerActions").click();
     await expect(page.locator(".sessionInspectorNote")).toContainText("Parked note");
@@ -631,8 +632,11 @@ test.describe("session quick bar", () => {
     await expectStoredNote("Bookmark note");
 
     await page.reload();
-    await page.locator(".sessionLayersButton").click();
+    await expect(page.getByRole("dialog", { name: "Session overview", exact: true })).toBeVisible();
+    await openAllLaneOverview(page);
     row = page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"]');
+    await expect(row.locator(".sessionLaneDrawerItemNote")).toBeHidden();
+    await page.getByRole("button", { name: "Cards", exact: true }).click();
     await expect(row.locator(".sessionLaneDrawerItemNote")).toHaveText("Bookmark note");
     await row.locator(".sessionLaneDrawerActions").click();
     await expect(page.locator(".sessionInspectorNote")).toContainText("Bookmark note");
@@ -656,17 +660,28 @@ test.describe("session quick bar", () => {
       bucketLabels: { cyan: "Builds" },
     });
     await page.goto("/");
-    await page.locator(".sessionLayersButton").click();
+    await openAllLaneOverview(page);
+    await page.locator(".sessionOverviewBuckets summary").click();
 
-    const filters = page.getByRole("group", { name: "Filter lanes by bucket" });
+    const filters = page.locator(".sessionLaneDrawerBucketFilters");
     await expect(filters.getByRole("button")).toHaveCount(9);
     await filters.getByRole("button", { name: "Show Builds bucket" }).click();
     await expect(page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"]')).toBeVisible();
-    await expect(page.locator('.sessionLaneDrawerCard[data-session-id="mock-older"]')).toHaveCount(0);
-    await expect(page.locator(".sessionLaneDragHandle")).toBeDisabled();
-    await expect(page.locator(".sessionLaneDrawerSummary")).toHaveText("1 of 2 sessions");
+    const hiddenOlder = page.locator('.sessionLaneDrawerCard[data-session-id="mock-older"]');
+    await expect(hiddenOlder).toBeHidden();
+    await expect(hiddenOlder).not.toBeInViewport();
+    const hydratedIds: string[] = [];
+    page.on("request", request => { if (request.url().includes("/response-previews?")) hydratedIds.push(...new URL(request.url()).searchParams.getAll("id")); });
+    await page.getByRole("button", { name: "Cards", exact: true }).click();
+    await page.reload();
+    await expect(page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"]')).toBeVisible();
+    await expect(hiddenOlder).toBeHidden();
+    expect(hydratedIds).toEqual([]); // Metadata Cards never hydrate transcript previews.
+    for (const handle of await page.locator(".sessionLaneDragHandle").all()) await expect(handle).toBeDisabled();
+    await expect(page.locator(".sessionLaneDrawerSummary")).toHaveText("1 sessions");
 
-    await filters.getByRole("button", { name: "All" }).click();
+    await page.locator(".sessionOverviewBuckets summary").click();
+    await filters.getByRole("button", { name: "All buckets", exact: true }).click();
     await expect(page.locator(".sessionLaneDrawerCard")).toHaveCount(2);
   });
 
@@ -685,7 +700,7 @@ test.describe("session quick bar", () => {
     const pinned = page.locator('.sessionLaneDrawerSection[data-lane="pinned"] .sessionLaneDrawerCard');
     const pinnedOrder = () => pinned.evaluateAll((cards) => cards.map((card) => card.getAttribute("data-session-id")));
     await page.goto("/");
-    await page.locator(".sessionLayersButton").click();
+    await openAllLaneOverview(page);
     await expect.poll(pinnedOrder).toEqual(expected.slice(0, 2));
     await page.locator('.sessionLaneDrawerSection[data-lane="parked"] [data-session-id="mock-older"] .sessionLaneDrawerActions').click();
     await page.getByRole("button", { name: "Move to Pinned" }).click();
@@ -697,7 +712,8 @@ test.describe("session quick bar", () => {
         .map((entry: { sessionId: string }) => entry.sessionId);
     }).toEqual(expected);
     await page.reload();
-    await page.locator(".sessionLayersButton").click();
+    await expect(page.getByRole("dialog", { name: "Session overview", exact: true })).toBeVisible();
+    await openAllLaneOverview(page);
     await expect.poll(pinnedOrder).toEqual(expected);
   });
 
@@ -708,7 +724,7 @@ test.describe("session quick bar", () => {
     await page.locator(".sessionBarTab").filter({ hasText: "Older mock session" }).click();
     await held.seen;
 
-    await page.locator(".sessionLayersButton").click();
+    await openAllLaneOverview(page);
     const row = page.locator('.sessionLaneDrawerCard[data-session-id="mock-older"]');
     await row.locator(".sessionLaneDrawerActions").click();
     await page.getByRole("button", { name: "Move to Bookmarks" }).click();
@@ -723,14 +739,15 @@ test.describe("session quick bar", () => {
       return value.sessionUiState.lanes.find((entry: { sessionId: string; lane: string }) => entry.sessionId === "mock-older")?.lane;
     }).toBe("bookmarks");
     await page.keyboard.press("Escape");
-    await page.locator(".sessionLayersButton").click();
+    await expect(page.getByRole("dialog", { name: "Session overview", exact: true })).toBeHidden();
+    await openAllLaneOverview(page);
     await expect(page.locator('.sessionLaneDrawerSection[data-lane="bookmarks"] [data-session-id="mock-older"]')).toHaveCount(1);
   });
 
   test("the lane drag handle does not trigger the inspector and moves between lanes", async ({ page }) => {
     await seedServerPinned(page, { id: "mock-current" });
     await page.goto("/");
-    await page.locator(".sessionLayersButton").click();
+    await openAllLaneOverview(page);
 
     const handle = page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"] .sessionLaneDragHandle');
     const bookmarkLane = page.locator('.sessionLaneDrawerSection[data-lane="bookmarks"]');
@@ -753,7 +770,7 @@ test.describe("session quick bar", () => {
 
   test("lane drawer drag previews motion and pointer cancellation restores order without persistence", async ({ page }) => {
     await seedServerPinned(page, { id: "mock-current" }, { id: "mock-older" });
-    await page.goto("/"); await page.locator(".sessionLayersButton").click(); await page.waitForTimeout(200);
+    await page.goto("/"); await openAllLaneOverview(page); await page.waitForTimeout(200);
     const card = page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"]');
     const handle = card.locator(".sessionLaneDragHandle"); const destination = page.locator('.sessionLaneDrawerSection[data-lane="pinned"]');
     const destinationCard = destination.locator('.sessionLaneDrawerCard[data-session-id="mock-older"]');
@@ -803,10 +820,11 @@ test.describe("session quick bar", () => {
     // Establish focus through the live UI after lane state has loaded; an
     // invented ID in localStorage is pruned during asynchronous boot.
     for (const sessionId of [destinationFocus, "mock-older", "mock-current"]) {
-      await page.locator(".sessionLayersButton").click();
+      await openAllLaneOverview(page);
       await page.locator(`.sessionLaneDrawerCard[data-session-id="${sessionId}"] .sessionLaneDrawerItem`).click();
+      await expect(page.getByRole("dialog", { name: "Session overview", exact: true })).toBeHidden();
     }
-    await page.locator(".sessionLayersButton").click();
+    await openAllLaneOverview(page);
     await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("pi-web-session-lane-focus") || "{}").sessions)).toEqual({ pinned: "mock-current", parked: "mock-older", bookmarks: destinationFocus });
     const handle = page.locator('.sessionLaneDrawerCard[data-session-id="mock-older"] .sessionLaneDragHandle');
     const destination = page.locator('.sessionLaneDrawerSection[data-lane="bookmarks"]');
@@ -825,7 +843,7 @@ test.describe("session quick bar", () => {
   test("removing the active lane entry keeps it visible as a temporary tab", async ({ page }) => {
     await seedServerSessionUiState(page, { lanes: [{ sessionId: "mock-current", lane: "bookmarks", since: "2026-01-01T00:00:00.000Z" }] });
     await page.goto("/");
-    await page.locator(".sessionLayersButton").click();
+    await openAllLaneOverview(page);
     await page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"] .sessionLaneDrawerItem').click();
     await page.locator('.sessionBarTab[data-session-id="mock-current"] .sessionBarTabAction').click();
 
@@ -835,7 +853,7 @@ test.describe("session quick bar", () => {
   test("lane inspector preserves saved cross-workspace cwd for move and open", async ({ page }) => {
     await seedServerSessionUiState(page, { lanes: [{ sessionId: "remote-session", lane: "parked", cwd: "/saved/workspace", since: "2026-01-01T00:00:00.000Z" }] });
     await page.goto("/");
-    await page.locator(".sessionLayersButton").click();
+    await openAllLaneOverview(page);
     let row = page.locator('.sessionLaneDrawerCard[data-session-id="remote-session"]');
     await row.click({ button: "right" });
     await page.getByRole("button", { name: "Move to Bookmarks" }).click();
@@ -901,18 +919,18 @@ test.describe("session quick bar", () => {
       { sessionId: "mock-older", lane: "bookmarks", since: "2026-01-01T00:00:00.000Z" },
     ] });
     await page.goto("/");
-    await page.locator(".sessionLayersButton").click();
+    await openAllLaneOverview(page);
     await page.locator('.sessionLaneDrawerSection[data-lane="bookmarks"] .sessionLaneDrawerHeading').click();
     await expect(page.locator("#statusTitle")).toHaveText("Older mock session");
 
-    await page.locator(".sessionLayersButton").click();
+    await openAllLaneOverview(page);
     await page.locator('.sessionLaneDrawerSection[data-lane="pinned"] .sessionLaneDrawerHeading').click();
     await expect(page.locator("#statusTitle")).toHaveText("Current mock session");
     await expect(page).toHaveURL(/sessionId=mock-current/);
     await page.reload();
     await expect(page.locator('.sessionBarTab.laned[data-session-id="mock-current"]')).toHaveClass(/\bactive\b/);
 
-    await page.locator(".sessionLayersButton").click();
+    await openAllLaneOverview(page);
     await page.locator('.sessionLaneDrawerSection[data-lane="bookmarks"] .sessionLaneDrawerHeading').click();
     await expect(page.locator("#statusTitle")).toHaveText("Older mock session");
   });
@@ -923,7 +941,7 @@ test.describe("session quick bar", () => {
       { sessionId: "mock-older", lane: "bookmarks", since: "2026-01-01T00:00:00.000Z" },
     ] });
     await page.goto("/");
-    await page.locator(".sessionLayersButton").click();
+    await openAllLaneOverview(page);
     let current = page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"]');
     await current.locator(".sessionLaneDrawerActions").click();
     await page.getByRole("button", { name: "Move to Parked" }).click();
@@ -931,11 +949,11 @@ test.describe("session quick bar", () => {
     await page.keyboard.press("Escape");
     await expect(page.locator(".sessionNoteEditorBackdrop")).toHaveCount(0);
     await expect(page.locator('.sessionBarTab.laned[data-session-id="mock-current"]')).toHaveClass(/\bactive\b/);
-    await expect(page.locator(".sessionLayersButton")).toHaveClass(/\baway\b/);
+    await expect(page.locator('.sessionBarTab[data-session-id="mock-current"]')).toHaveClass(/\baway\b/);
 
     await page.locator('.sessionLaneDrawerSection[data-lane="bookmarks"] .sessionLaneDrawerHeading').click();
     await expect(page.locator("#statusTitle")).toHaveText("Older mock session");
-    await page.locator(".sessionLayersButton").click();
+    await openAllLaneOverview(page);
     current = page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"]');
     await current.locator(".sessionLaneDrawerActions").click();
     await page.getByRole("button", { name: "Move to Bookmarks" }).click();
@@ -960,7 +978,7 @@ test.describe("session quick bar", () => {
     // A navigation can finish before the async session UI-state read has
     // populated both lanes. Swipe only once the source and destination are
     // rendered; otherwise this tests startup timing instead of touch behavior.
-    await page.locator(".sessionLayersButton").click();
+    await openAllLaneOverview(page);
     await expect(page.locator('.sessionLaneDrawerSection[data-lane="pinned"] .sessionLaneDrawerCard[data-session-id="mock-current"]')).toBeVisible();
     await expect(page.locator('.sessionLaneDrawerSection[data-lane="parked"] .sessionLaneDrawerCard[data-session-id="mock-older"]')).toBeVisible();
     await page.keyboard.press("Escape");
@@ -971,7 +989,7 @@ test.describe("session quick bar", () => {
     const x = tabBox!.x + tabBox!.width / 2;
     const viewportHeight = page.viewportSize()?.height;
     expect(viewportHeight).toBeDefined();
-    const y = Math.max(tabBox!.y + 1, viewportHeight! - 27);
+    const y = tabBox!.y + 2;
     const endY = y + 24;
     expect(endY).toBeLessThan(viewportHeight!);
     expect(endY).toBeLessThanOrEqual(tabBox!.y + tabBox!.height);
@@ -996,7 +1014,7 @@ test.describe("session quick bar", () => {
       { sessionId: "mock-older", lane: "bookmarks", since: "2026-01-01T00:00:00.000Z" },
     ] });
     await page.goto("/");
-    await page.locator(".sessionLayersButton").click();
+    await openAllLaneOverview(page);
     await page.locator('.sessionLaneDrawerCard[data-session-id="mock-older"] .sessionLaneDrawerItem').click();
 
     await expect(page.locator("#statusTitle")).toHaveText("Older mock session");
