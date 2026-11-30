@@ -4,15 +4,24 @@ import { entryMessage, simplifyMessage } from "./projection.js";
 import type { MessageDto } from "./dto.js";
 import { isSessionReferenceId, parseSessionReference, sessionReferenceHref, type SessionReference } from "../shared/sessionReference.js";
 
+/** Branch image indices cannot address compacted /api/messages images. Omit
+ * structured image blocks wherever SDK/extension JSON nests them, not just in
+ * direct content. Copy rather than altering live SDK messages or their details. */
+function omitBranchImages(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(omitBranchImages);
+  if (!value || typeof value !== "object") return value;
+  const record = value as Record<string, unknown>;
+  if (record.type === "image") return { type: "image", mimeType: record.mimeType, omitted: true };
+  return Object.fromEntries(Object.entries(record).map(([key, nested]) => [key, omitBranchImages(nested)]));
+}
+
 /** Uncompacted active lineage, not a disk-flush receipt. */
 export function branchMessages(branch: unknown[]): MessageDto[] {
   return branch.flatMap(entry => {
     const message = entryMessage(entry);
     if (!message) return [];
-    // Historic image indices differ from compacted /api/messages indices.
-    const content = Array.isArray(message.content) ? message.content.map((part: any) => part?.type === "image" ? { type: "image", mimeType: part.mimeType, omitted: true } : part) : message.content;
     const { id, parentId } = entry as { id?: string; parentId?: string };
-    const projected = simplifyMessage({ ...message, content }, { entryId: id, parentEntryId: parentId });
+    const projected = simplifyMessage(omitBranchImages(message), { entryId: id, parentEntryId: parentId });
     return projected ? [projected] : [];
   });
 }

@@ -6,6 +6,7 @@ import { LocalSessionService, type LocalSessionServiceDependencies } from "../se
 import type { PiWebSession } from "../server/types.js";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { parseAttachmentMarkup } from "../server/shared/attachments.js";
+import { referenceTranscriptImages } from "../server/session/transcriptImages.js";
 
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); vi.unstubAllEnvs(); });
@@ -256,6 +257,34 @@ describe("generic uncompacted branch projection", () => {
     expect(branch[1].raw).toMatchObject({ content: [{ type: "text" }, { type: "image", omitted: true }] });
     expect(JSON.stringify(await service.messages(raw.sessionId))).toContain("Compacted context only");
     expect(JSON.stringify(await service.messages(raw.sessionId))).not.toContain("Entire literal task");
+  });
+
+  it.each(["toolResult", "custom"])("immutably omits nested structured images throughout %s DTOs without changing default messages", async role => {
+    const { raw, service } = await fixture();
+    const image = Object.freeze({ type: "image", mimeType: "image/png", data: "NESTED_IMAGE_SECRET", imageUrl: "/api/messages/image?imageId=compacted-index" });
+    const nested = Object.freeze({ preview: image, data: "legitimate non-image JSON", items: Object.freeze([{ nested: image }]) });
+    const message = Object.freeze({
+      role, toolCallId: "call", toolName: "screenshot", customType: "example", display: true,
+      content: Object.freeze([{ type: "text", text: "[extension-owned-marker] captured" }, { type: "nested", value: nested }]),
+      details: nested, extra: { deeply: [image] },
+    });
+    const entry = Object.freeze({ id: "nested", parentId: "parent", type: "message", message });
+    const original = JSON.stringify(entry);
+    raw.messages = [message];
+    raw.sessionManager.getBranch = () => [entry];
+    const defaultBefore = await service.messages(raw.sessionId);
+    expect(JSON.stringify(defaultBefore)).toContain("NESTED_IMAGE_SECRET");
+    const branch = await service.messages(raw.sessionId, "branch");
+    expect(branch[0]).toMatchObject({ entryId: "nested", parentEntryId: "parent", role, text: "[extension-owned-marker] captured", details: { data: "legitimate non-image JSON", preview: { type: "image", mimeType: "image/png", omitted: true } } });
+    for (const output of [branch, referenceTranscriptImages(branch, raw.sessionId)]) {
+      const serialized = JSON.stringify(output);
+      expect(serialized).not.toContain("NESTED_IMAGE_SECRET");
+      expect(serialized).not.toContain("/api/messages/image");
+      expect(serialized).toContain("legitimate non-image JSON");
+    }
+    expect(JSON.stringify(entry)).toBe(original);
+    expect(message.details.preview).toBe(image);
+    expect(await service.messages(raw.sessionId)).toEqual(defaultBefore);
   });
 
   it("leaves attachment markup untouched by core correlation policy", async () => {
