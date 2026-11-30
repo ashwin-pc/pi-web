@@ -705,8 +705,8 @@ pi-web into a multi-agent workspace where each worker is a **normal, fully
 visible session** in the sidebar rather than a hidden subagent.
 
 It registers four tools — `sessions_spawn`, `sessions_status`, `sessions_prompt`,
-and `sessions_abort` — and a zero-token background poller that delivers a wakeup
-message when a worker goes idle, so the parent never polls. Transcript inspection
+and `sessions_abort` — and a background poller that observes workers without
+model turns and delivers completion wakeups, so the parent need not poll. Transcript inspection
 uses core `sessions_read`, which accepts a session ID or message link in `id` and
 an optional `tail`. Update pi-web alongside the extension; the extension no longer
 registers its own reader.
@@ -714,31 +714,62 @@ Worker models are chosen from user-authored **categories** (name + "when to use"
 prose + a model) configured through the Settings API above; the concrete model
 mapping stays private to the config and the spawn tool resolves it fail-closed.
 
-Tracked follow-ups through `sessions_prompt` must be natural-language messages.
-Registered SDK slash commands, templates, and skills are rejected before aborting
-a worker or replacing its watch. Every tracked follow-up calls the read-only
-`POST /api/prompt/validate` with literal text and an ephemeral dispatch UUID;
-failed or malformed validation leaves the old assignment untouched. The extension
-does not parse commands or command metadata. Core owns the single SDK matcher,
-excluding browser-only commands. Path-led tasks such as `/src/foo.ts fails, fix it`
-and unknown slash literals follow normal SDK handling, unchanged. Arguments are
-never modified. Validation is not admission: the actual send revalidates the current
-registry, using the same UUID, and a definitive rejection restores the prior watch. A slash-prefixed `sessions_spawn` task is literal
-text inside the worker instruction wrapper, not an executed command. Ordinary
-tracked prompts carry a `[pi-web-dispatch:<uuid>]` watermark visible to the model
-and in the worker transcript. Admission alone is not task completion: the watcher
-requires the actual user-entry watermark before attributing later replies.
+### Task text and attribution
 
-The extension's durable journal in `~/.pi/agent/orchestrator-state/` (override with
-`PI_WEB_ORCHESTRATOR_STATE_DIR`) owns dispatch intents and immutable pending wakeup
-batches. It re-arms on reload/restart and retains the same delivery ID and payload
-until the host returns a saved receipt. A legacy session-file ledger remains a
-fallback, not the authoritative pending-payload store. A renewed task has a new
-watch ID, so a delayed older batch cannot resolve it. Parent tree navigation does
-not quarantine workers: wakeups are delivered into whichever parent branch is
-active. Existing journal anchors are ignored during recovery, without changing
-pending message payloads. Worker result attribution still uses the worker's active
-history, never an older reply from another branch.
+The extension prefixes every tracked message with its own UUID watermark, visible
+to the model and transcript UI. **All slash commands, prompt templates, and skills
+in tracked task text are literal text, not executed commands**, including registered
+commands and path-led tasks. Blank tasks are rejected before aborting a worker or
+changing its watch. This is extension policy, not core command parsing.
+
+Admission is not consumption: the watcher finds its actual **user-entry** watermark
+in `GET /api/messages?scope=branch` before attributing later replies. That read is
+uncompacted live current lineage; an absent marker stays pending, never selecting
+an old reply or another worker branch's answer.
+
+### Durable wakeups and recovery
+
+The extension journals immutable delivery IDs, message payloads, and watch IDs
+before sending through the existing trusted SDK
+`pi.sendMessage(message, { triggerTurn: true, deliverAs: "steer" })`. It closes only
+the matching watches after verifying the matching custom message and
+`details.deliveryId` on disk. A renewed task's watch cannot be closed by an older
+batch. Wakeups target the currently active parent branch; saved duplicate checks
+cover **all saved branches**.
+
+Saved verification uses the public SDK `getSessionFile()` and `getSessionId()`:
+complete UTF-8, newline-terminated JSONL records, validated session identity, and
+the immutable message must match. SDK memory and bounded reference reads are not
+persistence proof. Read errors, partial/malformed files, or uncertain identity stay
+pending, not absent. A known persistent path with no file yet permits a first send;
+in-memory parents cannot support reliable wakeups and retain pending obligations.
+
+A process-global submitted-ID claim is taken **before** every send invocation,
+even one that throws or returns void. Claims survive extension reload and runtime
+replacement in the same process; idle state and zero pending **user** messages do
+not prove an invisible custom queue empty. Claims are not evicted to allow retries;
+if capacity is reached, new submissions stay pending until process restart.
+
+**Normal queued wakeups settle automatically once saved; they need no restart.**
+An uncertain failed submission instead stays pending without same-process resend.
+Only a full pi-web process restart, after the old process is gone, permits retry
+of the immutable journal payload after exhaustive saved absence is established.
+Unknown reads still prevent retry. This sacrifices automatic same-process failure
+recovery, not normal queuing, and guarantees neither exactly-once model execution
+nor that the model read the wakeup. A failed batch does not stop worker observation.
+
+**Experimental upgrade:** switching from the unreleased HTTP/core-outbox protocol
+to this extension-owned registry requires a **full pi-web process restart**, not a
+live extension reload. The new registry cannot know old invisible queued sends.
+This one-time transition is separate from normal queuing and ambiguous-send recovery.
+
+Journal directory precedence is `PI_WEB_ORCHESTRATOR_STATE_DIR`, then `PI_WEB_HOME`,
+then `PI_CODING_AGENT_DIR` (default `~/.pi/agent`), with parent-instance isolation.
+Completed empty journals clean themselves up. For orphan maintenance, stop the
+owning process, back up the journal directory, inspect the parent identity, and
+manually remove only a journal whose parent is explicitly confirmed deleted.
+A 404, read failure, age, or bounded inventory is not proof of deletion; never
+TTL-delete pending wakeups for an existing parent.
 
 pi-web renders the orchestration state generically: spawned sessions are
 indented under their parent in the session drawer, a waiting indicator shows
