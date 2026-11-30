@@ -3,12 +3,47 @@ import fs, { readFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { execFileSync } from "node:child_process";
 import { AgentSession, createAgentSession, DefaultResourceLoader, ModelRuntime, parseSessionEntries, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CompletionDeferredError, CompletionOutbox, type CompletionInput, type CompletionMessage } from "../../server/session/completionOutbox.js";
-import { CompletionNotAdmittedError } from "../../server/session/piCompletionProbe.js";
-import { PiSessionHandle } from "../../server/session/piHandle.js";
-import type { PiWebSession } from "../../server/types.js";
+import { CompletionDelivery, SavedReceiptReader, CLAIM_CAPACITY, type CompletionInput, type CompletionMessage } from "../../examples/pi-web-extensions/session-orchestrator/delivery.js";
+import { PiSessionHandle as HostSessionHandle } from "../../server/session/piHandle.js";
+
+// Test-only adapter keeps the real-SDK regression inventory at the new boundary.
+type PiWebSession = {
+  sessionId: string;
+  sessionFile: string;
+  sessionManager: { getSessionFile?: () => string | undefined; [key: string]: any };
+  sendCustomMessage?: (message: CompletionMessage, options?: { triggerTurn: boolean; deliverAs: "steer" }) => Promise<void>;
+  abort: () => Promise<void>;
+  dispose?: () => void;
+  [key: string]: any;
+};
+class CompletionDeferredError extends Error {}
+class CompletionNotAdmittedError extends Error {
+  constructor(cause: Error) { super(cause.message, { cause }); }
+}
+class PiSessionHandle {
+  constructor(private raw: PiWebSession) {}
+  sendCompletion(message: CompletionMessage) { return this.raw.sendCustomMessage!(message, { triggerTurn: true, deliverAs: "steer" }); }
+  async dispose(_reason: string) { await this.raw.abort(); this.raw.dispose?.(); }
+}
+const coordinators = new Map<string, CompletionDelivery>();
+class CompletionOutbox<T extends PiWebSession> {
+  constructor(private send: (raw: T, message: CompletionMessage) => unknown, private errors: (...args: any[]) => void, _unused?: (raw: T) => unknown) {}
+  async deliver(raw: T, input: CompletionInput) {
+    const path = raw.sessionManager?.getSessionFile ? raw.sessionManager.getSessionFile() : raw.sessionFile;
+    const key = path || raw.sessionId;
+    let coordinator = coordinators.get(key);
+    if (!coordinator) coordinators.set(key, coordinator = new CompletionDelivery());
+    const normalized = { ...input, message: { ...input.message, details: { ...input.message.details, deliveryId: input.deliveryId } } };
+    const result = await coordinator.deliver({ sessionId: raw.sessionId, sessionFile: path }, normalized, async message => {
+      try { await this.send(raw, message); } catch (error) { this.errors("send failed", error); }
+    }, () => true);
+    if (result.reason?.match(/identity uncertain|replaced or truncated/)) throw Object.assign(new Error(result.reason), { status: 503 });
+    return result;
+  }
+}
 
 // Count actual JSONL bytes returned by both the old whole-file path and the
 // incremental FileHandle path. Wall-clock-only checks miss event-loop work.
@@ -25,6 +60,12 @@ vi.mock("node:fs/promises", async importOriginal => {
     open: async (...args: Parameters<typeof fs.open>) => {
       const file = await fs.open(...args);
       if (args[0] === io.path) {
+        const readFile = file.readFile.bind(file);
+        file.readFile = (async (...parameters: any[]) => {
+          const result = await (readFile as any)(...parameters);
+          io.bytes += Buffer.byteLength(result);
+          return result;
+        }) as typeof file.readFile;
         const read = file.read.bind(file);
         file.read = (async (...parameters: any[]) => {
           const result = await (read as any)(...parameters);
@@ -73,7 +114,7 @@ function runtime(path: string) {
 }
 
 describe("runtime completion ownership and disk receipts", () => {
-  it("reads zero JSONL bytes on queued polls and only appended bytes for a memory candidate on a 64 MiB parent", async () => {
+  it("reads zero JSONL bytes on unchanged queued polls on a 64 MiB parent", async () => {
     const f = await fixture();
     const row = `${JSON.stringify({ type: "custom", id: "old", data: "x".repeat(64 * 1024) })}\n`;
     await appendFile(f.path, row.repeat(1024));
@@ -85,7 +126,7 @@ describe("runtime completion ownership and disk receipts", () => {
     for (let poll = 0; poll < 5; poll++) expect((await f.makeOutbox().deliver(f.raw, input)).state).toBe("pending");
     console.log(`receipt-perf: initial-read=${initialBytes} queued-poll-read=${io.bytes}`);
     expect(io.bytes).toBe(0);
-    expect(initialBytes).toBeLessThanOrEqual(4096); // header, not the 64 MiB transcript
+    expect(initialBytes).toBeLessThanOrEqual(Buffer.byteLength(header + row.repeat(1024))); // one cached full scan
     // A failed SDK write can leave exactly this memory-only candidate.
     f.entries.push(JSON.parse(record()));
     for (let poll = 0; poll < 5; poll++) expect((await f.makeOutbox().deliver(f.raw, input)).state).toBe("pending");
@@ -94,10 +135,10 @@ describe("runtime completion ownership and disk receipts", () => {
     await appendFile(f.path, appended); io.bytes = 0;
     const receipts = await Promise.all(Array.from({ length: 8 }, () => f.makeOutbox().deliver(f.raw, input)));
     expect(receipts.every(receipt => receipt.entryId === "appended")).toBe(true);
-    expect(io.bytes).toBe(Buffer.byteLength(appended) + 1); // one lazy EOF-boundary byte
+    expect(io.bytes).toBe(Buffer.byteLength(header + row.repeat(1024) + appended)); // one rescan after change
     console.log(`receipt-perf: parent=${Buffer.byteLength(header + row.repeat(1024))} queued+memory-only-polls=0 appended-read=${io.bytes}`);
   });
-  it("scans an existing memory candidate once, then only new bytes including split UTF-8 records", async () => {
+  it("caches an unchanged full scan and handles split UTF-8 records", async () => {
     const f = await fixture(); f.entries.push(JSON.parse(record()));
     await appendFile(f.path, `${JSON.stringify({ type: "custom", id: "old", data: "x".repeat(1024 * 1024) })}\n`);
     io.path = f.path; io.bytes = 0;
@@ -110,16 +151,16 @@ describe("runtime completion ownership and disk receipts", () => {
     const split = bytes.indexOf(Buffer.from("👋")) + 2;
     await appendFile(f.path, bytes.subarray(0, split));
     expect((await f.makeOutbox().deliver(f.raw, input)).state).toBe("pending");
-    expect(io.bytes).toBe(split);
+    expect(io.bytes).toBeGreaterThanOrEqual(split);
     await appendFile(f.path, bytes.subarray(split));
     expect((await f.makeOutbox().deliver(f.raw, input)).state).toBe("saved");
-    expect(io.bytes).toBe(bytes.length);
-    expect(f.raw.sendCustomMessage).not.toHaveBeenCalled();
+    expect(io.bytes).toBeGreaterThanOrEqual(bytes.length);
+    expect(f.raw.sendCustomMessage).toHaveBeenCalledOnce(); // Full saved absence allows initial send, never retry.
   });
-  it("discards a pre-claim partial record through its first newline across polls", async () => {
+  it("never sends from unknown partial-record absence and only ACKs a later complete line", async () => {
     const f = await fixture(); await appendFile(f.path, '{"broken":');
     await f.makeOutbox().deliver(f.raw, input);
-    await vi.waitFor(() => expect(f.queue).toHaveLength(1));
+    expect(f.queue).toHaveLength(0); // Partial JSONL cannot prove saved absence.
     f.entries.push(JSON.parse(record()));
     const suffix = record("invalid-suffix");
     await appendFile(f.path, suffix.slice(0, 30));
@@ -130,7 +171,7 @@ describe("runtime completion ownership and disk receipts", () => {
     expect(await f.makeOutbox().deliver(f.raw, input)).toMatchObject({ state: "saved", entryId: "valid-next-record" });
   });
   it.each(["truncate", "replace", "wrong-session"])("fails closed on file changes after a pending claim (%s)", async change => {
-    const f = await fixture(); await appendFile(f.path, `${JSON.stringify({ type: "custom", data: "padding".repeat(100) })}\n`);
+    const f = await fixture(); await appendFile(f.path, `${JSON.stringify({ type: "custom", id: "padding", data: "padding".repeat(100) })}\n`);
     await f.makeOutbox().deliver(f.raw, input);
     await vi.waitFor(() => expect(f.queue).toHaveLength(1));
     f.entries.push(JSON.parse(record()));
@@ -172,7 +213,7 @@ describe("runtime completion ownership and disk receipts", () => {
     expect(f.raw.sendCustomMessage).toHaveBeenCalledOnce();
     await new PiSessionHandle(f.raw).dispose("replace");
     const replacement = runtime(f.path); await replacement.makeOutbox().deliver(replacement.raw, input);
-    await vi.waitFor(() => expect(replacement.queue).toHaveLength(1));
+    expect(replacement.queue).toHaveLength(0); // Same PROCESS replacement cannot retry.
   });
   it.each(["unknown", "enqueue", "memory", "disk"])("preserves ambiguous rejection ownership (%s)", async mode => {
     const f = await fixture();
@@ -195,7 +236,7 @@ describe("runtime completion ownership and disk receipts", () => {
     await outbox.deliver(f.raw, input);
     expect(send).toHaveBeenCalledOnce();
   });
-  it("rechecks an audited rejection on later polls until the runtime is idle", async () => {
+  it("never retries a rejection when the runtime later becomes idle", async () => {
     const f = await fixture();
     Object.defineProperty(f.raw, "isIdle", { configurable: true, value: false });
     const send = vi.fn(async () => { throw new CompletionNotAdmittedError(new Error("busy")); });
@@ -207,10 +248,10 @@ describe("runtime completion ownership and disk receipts", () => {
     Object.defineProperty(f.raw, "isIdle", { configurable: true, value: true });
     expect((await outbox.deliver(f.raw, input)).state).toBe("pending");
     await outbox.deliver(f.raw, input);
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
-    await vi.waitFor(() => expect(f.errors).toHaveBeenCalledTimes(2));
+    expect(send).toHaveBeenCalledOnce();
+    expect(f.errors).toHaveBeenCalledOnce();
   });
-  it("retries typed host pre-invocation refusal on the SAME runtime", async () => {
+  it("retains even a typed pre-invocation refusal until full process restart", async () => {
     const f = await fixture(); let refuse = true;
     const outbox = new CompletionOutbox<PiWebSession>(async (value, message) => {
       if (refuse) throw new CompletionDeferredError("navigating");
@@ -218,7 +259,7 @@ describe("runtime completion ownership and disk receipts", () => {
     }, f.errors, value => new PiSessionHandle(value));
     await outbox.deliver(f.raw, input); await vi.waitFor(() => expect(f.errors).toHaveBeenCalled());
     expect(f.raw.sendCustomMessage).not.toHaveBeenCalled(); refuse = false;
-    await outbox.deliver(f.raw, input); await vi.waitFor(() => expect(f.queue).toHaveLength(1));
+    await outbox.deliver(f.raw, input); expect(f.queue).toHaveLength(0);
   });
   it.each(["absent", "memory", "agent", "disk", "uncertain"])("replaced prompt rejection retains unknown ownership (%s)", async mode => {
     const f = await fixture(); const cwd = join(f.path, "..");
@@ -244,9 +285,12 @@ describe("runtime completion ownership and disk receipts", () => {
     await outbox.deliver(raw, input); await vi.waitFor(() => expect(f.errors).toHaveBeenCalled());
     expect(session.isIdle).toBe(true);
     if (mode === "uncertain") { await rm(f.path, { recursive: true }); await writeFile(f.path, header); }
-    await outbox.deliver(raw, input);
+    if (mode === "uncertain") await expect(outbox.deliver(raw, input)).rejects.toBeDefined();
+    else {
+      await outbox.deliver(raw, input);
+      expect((await outbox.deliver(raw, input)).state).toBe(mode === "disk" ? "saved" : "pending");
+    }
     expect(prompt).toHaveBeenCalledOnce();
-    expect((await outbox.deliver(raw, input)).state).toBe(mode === "disk" ? "saved" : "pending");
     session.dispose();
   });
   it.each(["instance-prompt", "prototype-prompt", "instance-send", "prototype-send"])("keeps one invisible queued copy after replacement enqueue-then-reject (%s)", async replacement => {
@@ -279,7 +323,7 @@ describe("runtime completion ownership and disk receipts", () => {
     } finally { override.mockRestore(); session.dispose(); }
   });
 
-  it("retries the real SDK's busy-agent rejection with no send/prompt replacement", async () => {
+  it("keeps a real busy SDK's submission claimed when the independent run settles", async () => {
     const f = await fixture(); const cwd = join(f.path, "..");
     const loader = new DefaultResourceLoader({ cwd, agentDir: cwd, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true }); await loader.reload();
     const modelRuntime = await ModelRuntime.create({ authPath: join(cwd, "auth.json"), modelsPath: null, refreshOnCreate: false });
@@ -295,31 +339,33 @@ describe("runtime completion ownership and disk receipts", () => {
     const outbox = new CompletionOutbox<PiWebSession>((_value, message) => "sendCompletion" in handle
       ? handle.sendCompletion(message)
       : raw.sendCustomMessage!(message, { triggerTurn: true, deliverAs: "steer" }), f.errors, value => new PiSessionHandle(value));
-    await outbox.deliver(raw, input);
-    await vi.waitFor(() => expect(f.errors).toHaveBeenCalled());
-    const error = f.errors.mock.calls.at(-1)?.[1];
-    expect(String(error?.cause ?? error)).toContain("already processing");
+    // An independent SDK run may still be appending its initial metadata;
+    // wait for a stable disk observation before expecting our first attempt.
+    await vi.waitFor(async () => {
+      await outbox.deliver(raw, input);
+      expect(session.agent.peekQueuedMessages().length + f.errors.mock.calls.length).toBeGreaterThan(0);
+    });
     release(); await independent;
     await outbox.deliver(raw, input);
-    await vi.waitFor(async () => expect((await outbox.deliver(raw, input)).state).toBe("saved"));
-    expect(session.sessionManager.getEntries().filter((entry: any) => entry.details?.deliveryId === input.deliveryId)).toHaveLength(1);
+    expect((await outbox.deliver(raw, input)).state).toBe("pending");
+    expect(session.sessionManager.getEntries().filter((entry: any) => entry.details?.deliveryId === input.deliveryId)).toHaveLength(0);
     session.dispose();
   });
-  it("retries missing-API host refusal after the API becomes available", async () => {
+  it("does not retry a missing-API refusal when the API becomes available", async () => {
     const f = await fixture(); const send = f.raw.sendCustomMessage; f.raw.sendCustomMessage = undefined;
     const outbox = f.makeOutbox(); await outbox.deliver(f.raw, input);
     await vi.waitFor(() => expect(f.errors).toHaveBeenCalled());
     f.raw.sendCustomMessage = send; await outbox.deliver(f.raw, input);
-    await vi.waitFor(() => expect(f.queue).toHaveLength(1));
+    expect(f.queue).toHaveLength(0);
   });
-  it("keeps payloads immutable while pending AND after saved/reopen; ignores obsolete anchors", async () => {
-    const f = await fixture(); await f.makeOutbox().deliver(f.raw, { ...input, branchAnchorEntryId: "obsolete" } as CompletionInput);
+  it("keeps payloads immutable while pending AND after saved/reopen", async () => {
+    const f = await fixture(); await f.makeOutbox().deliver(f.raw, input);
     const changed = { ...input, message: { ...input.message, content: "changed" } };
-    await expect(f.makeOutbox().deliver(f.raw, changed)).rejects.toMatchObject({ status: 409 });
+    await expect(f.makeOutbox().deliver(f.raw, changed)).rejects.toThrow(/payload mismatch/);
     await vi.waitFor(() => expect(f.queue).toHaveLength(1)); await f.consume();
-    await expect(f.makeOutbox().deliver(f.raw, changed)).rejects.toMatchObject({ status: 409 });
+    await expect(f.makeOutbox().deliver(f.raw, changed)).rejects.toThrow(/payload mismatch/);
     const replacement = runtime(f.path);
-    await expect(replacement.makeOutbox().deliver(replacement.raw, changed)).rejects.toMatchObject({ status: 409 });
+    await expect(replacement.makeOutbox().deliver(replacement.raw, changed)).rejects.toThrow(/payload mismatch/);
     expect((await replacement.makeOutbox().deliver(replacement.raw, input)).state).toBe("saved");
   });
   it.each([false, true])("acknowledges SDK-decoded complete disk entries without an assistant (nested=%s)", async nested => {
@@ -384,7 +430,8 @@ describe("runtime completion ownership and disk receipts", () => {
     raw.sendCustomMessage = vi.fn(async message => { manager.appendCustomMessageEntry(message.customType, message.content, message.display, message.details); });
     const outbox = f.makeOutbox();
     expect((await outbox.deliver(raw, input)).state).toBe("pending");
-    await vi.waitFor(() => expect(raw.sendCustomMessage).toHaveBeenCalledOnce());
+    expect(raw.sendCustomMessage).not.toHaveBeenCalled(); // Partial write makes absence UNKNOWN.
+    manager.appendCustomMessageEntry(input.message.customType, input.message.content, true, { ...input.message.details, deliveryId: input.deliveryId });
     const disk = readFileSync(path, "utf8");
     expect(parseSessionEntries(disk).filter((entry: any) => entry.details?.deliveryId === input.deliveryId)).toHaveLength(0);
     expect(manager.getEntries().filter((entry: any) => entry.details?.deliveryId === input.deliveryId)).toHaveLength(1);
@@ -400,10 +447,137 @@ describe("runtime completion ownership and disk receipts", () => {
     expect((await f.makeOutbox().deliver(raw, input)).state).toBe("pending");
     expect(f.raw.sendCustomMessage).not.toHaveBeenCalled();
   });
+  it("survives real SDK reload with the same invisible custom queue and process claim", async () => {
+    const f = await fixture(); const cwd = join(f.path, "..");
+    const loader = new DefaultResourceLoader({ cwd, agentDir: cwd, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true }); await loader.reload();
+    const modelRuntime = await ModelRuntime.create({ authPath: join(cwd, "auth.json"), modelsPath: null, refreshOnCreate: false });
+    const { session } = await createAgentSession({ cwd, agentDir: cwd, modelRuntime, settingsManager: SettingsManager.inMemory(), sessionManager: SessionManager.open(f.path), resourceLoader: loader });
+    const agent = session.agent;
+    const overridden = vi.spyOn(session, "sendCustomMessage").mockImplementation(async message => {
+      agent.steer({ role: "custom", ...message, timestamp: Date.now() });
+      throw new Error("enqueue then reject");
+    });
+    try {
+      await f.makeOutbox().deliver(session as unknown as PiWebSession, input);
+      expect(session.isIdle).toBe(true); expect(session.pendingMessageCount).toBe(0);
+      expect(agent.peekQueuedMessages()).toHaveLength(1);
+      await session.reload();
+      expect(session.agent).toBe(agent);
+      expect(agent.peekQueuedMessages()).toHaveLength(1);
+      // A newly constructed extension helper, not just the old instance.
+      vi.resetModules();
+      const { CompletionDelivery: ReloadedDelivery } = await import("../../examples/pi-web-extensions/session-orchestrator/delivery.js");
+      const replacement = new ReloadedDelivery();
+      const send = vi.fn((message: CompletionMessage) => session.sendCustomMessage(message, { triggerTurn: true, deliverAs: "steer" }));
+      await replacement.deliver({ sessionId: session.sessionId, sessionFile: session.sessionFile }, { ...input, message: { ...input.message, details: { ...input.message.details, deliveryId: input.deliveryId } } }, send, () => true);
+      expect(send).not.toHaveBeenCalled();
+      expect(agent.peekQueuedMessages()).toHaveLength(1);
+      expect(overridden).toHaveBeenCalledOnce();
+    } finally { overridden.mockRestore(); await session.abort(); session.dispose(); }
+  });
+
+  it("snapshots the journal payload and parent identity before awaiting saved evidence", async () => {
+    const f = await fixture(); let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const reader = new SavedReceiptReader(); const read = reader.read.bind(reader);
+    vi.spyOn(reader, "read").mockImplementation(async (parent, batch) => { await gate; return read(parent, batch); });
+    const batch = structuredClone(input); const parent = { sessionId: "parent", sessionFile: f.path };
+    const send = vi.fn(); const task = new CompletionDelivery(reader).deliver(parent, batch, send, () => true);
+    batch.message.content = "changed after await";
+    (batch.message.details.workers as unknown[]).push("changed");
+    parent.sessionId = "changed"; parent.sessionFile = "not-the-parent";
+    release(); await task;
+    expect(send).toHaveBeenCalledExactlyOnceWith(input.message);
+  });
+
+  it.each(["{}", "null", '{"type":"message","id":"bad","message":{}}', "{bad"])("never proves saved absence from malformed JSONL record %s", async record => {
+    const f = await fixture(); await appendFile(f.path, record + "\n"); const send = vi.fn();
+    const result = await new CompletionDelivery().deliver({ sessionId: "parent", sessionFile: f.path }, input, send, () => true);
+    expect(result.state).toBe("pending"); expect(send).not.toHaveBeenCalled();
+  });
+
+  it("never invokes send on read failure and does not release an existing claim after transient read failure", async () => {
+    const f = await fixture(); const parent = { sessionId: "parent", sessionFile: f.path };
+    const reader = new SavedReceiptReader(); const observe = vi.spyOn(reader, "read");
+    const coordinator = new CompletionDelivery(reader); const send = vi.fn();
+    observe.mockRejectedValueOnce(new Error("read unavailable"));
+    await expect(coordinator.deliver(parent, input, send, () => true)).rejects.toThrow("read unavailable");
+    expect(send).not.toHaveBeenCalled();
+    await coordinator.deliver(parent, input, send, () => true);
+    expect(send).toHaveBeenCalledOnce();
+    observe.mockRejectedValueOnce(new Error("temporarily unreadable"));
+    await expect(coordinator.deliver(parent, input, send, () => true)).rejects.toThrow("temporarily unreadable");
+    await coordinator.deliver(parent, input, send, () => true);
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("keeps an acknowledged process claim if an old journal reappears after saved data disappears", async () => {
+    const f = await fixture(); await f.makeOutbox().deliver(f.raw, input); await f.consume();
+    expect((await f.makeOutbox().deliver(f.raw, input)).state).toBe("saved");
+    await rm(f.path);
+    const send = vi.fn();
+    const replay = { ...input, message: { ...input.message, details: { ...input.message.details, deliveryId: input.deliveryId } } };
+    const receipt = await new CompletionDelivery().deliver({ sessionId: "parent", sessionFile: f.path }, replay, send, () => true);
+    expect(receipt.state).toBe("pending"); expect(send).not.toHaveBeenCalled();
+  });
+
+  it("fences an old generation whose saved-file observation resumes after shutdown", async () => {
+    const f = await fixture(); let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const reader = new SavedReceiptReader(); const read = reader.read.bind(reader);
+    vi.spyOn(reader, "read").mockImplementation(async (parent, batch) => { await gate; return read(parent, batch); });
+    const coordinator = new CompletionDelivery(reader); const send = vi.fn(); let active = true;
+    const task = coordinator.deliver({ sessionId: "parent", sessionFile: f.path }, input, send, () => active);
+    active = false; release(); await task;
+    expect(send).not.toHaveBeenCalled();
+    await new CompletionDelivery().deliver({ sessionId: "parent", sessionFile: f.path }, input, send, () => true);
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("fails closed at process claim capacity without evicting acknowledged claims", async () => {
+    const f = await fixture();
+    const registry = (globalThis as any)[Symbol.for("pi-web.session-orchestrator.delivery-claims.v1")].claims as Map<string, string>;
+    const owned: string[] = [];
+    // These filler keys have no SDK/runtime and belong only to this fixture.
+    // Remove only these keys; never clear production or another test's claims.
+    try {
+      while (registry.size < CLAIM_CAPACITY) { const key = `capacity-fixture:${f.path}:${owned.length}`; owned.push(key); registry.set(key, "fixture"); }
+      const send = vi.fn();
+      await expect(new CompletionDelivery().deliver({ sessionId: "parent", sessionFile: f.path }, input, send, () => true)).rejects.toThrow(/capacity.*full pi-web process restart/i);
+      expect(send).not.toHaveBeenCalled();
+      expect(registry.size).toBe(CLAIM_CAPACITY);
+    } finally { for (const key of owned) registry.delete(key); }
+  });
+
+  it("retries only in a genuinely new process after the old process has exited", async () => {
+    const f = await fixture();
+    const moduleUrl = new URL("../../examples/pi-web-extensions/session-orchestrator/delivery.ts", import.meta.url).href;
+    const batch = { ...input, message: { ...input.message, details: { ...input.message.details, deliveryId: input.deliveryId } } };
+    const program = (save: boolean) => `
+      import { CompletionDelivery } from ${JSON.stringify(moduleUrl)};
+      import { appendFileSync } from 'node:fs';
+      const batch = ${JSON.stringify(batch)};
+      let sends = 0;
+      const coordinator = new CompletionDelivery();
+      const parent = { sessionId: 'parent', sessionFile: ${JSON.stringify(f.path)} };
+      const send = message => { sends++; ${save ? `appendFileSync(parent.sessionFile, JSON.stringify({ type: 'custom_message', id: 'after-restart', ...message }) + '\\n');` : ""} };
+      const first = await coordinator.deliver(parent, batch, send, () => true);
+      await new CompletionDelivery().deliver(parent, batch, send, () => true);
+      console.log(JSON.stringify({ sends, state: first.state }));
+    `;
+    const run = (save: boolean) => JSON.parse(execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", program(save)], { encoding: "utf8" }).trim());
+    // execFileSync returns only after the old sender has really exited.
+    expect(run(false)).toEqual({ sends: 1, state: "pending" });
+    expect(run(true)).toEqual({ sends: 1, state: "saved" });
+    expect(run(true)).toEqual({ sends: 0, state: "saved" });
+  });
+
   it("settles abort before disposing a delayed persistence hook", async () => {
     const f = await fixture(); let finish!: () => void;
     const pending = new Promise<void>(resolve => { finish = resolve; });
-    f.raw.abort = vi.fn(() => pending); const handle = new PiSessionHandle(f.raw);
+    // This one host-lifecycle assertion remains at the real host boundary;
+    // all saved-receipt/claim tests above exercise extension-owned code.
+    f.raw.abort = vi.fn(() => pending); const handle = new HostSessionHandle(f.raw as any);
     const disposal = handle.dispose("replace"); await Promise.resolve(); expect((f.raw as any).dispose).not.toHaveBeenCalled();
     finish(); await disposal; expect((f.raw as any).dispose).toHaveBeenCalledOnce();
   });

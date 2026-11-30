@@ -20,12 +20,36 @@ complete transcripts the user can open, watch, and even type into.
 4. Review, then either finish, `sessions_prompt` a follow-up, or spawn the next phase.
 
 Watches and immutable pending wakeup batches are persisted in the extension's
-journal (`~/.pi/agent/orchestrator-state/`, overridden by
-`PI_WEB_ORCHESTRATOR_STATE_DIR`). On reload or server restart, watchers re-arm on
-load and workers that finished in the meantime produce catch-up wakeups. The
-legacy session-file ledger is only a fallback. A watch closes only after the host
-confirms its wakeup was saved. Navigating the parent tree does not quarantine
-workers: their wakeups go into whichever parent branch is active.
+journal (explicit `PI_WEB_ORCHESTRATOR_STATE_DIR`, otherwise
+`PI_WEB_HOME/orchestrator-state`, otherwise `PI_CODING_AGENT_DIR/orchestrator-state`,
+default `~/.pi/agent/orchestrator-state/`). On reload or server restart, watchers
+re-arm and finished workers produce catch-up wakeups. The session-file ledger is
+only a fallback. A watch closes only after the extension verifies an exact,
+complete saved record in its own persistent SDK session file, across all branches.
+Navigating the parent tree does not quarantine workers: wakeups go into whichever
+parent branch is active.
+
+**One-time upgrade requirement:** switching from the old experimental HTTP/core
+outbox protocol requires a full pi-web process restart before enabling this native
+delivery version. A live `/reload` cannot import the old runtime's queued-send
+ownership into the new registry. Subsequent reloads of this same native protocol
+are safe: their process-global claims persist.
+
+Submission is not acknowledgement: normal SDK queueing can delay saving a wakeup.
+The extension holds a process-global claim for every attempted send, even if it
+throws. `/reload`, idle status, and runtime rematerialization never authorize a
+second send. If an unconfirmed submission is genuinely stuck, recovery requires
+**fully stopping and restarting the pi-web process**; reload is not a replacement.
+A new process retries only after a complete saved read proves absence. Unreadable,
+malformed, partial, or uncertain files stay pending; in-memory parents cannot prove
+saved delivery. No automatic server restart occurs. `sessions_status` explains
+pending confirmations. Claims, including acknowledged IDs, are retained for the
+process lifetime; at 100,000 claims new sends fail closed until full process
+restart. Existing watches and payloads remain journaled.
+
+Empty resolved journals are removed. For deleted parents, maintenance is explicit:
+with pi-web stopped, confirm the parent really was deleted and remove only its
+orphan journal. Never delete pending journals by age, temporary 404, or read error.
 
 **Never poll for completion.** Do not call `sessions_status` in a loop and do
 not sleep in bash while waiting. Wakeups are pushed to you. Ending your turn
@@ -90,14 +114,15 @@ the session's default model. Never guess model ids; pass a category **name**.
 - `sessions_prompt { id, message, interrupt? }` — follow up, or with
   `interrupt: true` stop a worker that is going down the wrong path and
   redirect it. Also works to re-engage a worker that already went idle. Send
-  natural-language instructions, not registered SDK `/commands`, `/templates`, or
-  `/skill:...`: these are rejected before interrupting or replacing the previous
-  watch. Path-led tasks (`/src/foo.ts fails, fix it`) and unknown slash literals
-  are allowed unchanged. Every follow-up first requires successful read-only core
-  validation; rejection or validation failure leaves the old assignment tracked.
-  Validation is not admission: the actual send revalidates the current registry.
-  Ordinary tasks include a visible dispatch watermark in the worker transcript;
-  admission alone does not prove the worker consumed the task. Do not blindly
+  literal instructions: **all** `/commands`, `/templates`, `/skill:...`, unknown
+  slash input and path-led tasks (`/src/foo.ts fails, fix it`) are literal text,
+  never executed SDK commands. This also applies to spawn tasks. The extension
+  prefixes each tracked prompt with a visible dispatch marker and preserves the
+  exact task text after its wrapper. Non-string, empty or whitespace-only tasks
+  fail before interruption, journaling, or replacing the previous watch. There
+  is no command-registry validation round trip. Admission alone does not prove
+  consumption: the watcher requires its actual user-entry marker in the worker's
+  uncompacted active lineage before attributing a later answer. Do not blindly
   resend after an ambiguous admission error.
 - `sessions_abort { id }` — stop a worker you no longer need.
 

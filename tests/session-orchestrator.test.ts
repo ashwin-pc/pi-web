@@ -1,8 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync, readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, readdirSync, writeFileSync, existsSync, appendFileSync } from "node:fs";
+
+// Real JSONL fixtures, synchronous I/O adapters to make fake timer polling deterministic.
+vi.mock("node:fs/promises", async () => {
+  const fs = await import("node:fs");
+  return {
+    stat: async (path: string) => fs.statSync(path),
+    open: async (path: string) => {
+      const fd = fs.openSync(path, "r");
+      return { stat: async () => fs.fstatSync(fd), readFile: async () => fs.readFileSync(fd), close: async () => fs.closeSync(fd) };
+    },
+  };
+});
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { wrapRegisteredTool } from "@earendil-works/pi-coding-agent";
+import { SavedReceiptReader } from "../examples/pi-web-extensions/session-orchestrator/delivery.js";
 import sessionOrchestrator, {
   workerReport,
   formatWorkerReport,
@@ -86,9 +99,22 @@ let branch: any[];
 let entrySequence: number;
 let workerMessages: Map<string, any[]>;
 let historyMessages: Map<string, any[]>;
-function transcriptRoute(url: unknown) { return String(url).startsWith("/api/messages") || String(url).startsWith("/api/session/history"); }
+function transcriptRoute(url: unknown) { return String(url).startsWith("/api/messages"); }
 let saved: Map<string, any>;
 let completionPending = false;
+let queuedMessages: any[] = [];
+let sendFailure: ((message: any) => void) | undefined;
+function saveQueued() {
+  if (completionPending) return;
+  for (const message of queuedMessages.splice(0)) {
+    const body = { sessionId: "parent-1", deliveryId: message.details.deliveryId, message };
+    saved.set(body.deliveryId, body);
+    const path = `${stateDir}.jsonl`;
+    if (!existsSync(path)) writeFileSync(path, JSON.stringify({ type: "session", version: 3, id: "parent-1", cwd: "/repo" }) + "\n");
+    appendFileSync(path, JSON.stringify({ type: "custom_message", id: `saved-${body.deliveryId}`, ...message }) + "\n");
+  }
+}
+const originalAdvance = vi.advanceTimersByTimeAsync.bind(vi);
 
 function makeExtension(options: { wakeupFails?: boolean } = {}) {
   tools = new Map();
@@ -96,9 +122,14 @@ function makeExtension(options: { wakeupFails?: boolean } = {}) {
   const pi: any = {
     registerTool: (tool: any) => tools.set(tool.name, tool),
     on: (event: string, handler: any) => handlers.set(event, handler),
-    sendMessage: options.wakeupFails
-      ? vi.fn(async () => { throw new Error("wakeup unavailable"); })
-      : vi.fn(),
+    sendMessage: vi.fn((message: any, deliveryOptions: any) => {
+      expect(deliveryOptions).toEqual({ triggerTurn: true, deliverAs: "steer" });
+      calls.push({ method: "INPROCESS", path: "pi.sendMessage", body: { sessionId: "parent-1", deliveryId: message.details.deliveryId, message } });
+      if (options.wakeupFails) throw new Error("wakeup unavailable");
+      sendFailure?.(message);
+      queuedMessages.push(message);
+      saveQueued();
+    }),
     sendUserMessage: options.wakeupFails
       ? vi.fn(() => { throw new Error("user-message unavailable"); })
       : vi.fn(),
@@ -121,6 +152,7 @@ function makeCtx(options: {
     sessionManager: {
       getBranch: () => branch,
       getSessionId: () => "parent-1",
+      getSessionFile: () => `${stateDir}.jsonl`,
       getCwd: () => "/repo",
     },
     ui: {
@@ -167,11 +199,6 @@ function stubFetch(options: {
     if (path === "/api/new-chat") {
       created += 1;
       payload = options.newChatFails ? { ok: false, error: "boom" } : { ok: true, sessionId: `worker-${created}` };
-    } else if (path === "/api/prompt/validate") {
-      // Core owns command matching; this mock only supplies validation decisions.
-      payload = ["/my-ext-command foo", "/template args", "/template\targs", "/skill:foo"].includes(body.message)
-        ? { ok: false, status: 400, error: "Tracked slash dispatch unsupported" }
-        : { ok: true, valid: true };
     } else if (path.startsWith("/api/models")) {
       payload = { ok: true, models: options.models ?? registry };
     } else if (path.startsWith("/api/state")) {
@@ -179,19 +206,15 @@ function stubFetch(options: {
     } else if (transcriptRoute(path)) {
       const query = new URL(path, "http://local").searchParams;
       const id = query.get("sessionId")!;
-      const messages = (path.startsWith("/api/session/history") ? historyMessages.get(id) : undefined) || workerMessages.get(id) || [];
-      const boundary = messages.findIndex((m) => m.role === "user" && String(m.text).includes(`[pi-web-dispatch:${query.get("dispatchId")}]`));
-      payload = { ok: true, messages: path.startsWith("/api/session/history") ? boundary < 0 ? [] : messages.slice(boundary) : messages };
-    } else if (path === "/api/session/completion") {
-      if (!completionPending) saved.set(body.deliveryId, body);
-      payload = { ok: true, deliveryId: body.deliveryId, state: completionPending ? "pending" : "saved", entryId: completionPending ? undefined : `saved-${body.deliveryId}` };
+      const messages = (query.get("scope") === "branch" ? historyMessages.get(id) : undefined) || workerMessages.get(id) || [];
+      payload = { ok: true, messages };
     } else if (path === "/api/abort") {
       payload = { ok: true, idle: true };
     } else if (path === "/api/prompt" && (options.promptFails || (options.wakeupPromptFails && body?.sessionId === "parent-1"))) {
       payload = { ok: false, error: "prompt failed", status: options.promptFailureStatus ?? 400 };
     } else if (path === "/api/prompt") {
-      workerMessages.set(body.sessionId, [{ role: "user", text: `${body.message}\\n\\n[pi-web-dispatch:${body.dispatchId}]`, entryId: `prompt-${body.dispatchId}` }]);
-      payload = { ok: true, admission: "accepted", dispatchId: body.dispatchId };
+      workerMessages.set(body.sessionId, [{ role: "user", text: body.message, entryId: "prompt-entry" }]);
+      payload = { ok: true, admission: "accepted" };
     } else if (path === "/api/sessions/delete" && options.deleteFails) {
       payload = { ok: false, error: "delete failed" };
     }
@@ -215,7 +238,7 @@ function serializedSpawnDefinition() {
   return JSON.stringify({ name, description, parameters });
 }
 
-async function spawn(ctx: any, params: Record<string, unknown>) {
+async function spawn(ctx: any, params: Record<string, unknown>): Promise<any> {
   // sessions_spawn is (re)built from config on session_start, so activate first.
   if (!tools.has("sessions_spawn")) await activate(ctx);
   const tool = tools.get("sessions_spawn");
@@ -241,6 +264,8 @@ beforeEach(() => {
   historyMessages = new Map();
   saved = new Map();
   completionPending = false;
+  queuedMessages = [];
+  sendFailure = undefined;
   calls = [];
   realFetch = globalThis.fetch;
   stubFetch();
@@ -255,6 +280,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   rmSync(stateDir, { recursive: true, force: true });
+  rmSync(`${stateDir}.jsonl`, { force: true });
 });
 
 describe("issue 190 quick fixes", () => {
@@ -708,23 +734,28 @@ async function restart(ctx: any) {
 }
 
 describe("issue 190 durable delivery", () => {
-  beforeEach(() => vi.useFakeTimers());
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(vi, "advanceTimersByTimeAsync").mockImplementation(async ms => {
+      saveQueued();
+      return originalAdvance(ms);
+    });
+  });
 
-  it("does not acknowledge VOID SDK sends; closes only on saved host receipt", async () => {
+  it("does not acknowledge VOID SDK sends; closes only on exact saved-file receipt", async () => {
     const pi = makeExtension();
     const ctx = makeCtx();
     await spawn(ctx, { name: "work", task: "task" });
     finalReply();
     completionPending = true;
     await vi.advanceTimersByTimeAsync(7500);
-    expect(pi.sendMessage).not.toHaveBeenCalled();
+    expect(pi.sendMessage).toHaveBeenCalledOnce();
     expect(journal().pending).toHaveLength(1);
     expect(journal().watches).toHaveLength(1);
     const first = journal().pending[0];
     await vi.advanceTimersByTimeAsync(2500);
-    const submissions = calls.filter((c) => c.path === "/api/session/completion");
-    expect(submissions).toHaveLength(2);
-    expect(submissions[0].body).toEqual(submissions[1].body);
+    const submissions = calls.filter((c) => c.path === "pi.sendMessage");
+    expect(submissions).toHaveLength(1); // Polling verifies, never resubmits in-process.
     expect(saved.size).toBe(0);
     completionPending = false;
     await vi.advanceTimersByTimeAsync(2500);
@@ -749,10 +780,7 @@ describe("issue 190 durable delivery", () => {
     expect(pi.sendMessage).not.toHaveBeenCalled();
   });
 
-  it.each([
-    [409, "recoveryRequired"],
-    [503, "session identity is uncertain"],
-  ])("isolates persisted delivery HTTP %s failures from other deliveries and worker observation", async (status, reason) => {
+  it.each(["read unavailable", "session identity uncertain"])("isolates persisted saved-read failures (%s) from other deliveries and worker observation", async reason => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     const ctx = makeCtx();
     completionPending = true;
@@ -769,12 +797,14 @@ describe("issue 190 durable delivery", () => {
     await spawn(ctx, { name: "lost worker", task: "task" });
     const fetch = globalThis.fetch;
     let failing = true;
+    const read = SavedReceiptReader.prototype.read;
+    vi.spyOn(SavedReceiptReader.prototype, "read").mockImplementation(function(this: SavedReceiptReader, parent, input) {
+      if (input.deliveryId === blocked.deliveryId && failing) return Promise.reject(new Error(reason + "x".repeat(2000)));
+      return read.call(this, parent, input);
+    });
+    const blockedQueue = queuedMessages.filter(m => m.details.deliveryId === blocked.deliveryId);
+    queuedMessages = queuedMessages.filter(m => m.details.deliveryId !== blocked.deliveryId);
     globalThis.fetch = (async (url: any, init: any) => {
-      const body = init?.body ? JSON.parse(init.body) : undefined;
-      if (String(url) === "/api/session/completion" && body.deliveryId === blocked.deliveryId && failing) {
-        calls.push({ method: "POST", path: String(url), body });
-        return { ok: false, status, json: async () => ({ ok: false, error: reason + "x".repeat(2000) }) };
-      }
       if (String(url) === "/api/state?sessionId=worker-1") {
         return { ok: true, status: 200, json: async () => ({ runtime: { isRunning: true } }) };
       }
@@ -791,13 +821,12 @@ describe("issue 190 durable delivery", () => {
     expect([...saved.values()].some((body) => body.message.content.includes('Lost track of worker "lost worker"'))).toBe(true);
     expect(journal().pending).toEqual([blocked]);
     expect(journal().watches.map((w: any) => w.watchId)).toEqual([renewed]);
-    const retries = calls.filter((c) => c.path === "/api/session/completion" && c.body.deliveryId === blocked.deliveryId);
-    expect(retries.length).toBeGreaterThan(3);
-    for (const retry of retries) expect(retry.body).toEqual({ sessionId: "parent-1", deliveryId: blocked.deliveryId, message: blocked.message });
+    expect(calls.filter(c => c.path === "pi.sendMessage" && c.body.deliveryId === blocked.deliveryId)).toHaveLength(0); // reload cannot retry
     const deliveryErrors = errors.mock.calls.filter(([message]) => String(message).includes("completion delivery failed"));
     expect(deliveryErrors.length).toBeGreaterThan(0);
     for (const args of deliveryErrors) expect(args.join(" ").length).toBeLessThan(700);
     failing = false;
+    queuedMessages.push(...blockedQueue);
     await vi.advanceTimersByTimeAsync(2500);
     expect(saved.has(blocked.deliveryId)).toBe(true);
     expect(journal().pending).toEqual([]);
@@ -810,20 +839,40 @@ describe("issue 190 durable delivery", () => {
     await spawn(ctx, { name: "work", task: "task" }); finalReply();
     completionPending = true;
     await vi.advanceTimersByTimeAsync(7500);
-    const fetch = globalThis.fetch;
-    globalThis.fetch = (async (url: any, init: any) => {
-      const response = await fetch(url, init);
-      if (String(url) === "/api/session/completion") {
+    const read = SavedReceiptReader.prototype.read;
+    vi.spyOn(SavedReceiptReader.prototype, "read").mockImplementation(async function(this: SavedReceiptReader, parent, input) {
+      const receipt = await read.call(this, parent, input);
+      if (receipt.state === "saved") {
         const invalid = join(stateDir, "not-a-directory"); writeFileSync(invalid, "file");
         vi.stubEnv("PI_WEB_ORCHESTRATOR_STATE_DIR", invalid);
       }
-      return response;
-    }) as any;
+      return receipt;
+    });
     completionPending = false;
     await vi.advanceTimersByTimeAsync(2500);
     expect(saved.size).toBe(1);
     expect(errors).toHaveBeenCalledWith("[session-orchestrator] durable completion retry pending", expect.any(Error));
     expect(errors.mock.calls.some(([message]) => String(message).includes("completion delivery failed"))).toBe(false);
+  });
+
+  it("continues other deliveries and lost-worker observation after an attempted send throws", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const ctx = makeCtx(); await spawn(ctx, { name: "blocked send", task: "task" }); finalReply();
+    sendFailure = () => { throw new Error("ambiguous send failure"); };
+    await vi.advanceTimersByTimeAsync(7500);
+    const blocked = journal().pending[0];
+    sendFailure = undefined;
+    await spawn(ctx, { name: "healthy", task: "task" }); finalReply("worker-2", "HEALTHY RESULT");
+    await tools.get("sessions_prompt").execute("lost", { id: "lost-session", message: "task" });
+    const fetch = globalThis.fetch;
+    globalThis.fetch = (async (url: any, init: any) => String(url) === "/api/state?sessionId=lost-session"
+      ? { ok: false, status: 404, json: async () => ({ ok: false, error: "not found" }) }
+      : fetch(url, init)) as any;
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(journal().pending).toEqual([blocked]);
+    expect([...saved.values()].some(body => body.message.content.includes("HEALTHY RESULT"))).toBe(true);
+    expect([...saved.values()].some(body => body.message.content.includes("Lost track of worker"))).toBe(true);
+    expect(calls.filter(c => c.path === "pi.sendMessage" && c.body.deliveryId === blocked.deliveryId)).toHaveLength(1);
   });
 
   it("shares reload and timer completion claims", async () => {
@@ -961,7 +1010,7 @@ describe("issue 190 durable delivery", () => {
     vi.stubEnv("PI_WEB_ORCHESTRATOR_STATE_DIR", invalid);
     await vi.advanceTimersByTimeAsync(7500);
     expect(saved.size).toBe(0);
-    expect(calls.some((c) => c.path === "/api/session/completion")).toBe(false);
+    expect(calls.some((c) => c.path === "pi.sendMessage")).toBe(false);
     expect(readdirSync(stateDir).some((f) => f.endsWith(".tmp"))).toBe(false);
   });
 
@@ -972,7 +1021,7 @@ describe("issue 190 durable delivery", () => {
     globalThis.fetch = (async (url: any, init: any) => {
       if (String(url) === "/api/prompt") {
         dispatched = JSON.parse(init.body);
-        workerMessages.set(dispatched.sessionId, [{ role: "user", text: `[pi-web-dispatch:${dispatched.dispatchId}]`, entryId: "actual-prompt" }, { role: "assistant", text: "NEW RESULT", entryId: "actual-final" }]);
+        workerMessages.set(dispatched.sessionId, [{ role: "user", text: dispatched.message, entryId: "actual-prompt" }, { role: "assistant", text: "NEW RESULT", entryId: "actual-final" }]);
         return held.promise;
       }
       return fetch(url, init);
@@ -980,7 +1029,7 @@ describe("issue 190 durable delivery", () => {
     const operation = kind === "spawn" ? spawn(ctx, { name: "ambiguous", task: "task" }) : tools.get("sessions_prompt").execute("follow", { id: "worker-1", message: "task" });
     const settled = Promise.resolve(operation).catch(() => undefined);
     await vi.advanceTimersByTimeAsync(0);
-    expect(journal().watches[0]).toMatchObject({ dispatchId: dispatched.dispatchId, admissionPending: true });
+    expect(journal().watches[0]).toMatchObject({ dispatchId: dispatched.message.match(/^\[pi-web-dispatch:([^\]]+)\]/)[1], admissionPending: true });
     await restart(ctx);
     held.resolve({ ok: true, json: async () => ({ admission: "accepted" }) });
     await settled;
@@ -1049,75 +1098,52 @@ describe("issue 190 durable delivery", () => {
     expect(journal().watches).toHaveLength(1);
   });
 
-  it.each(["/my-ext-command foo", "/template args", "/template\targs", "/skill:foo"])("rejects registered slash input %j before interrupt or intent", async (message) => {
+  it.each(["", " \t\n", null, undefined])("rejects blank/nonstring input %j before interrupt or intent", async (message) => {
     const ctx = makeCtx(); await spawn(ctx, { name: "existing", task: "old task" });
     const before = readFileSync(join(stateDir, "parent-1.json"), "utf8");
     calls.length = 0;
-    await expect(tools.get("sessions_prompt").execute("command", { id: "worker-1", message, interrupt: true })).rejects.toThrow(/slash.*unsupported/i);
-    expect(calls).toEqual([{ method: "POST", path: "/api/prompt/validate", body: { sessionId: "worker-1", message, dispatchId: expect.any(String) } }]);
+    await expect(tools.get("sessions_prompt").execute("command", { id: "worker-1", message, interrupt: true })).rejects.toThrow(/nonblank/);
+    expect(calls).toEqual([]);
     expect(readFileSync(join(stateDir, "parent-1.json"), "utf8")).toBe(before);
+    expect((await spawn(ctx, { name: "blank", task: message })).isError).toBe(true);
+    expect(calls).toEqual([]);
   });
 
-  it.each(["plain text", "/src/foo.ts fails, fix it", "/unknown literal task", "/skill:unknown literal task", "/help explain this", "  /template literal text", "/my-ext-command\targs", "/skill:foo\targs"])("dispatches slash literal %j unchanged with server-side watermark", async (message) => {
+  it.each(["plain text", "/src/foo.ts fails, fix it", "/unknown literal task", "/skill:unknown literal task", "/help explain this", "  /template literal text", "/my-ext-command\targs", "/skill:foo\targs", "/my-ext-command foo", "/template args", "/template\targs", "/skill:foo"])("dispatches literal %j after extension prefix with exact payload", async (message) => {
     const ctx = makeCtx(); await spawn(ctx, { name: "existing", task: "old task" });
     calls.length = 0;
     await tools.get("sessions_prompt").execute("literal", { id: "worker-1", message, interrupt: true });
     expect(calls.map(({ method, path }) => `${method} ${path}`)).toEqual([
-      "POST /api/prompt/validate", "POST /api/abort", "POST /api/prompt",
+      "POST /api/abort", "POST /api/prompt",
     ]);
-    const body = calls[2].body;
-    expect(body).toMatchObject({ sessionId: "worker-1", message, mode: "steer", waitFor: "admission" });
-    expect(body.dispatchId).toBe(calls[0].body.dispatchId);
-    expect(body.dispatchId).toBe(journal().watches[0].dispatchId);
-    expect(workerMessages.get("worker-1")![0].text).toBe(`${message}\\n\\n[pi-web-dispatch:${body.dispatchId}]`);
+    const body = calls[1].body;
+    expect(body).toMatchObject({ sessionId: "worker-1", mode: "steer", waitFor: "admission" });
+    expect(body).not.toHaveProperty("dispatchId");
+    expect(body.message).toBe(`[pi-web-dispatch:${journal().watches[0].dispatchId}]\n\n${message}`);
+    expect(workerMessages.get("worker-1")![0].text).toBe(body.message);
     expect(journal().watches[0].admissionPending).toBe(false);
   });
 
-  it.each(["http", "network", "malformed", "not-valid"])("preserves prior watch when core validation fails: %s", async (failure) => {
+  it.each([400, 409, 422, 403])("preserves prior watch on definitive admission rejection %s", async status => {
     const ctx = makeCtx(); await spawn(ctx, { name: "existing", task: "old task" });
     const before = readFileSync(join(stateDir, "parent-1.json"), "utf8");
-    const beforeBranch = JSON.stringify(branch);
-    const fetch = globalThis.fetch;
-    globalThis.fetch = (async (url: any, init: any) => {
-      if (String(url) !== "/api/prompt/validate") return fetch(url, init);
-      calls.push({ method: init.method, path: String(url) });
-      if (failure === "network") throw new Error("network unavailable");
-      return { ok: failure !== "http", status: failure === "http" ? 503 : 200, json: async () => failure === "malformed" ? {} : { ok: true, valid: false } };
-    }) as any;
-    calls.length = 0;
-    await expect(tools.get("sessions_prompt").execute("literal", { id: "worker-1", message: "plain text still requires core validation", interrupt: true })).rejects.toThrow();
-    expect(calls).toEqual([{ method: "POST", path: "/api/prompt/validate" }]);
+    stubFetch({ promptFails: true, promptFailureStatus: status }); calls.length = 0;
+    await expect(tools.get("sessions_prompt").execute("literal", { id: "worker-1", message: "/template literal", interrupt: true })).rejects.toThrow();
+    expect(calls.map(c => c.path)).toEqual(["/api/abort", "/api/prompt"]);
     expect(readFileSync(join(stateDir, "parent-1.json"), "utf8")).toBe(before);
-    expect(JSON.stringify(branch)).toBe(beforeBranch);
   });
 
-  it.each([true, false])("treats core validation as authoritative, regardless of message syntax (valid=%s)", async (valid) => {
-    const ctx = makeCtx(); await spawn(ctx, { name: "existing", task: "old task" });
-    const before = readFileSync(join(stateDir, "parent-1.json"), "utf8");
-    const fetch = globalThis.fetch;
-    globalThis.fetch = (async (url: any, init: any) => {
-      if (String(url) !== "/api/prompt/validate") return fetch(url, init);
-      calls.push({ method: init.method, path: String(url), body: JSON.parse(init.body) });
-      return { ok: valid, status: valid ? 200 : 400, json: async () => valid ? { ok: true, valid: true } : { ok: false, error: "core rejected text" } };
-    }) as any;
-    calls.length = 0;
-    const message = valid ? "/my-ext-command foo" : "ordinary text";
-    const result = tools.get("sessions_prompt").execute("core-authority", { id: "worker-1", message, interrupt: true });
-    if (valid) {
-      await result;
-      expect(calls.map(call => call.path)).toEqual(["/api/prompt/validate", "/api/abort", "/api/prompt"]);
-      expect(calls[2].body).toMatchObject({ message, dispatchId: calls[0].body.dispatchId });
-    } else {
-      await expect(result).rejects.toThrow(/core rejected text/);
-      expect(calls.map(call => call.path)).toEqual(["/api/prompt/validate"]);
-      expect(readFileSync(join(stateDir, "parent-1.json"), "utf8")).toBe(before);
-    }
+  it.each([true, false])("never asks core to parse tracked SDK command text (interrupt=%s)", async interrupt => {
+    const ctx = makeCtx(); await spawn(ctx, { name: "existing", task: "old task" }); calls.length = 0;
+    await tools.get("sessions_prompt").execute("literal", { id: "worker-1", message: "/skill:foo", interrupt });
+    expect(calls.map(c => c.path)).toEqual(interrupt ? ["/api/abort", "/api/prompt"] : ["/api/prompt"]);
+    expect(calls.at(-1)!.body.message).toMatch(/^\[pi-web-dispatch:[^\]]+\]\n\n\/skill:foo$/);
   });
 
-  it("cannot dispatch a stale successful validation after runtime replacement", async () => {
+  it("cannot dispatch after a stale abort returns following runtime replacement", async () => {
     const ctx = makeCtx(); await spawn(ctx, { name: "existing", task: "old task" });
     const held = deferred<any>(); const fetch = globalThis.fetch;
-    globalThis.fetch = (async (url: any, init: any) => String(url) === "/api/prompt/validate" ? held.promise : fetch(url, init)) as any;
+    globalThis.fetch = (async (url: any, init: any) => String(url) === "/api/abort" ? held.promise : fetch(url, init)) as any;
     calls.length = 0;
     const pending = tools.get("sessions_prompt").execute("stale-validation", { id: "worker-1", message: "new task", interrupt: true });
     const rejected = expect(pending).rejects.toThrow(/replaced/);
@@ -1125,7 +1151,7 @@ describe("issue 190 durable delivery", () => {
     await restart(ctx);
     const before = readFileSync(join(stateDir, "parent-1.json"), "utf8");
     calls.length = 0;
-    held.resolve({ ok: true, json: async () => ({ ok: true, valid: true }) });
+    held.resolve({ ok: true, json: async () => ({ ok: true, idle: true }) });
     await rejected;
     expect(calls).toEqual([]);
     expect(readFileSync(join(stateDir, "parent-1.json"), "utf8")).toBe(before);
@@ -1136,7 +1162,7 @@ describe("issue 190 durable delivery", () => {
     const before = readFileSync(join(stateDir, "parent-1.json"), "utf8");
     stubFetch({ promptFails: true, promptFailureStatus: 400 }); calls.length = 0;
     await expect(tools.get("sessions_prompt").execute("stale", { id: "worker-1", message: "/new-command args" })).rejects.toThrow(/400/);
-    expect(calls.map((call) => call.path)).toEqual(["/api/prompt/validate", "/api/prompt"]);
+    expect(calls.map((call) => call.path)).toEqual(["/api/prompt"]);
     expect(readFileSync(join(stateDir, "parent-1.json"), "utf8")).toBe(before);
   });
 
@@ -1220,7 +1246,7 @@ describe("issue 190 durable delivery", () => {
     expect(saved.size).toBe(1);
     expect([...saved.values()][0].message.content).toContain("LEGITIMATE COMPACTED TASK RESULT");
     expect([...saved.values()][0].message.content).not.toContain("unrelated projected reply");
-    expect(calls.some((c) => c.path.startsWith("/api/session/history?") && c.path.includes("dispatchId="))).toBe(true);
+    expect(calls.some((c) => c.path.startsWith("/api/messages?") && c.path.includes("scope=branch"))).toBe(true);
   });
 
   it("keeps healthy status output and retains immutable pending ownership on re-dispatch", async () => {
@@ -1267,16 +1293,11 @@ describe("issue 190 durable delivery", () => {
     await spawn(ctx, { name: "A", task: "task A" }); finalReply("worker-1", "A RESULT");
     await spawn(ctx, { name: "B", task: "task B" }); finalReply("worker-2", "B RESULT");
     const hostOwned = new Map<string, any>();
-    const fetch = globalThis.fetch;
-    globalThis.fetch = (async (url: any, init: any) => {
-      if (String(url) === "/api/session/completion") {
-        const input = JSON.parse(init.body);
-        const previous = hostOwned.get(input.deliveryId);
-        if (previous) expect(input).toEqual(previous);
-        hostOwned.set(input.deliveryId, input);
-      }
-      return fetch(url, init);
-    }) as any;
+    sendFailure = message => {
+      const input = { sessionId: "parent-1", deliveryId: message.details.deliveryId, message };
+      expect(hostOwned.has(input.deliveryId)).toBe(false);
+      hostOwned.set(input.deliveryId, input);
+    };
     completionPending = true;
     await vi.advanceTimersByTimeAsync(7500);
     const originalDelivery = journal().pending[0];
@@ -1309,35 +1330,12 @@ describe("issue 190 durable delivery", () => {
     expect(existsSync(join(stateDir, "parent-1.json"))).toBe(false);
   });
 
-  it("migrates legacy watch anchors without creating new anchors or sending them to the host", async () => {
-    const dispatchId = "00000000-0000-4000-8000-000000000001";
-    writeFileSync(join(stateDir, "parent-1.json"), JSON.stringify({ version: 1, watches: [{ id: "worker-1", name: "restored", watchId: "restored-watch", dispatchId, anchor: null, idlePolls: 0, errorPolls: 0, transcriptFailures: 0 }], pending: [] }));
-    workerMessages.set("worker-1", [{ role: "user", text: `[pi-web-dispatch:${dispatchId}]` }, { role: "assistant", text: "restored result" }]);
-    await activate(makeCtx()); await vi.advanceTimersByTimeAsync(5000);
-    const submission = calls.find((c) => c.path === "/api/session/completion")!;
-    expect(submission.body).not.toHaveProperty("branchAnchorEntryId");
-    expect(branch.some((entry: any) => entry.customType === "orchestrator-dispatch-anchor")).toBe(false);
-    expect(saved.size).toBe(1);
-  });
-
-  it("migrates legacy duplicate watches while preserving old batch ownership and payload", async () => {
-    const old = { id: "worker-1", name: "old", categoryName: "Default", watchId: "old-watch", anchor: "abandoned", idlePolls: 0, errorPolls: 0, transcriptFailures: 0 };
-    const newer = { ...old, name: "new", watchId: "new-watch", anchor: "also-abandoned" };
-    const message = { customType: "worker-wakeup", content: "Frozen A+B result", display: true, details: { deliveryId: "legacy-batch" } };
-    writeFileSync(join(stateDir, "parent-1.json"), JSON.stringify({ version: 1, watches: [old, { ...old, id: "worker-2", watchId: "sibling-watch" }, newer], pending: [{ deliveryId: "legacy-batch", branchAnchorEntryId: "abandoned", members: [{ id: "worker-1", watchId: "old-watch", anchor: "abandoned", resolves: true }, { id: "worker-2", watchId: "sibling-watch", anchor: "abandoned", resolves: true }], message }] }));
-    completionPending = true;
-    const ctx = makeCtx(); await activate(ctx); await vi.advanceTimersByTimeAsync(0);
-    expect(journal().watches.find((w: any) => w.id === "worker-1").watchId).toBe("new-watch");
-    expect(journal().watches.every((w: any) => !("anchor" in w))).toBe(true);
-    const batch = journal().pending[0];
-    expect(batch).not.toHaveProperty("branchAnchorEntryId");
-    expect(batch.members.every((m: any) => !("anchor" in m))).toBe(true);
-    expect(batch.message).toEqual(message);
-    completionPending = false;
-    await vi.advanceTimersByTimeAsync(2500);
-    expect(saved.get("legacy-batch")).toEqual({ sessionId: "parent-1", deliveryId: "legacy-batch", message });
-    expect(journal().watches.map((w: any) => w.watchId)).toEqual(["new-watch"]);
-    expect(journal().pending).toHaveLength(0);
+  it.each(["PI_WEB_HOME", "PI_CODING_AGENT_DIR"])("resolves journal storage through %s when explicit override is absent", async variable => {
+    vi.stubEnv("PI_WEB_ORCHESTRATOR_STATE_DIR", "");
+    vi.stubEnv("PI_WEB_HOME", "");
+    vi.stubEnv(variable, stateDir);
+    const ctx = makeCtx(); await spawn(ctx, { name: "configured home", task: "task" });
+    expect(existsSync(join(stateDir, "orchestrator-state", "parent-1.json"))).toBe(true);
   });
 
   it("wraps slash-prefixed spawn task text as literal worker instructions", async () => {
@@ -1345,7 +1343,7 @@ describe("issue 190 durable delivery", () => {
     const result = await spawn(makeCtx(), { name: "literal", task });
     expect(result.isError).toBeFalsy();
     const message = calls.find((c) => c.path === "/api/prompt")!.body.message;
-    expect(message).toMatch(/^\[pi-web orchestrated worker\]/);
+    expect(message).toMatch(/^\[pi-web-dispatch:[^\]]+\]\n\n\[pi-web orchestrated worker\]/);
     expect(message).toContain(task);
     expect(calls.some((call) => call.path.startsWith("/api/commands"))).toBe(false);
     expect(branch.some((entry: any) => entry.customType === "orchestrator-dispatch-anchor")).toBe(false);
@@ -1365,19 +1363,21 @@ describe("issue 190 durable delivery", () => {
     expect(journal()).toEqual(restored);
   });
 
-  it("retries timed-out completion with the identical delivery ID and payload", async () => {
+  it("retains a throwing send's immutable payload without resending after reload", async () => {
     const ctx = makeCtx(); await spawn(ctx, { name: "work", task: "task" }); finalReply();
-    const fetch = globalThis.fetch;
     let first: any;
-    globalThis.fetch = (async (url: any, init: any) => {
-      if (String(url) === "/api/session/completion" && !first) { first = JSON.parse(init.body); throw new Error("20s timeout"); }
-      return fetch(url, init);
-    }) as any;
+    sendFailure = message => { first = message; throw new Error("unknown send ownership"); };
     vi.spyOn(console, "error").mockImplementation(() => {});
     await vi.advanceTimersByTimeAsync(7500);
-    expect(journal().pending[0].deliveryId).toBe(first.deliveryId);
-    await vi.advanceTimersByTimeAsync(2500);
-    expect([...saved.values()][0]).toEqual(first);
+    const batch = journal().pending[0];
+    expect(batch.message).toEqual(first);
+    sendFailure = undefined;
+    await restart(ctx);
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(saved.size).toBe(0);
+    expect(journal().pending[0]).toEqual(batch);
+    const status = resultText(await tools.get("sessions_status").execute("status", {}));
+    expect(status).toMatch(/may be queued.*full pi-web process restart/);
   });
 
   it("retains report-unavailable watches and releases only after bounded saved notice", async () => {
@@ -1412,9 +1412,10 @@ describe("issue 190 durable delivery", () => {
     branch.push({ id: "assistant-before-spawn", type: "message", message: { role: "assistant" } });
     await spawn(ctx, { name: "work", task: "task" }); finalReply(); completionPending = true;
     await vi.advanceTimersByTimeAsync(7500);
-    const count = calls.filter((c) => c.path === "/api/session/completion").length;
+    const count = calls.filter((c) => c.path === "pi.sendMessage").length;
     branch = branch.slice(0, 2);
     await vi.advanceTimersByTimeAsync(10000);
-    expect(calls.filter((c) => c.path === "/api/session/completion").length).toBeGreaterThan(count);
+    expect(calls.filter((c) => c.path === "pi.sendMessage").length).toBe(count);
+    expect(journal().pending).toHaveLength(1);
   });
 });

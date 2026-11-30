@@ -11,10 +11,9 @@
  * into the parent session when a worker goes idle, which starts a new parent
  * turn. The parent can end its turn and "sleep" while workers run. Wakeups go to
  * the active parent branch; pending batches retain immutable assignment ownership.
- * Registered SDK commands/templates/skills are rejected before interrupt or dispatch;
- * path-led and unknown slash literals remain ordinary tracked tasks.
- *
- * Everything goes through the same local HTTP API the web UI uses.
+ * Every tracked task is prefixed: slash commands/templates/skills and paths
+ * are literal text, never SDK commands. Worker control uses scoped HTTP;
+ * parent wakeups use in-process pi.sendMessage with saved-file verification.
  *
  * Reversible install: this lives at .pi/web/extensions/session-orchestrator.ts —
  * delete that file (and ~/.pi/agent/skills/session-orchestration/) to remove
@@ -24,7 +23,8 @@
 import { Type } from "typebox";
 import { mkdirSync, readFileSync, writeFileSync, renameSync, unlinkSync, openSync, closeSync, fsyncSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { CompletionDelivery } from "./session-orchestrator/delivery.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { PiWebExtensionAPI, PiWebExtensionContext, PiWebSettingsSchema, PiWebHttpClient } from "@ashwin-pc/pi-web/extensions";
 
@@ -35,7 +35,7 @@ const WAKEUP_CUSTOM_TYPE = "session-orchestrator";
 // re-materialized parent (server restart, /reload, idle disposal) can re-arm
 // its watchers or deliver catch-up wakeups. The external journal is authoritative:
 // appendEntry may defer disk writes until the parent's first assistant message.
-// Resolved means the host confirmed the completion message was saved to JSONL.
+// Resolved means the extension verified the exact saved JSONL completion.
 const WATCH_ENTRY = "orchestrator-watch";
 const RESOLVED_ENTRY = "orchestrator-watch-resolved";
 const MAX_WORKERS = 4;
@@ -209,18 +209,21 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
     if (!res.ok || json?.ok === false) throw new ApiError(`${method} ${path} failed (${res.status}): ${json?.error || "unknown error"}`, res.status);
     return json;
   }
-  async function fetchMessages(sessionId: string, dispatchId?: string): Promise<any[]> {
-    const path = dispatchId
-      ? `/api/session/history?sessionId=${encodeURIComponent(sessionId)}&dispatchId=${encodeURIComponent(dispatchId)}`
-      : `/api/messages?sessionId=${encodeURIComponent(sessionId)}`;
+  async function fetchMessages(sessionId: string): Promise<any[]> {
+    const path = `/api/messages?sessionId=${encodeURIComponent(sessionId)}&scope=branch`;
     const json = await api("GET", path);
     if (!Array.isArray(json.messages)) throw new Error("Transcript response did not contain messages");
     return json.messages;
   }
-  async function checkTrackedMessage(sessionId: string, message: string, dispatchId: string): Promise<void> {
-    const result = await api("POST", "/api/prompt/validate", { sessionId, message, dispatchId });
-    if (result.ok !== true || result.valid !== true) throw new Error("Core did not confirm tracked prompt validation; no task was sent.");
+  function validateTask(message: unknown): asserts message is string {
+    if (typeof message !== "string" || !message.trim()) throw new Error("Task must be a nonblank string; no task was sent.");
   }
+  function trackedText(message: string, dispatchId: string): string {
+    return `[pi-web-dispatch:${dispatchId}]\n\n${message}`;
+  }
+  const delivery = new CompletionDelivery();
+  let selfSessionFile: string | undefined;
+  const deliveryStatus = new Map<string, string>();
   type Watched = {
     id: string;
     name: string;
@@ -243,8 +246,10 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
   const dispatching = new Set<string>();
   const dispatchQueues = new Map<string, Promise<unknown>>();
   function journalPath(): string {
-    const directory = process.env.PI_WEB_ORCHESTRATOR_STATE_DIR || join(homedir(), ".pi", "agent", "orchestrator-state");
-    return join(directory, `${encodeURIComponent(selfSessionId)}.json`);
+    const agentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
+    const webHome = process.env.PI_WEB_HOME || agentDir;
+    const directory = process.env.PI_WEB_ORCHESTRATOR_STATE_DIR || join(webHome, "orchestrator-state");
+    return join(resolve(directory.replace(/^~(?=$|[\\/])/, homedir())), `${encodeURIComponent(selfSessionId)}.json`);
   }
   function persist() {
     const path = journalPath();
@@ -292,8 +297,8 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
     return !disposed && generation === expectedGeneration;
   }
 
-  // Capture our own session id whenever context is available; wakeups use the
-  // host completion route, which works when the parent is idle or mid-turn.
+  // Capture public persistent identity, never SDK memory as saved proof.
+  // Wakeups use in-process pi.sendMessage, idle or mid-turn.
   function captureSelf(ctx: PiWebExtensionContext) {
     if (!client && !disposed) client = ctx.ui?.web?.createApiClient?.({
       name: "session-orchestrator",
@@ -304,6 +309,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
     });
     const id = ownSessionId(ctx);
     if (id && id !== "unknown") selfSessionId = id;
+    selfSessionFile = ctx.sessionManager?.getSessionFile?.() ?? undefined;
     const reporter = ctx?.ui?.web?.reportSettlementDependencies;
     if (typeof reporter === "function") reportSettlementDependencies = reporter.bind(ctx.ui.web);
   }
@@ -456,7 +462,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
       "Spawn a new pi-web worker session and give it a task. The worker runs in the background as a normal, fully visible pi-web session.",
       "Returns immediately with the worker's session id. When the worker goes idle you will receive a '🔔 [orchestrator]' user message containing its final output — do NOT poll for completion; do other, non-overlapping work or end your turn and wait.",
       "Do not redo what you just delegated: after spawning, use judgement about whether you need to do work yourself at all. Doing it yourself is right when you need the answer to plan the next step, when the worker may fail or is slow and the check is cheap, or when there is genuinely complementary work (design, drafting, scaffolding, verifying a worker's claims). Otherwise end your turn — idling costs nothing and keeps the noisy exploration out of your context.",
-      "Write the task so it is self-contained (the worker has none of your context): include relevant file paths, constraints, and what evidence to report back (diffs, test output, findings with file:line).",
+      "Write the task so it is self-contained (the worker has none of your context): include relevant file paths, constraints, and what evidence to report back (diffs, test output, findings with file:line). Every tracked task is prefixed: slash commands, templates, skills and paths are literal text, never SDK commands. Blank tasks are rejected before creating a worker.",
     ];
 
     let categoryDescription = "";
@@ -509,6 +515,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
       }),
       execute: async (_toolCallId: string, params: any, _signal: any, _onUpdate: any, ctx: PiWebExtensionContext) => {
         const result = await (async () => {
+        validateTask(params.task);
         if (isWorkerSession(ctx)) {
           return {
             content: [
@@ -736,7 +743,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
         }
         const intent = watched.get(sessionId)!;
         try {
-          const receipt = await api("POST", "/api/prompt", { sessionId, message: prompt, waitFor: "admission", dispatchId });
+          const receipt = await api("POST", "/api/prompt", { sessionId, message: trackedText(prompt, dispatchId), waitFor: "admission" });
           if (receipt.admission !== "accepted") throw new Error("Prompt admission was not confirmed");
         } catch (error) {
           console.error(`[session-orchestrator] failed to dispatch worker ${sessionId}: ${error instanceof Error ? error.message : error}`);
@@ -834,10 +841,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
     catch (error: any) { if (error.code !== "ENOENT") throw error; }
     if (restored && restored.version !== 1) throw new Error("Unsupported orchestrator journal version");
     if (restored) {
-      // Older v1 journals put quarantined predecessors before active watches.
-      // Last child ID wins; frozen batches independently own old watch IDs.
-      for (const record of restored.watches) {
-        const { anchor: _anchor, ...w } = record as Watched & { anchor?: unknown };
+      for (const w of restored.watches) {
         watched.set(w.id, { ...w, idlePolls: 0, fingerprint: undefined });
       }
       pending = restored.pending.map(({ deliveryId, members, message }) => ({
@@ -858,19 +862,26 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
     await poll(expectedGeneration);
   }
 
+  function deliveryCoordinator(batch: Pending, expectedGeneration: number) {
+    return delivery.deliver({ sessionId: selfSessionId, sessionFile: selfSessionFile }, batch,
+      message => pi.sendMessage(message, { triggerTurn: true, deliverAs: "steer" }),
+      () => isActive(expectedGeneration));
+  }
+
   async function flushPending(expectedGeneration: number) {
     for (const delivery of [...pending]) {
       if (!isActive(expectedGeneration)) return;
       // Deliver on the active parent branch. Old reports cannot resolve renewed watches.
       let receipt;
       try {
-        receipt = await api("POST", "/api/session/completion", {
-          sessionId: selfSessionId, deliveryId: delivery.deliveryId, message: delivery.message,
-        });
+        receipt = await deliveryCoordinator(delivery, expectedGeneration);
+        if (!isActive(expectedGeneration)) return;
+        deliveryStatus.set(delivery.deliveryId, receipt.reason || receipt.state);
       } catch (error) {
         if (!isActive(expectedGeneration)) return;
         // Keep this batch immutable for retry, without starving other deliveries
         // or worker observations. Journal failures below must still fail closed.
+        deliveryStatus.set(delivery.deliveryId, `Saved confirmation unavailable: ${trunc(error instanceof Error ? error.message : error, 500)}. Any attempted send remains claimed until full process restart.`);
         console.error(`[session-orchestrator] completion delivery failed (${delivery.deliveryId}); batch retained: ${trunc(error instanceof Error ? error.message : error, 500)}`);
         continue;
       }
@@ -886,6 +897,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
         } else w.unavailableReported = true;
       }
       pending = pending.filter((p) => p.deliveryId !== delivery.deliveryId);
+      deliveryStatus.delete(delivery.deliveryId);
       persist();
       reportWatchedDependencies();
       stopTimerIfIdle();
@@ -897,6 +909,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
     pollInFlight = true;
     try {
       await flushPending(expectedGeneration);
+      if (!isActive(expectedGeneration)) return;
       const completed: { w: Watched; summary: WorkerReport }[] = [];
       for (const w of [...watched.values()]) {
         if (!isActive(expectedGeneration)) return;
@@ -910,7 +923,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
             w.idlePolls = 0; w.fingerprint = undefined; continue;
           }
           let messages: any[];
-          try { messages = await fetchMessages(w.id, w.dispatchId); }
+          try { messages = await fetchMessages(w.id); }
           catch {
             if (!isActive(expectedGeneration) || !current(w)) continue;
             w.idlePolls = 0;
@@ -986,10 +999,11 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
     }),
     async execute(_toolCallId: string, params: any) {
       const ids: string[] = params.ids?.length ? params.ids : Array.from(watched.keys());
-      if (ids.length === 0) {
+      const pendingLines = pending.map(batch => `Wakeup ${batch.deliveryId}: ${deliveryStatus.get(batch.deliveryId) || "Awaiting saved confirmation"}`);
+      if (ids.length === 0 && !pendingLines.length) {
         return { content: [{ type: "text", text: "No tracked workers. (Workers you already received a wakeup for are untracked; pass their session id explicitly to check them.)" }], details: {} };
       }
-      const lines: string[] = [];
+      const lines: string[] = [...pendingLines];
       for (const id of ids) {
         try {
           const state = await api("GET", `/api/state?sessionId=${encodeURIComponent(id)}`);
@@ -1013,7 +1027,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
   pi.registerTool({
     name: "sessions_prompt",
     label: "Message worker session",
-    description: "Send a natural-language message to another session. Registered SDK slash commands/templates/skills are unsupported for tracked dispatch; paths and unknown slash literals are allowed. Mid-turn messages are delivered as steering after current tool calls; set interrupt=true to abort the current turn first. You'll receive a wakeup when it next goes idle.",
+    description: "Send literal text to another session. Every tracked task is prefixed; slash commands, templates, skills and paths are literal text, never executed SDK commands. Mid-turn messages are delivered as steering after current tool calls; set interrupt=true to abort the current turn first. You'll receive a wakeup when it next goes idle.",
     promptSnippet: "Send a follow-up or steering message to a worker session (interrupt optional)",
     parameters: Type.Object({
       id: Type.String({ description: "Session id" }),
@@ -1021,14 +1035,12 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
       interrupt: Type.Optional(Type.Boolean({ description: "Abort the session's current turn before delivering (default false)" })),
     }),
     async execute(_toolCallId: string, params: any) {
+      validateTask(params.message);
       const expectedGeneration = generation;
       const previous = dispatchQueues.get(params.id) || Promise.resolve();
       const operation = previous.catch(() => {}).then(async () => {
         if (!isActive(expectedGeneration)) throw new Error("Orchestrator instance was replaced");
-        // Validation is read-only, not admission. Keep the old watch until it succeeds.
         const dispatchId = randomUUID();
-        await checkTrackedMessage(params.id, params.message, dispatchId);
-        if (!isActive(expectedGeneration)) throw new Error("Orchestrator instance was replaced");
         dispatching.add(params.id);
         try {
           if (params.interrupt) {
@@ -1040,7 +1052,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
           watch(params.id, old?.name || shortId(params.id), old?.categoryName, dispatchId, true);
           const intent = watched.get(params.id)!;
           try {
-            const receipt = await api("POST", "/api/prompt", { sessionId: params.id, message: params.message, mode: "steer", waitFor: "admission", dispatchId });
+            const receipt = await api("POST", "/api/prompt", { sessionId: params.id, message: trackedText(params.message, dispatchId), mode: "steer", waitFor: "admission" });
             if (receipt.admission !== "accepted") throw new ApiError("Prompt admission was not confirmed", 409);
           } catch (error) {
             if (admissionRejected(error) && isActive(expectedGeneration) && watched.get(params.id)?.watchId === intent.watchId) {
