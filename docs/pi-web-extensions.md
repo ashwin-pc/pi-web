@@ -748,7 +748,7 @@ A process-global submitted-ID claim is taken **before** every send invocation,
 even one that throws or returns void. Claims survive extension reload and runtime
 replacement in the same process; idle state and zero pending **user** messages do
 not prove an invisible custom queue empty. Claims are not evicted to allow retries;
-if capacity is reached, new submissions stay pending until process restart.
+at 100,000 process claims, new submissions stay pending until full process restart.
 
 **Normal queued wakeups settle automatically once saved; they need no restart.**
 An uncertain failed submission instead stays pending without same-process resend.
@@ -763,8 +763,10 @@ to this extension-owned registry requires a **full pi-web process restart**, not
 live extension reload. The new registry cannot know old invisible queued sends.
 This one-time transition is separate from normal queuing and ambiguous-send recovery.
 
-Journal directory precedence is `PI_WEB_ORCHESTRATOR_STATE_DIR`, then `PI_WEB_HOME`,
-then `PI_CODING_AGENT_DIR` (default `~/.pi/agent`), with parent-instance isolation.
+Journal directory precedence is `PI_WEB_ORCHESTRATOR_STATE_DIR`, then
+`PI_WEB_HOME/orchestrator-state`, then `PI_CODING_AGENT_DIR/orchestrator-state`,
+defaulting to `~/.pi/agent/orchestrator-state`. Paths use SDK-compatible tilde
+expansion and absolute resolution, with parent-instance isolation.
 Completed empty journals clean themselves up. For orphan maintenance, stop the
 owning process, back up the journal directory, inspect the parent identity, and
 manually remove only a journal whose parent is explicitly confirmed deleted.
@@ -793,13 +795,29 @@ settled. A `settlement_dependencies_changed` event publishes snapshot changes to
 browser clients, and a `session-settled` event is emitted on the existing
 replayable WebSocket stream when `settled` transitions from false to true.
 
-Install the extension into a pi-web extension directory, and the companion skill
-into a pi skills directory:
+From the checkout root, install **both** the extension entry and its adjacent
+helper, plus the companion skill:
 
 ```bash
+mkdir -p .pi/web/extensions/session-orchestrator ~/.pi/agent/skills
 cp examples/pi-web-extensions/session-orchestrator.ts .pi/web/extensions/session-orchestrator.ts
+cp examples/pi-web-extensions/session-orchestrator/delivery.ts .pi/web/extensions/session-orchestrator/delivery.ts
 cp -r examples/pi-web-skills/session-orchestration ~/.pi/agent/skills/session-orchestration
 ```
+
+Keep both extension paths together when updating or installing globally. The helper
+directory has no `index.ts`, so it is not separately auto-loaded as an extension;
+its runtime imports are self-contained. Reload resources after installation,
+except for the experimental protocol transition above, which requires full restart.
+
+To uninstall this project copy, remove both installed files (the skill is separate):
+
+```bash
+rm .pi/web/extensions/session-orchestrator.ts .pi/web/extensions/session-orchestrator/delivery.ts
+rmdir .pi/web/extensions/session-orchestrator
+```
+
+Then reload resources. `rmdir` leaves a nonempty helper directory untouched.
 
 The skill at
 [`examples/pi-web-skills/session-orchestration/SKILL.md`](../examples/pi-web-skills/session-orchestration/SKILL.md)
