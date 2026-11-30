@@ -139,6 +139,55 @@ test("bucket rename preserves a label written concurrently outside the open sett
   await expect(page.getByRole("textbox", { name: "Cyan bucket name" })).toHaveValue("Builds");
 });
 
+test("bucket owners survive delayed rename acknowledgements and reconcile remote state after cancel or blur", async ({ page }) => {
+  const frames: string[] = [];
+  page.on("websocket", socket => socket.on("framereceived", frame => frames.push(String(frame.payload))));
+  await page.goto("/"); await openSessionDrawerFooterAction(page, "Preferences"); await page.locator("#settingsNavBuckets").click();
+  let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
+  let accepted!: () => void; const saved = new Promise<void>(resolve => { accepted = resolve; }); let intercepted = false;
+  await page.route("**/api/session-ui-state", async route => {
+    if (!intercepted && route.request().method() === "PATCH" && route.request().postDataJSON()?.bucketLabels?.cyan === "Builds") {
+      intercepted = true; const response = await route.fetch(); accepted(); await gate; await route.fulfill({ response });
+    } else await route.continue();
+  });
+  const cyan = page.getByRole("textbox", { name: "Cyan bucket name" }); const handle = page.getByRole("button", { name: "Reorder Builds bucket" });
+  try {
+    await cyan.fill("Builds"); await cyan.press("Tab"); await saved; await handle.focus(); await page.keyboard.press("Space");
+    await expect(handle).toHaveAttribute("aria-pressed", "true");
+  } finally { release(); }
+  await expect(page.locator("#settingsStatus")).toContainText("Bucket names saved");
+  await expect(handle).toBeFocused(); await expect(handle).toHaveAttribute("aria-pressed", "true");
+  for (let index = 0; index < 6; index++) await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Space"); await expect(page.locator("#settingsStatus")).toContainText("Bucket order saved");
+  await expect(handle).toBeFocused(); await expect(page.locator(".settingsBucketNameDefault").first()).toHaveText("Cyan");
+
+  const noOpOrder = ["pink", "blue", "purple", "yellow", "red", "green", "orange", "cyan"];
+  await page.keyboard.press("Space");
+  await seedSessionUiState(page, { bucketLabels: { cyan: "Builds", purple: "Remote no-op drop" }, bucketOrder: noOpOrder });
+  await expect.poll(() => frames.some(frame => frame.includes("Remote no-op drop"))).toBe(true);
+  await page.keyboard.press("Space");
+  await expect.poll(() => page.locator(".settingsBucketNameRow").evaluateAll(rows => rows.map(row => row.getAttribute("data-bucket-color")))).toEqual(noOpOrder);
+  await expect(handle).toBeFocused(); await expect(handle).not.toHaveAttribute("aria-pressed", "true");
+
+  const remoteOrder = ["pink", "purple", "yellow", "red", "green", "orange", "cyan", "blue"];
+  await page.keyboard.press("Space"); await page.keyboard.press("ArrowUp");
+  await seedSessionUiState(page, { bucketLabels: { cyan: "Builds", purple: "Remote while grabbed" }, bucketOrder: remoteOrder });
+  await expect.poll(() => frames.some(frame => frame.includes("Remote while grabbed"))).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("textbox", { name: "Purple bucket name" })).toHaveValue("Remote while grabbed");
+  await expect.poll(() => page.locator(".settingsBucketNameRow").evaluateAll(rows => rows.map(row => row.getAttribute("data-bucket-color")))).toEqual(remoteOrder);
+  await expect(handle).toBeFocused(); await expect(handle).not.toHaveAttribute("aria-pressed", "true"); await expect(page.locator("#settingsPanel")).toBeVisible();
+
+  const blurOrder = [...remoteOrder].reverse();
+  await page.keyboard.press("Space"); await page.keyboard.press("ArrowUp");
+  await seedSessionUiState(page, { bucketLabels: { cyan: "Builds", purple: "Remote after blur" }, bucketOrder: blurOrder });
+  await expect.poll(() => frames.some(frame => frame.includes("Remote after blur"))).toBe(true);
+  await page.locator("#settingsCloseButton").focus();
+  await expect(page.getByRole("textbox", { name: "Purple bucket name" })).toHaveValue("Remote after blur");
+  await expect.poll(() => page.locator(".settingsBucketNameRow").evaluateAll(rows => rows.map(row => row.getAttribute("data-bucket-color")))).toEqual(blurOrder);
+  await expect(page.locator("#settingsCloseButton")).toBeFocused(); await expect(handle).not.toHaveAttribute("aria-pressed", "true");
+});
+
 test("bucket handles reorder with mouse and touch pointers, persist, and cancel safely", async ({ page, context }, testInfo) => {
   await page.goto("/");
   await openSessionDrawerFooterAction(page, "Preferences");
@@ -181,11 +230,19 @@ test("bucket handles reorder with mouse and touch pointers, persist, and cancel 
 });
 
 test("reorder motion honors reduced-motion preferences", async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/");
   await openSessionDrawerFooterAction(page, "Preferences");
   await page.locator("#settingsNavBuckets").click();
-  await expect(page.locator(".settingsBucketNameRow").first()).toHaveCSS("transition-duration", "0s");
+  // Retained row controllers read the current preference at gesture start.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const row = page.locator(".settingsBucketNameRow").first();
+  await expect(row).toHaveCSS("transition-duration", "0s");
+  const rect = await row.locator(".settingsBucketDragHandle").boundingBox(); expect(rect).not.toBeNull();
+  await page.mouse.move(rect!.x + rect!.width / 2, rect!.y + rect!.height / 2); await page.mouse.down();
+  await page.mouse.move(rect!.x + rect!.width / 2, rect!.y + rect!.height / 2 + 20);
+  await expect.poll(() => row.evaluate(element => element.style.transform)).toContain("translateY");
+  expect(await row.evaluate(element => element.style.transform)).not.toContain("scale"); await page.mouse.up();
   await page.locator("#settingsCloseButton").click();
   await expect(page.locator(".sessionBarTab").first()).toHaveCSS("transition-duration", "0s");
 });

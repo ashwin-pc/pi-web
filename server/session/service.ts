@@ -8,7 +8,10 @@ import {
   type SessionStartEvent,
 } from "@earendil-works/pi-coding-agent";
 import { defaultPromptForAttachments, serializeAttachmentMarkup } from "../shared/attachments.js";
+import { randomUUID } from "node:crypto";
 import { isSessionReferenceId, type SessionReference } from "../shared/sessionReference.js";
+import { assistantPreview, applyPreviewEvent, PREVIEW_BATCH_LIMIT, type PreviewEvent, type ResponsePreview } from "../shared/responsePreview.js";
+import { savedResponsePreview } from "./responsePreview.js";
 import { assertDirectory } from "../shared/fsList.js";
 import type { PiWebSession, PiWebSessionInfo } from "../types.js";
 import { createWebUiBridge } from "../extensions/webUi.js";
@@ -97,6 +100,10 @@ type WorkLease = {
 };
 
 type LiveSessionEntry = {
+  responsePreview?: ResponsePreview;
+  responsePreviewLeaf?: string | null;
+  responsePreviewPending?: ResponsePreview;
+  responsePreviewTimer?: ReturnType<typeof setTimeout>;
   session: PiWebSession;
   handle: PiSessionHandle;
   viewerClientIds: Set<string>;
@@ -289,6 +296,8 @@ function projectPromptProvenance(prompt: string, candidates: ProvenanceCandidate
 export class LocalSessionService implements SessionService {
   private readonly listeners = new Set<(event: SessionServiceEvent) => void>();
   private readonly liveSessions = new Map<string, LiveSessionEntry>();
+  private readonly responsePreviewGeneration = randomUUID();
+  private responsePreviewRevision = 0;
   private readonly piHandles = new WeakMap<PiWebSession, PiSessionHandle>();
   private readonly liveById = new Map<string, PiWebSession>();
   /** Names learned from fully loaded sessions remain authoritative after their live session is disposed. */
@@ -828,6 +837,50 @@ export class LocalSessionService implements SessionService {
     finally { this.sessionListRequests.delete(key); }
   }
 
+  /** Explicit known IDs only. Never create or activate another runtime. */
+  async responsePreviews(ids: string[]): Promise<Record<string, ResponsePreview>> {
+    if (!ids.length || ids.length > PREVIEW_BATCH_LIMIT || ids.some((id) => !isSessionReferenceId(id)) || new Set(ids).size !== ids.length) throw new SessionServiceError("Invalid preview session IDs", 400);
+    const locations: Array<{ path: string; cwd: string } | undefined> = new Array(ids.length);
+    let locating = 0;
+    await Promise.all(Array.from({ length: Math.min(4, ids.length) }, async () => {
+      for (;;) { const i = locating++; if (i >= ids.length) return; locations[i] = this.liveById.has(ids[i]) ? undefined : await this.resolveSessionLocation(ids[i]); }
+    }));
+    const result: Record<string, ResponsePreview> = {};
+    // Four workers also bound per-batch resolution and retained file data.
+    let index = 0;
+    await Promise.all(Array.from({ length: Math.min(4, ids.length) }, async () => {
+      for (;;) {
+        const i = index++;
+        if (i >= ids.length) return;
+        const id = ids[i];
+        const live = this.liveById.get(id);
+        if (live) {
+          result[id] = this.loadedResponsePreview(live);
+        } else {
+          if (!locations[i]) { result[id] = { status: "unavailable" }; continue; }
+          result[id] = this.versionResponsePreview(await savedResponsePreview(locations[i]!.path));
+          // A runtime may have been opened while disk I/O was pending.
+          const loaded = this.liveById.get(id);
+          if (loaded) result[id] = this.loadedResponsePreview(loaded);
+        }
+      }
+    }));
+    return result;
+  }
+
+  private versionResponsePreview(preview: ResponsePreview): ResponsePreview {
+    // Stamp authoritative publication, not just token observation: branch/state
+    // changes can alter text without a delta. Delayed pre-hydration wire values
+    // must remain strictly older than the hydration that replaced them.
+    return { ...preview, generation: this.responsePreviewGeneration, revision: ++this.responsePreviewRevision };
+  }
+
+  private loadedResponsePreview(value: PiWebSession): ResponsePreview {
+    const entry = this.liveSessions.get(sessionPathKey(value));
+    return this.versionResponsePreview(entry?.responsePreview && entry.responsePreviewLeaf === value.sessionManager.getLeafId?.()
+      ? entry.responsePreview : assistantPreview(value.messages, false, { streaming: value.isStreaming, retrying: Boolean(value.isRetrying), settled: !value.isStreaming && !value.isRetrying }));
+  }
+
   async create(sessionId: string | undefined, cwd?: string) {
     const previous = sessionId ? await this.getOrCreateLiveSessionById(sessionId) : this.currentSession();
     const created = await this.createNewLiveSession(cwd || (previous ? this.sessionCwd(previous) : this.deps.globalCwd()), previous?.sessionFile);
@@ -1019,12 +1072,49 @@ export class LocalSessionService implements SessionService {
     return value;
   }
 
+  /** Canonical projection observer; the mock event adapter shares this path. */
+  observeResponsePreview(value: PiWebSession, raw: PreviewEvent) {
+    const sessionId = value.sessionId;
+    const liveEntry = this.liveSessions.get(sessionPathKey(value));
+    if (liveEntry) {
+      let seed = liveEntry.responsePreview;
+      if (!seed) {
+        const ended = raw.message as { role?: string; timestamp?: unknown } | undefined;
+        const latest = value.messages.at(-1) as { role?: string; timestamp?: unknown } | undefined;
+        const includesEvent = (raw.type === "message_start" || raw.type === "message_end") && ended && latest && (latest === ended || (ended.timestamp !== undefined && ended.timestamp === latest.timestamp && ended.role === latest.role));
+        seed = assistantPreview(includesEvent ? value.messages.slice(0, -1) : value.messages, false, { streaming: value.isStreaming, retrying: Boolean(value.isRetrying), settled: !value.isStreaming && !value.isRetrying });
+      }
+      if (raw.type === "agent_settled") seed = assistantPreview(value.messages, false, { streaming: false, retrying: false, settled: true, aborted: Boolean(raw.aborted) });
+      const preview = applyPreviewEvent(seed, raw);
+      if (preview) {
+        liveEntry.responsePreview = preview;
+        liveEntry.responsePreviewLeaf = value.sessionManager.getLeafId?.();
+        liveEntry.responsePreviewPending = preview;
+        // At most ten bounded snapshots/second/session on the existing socket.
+        // Keep only the newest projection; no growing queue or token buffers.
+        if (!liveEntry.responsePreviewTimer) {
+          liveEntry.responsePreviewTimer = setTimeout(() => {
+            liveEntry.responsePreviewTimer = undefined;
+            const pending = liveEntry.responsePreviewPending;
+            liveEntry.responsePreviewPending = undefined;
+            if (pending && !liveEntry.disposing) {
+              this.emit({ type: "wire", value: { type: "session_response_preview", sessionId, preview: this.loadedResponsePreview(value) } });
+            }
+          }, 100);
+          liveEntry.responsePreviewTimer.unref?.();
+        }
+      }
+      if (["agent_settled", "compaction_end"].includes(raw.type || "")) liveEntry.responsePreview = undefined;
+    }
+  }
+
   private handlePiEvent(value: PiWebSession, event: unknown) {
     const e = event as AgentSessionEvent;
     const sessionId = value.sessionId;
     const sessionFile = value.sessionFile;
     const mapped = mapPiEvent(e);
     const raw = event as any;
+    this.observeResponsePreview(value, raw);
     if (mapped.kind === "entry") {
       this.emit({ type: "entry", sessionId, sessionFile, entryId: mapped.entryId, parentId: mapped.parentId, entryKind: mapped.entryKind });
       return;
@@ -1198,6 +1288,8 @@ export class LocalSessionService implements SessionService {
     const entry = this.liveSessions.get(key);
     if (!entry || entry.disposing || (!force && this.shouldKeepLiveSession(entry))) return;
     entry.disposing = true;
+    this.clearTimer(entry.responsePreviewTimer);
+    entry.responsePreviewPending = undefined;
     this.cancelLiveSessionCleanup(entry);
     for (const lease of entry.workLeases.values()) this.clearTimer(lease.watchdogTimer);
     entry.workLeases.clear();

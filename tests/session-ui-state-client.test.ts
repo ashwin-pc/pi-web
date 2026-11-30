@@ -70,7 +70,7 @@ describe("session UI state first-run migration", () => {
     const valid = normalizeSessionUiState({ revision: 0, initialized: false });
     for (const malformed of [
       { revision: 0, initialized: false },
-      { ...valid, version: 4 },
+      { ...valid, version: 5 },
       { ...valid, lanes: [{ sessionId: "broken", lane: "impossible", since: "now" }] },
       { ...valid, lanes: "not a collection" },
       { ...valid, sessionNotes: [{ sessionId: "note", note: 42 }] },

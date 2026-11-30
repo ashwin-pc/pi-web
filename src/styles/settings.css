@@ -715,23 +715,19 @@
 .deviceGrantQr { display: grid; place-items: center; border: 1px solid var(--border); border-radius: 12px; background: #fff; padding: 10px; }
 .deviceGrantQr svg { width: min(220px, 100%); height: auto; }
 
-:root[data-density="compact"] .message {
+/* A locally scoped transcript mode must not inherit the full-session preference. */
+:root[data-density="compact"] .message:where(:not([data-transcript-density] *)) {
   --message-inline-padding: 10px;
   padding-top: 8px;
   padding-bottom: 8px;
 }
-:root[data-density="compact"] .message.user {
+:root[data-density="compact"] .message.user:where(:not([data-transcript-density] *)) {
   margin: 6px 12px 6px 0;
 }
-:root[data-density="compact"] .message.system {
+:root[data-density="compact"] .message.system:where(:not([data-transcript-density] *)) {
   margin: 4px 0;
 }
-:root[data-density="compact"] .markdownBody p,
-:root[data-density="compact"] .markdownBody ul,
-:root[data-density="compact"] .markdownBody ol,
-:root[data-density="compact"] .markdownBody blockquote,
-:root[data-density="compact"] .markdownBody pre,
-:root[data-density="compact"] .markdownBody table {
+:root[data-density="compact"] .markdownBody :is(p,ul,ol,blockquote,pre,table):where(:not([data-transcript-density] *)) {
   margin-bottom: .55em;
 }
 

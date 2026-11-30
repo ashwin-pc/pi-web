@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync, statSync } from "node:fs";
+import { createActivityHeader } from "../src/messages/presentation.js";
 import { createContextMeter } from "../src/composer/contextMeter.js";
 import { createModelSettings, modelSummaryParts, thinkingLevelFill } from "../src/models/modelSettings.js";
 import type { AppElements } from "../src/app/elements.js";
@@ -202,7 +203,9 @@ describe("tool card expand chevrons", () => {
     expect(css).toContain(".toolCard--error:not(.runtimeErrorCard) .toolCardExpandToggle");
     expect(css).toContain("display: inline-flex;");
     expect(toolCardsTs).toContain('!card.classList.contains("toolCard--error")');
-    expect(toolCardsTs).toContain('expandToggle.type = "button"');
+    expect(toolCardsTs).toContain('createActivityHeader(title, subtitleText)');
+    expect(createActivityHeader("read").toggle?.type).toBe("button");
+    expect(createActivityHeader("read", "", { readonly: true }).toggle).toBeUndefined();
   });
 });
 
@@ -303,7 +306,7 @@ describe("configurable accent color", () => {
     expect(composerCss).toContain("--thinking-accent: var(--accent);");
     expect(sessionsCss).toContain(".sessionUnreadDot {");
     expect(sessionsCss).toContain("background: var(--accent);");
-    expect(sessionsCss).toContain(".sessionBarTab.active {\n  border-top-color: var(--accent);");
+    expect(sessionsCss).toContain('.sessionBarTab.active,\n.sessionLaneDrawer[data-layout="list"] .sessionLaneDrawerCard.current {\n  border-top-color: var(--accent);');
   });
 
   it("keeps bucket colors prominent on marked session tabs", () => {
@@ -323,9 +326,9 @@ describe("configurable accent color", () => {
     expect(sessionsCss).toContain("@keyframes sessionBarRunFireworkSpark");
     expect(sessionsCss).toContain("@keyframes sessionBarRunPulse");
     expect(sessionsCss).toContain("@keyframes sessionBarRunFlame");
-    expect(sessionsCss).toContain(':root[data-loading-animation="fireworks"] .sessionBarTab.running .sessionBarTabSpark');
-    expect(sessionsCss).toContain(':root[data-loading-animation="pulse"] .sessionBarTab.running::before');
-    expect(sessionsCss).toContain(':root[data-loading-animation="glow"] .sessionBarTab.running::after');
+    expect(sessionsCss).toContain(':root[data-loading-animation="fireworks"] .sessionActivity.running .sessionBarTabSpark');
+    expect(sessionsCss).toContain(':root[data-loading-animation="pulse"] .sessionActivity.running::before');
+    expect(sessionsCss).toContain(':root[data-loading-animation="glow"] .sessionActivity.running::after');
     expect(sessionsCss).not.toContain("linear-gradient(\n    60deg,");
   });
 });

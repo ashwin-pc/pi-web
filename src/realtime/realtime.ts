@@ -14,7 +14,9 @@ import type { SettingsController } from "../settings/settings.js";
 import type { StatusBar } from "../status/statusBar.js";
 import type { ToolCards } from "../tools/toolCards.js";
 import type { ConversationTreeController } from "../tree/conversationTree.js";
-import { assistantErrorBody, normalizeAssistantError } from "../messages/content.js";
+import { normalizeAssistantError } from "../messages/content.js";
+import { distinctAssistantErrorBody } from "../../server/shared/transcriptPresentation.js";
+import { formatRetryDelay, retryAttemptText, retryPresentation, terminalFailurePresentation, incompleteResponsePresentation } from "../../server/shared/runtimePresentation.js";
 import { playCompletionAlerts } from "../app/completionAlerts.js";
 
 export function shouldRefreshSessionsForPiEvent(event: PiEvent | undefined) {
@@ -257,27 +259,8 @@ export function createRealtime(options: {
     return Number.isFinite(number) ? number : undefined;
   }
 
-  function formatRetryDelay(delayMs?: number) {
-    if (!delayMs || delayMs <= 0) return "";
-    const totalSeconds = Math.max(1, Math.round(delayMs / 1000));
-    if (totalSeconds < 60) return `${totalSeconds}s`;
-    const minutes = Math.floor(totalSeconds / 60);
-    const seconds = totalSeconds % 60;
-    return seconds ? `${minutes}m ${String(seconds).padStart(2, "0")}s` : `${minutes}m`;
-  }
-
-  function retryAttemptText(attempt?: number, maxAttempts?: number) {
-    if (!attempt) return "";
-    return maxAttempts ? `attempt ${attempt}/${maxAttempts}` : `attempt ${attempt}`;
-  }
-
   function messageFromEvent(value: any) {
     return value?.message && typeof value.message === "object" && value.message.message ? value.message.message : value?.message || value;
-  }
-
-  function distinctAssistantErrorBody(rawError: unknown, fallback = "") {
-    const body = assistantErrorBody(rawError, fallback).trim();
-    return body && body !== fallback.trim() ? body : "";
   }
 
   function assistantErrorInfoFromMessage(value: any): AssistantErrorInfo | null {
@@ -393,17 +376,12 @@ export function createRealtime(options: {
     retryFinalError = null;
     const attemptText = retryAttemptText(info.attempt, info.maxAttempts);
     const delayText = formatRetryDelay(info.delayMs);
-    const retryTarget = event.source === "branchSummary" ? "branch summary" : event.source === "compaction" ? "compaction summary" : event.source === "summarization" ? "summary" : "assistant request";
     const retryText = `retrying${attemptText ? ` (${attemptText})` : ""}${delayText ? ` in ${delayText}` : ""}…`;
     status.markActivityProgress(`${info.text} — ${retryText}`, event.lastActivityAt);
     const card = ensureRetryErrorCard(info);
     setRuntimeCardKind(card, "running");
-    setRuntimeErrorCardText(
-      card,
-      `retrying ${retryTarget}`,
-      `${info.text} · ${retryText}`,
-      `pi is retrying ${retryTarget} automatically.${attemptText ? `\n${attemptText}` : ""}${delayText ? `\nBackoff: ${delayText}` : ""}`,
-    );
+    const presentation = retryPresentation(info, "start", event.source);
+    setRuntimeErrorCardText(card, presentation.title, presentation.subtitle, presentation.technicalDetails || "");
   }
 
   function updateRetryEnd(event: PiEvent) {
@@ -416,8 +394,8 @@ export function createRealtime(options: {
       status.markActivityProgress("responding", event.lastActivityAt);
       if (retryErrorCard?.isConnected) {
         setRuntimeCardKind(retryErrorCard, "success");
-        const attemptText = retryAttemptText(info.attempt, info.maxAttempts);
-        setRuntimeErrorCardText(retryErrorCard, "retry recovered", attemptText ? `resumed after ${attemptText}` : "assistant request resumed", info.text ? `Earlier error: ${info.text}` : "");
+        const presentation = retryPresentation(info, "recovered", event.source);
+        setRuntimeErrorCardText(retryErrorCard, presentation.title, presentation.subtitle, presentation.technicalDetails || "");
       }
       return;
     }
@@ -427,8 +405,8 @@ export function createRealtime(options: {
     status.markActivityProgress("retry failed", event.lastActivityAt);
     const card = ensureRetryErrorCard(info);
     setRuntimeCardKind(card, "error");
-    const attemptText = retryAttemptText(info.attempt, info.maxAttempts);
-    setRuntimeErrorCardText(card, "retry failed", `${info.text}${attemptText ? ` · ${attemptText}` : ""}`, info.body);
+    const presentation = retryPresentation(info, "failed", event.source);
+    setRuntimeErrorCardText(card, presentation.title, presentation.subtitle, presentation.technicalDetails || "");
   }
 
   function terminalErrorFromAgentEnd(event: PiEvent) {
@@ -482,13 +460,7 @@ export function createRealtime(options: {
 
   function addTerminalFailureCard(info: AssistantErrorInfo) {
     terminalFailureCard?.remove();
-    const failedAfter = info.attempts || info.maxAttempts || info.attempt;
-    const subtitle = failedAfter ? `${info.text} · failed after ${failedAfter} attempts` : info.text;
-    const body = [
-      failedAfter ? "The model request failed after pi exhausted automatic retries." : "The model request failed.",
-      "Retry the failed model request from the last good context without adding a new user message, or switch models if this provider remains rate-limited or overloaded.",
-    ].join("\n");
-    terminalFailureCard = tools.addRuntimeErrorCard({ title: "response failed", subtitle, technicalDetails: body });
+    terminalFailureCard = tools.addRuntimeErrorCard(terminalFailurePresentation(info));
     expandRuntimeErrorCard(terminalFailureCard);
     const actions = document.createElement("div");
     actions.className = "runtimeErrorActions";
@@ -500,10 +472,7 @@ export function createRealtime(options: {
 
   function addIncompleteResponseCard(info: TranscriptIncomplete) {
     incompleteResponseCard?.remove();
-    incompleteResponseCard = tools.addRuntimeErrorCard({ title: "response incomplete", subtitle: info.text, technicalDetails: [
-      info.body,
-      "Continue from the current context without adding a new user message, or switch models if this provider remains unreliable.",
-    ].filter(Boolean).join("\n") });
+    incompleteResponseCard = tools.addRuntimeErrorCard(incompleteResponsePresentation(info));
     expandRuntimeErrorCard(incompleteResponseCard);
     const actions = document.createElement("div");
     actions.className = "runtimeErrorActions";
@@ -746,12 +715,19 @@ export function createRealtime(options: {
           state.lastRealtimeSeq = data.latestSeq;
         }
         status.markSyncRequired();
+        sessions.reconcileResponsePreviews();
         return;
       }
       const isReplay = data.replay === true;
+      if (data.type === "session_response_preview") {
+        // Bounded authoritative snapshots, never replay stale text over hydration.
+        if (!isReplay && data.sessionId && data.preview) sessions.updateResponsePreview(String(data.sessionId), data.preview);
+        return;
+      }
       if (data.type === "artifact_bridge_event") { receiveArtifactBridgeEvent(data); return; }
       if (data.type === "hello") setArtifactBridgeSocket(data.artifactBridgeSocket);
       if (data.type === "hello" || data.type === "state_changed") {
+        if (!isReplay) sessions.reconcileResponsePreviews();
         const appliesToCurrentSession = !data.sessionId || !state.currentSessionId || data.sessionId === state.currentSessionId;
         sessionState.applySnapshot(data, { activate: data.type === "hello" && !state.currentSessionId });
         if (!appliesToCurrentSession) return;

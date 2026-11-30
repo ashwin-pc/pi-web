@@ -764,30 +764,37 @@
 @media (prefers-reduced-motion: reduce) {
   .sessionBarTab { transition: none; }
 }
-.sessionBarTab:hover {
+.sessionBarTab:hover,
+.sessionLaneDrawer[data-layout="list"] .sessionLaneDrawerCard:hover {
   background: color-mix(in srgb, var(--text) 6%, transparent);
   color: var(--muted);
 }
-.sessionBarTab.active {
+.sessionBarTab.active,
+.sessionLaneDrawer[data-layout="list"] .sessionLaneDrawerCard.current {
   border-top-color: var(--accent);
   color: var(--text);
   background: #1f1f1f;
   box-shadow: inset 0 1px 0 rgba(255,255,255,.05);
 }
-.sessionBarTab.marked {
+.sessionBarTab.marked,
+.sessionLaneDrawer[data-layout="list"] .sessionLaneDrawerCard.marked {
   --session-tab-accent: var(--session-marker-color);
   color: color-mix(in srgb, var(--session-tab-accent) 78%, var(--text));
   background: color-mix(in srgb, var(--session-tab-accent) 30%, transparent);
 }
-.sessionBarTab.marked:hover {
+.sessionBarTab.marked:hover,
+.sessionLaneDrawer[data-layout="list"] .sessionLaneDrawerCard.marked:hover {
   color: color-mix(in srgb, var(--session-tab-accent) 86%, var(--text));
   background: color-mix(in srgb, var(--session-tab-accent) 38%, transparent);
 }
 .sessionBarTab.marked.active,
-.sessionBarTab.marked.running {
+.sessionLaneDrawer[data-layout="list"] .sessionLaneDrawerCard.marked.current,
+.sessionBarTab.marked.running,
+.sessionLaneDrawer[data-layout="list"] .sessionLaneDrawerCard.marked.running {
   color: color-mix(in srgb, var(--session-tab-accent) 88%, var(--text));
 }
-.sessionBarTab.marked.active {
+.sessionBarTab.marked.active,
+.sessionLaneDrawer[data-layout="list"] .sessionLaneDrawerCard.marked.current {
   border-top-color: var(--session-tab-accent);
   background: color-mix(in srgb, var(--session-tab-accent) 24%, #1f1f1f);
 }
@@ -968,8 +975,8 @@
 .sessionBarTab.running > .sessionBarTabAction {
   z-index: 2;
 }
-.sessionBarTab.running::before,
-.sessionBarTab.running::after {
+.sessionActivity.running::before,
+.sessionActivity.running::after {
   content: "";
   position: absolute;
   z-index: 0;
@@ -1000,8 +1007,8 @@
   opacity: .72;
   transform: rotate(45deg) scale(.58);
 }
-:root:not([data-loading-animation]) .sessionBarTab.running::before,
-:root[data-loading-animation="fireworks"] .sessionBarTab.running::before {
+:root:not([data-loading-animation]) .sessionActivity.running::before,
+:root[data-loading-animation="fireworks"] .sessionActivity.running::before {
   inset: 0;
   background:
     radial-gradient(ellipse at 36% 48%, color-mix(in srgb, var(--session-tab-accent) 18%, transparent), transparent 42%),
@@ -1010,8 +1017,8 @@
     radial-gradient(ellipse at 56% 92%, color-mix(in srgb, var(--session-tab-accent) 24%, transparent), transparent 62%);
   animation: sessionBarRunFireworkHalo 1.6s ease-in-out infinite;
 }
-:root:not([data-loading-animation]) .sessionBarTab.running .sessionBarTabSpark,
-:root[data-loading-animation="fireworks"] .sessionBarTab.running .sessionBarTabSpark {
+:root:not([data-loading-animation]) .sessionActivity.running .sessionBarTabSpark,
+:root[data-loading-animation="fireworks"] .sessionActivity.running .sessionBarTabSpark {
   display: block;
   animation-name: sessionBarRunFireworkSpark;
   animation-timing-function: cubic-bezier(.17,.67,.28,1);
@@ -1029,18 +1036,18 @@
 .sessionBarTabSpark.s10 { --spark-x: 53%; --spark-y: 58%; --spark-size: 6px; --spark-dx: -8px; --spark-dy: 5px; --spark-dx-end: -13px; --spark-dy-end: 8px; animation-duration: 2.05s; animation-delay: -1.42s; }
 .sessionBarTabSpark.s11 { --spark-x: 57%; --spark-y: 54%; --spark-size: 9px; --spark-dx: 2px; --spark-dy: -9px; --spark-dx-end: 3px; --spark-dy-end: -14px; animation-duration: 2.05s; animation-delay: -1.45s; }
 .sessionBarTabSpark.s12 { --spark-x: 61%; --spark-y: 60%; --spark-size: 6px; --spark-dx: 8px; --spark-dy: 4px; --spark-dx-end: 13px; --spark-dy-end: 6px; animation-duration: 2.05s; animation-delay: -1.48s; }
-:root[data-loading-animation="pulse"] .sessionBarTab.running::before {
+:root[data-loading-animation="pulse"] .sessionActivity.running::before {
   inset: 0;
   background: radial-gradient(ellipse at 50% 100%, color-mix(in srgb, var(--session-tab-accent) 34%, transparent), color-mix(in srgb, var(--session-tab-accent) 12%, transparent) 44%, transparent 78%);
   transform-origin: 50% 100%;
   animation: sessionBarRunPulse 1.45s ease-in-out infinite;
 }
-:root[data-loading-animation="pulse"] .sessionBarTab.running::after {
+:root[data-loading-animation="pulse"] .sessionActivity.running::after {
   inset: 0;
   background: linear-gradient(180deg, color-mix(in srgb, white 4%, transparent), transparent 54%);
   opacity: .42;
 }
-:root[data-loading-animation="glow"] .sessionBarTab.running::before {
+:root[data-loading-animation="glow"] .sessionActivity.running::before {
   inset: auto 0 -16% 0;
   height: 72%;
   background: radial-gradient(ellipse at 50% 100%, color-mix(in srgb, var(--session-tab-accent) 44%, transparent) 0%, color-mix(in srgb, var(--session-tab-accent) 24%, transparent) 28%, transparent 72%);
@@ -1048,7 +1055,7 @@
   transform-origin: 50% 100%;
   animation: sessionBarRunEmber 1.35s ease-in-out infinite;
 }
-:root[data-loading-animation="glow"] .sessionBarTab.running::after {
+:root[data-loading-animation="glow"] .sessionActivity.running::after {
   inset: -36% 0 -8% 0;
   background:
     radial-gradient(ellipse at 50% 84%, color-mix(in srgb, var(--session-tab-accent) 64%, transparent) 0%, color-mix(in srgb, var(--session-tab-accent) 34%, transparent) 22%, transparent 56%),
@@ -1062,24 +1069,27 @@
   animation: sessionBarRunFlame 1.45s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .sessionBarTab.running::before,
-  .sessionBarTab.running::after,
-  .sessionBarTab.running .sessionBarTabSpark {
+  .sessionActivity.running::before,
+  .sessionActivity.running::after,
+  .sessionActivity.running .sessionBarTabSpark {
     animation: none !important;
   }
-  .sessionBarTab.running .sessionBarTabSpark {
+  .sessionActivity.running .sessionBarTabSpark {
     display: none !important;
   }
 }
-.sessionBarTab.running:not(.active) {
+.sessionBarTab.running:not(.active),
+.sessionLaneDrawer[data-layout="list"] .sessionLaneDrawerCard.running:not(.current) {
   color: color-mix(in srgb, var(--muted) 76%, transparent);
   background: transparent;
 }
-.sessionBarTab.marked.running:not(.active) {
+.sessionBarTab.marked.running:not(.active),
+.sessionLaneDrawer[data-layout="list"] .sessionLaneDrawerCard.marked.running:not(.current) {
   color: color-mix(in srgb, var(--session-tab-accent) 42%, var(--muted));
   background: color-mix(in srgb, var(--session-tab-accent) 6%, transparent);
 }
-.sessionBarTab.unread:not(.active) {
+.sessionBarTab.unread:not(.active),
+.sessionLaneDrawer[data-layout="list"] .sessionLaneDrawerCard.unread:not(.current) {
   color: color-mix(in srgb, var(--session-tab-accent) 72%, var(--text));
   background: color-mix(in srgb, var(--session-tab-accent) 8%, transparent);
 }
@@ -1200,9 +1210,9 @@ body.hasPinnedSessions .app {
 }
 .sessionUnattachedWorkerGroup .sessionFolderToggle:disabled { opacity: 1; cursor: default; }
 /* Session lanes */
-.sessionLayersButton { flex:0 0 38px; align-self:flex-start; width:38px; height:28px; min-width:38px; min-height:28px; max-height:28px; padding:0; border:0; border-right:1px solid var(--border); border-radius:0; background:var(--bg); color:var(--muted); display:grid; place-items:center; cursor:pointer; position:sticky; left:0; z-index:4 }
-.sessionLayersButton svg,.sessionLaneFilter svg,.sessionLaneBadge svg { width:16px;height:16px;display:block }
-.sessionLayersButton:hover,.sessionLayersButton.cur { color:var(--accent,#d8a657); background:color-mix(in srgb,var(--accent,#d8a657) 8%,var(--bg)) }
+.sessionOverviewButton { flex:0 0 38px; align-self:flex-start; width:38px; height:28px; min-width:38px; min-height:28px; max-height:28px; padding:0; border:0; border-right:1px solid var(--border); border-radius:0; background:var(--bg); color:var(--muted); display:grid; place-items:center; cursor:pointer; position:sticky; left:0; z-index:4 }
+.sessionOverviewButton svg,.sessionLaneFilter svg,.sessionLaneBadge svg { width:16px;height:16px;display:block }
+.sessionOverviewButton:hover { color:var(--accent,#d8a657); background:color-mix(in srgb,var(--accent,#d8a657) 8%,var(--bg)) }
 .sessionBarTab.away { opacity:.62; filter:saturate(.6) }.sessionBarTab.away.active { opacity:.9 }
 .sessionLaneFilters { box-sizing:border-box;display:flex;flex:0 0 42px;min-height:42px;align-items:center;gap:4px;padding:7px 8px;position:sticky;top:0;z-index:3;overflow:visible;background:var(--bg) }
 .sessionLaneFilter { box-sizing:border-box;flex:0 0 28px;width:28px;min-width:28px;height:26px;min-height:26px;padding:0;border:1px solid var(--border);background:transparent;color:var(--muted);border-radius:999px;display:grid;place-items:center;cursor:pointer;font:inherit }
@@ -1213,7 +1223,7 @@ body.hasPinnedSessions .app {
 .sessionLaneNote { display:block;width:fit-content;max-width:100%;margin-top:4px;padding:2px 6px;border-left:2px solid var(--accent,#d8a657);border-radius:3px;background:color-mix(in srgb,var(--accent,#d8a657) 10%,transparent);color:color-mix(in srgb,var(--text) 88%,var(--accent,#d8a657));font-size:11px;font-weight:550;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis }
 .sessionStaleBadge { color:#f07b72;border:1px solid color-mix(in srgb,#f07b72 50%,transparent);border-radius:999px;padding:1px 5px;font-size:9px;text-transform:uppercase;letter-spacing:.04em }
 .sessionFolderMatchCount { color:var(--muted);font-size:10px;margin-left:6px }
-@media(max-width:640px){.sessionLayersButton{flex-basis:34px}.sessionLaneFilters{overflow:visible}}
+@media(max-width:640px){.sessionLaneFilters{overflow:visible}}
 .sessionDrawerFilters .sessionDrawerSearch { flex:1 1 auto; width:auto; min-width:0 }
 .sessionWorkerCollapseAllButton {
   flex: 0 0 auto;
@@ -1240,44 +1250,122 @@ body.hasPinnedSessions .app {
 /* Drawer filters override the global mobile touch-target sizing: the rail itself is the target area. */
 .sessionLaneFilters .sessionLaneFilter { min-height:26px !important;max-height:26px }
 .sessionLaneFilters .sessionBucketFilter { box-sizing:border-box;min-width:12px !important;max-width:12px;min-height:12px !important;max-height:12px;padding:0 !important;aspect-ratio:1;border-radius:50% }
-/* Dedicated mobile lane drawer */
-.sessionLaneDrawerBackdrop { position:fixed;inset:0;z-index:1200;display:flex;align-items:flex-end;justify-content:center;background:rgba(0,0,0,0);transition:background .18s ease }
-.sessionLaneDrawerBackdrop.open { background:rgba(0,0,0,.58) }
-.sessionLaneDrawer { box-sizing:border-box;width:min(100%,520px);max-height:min(78dvh,680px);overflow:hidden;display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--border);border-bottom:0;border-radius:18px 18px 0 0;box-shadow:0 -18px 50px rgba(0,0,0,.42);transform:translateY(18px);opacity:.96;transition:transform .18s ease,opacity .18s ease;padding-bottom:env(safe-area-inset-bottom) }
-.sessionLaneDrawerBackdrop.open .sessionLaneDrawer { transform:translateY(0);opacity:1 }
-.sessionLaneDrawer>header { flex:0 0 46px;display:flex;align-items:center;padding:0 10px 0 16px;border-bottom:1px solid var(--border) }
-.sessionLaneDrawer>header:before { content:"";position:absolute;width:34px;height:4px;border-radius:2px;background:color-mix(in srgb,var(--muted) 45%,transparent);left:50%;transform:translateX(-50%);margin-top:-35px }
-.sessionLaneDrawer h2 { margin:0;font-size:14px;font-weight:650;letter-spacing:.01em }
-.sessionLaneDrawerBody { overflow:auto;padding:8px 10px 14px }
-.sessionLaneDrawerSection { padding:3px 0 8px }
-.sessionLaneDrawerHeading { box-sizing:border-box;width:100%;height:28px;display:flex;align-items:center;gap:7px;padding:0 7px;color:var(--muted);text-align:left }
-.sessionLaneDrawerHeading svg { width:14px;height:14px }.sessionLaneDrawerHeading strong { color:var(--text);font-size:12px;font-weight:650 }.sessionLaneDrawerHeading>span:last-child { margin-left:auto;font-size:11px;font-variant-numeric:tabular-nums }
-.sessionLaneDrawerItem { box-sizing:border-box;width:100%;min-height:44px!important;padding:7px 9px;border:0;border-radius:9px;background:transparent;color:var(--text);display:flex;align-items:center;gap:9px;text-align:left }
-.sessionLaneDrawerItem:hover,.sessionLaneDrawerItem:focus-visible { background:var(--bg-hover) }.sessionLaneDrawerItem.current { background:color-mix(in srgb,var(--accent,#d8a657) 10%,transparent);color:var(--accent,#d8a657) }
-.sessionLaneDrawerBucket { flex:0 0 8px;width:8px;height:8px;border-radius:50%;background:var(--session-marker-color) }
-.sessionLaneDrawerItemCopy { min-width:0;display:flex;flex-direction:column;gap:2px }.sessionLaneDrawerItemTitle,.sessionLaneDrawerItemNote { overflow:hidden;text-overflow:ellipsis;white-space:nowrap }.sessionLaneDrawerItemTitle { font-size:13px;font-weight:570 }.sessionLaneDrawerItemNote { width:fit-content;max-width:100%;padding:2px 6px;border-left:2px solid var(--accent,#d8a657);border-radius:3px;background:color-mix(in srgb,var(--accent,#d8a657) 10%,transparent);color:color-mix(in srgb,var(--text) 88%,var(--accent,#d8a657));font-size:11px;font-weight:550 }
-.sessionLaneDrawerEmpty { margin:2px 7px 5px;color:var(--muted);font-size:11px }
-/* Mobile lane board — stacked-sheet mock */
-.sessionLaneDrawer { background:var(--panel,#111);padding-bottom:env(safe-area-inset-bottom) }
-.sessionLaneDrawerGrab { flex:0 0 auto;display:flex;justify-content:center;padding:8px 0 2px }.sessionLaneDrawerGrab:after{content:"";width:36px;height:4px;border-radius:99px;background:#333}
-.sessionLaneDrawer>header { flex:0 0 auto;height:auto;padding:4px 16px 8px;border:0 }.sessionLaneDrawer>header:before{display:none}.sessionLaneDrawer h2{font-size:12px;font-weight:700}.sessionLaneDrawerSummary{margin-left:auto;color:var(--muted);font-size:10.5px;font-weight:600}
+/* One fullscreen overview, shared by every lane and both view modes. */
+.sessionLaneDrawerBackdrop { position:fixed;inset:0;z-index:1200;display:flex;background:var(--bg) }
+.sessionLaneDrawer { outline:none;box-sizing:border-box;width:100%;height:100dvh;overflow:hidden;display:flex;flex-direction:column;background:var(--panel,#111);padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left) }
+.sessionLaneDrawer>header { box-sizing:border-box;flex:0 0 auto;min-height:44px;display:flex;align-items:center;padding:2px 8px;gap:5px }
+.sessionLaneDrawer h2 { margin:0;font-size:12px;font-weight:700;white-space:nowrap }
+.sessionLaneDrawerSummary { margin:0 auto 0 0;color:var(--muted);font-size:10.5px;font-weight:600 }
+.sessionLaneDrawer>header button,.sessionOverviewNavigation>button { flex:0 0 36px;min-height:36px!important;min-width:36px;height:36px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--text);display:grid;place-items:center }
+.sessionLaneDrawer svg { width:16px;height:16px;flex-shrink:0 }
+.sessionOverviewNavigation { display:flex;align-items:center;gap:4px;min-width:0;padding:0 8px 5px }
+.sessionOverviewTabs { display:flex;gap:4px;overflow-x:auto;min-width:0;flex:1;scrollbar-width:thin;overscroll-behavior-x:contain }
+.sessionOverviewTabs button { flex:0 0 auto;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:36px!important;padding:5px 10px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--muted);font:inherit;font-size:12px }
+.sessionOverviewTabs [aria-selected="true"] { color:var(--text);border-color:var(--border);background:var(--bg-hover) }
+.sessionLaneDrawer :is(button,summary):focus-visible { outline:2px solid var(--accent);outline-offset:-2px }
+.sessionLaneDrawerBody { flex:1;min-height:0;overflow:auto;padding:0 8px 8px;overscroll-behavior:contain }
+.sessionLaneDrawerSection { min-height:62px;padding:0 }
+.sessionLaneDrawerHeading { box-sizing:border-box;width:100%;display:flex;align-items:center;color:var(--muted);text-align:left }
+.sessionLaneDrawerHeading strong { color:var(--text);font-weight:650 }
+.sessionLaneDrawerHeading>span:last-child { margin-left:auto;font-variant-numeric:tabular-nums }
+.sessionLaneDrawerItem { box-sizing:border-box;font:inherit }
+.sessionLaneDrawerItemCopy { min-width:0 }
+.sessionLaneDrawerItemTitle,.sessionLaneDrawerItemNote { overflow-wrap:anywhere;line-height:1.3 }
+.sessionLaneDrawerItemNote { width:fit-content;max-width:100%;padding:2px 6px;border-left:2px solid var(--accent);border-radius:3px;background:color-mix(in srgb,var(--accent) 10%,transparent) }
 .sessionLaneDrawerBucketFilters { flex:0 0 auto;display:flex;gap:6px;overflow-x:auto;padding:2px 12px 8px;scrollbar-width:none;overscroll-behavior-x:contain }
 .sessionLaneDrawerBucketFilters::-webkit-scrollbar { display:none }
 .sessionLaneDrawerBucketFilters button { flex:0 0 auto;min-height:30px!important;border:1px solid var(--border);border-radius:999px;background:transparent;color:var(--muted);font:600 10.5px inherit;padding:5px 9px;display:flex;align-items:center;gap:5px }
 .sessionLaneDrawerBucketFilters button.selected { border-color:color-mix(in srgb,var(--accent) 65%,var(--border));background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--text) }
 .sessionLaneDrawerBucketFilter>span:first-child { width:8px;height:8px;border-radius:50%;background:var(--session-marker-color) }
 .sessionLaneDrawerBucketFilters button:focus-visible { outline:2px solid var(--accent);outline-offset:1px }
-.sessionLaneDrawerBody { padding:0 12px 14px }
-.sessionLaneDrawerSection { min-height:62px;padding:0 }
 .sessionLaneDrawerHeading { box-sizing:border-box;height:auto;padding:10px 4px 6px;gap:6px;text-transform:uppercase;letter-spacing:.07em }.sessionLaneDrawerHeading strong{font-size:10.5px;text-transform:uppercase;letter-spacing:.07em}.sessionLaneDrawerHeading svg{width:13px;height:13px}.sessionLaneDrawerCount{color:var(--muted);font-size:10.5px}.sessionLaneDrawerMore{margin-left:auto!important;color:var(--muted);font-size:10.5px;text-transform:none;letter-spacing:0}
-.sessionLaneDrawerCard { position:relative;background:transparent;border:0;border-bottom:1px solid var(--border);border-radius:0;margin:0;overflow:hidden }.sessionLaneDrawerCard.current{background:color-mix(in srgb,var(--accent,#d8a657) 8%,transparent)}
-.sessionLaneDrawerItem { width:100%;height:auto!important;min-height:0!important;padding:9px 38px 9px 38px;border:0;border-radius:0;background:transparent;display:block;text-align:left;color:var(--text) }.sessionLaneDrawerItem:hover,.sessionLaneDrawerItem:focus-visible{background:var(--bg-hover)}
-.sessionLaneDrawerItemCopy{display:flex;flex-direction:column;gap:1px}.sessionLaneDrawerItemTitle{font-size:12.5px;font-weight:600}.sessionLaneDrawerItemNote{font-size:11.5px;color:var(--muted)}.sessionLaneDrawerItemMeta{min-height:14px;margin-top:3px;display:flex;align-items:center;gap:6px;color:color-mix(in srgb,var(--muted) 65%,transparent);font-size:10px}
+.sessionLaneDrawerCard { --session-tab-accent:var(--accent);position:relative;border:0;border-bottom:1px solid var(--border);border-radius:0;margin:0;overflow:hidden }.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerCard.current{background:color-mix(in srgb,var(--accent,#d8a657) 8%,transparent)}
+.sessionLaneDrawerItem { position:relative;z-index:2;width:100%;height:44px!important;min-height:44px!important;padding:0 36px;border:0;border-radius:0;background:transparent;display:block;text-align:left;color:var(--text) }.sessionLaneDrawerItem:hover,.sessionLaneDrawerItem:focus-visible{background:var(--bg-hover)}
+.sessionLaneDrawerItemCopy{display:flex;align-items:center;gap:6px}.sessionLaneDrawerItemTitle{min-width:0;flex:1;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12.5px;font-weight:600}.sessionLaneDrawerItemNote{font-size:11.5px;color:var(--muted)}.sessionLaneDrawerItemMeta{min-height:14px;flex-shrink:0;display:flex;align-items:center;gap:6px;white-space:nowrap;color:color-mix(in srgb,var(--muted) 65%,transparent);font-size:10px}
 .sessionLaneDrawerBucket{display:inline-block;flex:0 0 7px;width:7px;height:7px;border-radius:50%;background:var(--session-marker-color)}
-.sessionLaneDrawerActions { position:absolute;top:7px;right:7px;width:26px!important;height:26px!important;min-width:26px!important;min-height:26px!important;padding:0!important;border:0;border-radius:7px;background:transparent;color:var(--muted);font-size:14px;line-height:1 }.sessionLaneDrawerActions:hover{background:var(--bg-hover)}
-.sessionLaneDragHandle { position:absolute;z-index:1;top:7px;left:5px;width:28px!important;height:28px!important;min-width:28px!important;min-height:28px!important;padding:0!important;border:0;border-radius:7px;background:transparent;color:var(--muted);font-size:18px;line-height:1;cursor:grab;touch-action:none }.sessionLaneDragHandle:hover,.sessionLaneDragHandle:focus-visible{background:var(--bg-hover);color:var(--text)}.sessionLaneDragHandle:active{cursor:grabbing}.sessionLaneDragHandle:disabled{opacity:.3;cursor:not-allowed}
+.sessionLaneDrawerActions { position:absolute;z-index:3;top:4px;right:0;width:36px!important;height:36px!important;min-width:36px!important;min-height:36px!important;padding:0!important;border:0;border-radius:7px;background:transparent;color:var(--muted);font-size:14px;line-height:1 }.sessionLaneDrawerActions:hover{background:var(--bg-hover)}
+.sessionLaneDragHandle { position:absolute;z-index:3;top:4px;left:0;width:36px!important;height:36px!important;min-width:36px!important;min-height:36px!important;padding:0!important;border:0;border-radius:7px;background:transparent;color:var(--muted);font-size:18px;line-height:1;cursor:grab;touch-action:none }.sessionLaneDragHandle:hover,.sessionLaneDragHandle:focus-visible{background:var(--bg-hover);color:var(--text)}.sessionLaneDragHandle:active{cursor:grabbing}.sessionLaneDragHandle:disabled{opacity:.3;cursor:not-allowed}
 .sessionLaneDrawerEmpty{margin:0 4px 7px;padding:9px 11px;border:1px dashed var(--border);border-radius:10px}
-.sessionLaneDrawer>footer { flex:0 0 auto;border-top:1px solid var(--border);padding:9px 16px 14px;display:flex;align-items:center;justify-content:space-between;color:var(--muted);font-size:10.5px }.sessionLaneDrawer>footer button{min-height:0!important;padding:0;border:0;background:transparent;color:var(--accent,#d8a657);font:600 10.5px inherit}
+/* Filters are independent from the mutually exclusive view modes. */
+.sessionLaneDrawerControls { flex:0 0 auto;display:flex;align-items:center;flex-wrap:nowrap;gap:5px;padding:0 8px 4px;min-height:40px }
+.sessionLaneDrawerControls input[type="search"] { box-sizing:border-box;flex:1 1 0;min-width:0;width:0;height:36px;padding:6px 9px;border:1px solid var(--border);border-radius:7px;background:var(--bg);color:var(--text);font:inherit }
+.sessionLaneDrawerControls button { display:grid;place-items:center;flex:0 0 36px;min-height:36px!important;min-width:36px;padding:5px 6px;border:1px solid var(--border);border-radius:7px;background:var(--bg);color:var(--muted);font:inherit }
+.sessionLaneDrawerControls [aria-pressed="true"] { color:var(--accent);border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--bg)) }
+.sessionOverviewModes { display:flex;gap:2px;padding-left:5px;border-left:1px solid var(--border) }
+.sessionOverviewBuckets { position:relative;flex:0 0 auto }
+.sessionOverviewBuckets>summary { box-sizing:border-box;display:flex;align-items:center;justify-content:center;min-height:36px;padding:0 6px;border:1px solid var(--border);border-radius:7px;font-size:11px;cursor:pointer;list-style:none }
+.sessionOverviewBuckets>summary::-webkit-details-marker { display:none }
+.sessionOverviewBuckets[open]>summary,.sessionOverviewBuckets>summary.selected { color:var(--accent) }
+.sessionOverviewBuckets .sessionLaneDrawerBucketFilters { position:absolute;right:0;top:40px;z-index:5;width:min(290px,calc(100vw - 16px));box-sizing:border-box;display:flex;flex-wrap:wrap;padding:8px;gap:6px;border:1px solid var(--border);border-radius:8px;background:var(--panel);box-shadow:0 8px 24px #0006 }
+.sessionLaneDrawer[data-single-lane="true"] .sessionLaneDrawerHeading { display:none }
+/* Waiting list rows: broad, soft waves penetrate to different depths from
+   the right edge. Canonical ribbon hues, inward fade, drift along the edge. */
+.sessionLaneDrawer[data-layout="list"] .sessionLaneDrawerCard > .auroraRibbon {
+  inset:0 0 0 auto;
+  width:44px;
+  height:100%;
+  transform:none;
+  background:
+    radial-gradient(ellipse at 100% 20%, color-mix(in srgb,var(--accent) 78%,transparent),transparent 72%) 100% 0 / 100% 180%,
+    radial-gradient(ellipse at 100% 65%, color-mix(in srgb,#6fd7c2 60%,transparent),transparent 75%) 100% 0 / 42% 220%,
+    radial-gradient(ellipse at 100% 45%, color-mix(in srgb,#8fb6ff 52%,transparent),transparent 72%) 100% 0 / 76% 260%;
+  background-repeat:no-repeat;
+  -webkit-mask-image:linear-gradient(90deg,transparent,#000 92%);
+  mask-image:linear-gradient(90deg,transparent,#000 92%);
+  animation:sessionListAuroraDrift 7s ease-in-out infinite alternate;
+}
+@keyframes sessionListAuroraDrift {
+  to { background-position:100% 100%,100% 65%,100% 90%; }
+}
+.sessionLaneDrawer[data-layout="list"] .sessionLaneDrawerItem { color:inherit }
+/* Let the shared row/tab hover cascade remain visible through its button. */
+.sessionLaneDrawer[data-layout="list"] .sessionLaneDrawerItem:hover,
+.sessionLaneDrawer[data-layout="list"] .sessionLaneDrawerItem:focus-visible { background:transparent }
+.sessionLaneDrawer[data-layout="list"] .sessionLaneDrawerCard:not(.marked):not(.current):not(.running):not(.unread) { color:var(--muted) }
+.sessionLaneDrawer[data-layout="list"] .sessionLaneDrawerCard { border-left:2px solid transparent }
+.sessionLaneDrawer[data-layout="list"] .sessionLaneDrawerCard.current { border-left-color:var(--session-tab-accent,var(--accent)) }
+/* Compact metadata must remain legible over the canonical marked backdrop. */
+.sessionLaneDrawer[data-layout="list"] .sessionLaneDrawerItemMeta { color:var(--text) }
+.sessionLaneDrawer[data-layout="list"] .sessionLaneDrawerStatus { color:inherit }
+.sessionLaneDrawer[data-layout="list"] .sessionLaneDrawerCard.unread .sessionLaneDrawerItemTitle:before { content:none }
+.sessionLaneDrawer[data-layout="list"] .sessionLaneDrawerCard.unread:not(.current) .sessionLaneDrawerItemTitle { font-weight:800 }
+@media (prefers-reduced-motion:reduce) {
+  .sessionLaneDrawer[data-layout="list"] .sessionLaneDrawerCard > .auroraRibbon { animation:none }
+}
+/* Card viewports clip old transcript lines, not header/status; empty tracks remain. */
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerSection { display:grid;grid-template-columns:repeat(auto-fill,minmax(min(calc((100% - 8px) / 2),180px),1fr));gap:8px }
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerCard { box-sizing:border-box;aspect-ratio:2/3;min-width:0;min-height:0;border:1px solid var(--border);border-radius:10px }
+/* Current-session ownership is distinct from marker color, unread and focus.
+   An inset overlay keeps card/grid geometry and the aurora ribbon unchanged. */
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerCard.current { border-color:var(--accent) }
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerCard.current::after { content:"";position:absolute;inset:0;z-index:4;pointer-events:none;border:2px solid var(--accent);border-radius:inherit;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bg) 70%,transparent) }
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerCard.current .sessionLaneDrawerItem:focus-visible { outline-offset:-5px }
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerHeading,.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerEmpty { grid-column:1/-1 }
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerItem { padding:0 7px 6px;height:100%!important;min-height:0!important;overflow:hidden }
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerItemCopy { height:100%;min-height:0;overflow:hidden;flex-direction:column;align-items:stretch;gap:1px }
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerItemTitle { flex:0 0 auto;box-sizing:border-box;margin:0 28px;min-height:36px;max-height:36px;flex-shrink:0;display:flex;align-items:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:16px;font-size:11px }
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerItemNote { display:none!important }
+.sessionLaneDrawer[data-layout="cards"] :is(.sessionLaneDragHandle,.sessionLaneDrawerActions) { top:0;width:36px!important;height:36px!important;min-width:36px!important;min-height:36px!important }
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDragHandle { left:0 }
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerActions { right:0 }
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerPreview { flex:1;min-height:0;overflow:hidden;margin-top:2px }
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerItemMeta { margin-top:3px;flex-shrink:0;flex-wrap:nowrap;white-space:nowrap;overflow:hidden }
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerStatus { flex-shrink:0 }
+/* The body is a passive miniature of the shared minimal transcript, not a
+   second typography system. Zoom participates in layout (unlike transforms),
+   so the compensated source width cannot enlarge the card's scroll geometry.
+   CSS zoom is supported by current Chromium, WebKit and Firefox (Baseline 2024). */
+.sessionLaneDrawerItem { font:inherit }
+.sessionLaneDrawerPreview { position:relative;display:flex;flex-direction:column;justify-content:flex-end;height:160px;min-width:0;overflow:hidden;color:var(--text);margin-top:7px;pointer-events:none;contain:layout paint }
+/* Auto bottom margin places short content at the top. Once content exceeds
+   the viewport it resolves to zero, clipping only older lines above the tail. */
+.sessionPreviewTranscript { --preview-scale:.5;flex-shrink:0;margin-bottom:auto;width:100%;zoom:var(--preview-scale);display:flex;flex-direction:column;gap:0;font:inherit;text-align:left }
+.sessionPreviewTruncated { display:block;color:var(--muted);font-style:italic }
+.sessionLaneDrawerStatus { margin-left:auto;font-weight:600 }
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerCard.unread .sessionLaneDrawerStatus { color:var(--accent) }
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerCard.running .sessionLaneDrawerStatus { color:var(--success,var(--accent)) }
+.sessionLaneDrawerCard.unread .sessionLaneDrawerItemTitle:before { content:"";display:inline-block;width:6px;height:6px;margin-right:6px;border-radius:50%;background:var(--accent) }
+.sessionLaneDrawer [hidden] { display:none!important }
 /* Lane drawer interaction fixes */
 .sessionLaneDrawerCard { touch-action:pan-y;transition:transform .12s ease,opacity .12s ease,background .12s ease,border-color .12s ease }
 .sessionLaneDrawerCard.reorder-pressed .sessionLaneDragHandle { color:var(--accent,#d8a657);cursor:grabbing }
@@ -1286,19 +1374,42 @@ body.hasPinnedSessions .app {
 .sessionLaneDrawerDropSlot { box-sizing:border-box;flex:0 0 auto;border-bottom:1px solid transparent }
 .sessionLaneDrawerCard.settling { z-index:2;transition:transform .18s cubic-bezier(.2,.8,.2,1),opacity .18s ease }
 @media (prefers-reduced-motion:reduce){.sessionLaneDrawerCard{transition:none!important}}
-.sessionLaneDrawerItem,.sessionLaneDrawerItemCopy { min-width:0;overflow:visible }
-.sessionLaneDrawerItemTitle,.sessionLaneDrawerItemNote { white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:1.3 }
-.sessionLaneDrawerItemMeta { overflow:visible;white-space:normal;flex-wrap:wrap }
 .sessionLaneDrawerBackdrop~.sessionActionsMenu { z-index:1301 }
+.sessionNoteEditorError{margin:8px 0;color:var(--error,#f07b72);font-size:12px}
 .sessionNoteEditorBackdrop{position:fixed;inset:0;z-index:1700;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.64)}
 @media(max-width:640px){.sessionNoteEditorBackdrop{align-items:start;padding-top:max(16px,8dvh)}.sessionNoteEditor{max-height:calc(100dvh - 32px);overflow:auto}}
 .sessionNoteEditor{box-sizing:border-box;width:min(520px,100%);padding:14px;border:1px solid var(--border);border-radius:12px;background:var(--panel);box-shadow:0 18px 50px rgba(0,0,0,.5)}.sessionNoteEditor label{display:flex;flex-direction:column;gap:9px;color:var(--text);font-size:13px;font-weight:650}.sessionNoteEditorInput{box-sizing:border-box;width:100%;min-height:120px;padding:9px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font:inherit;line-height:1.45;resize:vertical}.sessionNoteEditor>div{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}.sessionNoteEditor button{min-height:32px!important;height:32px!important;padding:0 12px;border:1px solid var(--border);border-radius:8px;background:var(--bg-hover);color:var(--text)}.sessionNoteEditor button[type=submit]{border-color:color-mix(in srgb,var(--accent,#d8a657) 55%,var(--border));color:var(--accent,#d8a657)}
 /* Compact session inspector */
+.sessionInspectorLanes .customLaneChoice { grid-column:span 2;display:flex;align-items:center;justify-content:flex-start;gap:5px;padding:0 5px!important;font:inherit;font-size:10px;min-width:0 }
+.sessionInspectorLanes .customLaneChoice span { overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0 }
 .sessionInspectorBackdrop{position:fixed;inset:0;z-index:1500;background:rgba(0,0,0,.22);opacity:0;transition:opacity .12s}.sessionInspectorBackdrop.open{opacity:1}
-.sessionInspector{position:fixed;box-sizing:border-box;width:min(300px,calc(100vw - 16px));border:1px solid #353735;border-radius:13px;background:color-mix(in srgb,var(--panel) 98%,black);box-shadow:0 18px 45px rgba(0,0,0,.6);overflow:hidden;color:var(--text)}
+.sessionInspector{position:fixed;box-sizing:border-box;width:min(300px,calc(100vw - 16px));border:1px solid #353735;border-radius:13px;background:color-mix(in srgb,var(--panel) 98%,black);box-shadow:0 18px 45px rgba(0,0,0,.6);max-height:calc(100dvh - 16px);overflow-y:auto;color:var(--text)}
 .sessionInspector>header{height:36px;display:flex;align-items:center;padding:0 11px;border-bottom:1px solid var(--border)}.sessionInspector>header strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:650}
 .sessionInspectorRow{display:flex;align-items:center;gap:7px;padding:7px 9px}.sessionInspectorRow>span{flex:0 0 43px;color:var(--muted);font-size:10px}.sessionInspectorLanes{flex:1;display:grid;grid-template-columns:repeat(4,1fr);gap:3px}.sessionInspectorLanes button{height:29px!important;min-height:29px!important;padding:0!important;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--muted);display:grid;place-items:center}.sessionInspectorLanes button:hover{background:var(--bg-hover);color:var(--text)}.sessionInspectorLanes button.selected{border-color:#575a56;background:rgba(255,255,255,.05);color:var(--text)}.sessionInspectorLanes svg{width:14px;height:14px;fill:currentColor}
 .sessionInspectorBuckets{display:flex;align-items:center;gap:10px}.sessionInspectorBuckets button{box-sizing:border-box;width:15px!important;height:15px!important;min-width:15px!important;min-height:15px!important;padding:0!important;border:2px solid color-mix(in srgb,var(--panel) 94%,black);border-radius:50%;background:var(--session-marker-color);box-shadow:0 0 0 1px color-mix(in srgb,var(--text) 26%,transparent)}.sessionInspectorBuckets button.selected{box-shadow:0 0 0 2px white}
 .sessionInspectorNoteSection{padding:2px 9px 9px}.sessionInspectorNoteLabel{display:block;margin:0 2px 5px;color:var(--muted);font-size:10px}.sessionInspectorNote{box-sizing:border-box;width:100%;height:auto!important;min-height:42px!important;padding:7px 8px;border:1px solid color-mix(in srgb,var(--border) 78%,transparent);border-radius:7px;background:color-mix(in srgb,var(--bg) 76%,transparent);color:var(--text);display:flex;align-items:flex-start;gap:8px;text-align:left;font:11px inherit;line-height:1.4}.sessionInspectorNote:hover,.sessionInspectorNote:focus-visible{border-color:color-mix(in srgb,var(--accent,#d8a657) 45%,var(--border));background:var(--bg-hover)}.sessionInspectorNote.empty{min-height:36px!important;color:var(--muted)}.sessionInspectorNoteText{flex:1;min-width:0;max-height:72px;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere}.sessionInspectorNoteEdit{flex:0 0 auto;color:var(--accent,#d8a657);font-size:10px;font-weight:650}
 .sessionInspector>footer{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-top:1px solid var(--border)}.sessionInspector>footer[data-action-count="3"]{grid-template-columns:repeat(3,minmax(0,1fr))}.sessionInspector>footer button{box-sizing:border-box;min-width:0;height:34px!important;min-height:34px!important;padding:0 5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;border-right:1px solid var(--border);background:transparent;color:var(--muted);font:inherit}.sessionInspector>footer button:last-child{border:0}.sessionInspector>footer button:hover:not(:disabled){background:var(--bg-hover);color:var(--text)}.sessionInspector>footer button.danger{color:var(--danger)}.sessionInspector>footer button:disabled{opacity:.35}
 .sessionInspectorPressing{filter:brightness(1.14)}
+
+/* Focus zoom: outgoing native snapshot + hittable live incoming WAAPI surface.
+   No root/chrome capture, incoming snapshot, or geometry morph. */
+html.overviewFocusTransition, html.overviewFocusTransition * { view-transition-name:none !important }
+html.overviewFocusTransition::view-transition { pointer-events:none }
+html.overviewFocusTransition::view-transition-group(overview-conversation),
+html.overviewFocusTransition::view-transition-group(overview-panel) { animation:none; overflow:clip }
+html.overviewFocusTransition::view-transition-old(overview-conversation),
+html.overviewFocusTransition::view-transition-old(overview-panel) {
+  animation-duration:230ms; animation-timing-function:cubic-bezier(.2,.75,.25,1);
+  animation-fill-mode:both; mix-blend-mode:normal; transform-origin:var(--overview-outgoing-origin,50% 50%);
+}
+html.overviewFocusTransition::view-transition-group(overview-panel),
+html.overviewFocusTransition::view-transition-group(overview-conversation) { z-index:1 }
+html[data-overview-direction="session"]::view-transition-old(overview-panel) { animation-name:overview-focus-out }
+html[data-overview-direction="overview"]::view-transition-old(overview-conversation) { animation-name:overview-focus-back-out }
+@keyframes overview-focus-out { to { opacity:0; transform:scale(1.045) } }
+@keyframes overview-focus-back-out { to { opacity:0; transform:scale(.955) } }
+@media(prefers-reduced-motion:reduce) {
+  html.overviewFocusTransition::view-transition-group(*),
+  html.overviewFocusTransition::view-transition-old(*),
+  html.overviewFocusTransition::view-transition-new(*) { animation:none !important }
+}

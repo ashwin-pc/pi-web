@@ -55,6 +55,7 @@ interface MockSessionOptions {
   broadcast(value: unknown): void;
   isCurrentSession(session: PiWebSession): boolean;
   currentState(): unknown;
+  observeResponsePreview?(session: PiWebSession, event: Record<string, unknown>): void;
 }
 
 export function createMockHarness(options: MockSessionOptions) {
@@ -253,7 +254,7 @@ export function createMockHarness(options: MockSessionOptions) {
       if (!message) return;
       appendMockMessage({ role: "user", content: message, timestamp: new Date().toISOString() });
       broadcastQueueUpdate();
-      broadcastPiEvent({ type: "message_end", message: { role: "user", content: message } });
+      broadcastPiEvent({ type: "message_end", message: mockMessages.at(-1) });
     }
 
     function setRuntimeStartedAt(startedAt = new Date().toISOString(), lastActivityAt = startedAt) {
@@ -277,6 +278,7 @@ export function createMockHarness(options: MockSessionOptions) {
     }
 
     function broadcastPiEvent(input: Record<string, unknown>, activityAt?: string | false) {
+      options.observeResponsePreview?.(mockSession, input);
       const lastActivityAt = activityAt === false ? runtimeLastActivityAt : markRuntimeActivity(activityAt || new Date().toISOString());
       const event = lastActivityAt ? { ...input, lastActivityAt } : input;
       const mapped = mapPiEvent(event as unknown as AgentSessionEvent);
@@ -582,7 +584,7 @@ export function createMockHarness(options: MockSessionOptions) {
           return isCurrentMockRun() && Boolean(mockSession.isStreaming || mockSession.isRetrying || mockSession.isCompacting);
         };
         appendMockMessage({ role: "user", content: message, timestamp: new Date().toISOString() });
-        broadcastPiEvent({ type: "message_end", message: { role: "user", content: message } });
+        broadcastPiEvent({ type: "message_end", message: mockMessages.at(-1) });
         const withCompaction = /compact|compaction/i.test(message);
         if (withCompaction) {
           await runMockCompaction(undefined, /slow/i.test(message));

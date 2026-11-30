@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openAllLaneOverview } from "./helpers/sessionOverview.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import { openSessionDrawerFooterAction } from "./helpers/sessionDrawer.js";
@@ -79,9 +80,13 @@ test("successful new session warns and stays read-only even when pin-new is disa
   expect((await page.request.patch("/api/settings", { data: { defaults: { pinNewSessions: false } } })).ok()).toBe(true);
   let newId = "";
   let afterWarningMutations = 0;
+  const unexpectedMutations: Array<{ url: string; method: string; body: string | null }> = [];
   let delivered = false;
   await page.route("**/api/session-ui-state**", async (route) => {
-    if (delivered && route.request().method() !== "GET") afterWarningMutations += 1;
+    if (delivered && route.request().method() !== "GET") {
+      afterWarningMutations += 1;
+      unexpectedMutations.push({ url: route.request().url(), method: route.request().method(), body: route.request().postData() });
+    }
     await route.continue();
   });
   await page.route("**/api/sessions/new", async (route) => {
@@ -104,7 +109,7 @@ test("successful new session warns and stays read-only even when pin-new is disa
   expect(delivered).toBe(true);
   await expect.poll(() => new URL(page.url()).searchParams.get("sessionId")).toBe(newId);
   await expectReadOnlyChat(page, "synthetic new-session warning chat");
-  expect(afterWarningMutations).toBe(0);
+  expect(afterWarningMutations, JSON.stringify(unexpectedMutations)).toBe(0);
   const created = await page.request.get(`/api/state?sessionId=${encodeURIComponent(newId)}`);
   expect(created.ok()).toBe(true);
   expect((await created.json()).sessionId).toBe(newId);
@@ -249,7 +254,7 @@ test("successful deletion warns and stays read-only while the active chat remain
   await expect(page.locator('.sessionBarTab.pinned[data-session-id="mock-current"]')).toBeVisible();
   await drawer.getByRole("button", { name: "Close sessions" }).click();
   await expect(drawer).toBeHidden();
-  await page.locator(".sessionLayersButton").click();
+  await openAllLaneOverview(page);
   await expect(page.locator(`.sessionLaneDrawerCard[data-session-id="${olderId}"]`)).toHaveCount(0);
   await expect(page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"]')).toBeVisible();
   await page.keyboard.press("Escape");

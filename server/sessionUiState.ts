@@ -3,7 +3,8 @@ import { dirname } from "node:path";
 
 export type SessionMarkerColorId = "blue" | "purple" | "yellow" | "red" | "green" | "orange" | "cyan" | "pink";
 
-export type SessionLaneId = "pinned" | "parked" | "bookmarks";
+import { defaultLaneDefinitions, isBuiltinLane, sessionLaneDefinitions, type SessionLaneId, type SessionLaneDefinition } from "./shared/sessionLanes.js";
+export type { SessionLaneId, SessionLaneDefinition } from "./shared/sessionLanes.js";
 export type SessionLaneEntry = { sessionId: string; lane: SessionLaneId; cwd?: string; since: string };
 
 export type SessionNote = {
@@ -37,7 +38,8 @@ export type SessionOrigin = {
 };
 
 export type SessionUiState = {
-  version: 3;
+  version: 4;
+  laneDefinitions: SessionLaneDefinition[];
   revision: number;
   initialized: boolean;
   lanes: SessionLaneEntry[];
@@ -54,6 +56,8 @@ export type SessionUiState = {
 };
 
 export type SessionUiStatePatch = Partial<{
+  laneSchemaVersion: unknown;
+  laneDefinitions: unknown;
   lanes: unknown;
   pinnedSessions: unknown; // legacy v1 patch alias
   sessionNotes: unknown;
@@ -92,7 +96,8 @@ const legacyBucketToColor: Record<string, SessionMarkerColorId> = {
 };
 
 export const defaultSessionUiState: SessionUiState = {
-  version: 3,
+  version: 4,
+  laneDefinitions: defaultLaneDefinitions(),
   revision: 0,
   initialized: false,
   lanes: [],
@@ -152,11 +157,11 @@ function normalizeBucketOrder(value: unknown): SessionMarkerColorId[] {
   return [...ordered, ...defaultBucketOrder.filter((color) => !seen.has(color))];
 }
 
-function normalizeLaneEntry(value: unknown): SessionLaneEntry | undefined {
+function normalizeLaneEntry(value: unknown, definitions = defaultLaneDefinitions()): SessionLaneEntry | undefined {
   if (!isRecord(value)) return undefined;
   const sessionId = typeof value.sessionId === "string" ? value.sessionId.trim() : "";
   const lane = value.lane;
-  if (!sessionId || (lane !== "pinned" && lane !== "parked" && lane !== "bookmarks")) return undefined;
+  if (!sessionId || typeof lane !== "string" || !definitions.some((entry) => entry.id === lane)) return undefined;
   const cwd = typeof value.cwd === "string" && value.cwd.trim() ? value.cwd.trim() : undefined;
   const parsedSince = typeof value.since === "string" ? new Date(value.since) : new Date(NaN);
   const since = Number.isNaN(parsedSince.getTime()) ? new Date().toISOString() : parsedSince.toISOString();
@@ -192,6 +197,7 @@ export function migrateSessionUiState(raw: unknown): unknown {
     };
     version = 3;
   }
+  if (version === 3) value = { ...value, version: 4, laneDefinitions: defaultLaneDefinitions() };
   return value;
 }
 
@@ -256,7 +262,12 @@ export function normalizeSessionUiState(value: unknown): SessionUiState {
   if (typeof value.revision === "number" && Number.isSafeInteger(value.revision) && value.revision >= 0) state.revision = value.revision;
   if (typeof value.initialized === "boolean") state.initialized = value.initialized;
 
-  if (Array.isArray(value.lanes)) state.lanes = uniqueBy(value.lanes.map(normalizeLaneEntry).filter(Boolean) as SessionLaneEntry[], (item) => item.sessionId);
+  state.laneDefinitions = sessionLaneDefinitions(value.laneDefinitions ?? defaultLaneDefinitions());
+  if (Array.isArray(value.lanes)) {
+    const entries = value.lanes.map((item) => normalizeLaneEntry(item, state.laneDefinitions));
+    if (entries.some((item) => !item)) throw new Error("Invalid or unknown session lane");
+    state.lanes = uniqueBy(entries as SessionLaneEntry[], (item) => item.sessionId);
+  }
 
   const notes = Array.isArray(value.sessionNotes) ? value.sessionNotes.map(normalizeSessionNote).filter(Boolean) as SessionNote[] : [];
   const migratedLaneNotes = Array.isArray(value.lanes) ? value.lanes.map(normalizeSessionNote).filter(Boolean) as SessionNote[] : [];
@@ -291,10 +302,27 @@ export function normalizeSessionUiState(value: unknown): SessionUiState {
 export function applySessionUiStatePatch(current: SessionUiState, patch: unknown): SessionUiState {
   if (!isRecord(patch)) return cloneState(current);
   const next = cloneState(current);
+  if ("pinnedSessions" in patch && (!Array.isArray(patch.pinnedSessions) || !patch.pinnedSessions.every((item) => isRecord(item) && typeof item.id === "string" && item.id.trim() && (item.cwd === undefined || typeof item.cwd === "string")))) throw new SessionUiStatePreconditionError(400, "Invalid legacy pinned sessions");
 
-  if ("lanes" in patch && Array.isArray(patch.lanes)) next.lanes = uniqueBy(patch.lanes.map(normalizeLaneEntry).filter(Boolean) as SessionLaneEntry[], (item) => item.sessionId);
+  if ("laneDefinitions" in patch) {
+    if (patch.laneSchemaVersion !== 4) throw new SessionUiStateConflictError(current.revision, "lane_schema_upgrade_required: Refresh this tab before editing lanes");
+    let definitions: SessionLaneDefinition[];
+    try { definitions = sessionLaneDefinitions(patch.laneDefinitions); }
+    catch (error) { throw new SessionUiStatePreconditionError(400, String(error)); }
+    if (!current.laneDefinitions.every((item, index) => definitions[index]?.id === item.id && definitions[index]?.name === item.name)) throw new SessionUiStateConflictError(current.revision, "Lanes are create-only; refresh before editing lanes");
+    next.laneDefinitions = definitions;
+  }
+  if ("lanes" in patch && !Array.isArray(patch.lanes)) throw new SessionUiStatePreconditionError(400, "lanes must be an array");
+  if ("lanes" in patch && Array.isArray(patch.lanes)) {
+    if (patch.laneSchemaVersion !== 4 && current.laneDefinitions.some((lane) => !isBuiltinLane(lane.id))) throw new SessionUiStateConflictError(current.revision, "lane_schema_upgrade_required: Refresh this tab before editing lanes");
+    const entries = patch.lanes.map((item) => normalizeLaneEntry(item, next.laneDefinitions));
+    if (entries.some((item) => !item) || new Set(entries.map((item) => item!.sessionId)).size !== entries.length) throw new SessionUiStatePreconditionError(400, "Invalid or unknown session lane");
+    next.lanes = entries as SessionLaneEntry[];
+  }
   else if ("pinnedSessions" in patch && Array.isArray(patch.pinnedSessions)) {
     const existingPinned = new Map(next.lanes.filter((item) => item.lane === "pinned").map((item) => [item.sessionId, item]));
+    const protectedIds = new Set(next.lanes.filter((item) => !isBuiltinLane(item.lane)).map((item) => item.sessionId));
+    if (patch.pinnedSessions.some((item) => isRecord(item) && protectedIds.has(typeof item.id === "string" ? item.id.trim() : ""))) throw new SessionUiStateConflictError(current.revision, "lane_schema_upgrade_required: Refresh this tab before moving a grouped session");
     const pinned = patch.pinnedSessions.map((item) => isRecord(item) ? normalizeLaneEntry({ sessionId: item.id, lane: "pinned", cwd: item.cwd, since: existingPinned.get(typeof item.id === "string" ? item.id.trim() : "")?.since || new Date().toISOString() }) : undefined).filter(Boolean) as SessionLaneEntry[];
     next.lanes = [...uniqueBy(pinned, (item) => item.sessionId), ...next.lanes.filter((item) => item.lane !== "pinned")];
   }
@@ -341,10 +369,10 @@ export function applySessionUiStatePatch(current: SessionUiState, patch: unknown
 function validPersistedState(raw: unknown): SessionUiState {
   if (!isRecord(raw)) throw new Error("Invalid session UI state object");
   const version = raw.version === undefined ? 1 : raw.version;
-  // Persisted v2/v3 always include lanes; legacy v1 always includes pinnedSessions.
+  // Persisted v2/v3/v4 always include lanes; legacy v1 always includes pinnedSessions.
   // Revision-only and preference-only fragments are damaged files, not empty history.
-  if ((version === 1 && !Array.isArray(raw.pinnedSessions)) || ((version === 2 || version === 3) && !Array.isArray(raw.lanes))) throw new Error("Incomplete session UI state");
-  if (!Number.isSafeInteger(version) || (version as number) < 1 || (version as number) > 3) throw new Error(`Unsupported session UI state version ${String(version)}`);
+  if ((version === 1 && !Array.isArray(raw.pinnedSessions)) || ((version === 2 || version === 3 || version === 4) && !Array.isArray(raw.lanes))) throw new Error("Incomplete session UI state");
+  if (!Number.isSafeInteger(version) || (version as number) < 1 || (version as number) > 4) throw new Error(`Unsupported session UI state version ${String(version)}`);
   if (raw.revision !== undefined && (!Number.isSafeInteger(raw.revision) || (raw.revision as number) < 0)) throw new Error("Invalid session UI state revision");
   if (raw.initialized !== undefined && raw.initialized !== true) throw new Error("Invalid persisted initialization marker");
   const arrays = ["lanes", "sessionNotes", "pinnedFolders", "favoriteFolders", "sessionMarkers", "sessionUnreadStates", "sessionOrigins", "allowedMarkerColors", "bucketOrder"];
@@ -356,9 +384,10 @@ function validPersistedState(raw: unknown): SessionUiState {
   if ("bucketLabels" in raw && (!isRecord(raw.bucketLabels) || !Object.entries(raw.bucketLabels).every(([key, label]) => normalizeMarkerColor(key) && typeof label === "string"))) throw new Error("Invalid bucketLabels");
   const migrated = migrateSessionUiState(raw);
   if (!isRecord(migrated)) throw new Error("Invalid migrated state");
+  const definitions = sessionLaneDefinitions(migrated.laneDefinitions);
   const timestamp = (value: unknown) => value === undefined || (typeof value === "string" && !Number.isNaN(Date.parse(value)));
   const entries: [string, (item: unknown) => boolean][] = [
-    ["lanes", (item) => Boolean(normalizeLaneEntry(item)) && isRecord(item) && typeof item.since === "string" && timestamp(item.since) && (item.cwd === undefined || typeof item.cwd === "string")],
+    ["lanes", (item) => Boolean(normalizeLaneEntry(item, definitions)) && isRecord(item) && typeof item.since === "string" && timestamp(item.since) && (item.cwd === undefined || typeof item.cwd === "string")],
     ["sessionNotes", (item) => Boolean(normalizeSessionNote(item)) && isRecord(item) && timestamp(item.updatedAt)],
     ["sessionMarkers", (item) => Boolean(normalizeSessionMarker(item)) && isRecord(item) && timestamp(item.updatedAt)],
     ["sessionUnreadStates", (item) => Boolean(normalizeSessionUnreadState(item)) && isRecord(item) && timestamp(item.unreadAt) && timestamp(item.updatedAt)],
@@ -426,7 +455,7 @@ export function createSessionUiStateStore(file: string, hooks: { beforeLoad?: ()
     if (!primaryMissing) {
       try {
         const raw = JSON.parse(await readFile(file, "utf-8"));
-        if (isRecord(raw) && typeof raw.version === "number" && raw.version > 3) throw new SessionUiStateUnavailableError(`Unsupported session UI state version ${raw.version}`);
+        if (isRecord(raw) && typeof raw.version === "number" && raw.version > 4) throw new SessionUiStateUnavailableError(`Unsupported session UI state version ${raw.version}`);
       } catch (error) { if (error instanceof SessionUiStateUnavailableError) throw error; }
     }
     let recovered: SessionUiState | undefined;

@@ -3,20 +3,25 @@ import { sessionTabBox } from "./helpers/sessionBar.js";
 
 test("tab coordinate preparation survives replacement while layout is settling", async ({ page }) => {
   await page.setContent(`
-    <style>@keyframes settling { to { transform: translateX(40px); } }</style>
-    <div id="tab" style="position:absolute;left:10px;top:10px;width:100px;height:40px;animation:settling 1s linear infinite">Initial tab</div>
+    <div id="tab" style="position:absolute;left:10px;top:10px;width:100px;height:40px">Initial tab</div>
   `);
   const tab = page.locator("#tab");
   await expect(tab).toBeVisible();
+  const pinned = await tab.elementHandle();
+  expect(pinned).not.toBeNull();
   await tab.evaluate(element => {
     // Keep layout unsettled while startup replaces its tab DOM. The old helper
     // resolves one handle then waits for stability on that soon-detached node.
     // Drive the replacement by animation frames, not a wall-clock sleep.
     let frame = 0;
     const hydrate = () => {
-      if (++frame < 30) { requestAnimationFrame(hydrate); return; }
+      if (++frame < 30) {
+        // Geometry advances on every frame, including the first: a pending CSS
+        // animation can legitimately sample its zero position twice at startup.
+        (element as HTMLElement).style.left = `${10 + frame}px`;
+        requestAnimationFrame(hydrate); return;
+      }
       const replacement = element.cloneNode(true) as HTMLElement;
-      replacement.style.animation = "none";
       replacement.style.left = "180px";
       replacement.style.width = "160px";
       replacement.textContent = "Hydrated tab";
@@ -25,7 +30,11 @@ test("tab coordinate preparation survives replacement while layout is settling",
     requestAnimationFrame(hydrate);
   });
 
+  // Negative control: the old pinned-handle stability wait fails on replacement.
+  // Run concurrently so the positive helper still observes unsettled geometry.
+  const oldNegative = expect(pinned!.scrollIntoViewIfNeeded()).rejects.toThrow(/not attached|detached/i);
   const box = await sessionTabBox(tab);
+  await oldNegative;
   await expect(tab).toHaveText("Hydrated tab");
   expect(box).toEqual({ x: 180, y: 10, width: 160, height: 40 });
 });

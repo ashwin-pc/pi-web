@@ -35,6 +35,24 @@ test("Minimal is selectable, persisted across reload, and can switch back", asyn
   await expect(page.locator("html")).toHaveAttribute("data-density", "compact");
 });
 
+test("runtime errors retain canonical collapsed defaults and intentional toggles", async ({ page }) => {
+  let density = "compact";
+  await page.route("**/api/settings", route => route.request().method() === "GET" ? route.fulfill({ json: { settings: { appearance: { density } } } }) : route.continue());
+  for (density of ["compact", "minimal"]) {
+    await page.request.post("/api/mock/reset");
+    await page.goto("/"); await expect(page.locator("html")).toHaveAttribute("data-density", density);
+    await page.locator("#prompt").fill("provider error"); await page.locator("#primaryButton").click();
+    const card = page.locator(".runtimeErrorCard").last();
+    await expect(card).toBeVisible();
+    await expect(card).toHaveClass(/toolCard--compactCollapsed/);
+    await expect(card.locator(".toolCardExpandToggle")).toHaveAttribute("aria-expanded", "false");
+    await expect(card.locator(".toolCardBody")).toBeHidden();
+    await card.locator(".toolCardExpandToggle").click();
+    await expect(card).not.toHaveClass(/toolCard--compactCollapsed/);
+    await expect(card.locator(".toolCardBody")).toBeVisible();
+  }
+});
+
 test("every activity run folds; prose, notices, and errors remain boundaries", async ({ page }) => {
   // Density is global on the shared mock server, so another project can change it
   // between beforeEach's PATCH and this page's startup settings request.

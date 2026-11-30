@@ -1,4 +1,10 @@
 import type { ApiClient } from "../app/api.js";
+import { ResponsePreviews } from "./responsePreviews.js";
+import { renderTranscriptPreview } from "./transcriptPreview.js";
+import { installOverviewGesture } from "./overviewGesture.js";
+import { createOverviewTransition } from "./overviewTransition.js";
+import { createOverviewRestoration, readOverviewPreferences, writeOverviewPreferences } from "./overviewPreferences.js";
+import type { ResponsePreview } from "../../server/shared/responsePreview.js";
 import type { AppElements } from "../app/elements.js";
 import { iconElement, setIcon, type IconName } from "../app/icons.js";
 import { blurActiveEditableOnMobile } from "../app/focus.js";
@@ -11,7 +17,9 @@ import { SessionUiCoordinator, type UiIntent } from "./sessionUiSync.js";
 import { activeWorkersFrom, runningChildIdsOf, sessionIndicatorKind, waitingInfoFrom, type ActiveWorker, type WaitingInfo } from "./lineage.js";
 import { buildSpawnWorkerForest, deriveWorkerBranchView, type WorkerBranchView } from "./workerBranches.js";
 import { buildSessionInspector } from "./sessionInspector.js";
-import { sessionLaneIcon, sessionLaneMeta } from "./lanes.js";
+import { sessionLaneIcon } from "./lanes.js";
+import { laneName } from "../../server/shared/sessionLanes.js";
+import { renderSessionActivity } from "./sessionActivity.js";
 import { emptySessionCandidates, queueNewSession, reusableEmptySession } from "./newSession.js";
 import { animateReorderLayout, edgeScrollVelocity, insertionIndex, prefersReducedReorderMotion } from "../components/reorderMotion.js";
 import { openFolderPicker as showFolderPicker, type FolderListing } from "../files/folderPicker.js";
@@ -26,6 +34,8 @@ export async function fetchSessionList(url: string, headers: HeadersInit, timeou
 export type SessionsController = {
   init: () => void;
   refreshSessions: () => Promise<void>;
+  updateResponsePreview: (sessionId: string, preview: ResponsePreview) => void;
+  reconcileResponsePreviews: () => void;
   setSessionDrawerOpen: (open: boolean) => void;
   startNewSession: (cwd?: string) => Promise<void>;
   toggleCurrentSessionPin: () => void;
@@ -113,16 +123,15 @@ function shouldCloseDrawerAfterSessionSwitch() {
 const knownSessionCwdsStorageKey = "pi-web-known-session-cwds";
 const sessionDrawerOpenStorageKey = "pi-web-session-drawer-open";
 const sessionLaneFocusStorageKey = "pi-web-session-lane-focus";
-const sessionLaneOrder: SessionLaneId[] = ["pinned", "parked", "bookmarks"];
 
 type PersistedLaneFocus = { lane: SessionLaneId; sessions: Partial<Record<SessionLaneId, string>> };
 
 function readPersistedLaneFocus(): PersistedLaneFocus {
   try {
     const value = JSON.parse(localStorage.getItem(sessionLaneFocusStorageKey) || "null") as Partial<PersistedLaneFocus> | null;
-    const lane = sessionLaneOrder.includes(value?.lane as SessionLaneId) ? value!.lane! : "pinned";
+    const lane = typeof value?.lane === "string" ? value.lane : "pinned";
     const sessions: Partial<Record<SessionLaneId, string>> = {};
-    for (const id of sessionLaneOrder) if (typeof value?.sessions?.[id] === "string") sessions[id] = value.sessions[id];
+    for (const [id, session] of Object.entries(value?.sessions ?? {})) if (typeof session === "string") sessions[id] = session;
     return { lane, sessions };
   } catch { return { lane: "pinned", sessions: {} }; }
 }
@@ -213,9 +222,29 @@ export function createSessions(options: {
   const SESSION_LIST_TTL_MS = 1000;
   let lastListFetchedAt = 0;
   let closeSessionActionsMenu: (() => void) | undefined;
-  let closeLaneDrawer: (() => void) | undefined;
-  let laneDrawerBucketFilter: SessionMarkerColorId | undefined;
+  const overviewTransition = createOverviewTransition(elements.messagesEl);
+  let closeLaneDrawer: ((select?: () => void, anchorSessionId?: string | null) => void) | undefined;
+  let removeLaneDrawer: (() => void) | undefined;
+  let laneDrawerReturnFocus: HTMLElement | undefined;
+  let updateLaneDrawerVisibility: (() => void) | undefined;
+  let cancelLaneDrawerReorder: (() => void) | undefined;
+  const overviewPreferences = readOverviewPreferences();
+  const overviewRestoration = createOverviewRestoration(overviewPreferences?.open === true);
+  let overviewIsOpen = overviewRestoration.pending;
+  let laneDrawerScrollTop = overviewPreferences?.scrollTop || 0;
+  let laneDrawerBucketFilter: SessionMarkerColorId | undefined = overviewPreferences?.bucket;
+  let laneDrawerShowRead = overviewPreferences?.showRead || false;
+  let laneDrawerSearch = overviewPreferences?.search || "";
+  let laneDrawerLayout: "list" | "cards" = overviewPreferences?.layout || "cards";
+  let laneDrawerEntries = "";
+  const responsePreviews = new ResponsePreviews(patchLaneDrawer, async (ids, signal) => {
+    const query = new URLSearchParams(ids.map((id) => ["id", id]));
+    const response = await fetch(`/api/sessions/response-previews?${query}`, { headers: api.headers(), signal });
+    if (!response.ok) throw new Error("Could not load response previews");
+    return (await response.json()).previews;
+  });
   let sessionPanelHandle: RightPanelHandle | undefined;
+  let sessionDrawerVisibilityRevision = 0;
   let currentSessionPinButton: HTMLButtonElement | undefined;
   let sessionSearchInput: HTMLInputElement | undefined;
   let sessionWorkerCollapseAllButton: HTMLButtonElement | undefined;
@@ -226,6 +255,7 @@ export function createSessions(options: {
   // Capture legacy input once, synchronously at construction. /api/state or
   // realtime may update AppState before auth permits the preferences GET.
   const legacyBootSeed = normalizeSessionUiState({
+    laneDefinitions: state.laneDefinitions,
     lanes: state.lanes,
     sessionNotes: state.sessionNotes,
     pinnedFolders: state.pinnedFolders,
@@ -261,6 +291,10 @@ export function createSessions(options: {
   let laneFilter: SessionLaneId | "all" = "all";
   const persistedLaneFocus = readPersistedLaneFocus();
   let focusedLane: SessionLaneId = persistedLaneFocus.lane;
+  let overviewLane: SessionLaneId = overviewPreferences?.lane || focusedLane;
+  const laneOrder = () => state.laneDefinitions.map((lane) => lane.id);
+  const laneStructureKey = () => JSON.stringify(state.laneDefinitions) + state.lanes.map((entry) => `${entry.sessionId}:${entry.lane}`).join("|");
+  const laneLabel = (id: SessionLaneId) => state.laneDefinitions.find((lane) => lane.id === id)?.name ?? "Lane";
   const focusedSessionByLane = persistedLaneFocus.sessions;
   function saveLaneFocus() { persistLaneFocus({ lane: focusedLane, sessions: focusedSessionByLane }); }
   function laneEntry(sessionId: string) { return state.lanes.find((entry) => entry.sessionId === sessionId); }
@@ -268,7 +302,7 @@ export function createSessions(options: {
   function noteForSession(sessionId: string) { return state.sessionNotes.find((entry) => entry.sessionId === sessionId)?.note; }
   function sessionsInLane(lane: SessionLaneId) { return state.lanes.filter((entry) => entry.lane === lane); }
   function syncPinnedProjection() { state.pinnedSessions = sessionsInLane("pinned").map((entry) => ({ id: entry.sessionId, ...(entry.cwd ? { cwd: entry.cwd } : {}) })); }
-  function commitLanes(order?: UiIntent) { const drawerScrollTop = document.querySelector<HTMLElement>(".sessionLaneDrawerBody")?.scrollTop; syncPinnedProjection(); persistSessionUiState({ lanes: state.lanes }, order); renderSessionList(cachedSessions); renderSessionBar(); if (drawerScrollTop !== undefined) openLaneDrawer(drawerScrollTop); }
+  function commitLanes(order?: UiIntent) { syncPinnedProjection(); persistSessionUiState({ lanes: state.lanes }, order); renderSessionList(cachedSessions); renderSessionBar(); }
   function commitSessionNotes() { const drawerScrollTop = document.querySelector<HTMLElement>(".sessionLaneDrawerBody")?.scrollTop; persistSessionUiState({ sessionNotes: state.sessionNotes }); renderSessionList(cachedSessions); renderSessionBar(); if (drawerScrollTop !== undefined) openLaneDrawer(drawerScrollTop); }
   function setSessionNote(sessionId: string, value: string) {
     if (!uiSync.ready) return;
@@ -279,28 +313,42 @@ export function createSessions(options: {
       : state.sessionNotes.filter((entry) => entry.sessionId !== sessionId);
     commitSessionNotes();
   }
-  function openSessionNoteEditor(title: string, initial: string, onCommit: (note: string) => void) {
-    document.querySelector(".sessionNoteEditorBackdrop")?.remove();
+  let closeSessionNoteEditor: (() => void) | undefined;
+  function openSessionNoteEditor(title: string, initial: string, onCommit: (note: string) => void, validate?: (value: string) => string | undefined) {
+    closeSessionNoteEditor?.();
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     const backdrop = document.createElement("div"); backdrop.className = "sessionNoteEditorBackdrop";
     const prompt = document.createElement("form"); prompt.className = "sessionNoteEditor"; prompt.setAttribute("role", "dialog"); prompt.setAttribute("aria-modal", "true"); prompt.setAttribute("aria-label", title);
     const label = document.createElement("label"); label.textContent = title;
     const input = document.createElement("textarea"); input.className = "sessionNoteEditorInput"; input.value = initial; input.placeholder = "Add a note…"; input.rows = 5; label.append(input);
-    const actions = document.createElement("div"); const cancel = document.createElement("button"); cancel.type = "button"; cancel.textContent = "Cancel"; const save = document.createElement("button"); save.type = "submit"; save.textContent = "Save"; actions.append(cancel, save); prompt.append(label, actions); backdrop.append(prompt); document.body.append(backdrop);
-    const onEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      close();
+    const error = document.createElement("p"); error.className = "sessionNoteEditorError"; error.id = "session-note-editor-error"; error.setAttribute("role", "alert"); error.hidden = true;
+    const actions = document.createElement("div"); const cancel = document.createElement("button"); cancel.type = "button"; cancel.textContent = "Cancel"; const save = document.createElement("button"); save.type = "submit"; save.textContent = "Save"; actions.append(cancel, save); prompt.append(label, error, actions); backdrop.append(prompt); document.body.append(backdrop);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!backdrop.isConnected) return;
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); return; }
+      if (event.key !== "Tab") return;
+      const first = input; const last = save;
+      if (!prompt.contains(document.activeElement) || event.shiftKey && document.activeElement === first) { event.preventDefault(); event.stopPropagation(); (event.shiftKey ? last : first).focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); event.stopPropagation(); first.focus(); }
     };
     const close = () => {
-      document.removeEventListener("keydown", onEscape, true);
+      document.removeEventListener("keydown", onKeyDown, true);
       backdrop.remove();
+      if (closeSessionNoteEditor === close) closeSessionNoteEditor = undefined;
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+      else { const drawer = document.querySelector<HTMLElement>(".sessionLaneDrawer"); (drawer?.querySelector<HTMLElement>('.sessionOverviewTabs [aria-selected="true"]') ?? drawer ?? document.querySelector<HTMLElement>(".sessionOverviewButton"))?.focus({ preventScroll: true }); }
     };
-    document.addEventListener("keydown", onEscape, true);
+    closeSessionNoteEditor = close;
+    document.addEventListener("keydown", onKeyDown, true);
     cancel.addEventListener("click", close); backdrop.addEventListener("click", (event) => { if (event.target === backdrop) close(); });
-    prompt.addEventListener("submit", (event) => { event.preventDefault(); const note = input.value.trim(); close(); onCommit(note); });
+    prompt.addEventListener("submit", (event) => {
+      event.preventDefault(); const note = input.value.trim(); const invalid = validate?.(note);
+      if (invalid) { error.textContent = invalid; error.hidden = false; input.setAttribute("aria-invalid", "true"); input.setAttribute("aria-describedby", error.id); input.focus(); return; }
+      close(); onCommit(note);
+    });
+    input.addEventListener("input", () => { error.hidden = true; input.removeAttribute("aria-invalid"); input.removeAttribute("aria-describedby"); });
     input.addEventListener("keydown", (event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); prompt.requestSubmit(); } });
-    requestAnimationFrame(() => { input.focus(); input.scrollIntoView({ block: "center", behavior: "smooth" }); });
+    requestAnimationFrame(() => { if (backdrop.isConnected) { input.focus(); input.scrollIntoView({ block: "nearest" }); } });
   }
   function editSessionNote(sessionId: string) { openSessionNoteEditor("Session note", noteForSession(sessionId) || "", (note) => setSessionNote(sessionId, note)); }
   function moveToLane(sessionId: string, lane: SessionLaneId, opts: { cwd?: string } = {}) {
@@ -331,13 +379,14 @@ export function createSessions(options: {
   function removeFromLanes(sessionId: string) { if (!uiSync.ready) return; const next = state.lanes.filter((entry) => entry.sessionId !== sessionId); if (next.length === state.lanes.length) return; const lane = laneOf(sessionId); state.lanes = next; if (lane && focusedSessionByLane[lane] === sessionId) delete focusedSessionByLane[lane]; saveLaneFocus(); commitLanes(); }
   function isStale(entry: SessionLaneEntry) { return entry.lane === "parked" && Date.now() - new Date(entry.since).getTime() > 14 * 864e5; }
   const sessionInspector = buildSessionInspector({
+    laneDefinitions: () => state.laneDefinitions,
     item: (sessionId) => { const live = cachedSessions.find((entry) => entry.id === sessionId); return { sessionId, name: live ? sessionTitle(live) : titleForSessionId(sessionId), lane: laneOf(sessionId), bucket: markerForSession(sessionId)?.color, note: noteForSession(sessionId), unread: Boolean(unreadStateForSession(sessionId)) }; },
     moveToLane: (sessionId, lane) => moveToLane(sessionId, lane, { cwd: cachedSessions.find((entry) => entry.id === sessionId)?.cwd || laneEntry(sessionId)?.cwd || state.currentCwd }),
     setBucket: (sessionId, color) => setSessionMarker(sessionId, color),
     bucketColors: () => bucketColors().map((color) => ({ id: color.id, label: markerColorLabel(color.id) })),
     editNote: editSessionNote,
     removeFromLanes,
-    openSession: (sessionId) => { void openSessionById(sessionId); },
+    openSession: (sessionId) => { if (closeLaneDrawer) closeLaneDrawer(() => { void openSessionById(sessionId); }, sessionId); else void openSessionById(sessionId); },
     setUnread: (sessionId, unread) => { (unread ? markSessionUnread(sessionId) : markSessionRead(sessionId)).catch((error) => addMessage("system", error instanceof Error ? error.message : String(error), "error")); },
   });
 
@@ -491,6 +540,7 @@ export function createSessions(options: {
   );
 
   async function startOrReuseSession(cwd: string | undefined, targetCwd: string, previousSessionId: string) {
+    const drawerVisibilityRevision = sessionDrawerVisibilityRevision;
     const wasDrawerOpen = !elements.sessionDrawer.hidden;
     const pinNewSessions = state.settings.defaults.pinNewSessions === true;
     let reusable: ReturnType<typeof reusableEmptySession>;
@@ -560,6 +610,8 @@ export function createSessions(options: {
       await refreshState();
       finishTranscriptLoading();
     }
+    // Session activation never owns a newer explicit panel open/close intent.
+    if (drawerVisibilityRevision !== sessionDrawerVisibilityRevision) return;
     if (shouldCloseDrawerAfterSessionSwitch()) {
       setSessionDrawerOpen(false);
     } else if (wasDrawerOpen) {
@@ -568,7 +620,8 @@ export function createSessions(options: {
     }
   }
 
-  function applySessionDrawerOpen(open: boolean) {
+  function applySessionDrawerOpen(open: boolean, visibilityChanged = true) {
+    if (visibilityChanged) sessionDrawerVisibilityRevision++;
     persistSessionDrawerOpen(open);
     document.body.classList.toggle("sessionDrawerOpen", open);
     if (!open) {
@@ -588,9 +641,10 @@ export function createSessions(options: {
       return;
     }
     if (open) blurActiveEditableOnMobile();
+    const visibilityChanged = elements.sessionDrawer.hidden === open;
     elements.sessionDrawer.hidden = !open;
     elements.sessionBackdrop.hidden = !open;
-    return applySessionDrawerOpen(open);
+    return applySessionDrawerOpen(open, visibilityChanged);
   }
 
   function scrollCurrentSessionIntoView() {
@@ -719,6 +773,11 @@ export function createSessions(options: {
 
   let restoredPersistedLaneFocus = false;
   function applySessionUiStateValue(next: SessionUiState) {
+    state.laneDefinitions = next.laneDefinitions;
+    if (!laneOrder().includes(focusedLane)) focusedLane = "pinned";
+    if (overviewLane !== "all" && !laneOrder().includes(overviewLane)) overviewLane = "pinned";
+    if (laneFilter !== "all" && !laneOrder().includes(laneFilter)) laneFilter = "all";
+    for (const id of Object.keys(focusedSessionByLane)) if (!laneOrder().includes(id)) delete focusedSessionByLane[id];
     state.lanes = next.lanes;
     state.sessionNotes = next.sessionNotes;
     state.pinnedSessions = next.lanes.filter((entry) => entry.lane === "pinned").map((entry) => ({ id: entry.sessionId, ...(entry.cwd ? { cwd: entry.cwd } : {}) }));
@@ -749,9 +808,9 @@ export function createSessions(options: {
     if (!restoredPersistedLaneFocus) {
       restoredPersistedLaneFocus = true;
       // An explicit startup link takes priority over remembered lane focus.
-      if (!initialSessionDeepLink) {
+      if (!initialSessionDeepLink && !overviewRestoration.pending) {
         window.setTimeout(() => { void switchFocusedLane(focusedLane); }, 0);
-      } else {
+      } else if (initialSessionDeepLink) {
         const initialLane = laneOf(initialSessionDeepLink);
         if (initialLane) {
           focusedLane = initialLane;
@@ -805,9 +864,17 @@ export function createSessions(options: {
         pendingAutoPins.delete(sessionId);
         if (ready && uiSync.ready && state.sessionsById[sessionId] && !laneEntry(sessionId)) moveToLane(sessionId, "pinned", { cwd });
       }
+      overviewRestoration.settle(ready, () => {
+        // Canonical lane definitions have arrived. No transition or focus steal.
+        openLaneDrawerImmediately(laneDrawerScrollTop, true);
+      });
       return uiSync.ready;
     });
-    return uiStateInitialization.then(() => uiSync.ready);
+    return uiStateInitialization.then(() => uiSync.ready).finally(() => {
+      // Pending restoration is not an actual cover. Failed/unavailable startup
+      // must not strand implicit read suppression after initialization settles.
+      overviewRestoration.settle(false, () => undefined);
+    });
   }
 
   function unreadStateForSession(sessionId: string) {
@@ -883,7 +950,7 @@ export function createSessions(options: {
    * unread. Exactly one indicator is shown per session, everywhere (tab bar
    * and drawer rows).
    */
-  function sessionIndicator(sessionId: string, fallbacks: { running?: boolean; unread?: boolean }):
+  function sessionIndicator(sessionId: string, fallbacks: { running?: boolean; unread?: boolean; includeCurrentUnread?: boolean }):
     | { kind: "running" }
     | { kind: "waiting"; waiting: { count: number; names: string[] } }
     | { kind: "unread" }
@@ -892,7 +959,7 @@ export function createSessions(options: {
     const kind = sessionIndicatorKind({
       running: isSessionRunning(sessionId, Boolean(fallbacks.running)),
       waiting: Boolean(waiting),
-      unread: isSessionUnread(sessionId, Boolean(fallbacks.unread), Boolean(fallbacks.running)),
+      unread: fallbacks.includeCurrentUnread ? Boolean(fallbacks.unread) : isSessionUnread(sessionId, Boolean(fallbacks.unread), Boolean(fallbacks.running)),
     });
     if (kind === "waiting" && waiting) return { kind: "waiting", waiting };
     if (kind === "running") return { kind: "running" };
@@ -925,7 +992,10 @@ export function createSessions(options: {
     renderSessionColorFilterButton();
   }
 
-  async function markSessionRead(sessionId = state.currentSessionId) {
+  async function markSessionRead(sessionId?: string) {
+    // A covered conversation is not being read. Explicit user read actions still work.
+    if (!sessionId && (closeLaneDrawer || overviewRestoration.pending)) return;
+    sessionId ||= state.currentSessionId;
     const id = sessionId.trim();
     if (id) await uiSync.setUnread(id, false);
   }
@@ -972,7 +1042,7 @@ export function createSessions(options: {
     const active = colors.length > 0 || unreadFilterActive || laneFilter !== "all";
     sessionColorFilterButton.classList.toggle("active", active);
     const parts = [
-      laneFilter === "all" ? "all lanes" : `${sessionLaneMeta[laneFilter].label} lane`,
+      laneFilter === "all" ? "all lanes" : `${laneLabel(laneFilter)} lane`,
       colors.length === 0 ? "all colors allowed" : `colors: ${colors.map(markerColorLabel).join(", ")}`,
       unreadFilterActive ? "unread only" : "read and unread",
     ];
@@ -1181,13 +1251,13 @@ export function createSessions(options: {
     menu.append(laneTitle);
 
     const laneButtons: Array<{ lane: SessionLaneId | "all"; button: HTMLButtonElement }> = [];
-    for (const lane of ["all", "pinned", "parked", "bookmarks"] as const) {
+    for (const lane of ["all", ...laneOrder()]) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "sessionColorFilterMenuItem lane";
       button.setAttribute("role", "menuitemradio");
       const label = document.createElement("span");
-      label.textContent = lane === "all" ? "All lanes" : sessionLaneMeta[lane].label;
+      label.textContent = lane === "all" ? "All lanes" : laneLabel(lane);
       button.append(label);
       button.addEventListener("click", () => {
         laneFilter = lane;
@@ -1821,29 +1891,167 @@ export function createSessions(options: {
     });
   }
 
+  function patchLaneDrawer() {
+    // The bar already defers layout work during reorder. Do the same for the
+    // drawer: a just-hydrated transcript must not move a drop target under a
+    // held pointer. Projection values keep updating; release paints the latest.
+    const entries = laneStructureKey();
+    if (document.querySelector(".sessionLaneDrawerBackdrop .sessionLaneDrawerCard.reorder-pressed, .sessionLaneDrawerBackdrop .sessionLaneDrawerCard.dragging")) {
+      if (laneDrawerEntries === entries) return;
+      // A remote structural mutation wins over the local drag's old DOM order.
+      cancelLaneDrawerReorder?.();
+    }
+    const drawer = document.querySelector<HTMLElement>(".sessionLaneDrawer");
+    if (!drawer) return;
+    if (laneDrawerEntries !== entries) {
+      const search = drawer.querySelector<HTMLInputElement>('input[type="search"]');
+      const focusedSearch = document.activeElement === search;
+      const scrollTop = drawer.querySelector<HTMLElement>(".sessionLaneDrawerBody")?.scrollTop || 0;
+      openLaneDrawer(scrollTop);
+      if (focusedSearch) document.querySelector<HTMLInputElement>('.sessionLaneDrawer input[type="search"]')?.focus({ preventScroll: true });
+      return;
+    }
+    drawer.dataset.layout = laneDrawerLayout;
+    const query = laneDrawerSearch.trim().toLowerCase();
+    for (const card of drawer.querySelectorAll<HTMLElement>(".sessionLaneDrawerCard")) {
+      const id = card.dataset.sessionId!;
+      const live = cachedSessions.find((item) => item.id === id);
+      const running = isSessionRunning(id, Boolean(live?.runtime?.isRunning));
+      // Covered conversations can have unread completion even when they are current.
+      // Keep that raw unread state; the tab indicator intentionally suppresses it.
+      const unread = Boolean(unreadStateForSession(id) || live?.unread);
+      const indicator = sessionIndicator(id, { running, unread, includeCurrentUnread: true });
+      const waiting = indicator.kind === "waiting";
+      // Use the same marker and activity cascade as tabs; remove stale colors.
+      for (const name of Array.from(card.classList)) if (name.startsWith("marker-")) card.classList.remove(name);
+      const marker = markerForSession(id);
+      card.classList.toggle("marked", Boolean(marker));
+      card.classList.toggle("current", state.currentSessionId === id);
+      if (marker) card.classList.add(`marker-${marker.color}`);
+      const title = card.querySelector<HTMLElement>(".sessionLaneDrawerItemTitle")!;
+      title.textContent = live ? sessionTitle(live) : titleForSessionId(id);
+      const item = card.querySelector<HTMLButtonElement>(".sessionLaneDrawerItem")!;
+      item.title = [title.textContent, marker ? `${markerColorLabel(marker.color)} marker` : "", unread ? "Unread activity" : ""].filter(Boolean).join(" · ");
+      const preview = responsePreviews.values.get(id);
+      const text = preview?.status === "ready" ? (preview.messages?.map((message) => message.text).join("\n") || preview.text) : "";
+      const previewElement = card.querySelector<HTMLElement>(".sessionLaneDrawerPreview");
+      if (previewElement) renderTranscriptPreview(previewElement, preview, id);
+      const status = card.querySelector<HTMLElement>(".sessionLaneDrawerStatus")!;
+      status.textContent = running ? "Running" : waiting ? (laneDrawerLayout === "list" ? "Waiting" : "Waiting on workers") : unread ? "Unread" : "Read";
+      status.title = indicator.kind === "waiting" ? `Waiting on ${indicator.waiting.count} spawned session${indicator.waiting.count === 1 ? "" : "s"}: ${indicator.waiting.names.join(", ")}` : "";
+      status.setAttribute("aria-label", status.title || status.textContent);
+      renderSessionActivity(card, indicator);
+      const matches = `${title.textContent} ${text} ${noteForSession(id) || ""}`.toLowerCase().includes(query);
+      // Current is an anchor, not an unread mutation. Explicit search, lane
+      // and bucket constraints still apply to it in both layouts.
+      card.hidden = !matches || (!laneDrawerShowRead && id !== state.currentSessionId && !unread && indicator.kind === "none");
+      card.querySelector<HTMLButtonElement>(".sessionLaneDragHandle")!.disabled = !uiSync.ready || Boolean(laneDrawerBucketFilter || query || !laneDrawerShowRead);
+    }
+    for (const section of drawer.querySelectorAll<HTMLElement>(".sessionLaneDrawerSection")) {
+      section.hidden = overviewLane !== "all" && section.dataset.lane !== overviewLane;
+      const count = Array.from(section.querySelectorAll<HTMLElement>(".sessionLaneDrawerCard")).filter((card) => !card.hidden).length;
+      section.querySelector<HTMLElement>(".sessionLaneDrawerCount")!.textContent = String(count);
+      let empty = section.querySelector<HTMLElement>(".sessionLaneDrawerEmpty");
+      if (!empty) { empty = document.createElement("p"); empty.className = "sessionLaneDrawerEmpty"; section.append(empty); }
+      empty.hidden = count > 0;
+      empty.textContent = query ? "No matching sessions" : laneDrawerShowRead ? "No sessions" : "No unread or active sessions";
+    }
+    if (closeLaneDrawer) saveOverviewPreferences();
+  }
+
+  function overviewCardAnchor(sessionId: string | null | undefined) {
+    if (!sessionId) return;
+    const body = document.querySelector<HTMLElement>(".sessionLaneDrawerBody");
+    const card = body?.querySelector<HTMLElement>(`.sessionLaneDrawerCard[data-session-id="${CSS.escape(sessionId)}"]`);
+    if (!body || !card || card.hidden || card.closest<HTMLElement>(".sessionLaneDrawerSection")?.hidden) return;
+    const bounds = body.getBoundingClientRect();
+    const rect = card.getBoundingClientRect();
+    const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+    // Never invent a point from clipped geometry or reuse a previous lane's
+    // position. A visible actual card/row center anchors; everything else centers.
+    if (rect.width > 0 && rect.height > 0 && x >= Math.max(0, bounds.left) && x <= Math.min(window.innerWidth, bounds.right)
+      && y >= Math.max(0, bounds.top) && y <= Math.min(window.innerHeight, bounds.bottom)) return { x, y };
+  }
+
   function openLaneDrawer(scrollTop = 0) {
-    closeLaneDrawer?.();
-    if (cachedSessions.length === 0) void refreshSessions().then(() => { if (document.querySelector(".sessionLaneDrawerBackdrop")) openLaneDrawer(); });
+    // Every call here is a newer explicit intent or a rebuild of that intent.
+    // Startup alone uses the immediate restoring path below.
+    overviewRestoration.cancel();
+    overviewTransition.flush();
+    if (closeLaneDrawer) { openLaneDrawerImmediately(scrollTop); return; }
+    overviewTransition.run("overview", () => openLaneDrawerImmediately(scrollTop), () => overviewCardAnchor(state.currentSessionId));
+  }
+
+  function saveOverviewPreferences(open = overviewIsOpen) {
+    writeOverviewPreferences({ open, lane: overviewLane, layout: laneDrawerLayout, showRead: laneDrawerShowRead, search: laneDrawerSearch, bucket: laneDrawerBucketFilter, scrollTop: laneDrawerScrollTop });
+  }
+
+  function openLaneDrawerImmediately(scrollTop = 0, restoring = false) {
+    const initialOpen = !closeLaneDrawer;
+    overviewIsOpen = true;
+    const returnFocus = closeLaneDrawer ? laneDrawerReturnFocus : document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : undefined;
+    removeLaneDrawer?.();
+    laneDrawerReturnFocus = returnFocus;
+    laneDrawerEntries = laneStructureKey();
+    if (cachedSessions.length === 0) void refreshSessions().then(() => { if (document.querySelector(".sessionLaneDrawerBackdrop")) patchLaneDrawer(); });
     const backdrop = document.createElement("div");
     backdrop.className = "sessionLaneDrawerBackdrop";
     const drawer = document.createElement("section");
     drawer.className = "sessionLaneDrawer";
+    drawer.dataset.singleLane = String(overviewLane !== "all");
     drawer.setAttribute("role", "dialog");
     drawer.setAttribute("aria-modal", "true");
-    drawer.setAttribute("aria-label", "Session lanes");
+    drawer.setAttribute("aria-label", "Session overview");
+    drawer.tabIndex = -1;
 
-    const grab = document.createElement("div"); grab.className = "sessionLaneDrawerGrab"; drawer.append(grab);
     const header = document.createElement("header");
-    const heading = document.createElement("h2"); heading.textContent = "Lanes";
-    const allEntries = state.lanes;
+    const heading = document.createElement("h2"); heading.textContent = "Sessions";
+    const allEntries = overviewLane === "all" ? state.lanes : sessionsInLane(overviewLane);
     const visibleEntries = laneDrawerBucketFilter
       ? allEntries.filter((entry) => markerForSession(entry.sessionId)?.color === laneDrawerBucketFilter)
       : allEntries;
-    const bucketCount = new Set(allEntries.map((entry) => markerForSession(entry.sessionId)?.color).filter(Boolean)).size;
     const summary = document.createElement("span"); summary.className = "sessionLaneDrawerSummary"; summary.textContent = laneDrawerBucketFilter
       ? `${visibleEntries.length} of ${allEntries.length} sessions`
-      : `${allEntries.length} session${allEntries.length === 1 ? "" : "s"} · ${bucketCount} bucket${bucketCount === 1 ? "" : "s"}`;
+      : String(allEntries.length);
     header.append(heading, summary); drawer.append(header);
+
+    const controls = document.createElement("div"); controls.className = "sessionLaneDrawerControls";
+    const search = document.createElement("input"); search.type = "search"; search.placeholder = "Search lanes"; search.setAttribute("aria-label", "Search lanes"); search.value = laneDrawerSearch;
+    search.addEventListener("input", () => { cancelLaneDrawerReorder?.(); laneDrawerSearch = search.value; patchLaneDrawer(); updateLaneDrawerVisibility?.(); });
+    const iconButton = (name: string, icon: IconName, action: () => void) => {
+      const button = document.createElement("button"); button.type = "button"; button.title = name; button.setAttribute("aria-label", name); button.append(iconElement(icon)); button.addEventListener("click", action); return button;
+    };
+    const showRead = iconButton("Show read", "circle-check", () => { cancelLaneDrawerReorder?.(); laneDrawerShowRead = !laneDrawerShowRead; showRead.setAttribute("aria-pressed", String(laneDrawerShowRead)); patchLaneDrawer(); updateLaneDrawerVisibility?.(); });
+    showRead.setAttribute("aria-pressed", String(laneDrawerShowRead));
+    const modes = document.createElement("div"); modes.className = "sessionOverviewModes"; modes.setAttribute("role", "group"); modes.setAttribute("aria-label", "View mode");
+    for (const mode of ["cards", "list"] as const) {
+      const button = iconButton(mode === "cards" ? "Cards" : "List", mode === "cards" ? "layout-grid" : "list", () => { cancelLaneDrawerReorder?.(); laneDrawerLayout = mode; openLaneDrawer(body.scrollTop); document.querySelector<HTMLButtonElement>(`.sessionOverviewModes [aria-label="${mode === "cards" ? "Cards" : "List"}"]`)?.focus({ preventScroll: true }); });
+      button.setAttribute("aria-pressed", String(laneDrawerLayout === mode)); modes.append(button);
+    }
+    const recents = iconButton("Recents and unassigned sessions", "history", () => closeLaneDrawer?.(() => setSessionDrawerOpen(true), null));
+    header.append(recents);
+    const tabs = document.createElement("div"); tabs.className = "sessionOverviewTabs"; tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "Session lanes");
+    const selectLane = (id: string) => { cancelLaneDrawerReorder?.(); overviewLane = id; openLaneDrawer(); const selected = document.querySelector<HTMLButtonElement>(`.sessionOverviewTabs [data-lane="${CSS.escape(id)}"]`); selected?.focus({ preventScroll: true }); selected?.scrollIntoView({ block: "nearest", inline: "nearest" }); };
+    for (const definition of [{ id: "all", name: "All lanes" }, ...state.laneDefinitions]) {
+      const tab = document.createElement("button"); tab.type = "button"; tab.dataset.lane = definition.id; tab.setAttribute("role", "tab"); tab.setAttribute("aria-selected", String(overviewLane === definition.id)); tab.tabIndex = overviewLane === definition.id ? 0 : -1; tab.textContent = definition.name; tab.title = definition.name;
+      tab.addEventListener("click", () => selectLane(definition.id)); tabs.append(tab);
+    }
+    tabs.addEventListener("keydown", (event) => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      const buttons = Array.from(tabs.querySelectorAll<HTMLButtonElement>("button")); const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
+      event.preventDefault(); selectLane(buttons[next].dataset.lane!);
+    });
+    const create = iconButton("Create lane", "plus", () => {
+      openSessionNoteEditor("Create lane", "", async (value) => {
+        const name = laneName(value)!;
+        const definition = { id: `lane-${crypto.randomUUID()}`, name };
+        if (await persistSessionUiState({ laneDefinitions: [...state.laneDefinitions, definition] })) { overviewLane = definition.id; openLaneDrawer(); document.querySelector<HTMLElement>('.sessionOverviewTabs [aria-selected="true"]')?.focus({ preventScroll: true }); }
+      }, value => laneName(value) ? undefined : "Use a lane name of 1–40 characters without control characters.");
+    });
+    create.disabled = !uiSync.ready;
+    const laneNavigation = document.createElement("div"); laneNavigation.className = "sessionOverviewNavigation"; laneNavigation.append(tabs, create); drawer.append(laneNavigation);
+    controls.append(search, showRead, modes); drawer.append(controls);
 
     const filters = document.createElement("div"); filters.className = "sessionLaneDrawerBucketFilters"; filters.setAttribute("role", "group"); filters.setAttribute("aria-label", "Filter lanes by bucket");
     const allBuckets = document.createElement("button"); allBuckets.type = "button"; allBuckets.className = `sessionLaneDrawerBucketFilterAll${laneDrawerBucketFilter ? "" : " selected"}`; allBuckets.textContent = "All"; allBuckets.setAttribute("aria-pressed", String(!laneDrawerBucketFilter)); allBuckets.addEventListener("click", () => { laneDrawerBucketFilter = undefined; openLaneDrawer(); }); filters.append(allBuckets);
@@ -1854,19 +2062,28 @@ export function createSessions(options: {
       const swatch = document.createElement("span"); swatch.setAttribute("aria-hidden", "true"); const text = document.createElement("span"); text.textContent = label; button.append(swatch, text);
       button.addEventListener("click", () => { laneDrawerBucketFilter = selected ? undefined : color.id; openLaneDrawer(); }); filters.append(button);
     }
-    drawer.append(filters);
+    {
+      const buckets = document.createElement("details"); buckets.className = "sessionOverviewBuckets";
+      const toggle = document.createElement("summary"); toggle.append(iconElement("funnel")); toggle.title = "Filter lanes by bucket"; toggle.setAttribute("role", "button"); toggle.setAttribute("aria-label", "Filter lanes by bucket"); toggle.setAttribute("aria-expanded", "false");
+      buckets.addEventListener("toggle", () => toggle.setAttribute("aria-expanded", String(buckets.open)));
+      if (laneDrawerBucketFilter) { toggle.className = "selected"; toggle.title = `Filtered to ${markerColorLabel(laneDrawerBucketFilter)} bucket`; }
+      buckets.append(toggle, filters); controls.append(buckets);
+    }
 
     const body = document.createElement("div"); body.className = "sessionLaneDrawerBody";
-    for (const lane of ["pinned", "parked", "bookmarks"] as SessionLaneId[]) {
+    body.addEventListener("scroll", () => { laneDrawerScrollTop = body.scrollTop; saveOverviewPreferences(); }, { passive: true });
+    let cancelActiveReorder: (() => void) | undefined;
+    cancelLaneDrawerReorder = () => cancelActiveReorder?.();
+    for (const lane of laneOrder()) {
       const entries = sessionsInLane(lane).filter((entry) => !laneDrawerBucketFilter || markerForSession(entry.sessionId)?.color === laneDrawerBucketFilter);
       const section = document.createElement("section"); section.className = `sessionLaneDrawerSection lane-${lane}`; section.dataset.lane = lane;
-      const laneHeading = document.createElement("div"); laneHeading.className = "sessionLaneDrawerHeading"; laneHeading.setAttribute("role", "button"); laneHeading.tabIndex = 0; laneHeading.title = `Switch to ${sessionLaneMeta[lane].label}`; laneHeading.append(sessionLaneIcon(lane));
-      const activateLane = () => { closeLaneDrawer?.(); void switchFocusedLane(lane); };
+      const laneHeading = document.createElement("div"); laneHeading.className = "sessionLaneDrawerHeading"; laneHeading.setAttribute("role", "button"); laneHeading.tabIndex = 0; laneHeading.title = `Switch to ${laneLabel(lane)}`; laneHeading.append(sessionLaneIcon(lane));
+      const activateLane = () => closeLaneDrawer?.(() => { void switchFocusedLane(lane); }, null);
       laneHeading.addEventListener("click", activateLane);
       laneHeading.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); activateLane(); } });
-      const laneLabel = document.createElement("strong"); laneLabel.textContent = sessionLaneMeta[lane].label;
-      const count = document.createElement("span"); count.className = "sessionLaneDrawerCount"; count.textContent = String(entries.length); laneHeading.append(laneLabel, count);
-      if (lane === "pinned") { const more = document.createElement("span"); more.className = "sessionLaneDrawerMore"; more.textContent = "in tab bar"; laneHeading.append(more); }
+      const laneLabelElement = document.createElement("strong"); laneLabelElement.textContent = laneLabel(lane);
+      const count = document.createElement("span"); count.className = "sessionLaneDrawerCount"; count.textContent = String(entries.length); laneHeading.append(laneLabelElement, count);
+      if (lane === focusedLane) { const more = document.createElement("span"); more.className = "sessionLaneDrawerMore"; more.textContent = "in tab bar"; laneHeading.append(more); }
       section.append(laneHeading);
       if (entries.length === 0) { const empty = document.createElement("p"); empty.className = "sessionLaneDrawerEmpty"; empty.textContent = laneDrawerBucketFilter ? `No ${markerColorLabel(laneDrawerBucketFilter)} sessions` : "No sessions"; section.append(empty); }
       for (const entry of entries) {
@@ -1877,14 +2094,18 @@ export function createSessions(options: {
         const copy = document.createElement("span"); copy.className = "sessionLaneDrawerItemCopy";
         const title = document.createElement("span"); title.className = "sessionLaneDrawerItemTitle"; title.textContent = live ? sessionTitle(live) : titleForSessionId(entry.sessionId); copy.append(title);
         const sessionNote = noteForSession(entry.sessionId);
-        if (sessionNote) { const note = document.createElement("span"); note.className = "sessionLaneDrawerItemNote"; note.textContent = sessionNote; copy.append(note); }
+        if (sessionNote && laneDrawerLayout === "cards") { const note = document.createElement("span"); note.className = "sessionLaneDrawerItemNote"; note.textContent = sessionNote; copy.append(note); }
         const meta = document.createElement("span"); meta.className = "sessionLaneDrawerItemMeta";
         const marker = markerForSession(entry.sessionId);
-        if (marker) { const bucket = document.createElement("span"); bucket.className = `sessionLaneDrawerBucket marker-${marker.color}`; bucket.title = `${markerColorLabel(marker.color)} bucket`; meta.append(bucket); }
+        // List rows use the tab's marked background/title cascade, not a
+        // second dot that can be mistaken for unread activity.
+        if (marker && laneDrawerLayout === "cards") { const bucket = document.createElement("span"); bucket.className = `sessionLaneDrawerBucket marker-${marker.color}`; bucket.title = `${markerColorLabel(marker.color)} bucket`; meta.append(bucket); }
         if (live?.modified) { const age = document.createElement("span"); age.textContent = formatRelativeTime(live.modified); meta.append(age); }
         if (isStale(entry)) { const stale = document.createElement("span"); stale.className = "sessionStaleBadge"; stale.textContent = "stale"; meta.append(stale); }
+        const status = document.createElement("span"); status.className = "sessionLaneDrawerStatus"; meta.append(status);
+        if (laneDrawerLayout === "cards") { const preview = document.createElement("span"); preview.className = "sessionLaneDrawerPreview"; copy.append(preview); }
         copy.append(meta); open.append(copy);
-        open.addEventListener("click", () => { if (performance.now() < suppressOpenUntil) return; closeLaneDrawer?.(); void openSessionTab(entry.sessionId, live?.cwd || entry.cwd || state.currentCwd); });
+        open.addEventListener("click", () => { if (performance.now() < suppressOpenUntil) return; closeLaneDrawer?.(() => { void openSessionTab(entry.sessionId, live?.cwd || entry.cwd || state.currentCwd); }, entry.sessionId); });
         card.append(open);
         const dragHandle = document.createElement("button"); dragHandle.type = "button"; dragHandle.className = "sessionLaneDragHandle"; dragHandle.disabled = Boolean(laneDrawerBucketFilter) || !uiSync.ready; dragHandle.title = laneDrawerBucketFilter ? "Show all buckets to reorder sessions" : "Drag to reorder or move between lanes"; dragHandle.setAttribute("aria-label", dragHandle.title); dragHandle.textContent = "⠿"; card.append(dragHandle);
         let dragPointer: number | undefined; let dragStartY = 0; let dragClientY = 0; let dragScrollTop = 0; let dragging = false; let originLane: SessionLaneId = lane;
@@ -1896,7 +2117,7 @@ export function createSessions(options: {
         };
         const finishDrag = () => {
           if (dragPointer === undefined) return;
-          if (!uiSync.ready) { cancelDrag(); return; }
+          if (!uiSync.ready || laneDrawerEntries !== laneStructureKey()) { cancelDrag(); return; }
           clearDragFrame();
           if (dragging && destinationSlot) {
             suppressOpenUntil = performance.now() + 350;
@@ -1912,7 +2133,7 @@ export function createSessions(options: {
             card.classList.remove("dragging"); card.classList.add("settling");
             window.setTimeout(() => card.classList.remove("settling"), reducedReorderMotion ? 0 : 180);
             const byId = new Map(state.lanes.map((item) => [item.sessionId, item]));
-            const orderedIds = (["pinned", "parked", "bookmarks"] as SessionLaneId[]).flatMap((laneId) =>
+            const orderedIds = laneOrder().flatMap((laneId) =>
               Array.from(drawer.querySelectorAll<HTMLElement>(`.sessionLaneDrawerSection[data-lane="${laneId}"] .sessionLaneDrawerCard`)).map((node) => node.dataset.sessionId!).filter(Boolean));
             const nextLanes = orderedIds.map((id) => {
               const item = byId.get(id)!; const nextLane = drawer.querySelector<HTMLElement>(`.sessionLaneDrawerCard[data-session-id="${CSS.escape(id)}"]`)?.dataset.lane as SessionLaneId || item.lane;
@@ -1937,6 +2158,8 @@ export function createSessions(options: {
           }
           card.classList.remove("reorder-pressed");
           dragPointer = undefined; dragging = false; dragRect = undefined;
+          if (cancelActiveReorder === cancelDrag) cancelActiveReorder = undefined;
+          responsePreviews.refresh();
         };
         const paintDrag = () => {
           dragFrame = undefined;
@@ -1944,7 +2167,7 @@ export function createSessions(options: {
           const bodyRect = body.getBoundingClientRect();
           if (dragClientY < bodyRect.top + 48) body.scrollTop -= 18;
           else if (dragClientY > bodyRect.bottom - 48) body.scrollTop += 18;
-          const sections = Array.from(drawer.querySelectorAll<HTMLElement>(".sessionLaneDrawerSection"));
+          const sections = Array.from(drawer.querySelectorAll<HTMLElement>(".sessionLaneDrawerSection")).filter(section => !section.hidden);
           const targetSection = sections.reduce((target, candidate) => candidate.querySelector<HTMLElement>(".sessionLaneDrawerHeading")!.getBoundingClientRect().top <= dragClientY ? candidate : target, sections[0]);
           const siblings = Array.from(targetSection.querySelectorAll<HTMLElement>(".sessionLaneDrawerCard"));
           const before = siblings.find((node) => dragClientY < node.getBoundingClientRect().top + node.offsetHeight / 2);
@@ -1976,9 +2199,11 @@ export function createSessions(options: {
           event.preventDefault();
           if (dragFrame === undefined) dragFrame = requestAnimationFrame(paintDrag);
         };
-        const removeDragListeners = () => { window.removeEventListener("pointermove", moveDrag); window.removeEventListener("pointerup", endDrag); window.removeEventListener("pointercancel", cancelDrag); };
+        const cancelOnBlur = () => cancelDrag();
+        const removeDragListeners = () => { window.removeEventListener("pointermove", moveDrag); window.removeEventListener("pointerup", endDrag); window.removeEventListener("pointercancel", cancelDrag); window.removeEventListener("blur", cancelOnBlur); };
         const endDrag = (event: PointerEvent) => { if (dragPointer !== event.pointerId) return; removeDragListeners(); paintDrag(); finishDrag(); };
         const cancelDrag = (event?: PointerEvent) => {
+          if (dragPointer === undefined) return;
           if (event && dragPointer !== event.pointerId) return;
           removeDragListeners(); clearDragFrame(); destinationSlot?.remove(); destinationSlot = undefined;
           const originSection = drawer.querySelector<HTMLElement>(`.sessionLaneDrawerSection[data-lane="${originLane}"]`);
@@ -1990,12 +2215,16 @@ export function createSessions(options: {
           }
           card.dataset.lane = originLane; clearFloatingStyles(); card.classList.remove("dragging", "settling", "reorder-pressed");
           dragPointer = undefined; dragging = false; dragRect = undefined;
+          if (cancelActiveReorder === cancelDrag) cancelActiveReorder = undefined;
+          responsePreviews.refresh();
         };
+        dragHandle.addEventListener("lostpointercapture", () => cancelDrag());
         card.addEventListener("session-inspector-open", () => cancelDrag());
         dragHandle.addEventListener("pointerdown", (event) => {
           if (!uiSync.ready || dragPointer !== undefined || (event.pointerType === "mouse" && event.button !== 0)) return;
+          cancelActiveReorder?.(); cancelActiveReorder = cancelDrag;
           dragPointer = event.pointerId; dragStartY = dragClientY = event.clientY; originLane = card.dataset.lane as SessionLaneId || lane; card.classList.add("reorder-pressed");
-          window.addEventListener("pointermove", moveDrag, { passive: false }); window.addEventListener("pointerup", endDrag); window.addEventListener("pointercancel", cancelDrag);
+          window.addEventListener("pointermove", moveDrag, { passive: false }); window.addEventListener("pointerup", endDrag); window.addEventListener("pointercancel", cancelDrag); window.addEventListener("blur", cancelOnBlur);
         });
         sessionInspector.attach(card, entry.sessionId, "lane");
         if (live) { const actions = document.createElement("button"); actions.type = "button"; actions.className = "sessionLaneDrawerActions"; actions.textContent = "⋯"; actions.title = "Session actions"; actions.setAttribute("aria-label", actions.title); actions.addEventListener("click", (event) => { event.stopPropagation(); sessionInspector.openAt(actions, entry.sessionId, "lane"); }); card.append(actions); }
@@ -2004,18 +2233,80 @@ export function createSessions(options: {
       body.append(section);
     }
     drawer.append(body);
-    const footer = document.createElement("footer"); footer.textContent = "Other sessions stay in Recents";
-    const recents = document.createElement("button"); recents.type = "button"; recents.textContent = "Open Recents"; recents.addEventListener("click", () => { closeLaneDrawer?.(); setSessionDrawerOpen(true); }); footer.append(recents); drawer.append(footer);
     backdrop.append(drawer); document.body.append(backdrop);
-
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") closeLaneDrawer?.(); };
-    closeLaneDrawer = () => { window.removeEventListener("keydown", onKeyDown); backdrop.remove(); closeLaneDrawer = undefined; };
+    const close = iconButton("Close session overview", "x", () => closeLaneDrawer?.()); header.append(close);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || document.querySelector(".sessionInspectorBackdrop,.sessionNoteEditorBackdrop")) return;
+      if (event.key === "Escape") {
+        const buckets = drawer.querySelector<HTMLDetailsElement>(".sessionOverviewBuckets[open]");
+        if (buckets) { event.preventDefault(); buckets.open = false; buckets.querySelector("summary")?.focus(); return; }
+        closeLaneDrawer?.();
+      }
+      if (event.key !== "Tab") return;
+      const focusable = Array.from(drawer.querySelectorAll<HTMLElement>('button:not(:disabled), input, summary, [tabindex="0"]')).filter((node) => node.getClientRects().length);
+      const first = focusable[0]; const last = focusable[focusable.length - 1];
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === drawer)) { event.preventDefault(); last?.focus(); }
+      else if (!event.shiftKey && (document.activeElement === last || document.activeElement === drawer)) { event.preventDefault(); first?.focus(); }
+    };
+    const visibleCards = new Set<string>();
+    // User filters/layout changes take effect before the next observer frame;
+    // register their actual viewport immediately so a racing wire update is not lost.
+    updateLaneDrawerVisibility = () => {
+      const bounds = body.getBoundingClientRect(); visibleCards.clear();
+      for (const card of body.querySelectorAll<HTMLElement>(".sessionLaneDrawerCard")) {
+        if (card.hidden || card.closest<HTMLElement>(".sessionLaneDrawerSection")?.hidden) continue;
+        const rect = card.getBoundingClientRect();
+        if (rect.bottom > bounds.top && rect.top < bounds.bottom && rect.right > bounds.left && rect.left < bounds.right) visibleCards.add(card.dataset.sessionId!);
+      }
+      responsePreviews.visible(laneDrawerLayout === "cards" ? [...visibleCards] : []);
+    };
+    const observer = new IntersectionObserver((entries) => {
+      if (!backdrop.isConnected) return;
+      for (const entry of entries) {
+        const card = entry.target as HTMLElement;
+        if (entry.isIntersecting && !card.hidden && !card.closest<HTMLElement>(".sessionLaneDrawerSection")?.hidden) visibleCards.add(card.dataset.sessionId!);
+        else visibleCards.delete(card.dataset.sessionId!);
+      }
+      responsePreviews.visible(laneDrawerLayout === "cards" ? [...visibleCards] : []);
+    }, { root: body });
+    const removeCloseGesture = installOverviewGesture(drawer, () => closeLaneDrawer?.(), "out");
+    removeLaneDrawer = () => { removeCloseGesture(); cancelActiveReorder?.(); cancelLaneDrawerReorder = undefined; observer.disconnect(); updateLaneDrawerVisibility = undefined; window.removeEventListener("keydown", onKeyDown); responsePreviews.close(); backdrop.remove(); closeLaneDrawer = undefined; removeLaneDrawer = undefined; const target = laneDrawerReturnFocus?.isConnected ? laneDrawerReturnFocus : document.querySelector<HTMLElement>(".sessionOverviewButton"); laneDrawerReturnFocus = undefined; if (!document.querySelector(".sessionNoteEditorBackdrop,.sessionInspectorBackdrop")) target?.focus({ preventScroll: true }); };
+    closeLaneDrawer = (select, anchorSessionId = state.currentSessionId) => {
+      overviewRestoration.cancel();
+      laneDrawerScrollTop = body.scrollTop;
+      overviewIsOpen = false;
+      saveOverviewPreferences(false);
+      overviewTransition.run("session", () => { removeLaneDrawer?.(); select?.(); }, () => overviewCardAnchor(anchorSessionId));
+    };
     backdrop.addEventListener("click", (event) => { if (event.target === backdrop) closeLaneDrawer?.(); });
     window.addEventListener("keydown", onKeyDown);
-    requestAnimationFrame(() => { backdrop.classList.add("open"); body.scrollTop = scrollTop; drawer.focus(); });
+    responsePreviews.open([]);
+    patchLaneDrawer();
+    // Restore before yielding: snapshot capture may defer rAF until after the
+    // user has already searched/scrolled the newly connected overview.
+    body.scrollTop = scrollTop;
+    // Only a fresh open reveals the selected anchor. Rebuilds, live patches,
+    // filters and layout switches retain their existing scroll choices. Scroll
+    // the body alone: scrollIntoView can also move the covered conversation.
+    if (initialOpen && !restoring) {
+      const selected = body.querySelector<HTMLElement>(".sessionLaneDrawerCard.current");
+      if (selected && !selected.hidden && !selected.closest<HTMLElement>(".sessionLaneDrawerSection")?.hidden) {
+        const bounds = body.getBoundingClientRect();
+        const rect = selected.getBoundingClientRect();
+        if (rect.top < bounds.top) body.scrollTop += rect.top - bounds.top;
+        else if (rect.bottom > bounds.bottom) body.scrollTop += Math.min(rect.top - bounds.top, rect.bottom - bounds.bottom);
+      }
+    }
+    laneDrawerScrollTop = body.scrollTop;
+    saveOverviewPreferences(true);
+    updateLaneDrawerVisibility();
+    for (const card of body.querySelectorAll<HTMLElement>(".sessionLaneDrawerCard")) observer.observe(card);
+    requestAnimationFrame(() => { if (!backdrop.isConnected) return; backdrop.classList.add("open"); if (!restoring && !drawer.contains(document.activeElement) && !document.querySelector(".sessionNoteEditorBackdrop,.sessionInspectorBackdrop")) drawer.focus({ preventScroll: true }); });
   }
 
   function renderSessionBar() {
+    // Runtime events arrive per token; share the projection's 100ms paint gate.
+    if (closeLaneDrawer) responsePreviews.refresh();
     if (sessionBarGestureInFlight) {
       sessionBarRenderQueued = true;
       return;
@@ -2029,6 +2320,7 @@ export function createSessions(options: {
     const renderedIds = [...laneEntries.map((entry) => entry.id), ...(currentId && !currentIsInFocusedLane ? [currentId] : [])];
     const barRenderKey = JSON.stringify({
       focusedLane,
+      laneDefinitions: state.laneDefinitions,
       currentId,
       laneEntries,
       tabs: renderedIds.map((sessionId) => {
@@ -2076,13 +2368,14 @@ export function createSessions(options: {
       if (dy < 16 || dx > 12 || dx > dy * 0.55) return;
       laneSwipe = undefined;
       suppressTabClickUntil = performance.now() + 400;
-      const next = sessionLaneOrder[(sessionLaneOrder.indexOf(focusedLane) + 1) % sessionLaneOrder.length];
+      const order = laneOrder();
+      const next = order[(order.indexOf(focusedLane) + 1) % order.length];
       void switchFocusedLaneFromSwipe(next);
     };
     bar.onpointermove = continueLaneSwipe;
     bar.onpointerup = (event) => { continueLaneSwipe(event); laneSwipe = undefined; };
     bar.onpointercancel = () => { laneSwipe = undefined; };
-    const layers = document.createElement("button"); layers.type = "button"; layers.className = `sessionLayersButton${focusedLane !== "pinned" ? " away cur" : ""}`; layers.title = "Session lanes"; layers.append(focusedLane === "pinned" ? (() => { const svg = sessionLaneIcon("pinned"); svg.querySelector("path")?.setAttribute("d", "M8 1.6 14.6 5.3 8 9 1.4 5.3zM3.1 7.8 8 10.5l4.9-2.7 1.7 1L8 12.6 1.4 8.8zM3.1 10.4 8 13.1l4.9-2.7 1.7 1L8 15.2 1.4 11.4z"); return svg; })() : sessionLaneIcon(focusedLane)); layers.addEventListener("click", () => openLaneDrawer()); bar.append(layers);
+    const overview = document.createElement("button"); overview.type = "button"; overview.className = "sessionOverviewButton"; overview.title = "Session overview"; overview.setAttribute("aria-label", overview.title); overview.append(iconElement("layout-grid")); overview.addEventListener("click", () => { openLaneDrawer(); }); bar.append(overview);
 
     updateCurrentSessionPinButton();
 
@@ -2100,14 +2393,7 @@ export function createSessions(options: {
       sessionInspector.attach(tab, sessionId, "tab", 650, options.laned ? "external" : "inspector");
       if (options.laned) attachLaneTabReorder(tab);
       if (isActive) activeTab = tab;
-      if (options.running) {
-        for (let i = 1; i <= 12; i += 1) {
-          const spark = document.createElement("span");
-          spark.className = `sessionBarTabSpark s${i}`;
-          spark.setAttribute("aria-hidden", "true");
-          tab.append(spark);
-        }
-      }
+      renderSessionActivity(tab, indicator);
 
       const open = document.createElement("button");
       open.type = "button";
@@ -2126,14 +2412,6 @@ export function createSessions(options: {
         noteIndicator.title = sessionNote;
         noteIndicator.setAttribute("aria-hidden", "true");
         open.append(noteIndicator);
-      }
-      if (indicator.kind === "waiting") {
-        const waiting = indicator.waiting;
-        const ribbon = document.createElement("span");
-        ribbon.className = "auroraRibbon";
-        ribbon.title = `Waiting on ${waiting.count} spawned session${waiting.count === 1 ? "" : "s"}: ${waiting.names.join(", ")}`;
-        ribbon.setAttribute("aria-label", ribbon.title);
-        tab.append(ribbon);
       }
       if (originParentOf(sessionId)) {
         const lineage = document.createElement("span");
@@ -2164,7 +2442,7 @@ export function createSessions(options: {
         const close = document.createElement("button");
         close.type = "button";
         close.className = "sessionBarTabAction";
-        close.title = focusedLane === "pinned" ? "Unpin tab" : `Remove from ${sessionLaneMeta[focusedLane].label}`;
+        close.title = focusedLane === "pinned" ? "Unpin tab" : `Remove from ${laneLabel(focusedLane)}`;
         close.setAttribute("aria-label", `${close.title}: ${label}`);
         setIcon(close, "x");
         close.addEventListener("click", () => focusedLane === "pinned" ? unpinSession(sessionId) : removeFromLanes(sessionId));
@@ -2264,7 +2542,7 @@ export function createSessions(options: {
         label: unreadStateForSession(item.id) ? "Mark as read" : "Mark as unread",
         run: () => unreadStateForSession(item.id) ? markSessionRead(item.id) : markSessionUnread(item.id),
       },
-      ...(["pinned", "parked", "bookmarks"] as SessionLaneId[]).map((target) => ({ id: `lane-${target}`, label: `${lane === target ? "✓ " : ""}Move to ${sessionLaneMeta[target].label}`, icon: target === "pinned" ? "pin" as IconName : undefined, run: () => moveToLane(item.id, target, { cwd: item.cwd || cwd }) })),
+      ...laneOrder().map((target) => ({ id: `lane-${target}`, label: `${lane === target ? "✓ " : ""}Move to ${laneLabel(target)}`, icon: target === "pinned" ? "pin" as IconName : undefined, run: () => moveToLane(item.id, target, { cwd: item.cwd || cwd }) })),
       { id: "edit-session-note", label: noteForSession(item.id) ? "Edit note" : "Add note", run: () => editSessionNote(item.id) },
       ...(lane ? [
         { id: "drop-lane", label: "Remove from lanes", run: () => removeFromLanes(item.id) },
@@ -2824,8 +3102,9 @@ export function createSessions(options: {
       navBtn.append(meta);
     }
     navBtn.addEventListener("click", async () => {
+      const drawerVisibilityRevision = sessionDrawerVisibilityRevision;
       const result = await openSessionTab(item.id, item.cwd || cwd);
-      if (result === "opened" && shouldCloseDrawerAfterSessionSwitch()) setSessionDrawerOpen(false);
+      if (result === "opened" && drawerVisibilityRevision === sessionDrawerVisibilityRevision && shouldCloseDrawerAfterSessionSwitch()) setSessionDrawerOpen(false);
       else if (result === "failed" && !elements.sessionDrawer.hidden) void refreshSessions().catch(() => undefined);
     });
 
@@ -2860,6 +3139,7 @@ export function createSessions(options: {
   }
 
   function init() {
+    installOverviewGesture(elements.messagesEl, () => { if (closeLaneDrawer) return; openLaneDrawer(); });
     document.addEventListener("pi-web-bucket-labels-changed", () => {
       renderSessionList(cachedSessions);
       renderSessionBar();
@@ -2970,6 +3250,8 @@ export function createSessions(options: {
     // External reconciliation requests represent a known state transition and
     // must bypass the drawer-open TTL. Internal opportunistic reads still dedupe.
     refreshSessions: () => refreshSessions(true),
+    updateResponsePreview: (id, preview) => responsePreviews.snapshot(id, preview),
+    reconcileResponsePreviews: () => { void responsePreviews.hydrate(); },
     setSessionDrawerOpen,
     startNewSession,
     toggleCurrentSessionPin,
