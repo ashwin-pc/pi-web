@@ -45,6 +45,34 @@ async function selectText(page: Page, target: Locator, text: string) {
   }, text);
 }
 
+async function quoteAnchorGeometry(mark: Locator) {
+  return mark.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const fragments = [...range.getClientRects()].filter((rect) => rect.width > 0 && rect.height > 0);
+    const last = fragments.at(-1);
+    if (!last) throw new Error("Quote selection has no visible text fragments");
+    const viewport = window.visualViewport;
+    const top = viewport?.offsetTop || 0;
+    const bottom = top + (viewport?.height || innerHeight);
+    return {
+      fragments: fragments.length,
+      lastTop: last.top,
+      // The pin belongs to the selection's final text fragment, not the top
+      // of the mark's union bounding box. Keep its 20px box inside 12px edges.
+      expectedY: Math.max(top + 12, Math.min(bottom - 32, last.top - 18)),
+    };
+  });
+}
+
+async function expectPinAtQuoteAnchor(page: Page, mark: Locator) {
+  await expect.poll(async () => {
+    const anchor = await quoteAnchorGeometry(mark);
+    const pin = await page.locator(".quoteReplyPin").boundingBox();
+    return pin ? Math.abs(pin.y - anchor.expectedY) : Infinity;
+  }).toBeLessThan(2);
+}
+
 test.beforeEach(async ({ page }) => {
   await page.request.post("/api/mock/reset");
   await page.request.patch("/api/settings", { data: { composer: { expanded: false } } });
@@ -92,18 +120,16 @@ for (const surface of ["table", "Mermaid", "inline code", "code block", "inline 
     await expect(note).toBeVisible();
     await expect(note.locator(".quoteFootnoteQuestion")).toHaveText(question);
     await expect(note.locator(".quoteFootnoteQuestion")).toHaveCSS("white-space", "pre-wrap");
+    await expectPinAtQuoteAnchor(page, mark);
     const viewport = page.viewportSize()!;
     await page.setViewportSize({ width: Math.max(360, viewport.width - 70), height: viewport.height });
     await expect.poll(async () => {
       const b = await note.boundingBox();
       return !!b && b.x >= 0 && b.y >= 0 && b.x + b.width <= page.viewportSize()!.width && b.y + b.height <= page.viewportSize()!.height;
     }).toBe(true);
+    await expectPinAtQuoteAnchor(page, mark);
     await page.locator("#messages").evaluate((el) => { el.scrollTop += 45; });
-    await expect.poll(async () => {
-      const pin = await page.locator(".quoteReplyPin").boundingBox();
-      const anchor = await mark.boundingBox();
-      return pin && anchor ? Math.abs(pin.y - (anchor.y - 18)) : Infinity;
-    }).toBeLessThan(2);
+    await expectPinAtQuoteAnchor(page, mark);
     await page.locator("#statusTitle").click();
     await expect(note).toHaveCount(0);
     await page.reload();
@@ -124,6 +150,50 @@ for (const surface of ["table", "Mermaid", "inline code", "code block", "inline 
     await expect(page.locator(".quoteFootnote.open .quoteFootnoteQuestion")).toHaveText(question);
   });
 }
+
+test("quote pins track the last fragment when a single-line selection wraps, scrolls and clamps", async ({ page }) => {
+  const context = Array.from({ length: 24 }, () => "Additional context makes the transcript scrollable.").join("\n\n");
+  await page.route("**/api/messages?*", (route) => route.fulfill({ json: { messages: [
+    { role: "assistant", text: `${context}\n\nbounded cadence\n\n${context}`, entryId: "wrapped-quote-source" },
+  ] } }));
+  await page.reload();
+  const target = page.locator(".message.assistant p").filter({ hasText: /^bounded cadence$/ });
+  // Character-relative fixture sizing makes this one line at 30ch and two at
+  // 8ch on every platform, rather than relying on a particular system font.
+  await target.evaluate((element: HTMLElement) => {
+    element.style.fontFamily = "monospace";
+    element.style.width = "30ch";
+  });
+  await selectText(page, target, "bounded cadence");
+  await page.keyboard.press(".");
+  await page.getByRole("textbox", { name: "Question for quote 1" }).fill(question);
+  await page.getByRole("button", { name: "Confirm question" }).click();
+  const mark = page.locator(".quoteReplyMark");
+  await mark.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  expect((await quoteAnchorGeometry(mark)).fragments).toBe(1);
+  await expectPinAtQuoteAnchor(page, mark);
+
+  await target.evaluate((element: HTMLElement) => { element.style.width = "8ch"; });
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({ width: Math.max(360, viewport.width - 70), height: viewport.height });
+  expect((await quoteAnchorGeometry(mark)).fragments).toBeGreaterThan(1);
+  await expectPinAtQuoteAnchor(page, mark);
+  const scrollBefore = await page.locator("#messages").evaluate((element) => element.scrollTop);
+  await page.locator("#messages").evaluate((element) => { element.scrollTop += 45; });
+  expect(await page.locator("#messages").evaluate((element) => element.scrollTop)).toBe(scrollBefore + 45);
+  await expectPinAtQuoteAnchor(page, mark);
+
+  const { lastTop } = await quoteAnchorGeometry(mark);
+  // Model an offset visual viewport whose safe top clips the normal pin
+  // position, while the final text fragment itself is still visible.
+  await page.evaluate((lastTop) => {
+    Object.defineProperty(window.visualViewport!, "offsetTop", { configurable: true, value: lastTop - 17 });
+    window.visualViewport!.dispatchEvent(new Event("scroll"));
+  }, lastTop);
+  await expect(page.locator(".quoteReplyPin")).toBeVisible();
+  expect((await quoteAnchorGeometry(mark)).expectedY).toBe(lastTop - 5);
+  await expectPinAtQuoteAnchor(page, mark);
+});
 
 test("an active code comment survives asynchronous source replacement", async ({ page }) => {
   const code = page.locator(".message.assistant pre code").first();
