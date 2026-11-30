@@ -231,9 +231,9 @@ cleanup when a worker spawn fails, rather than silently breaking that behavior.
 Extensions that do not need those powers should use default targets and omit
 create/delete, as in the least-privilege example above.
 Update both core and the installed extension. **Experimental protocol upgrade:**
-when replacing the unreleased HTTP/core-outbox orchestrator, fully restart the
-pi-web process; extension reload cannot transfer knowledge of old invisible queued
-sends to the new process-global registry. See the [orchestrator recovery
+when replacing an earlier unreleased HTTP/core-outbox or filepath-keyed native
+orchestrator, fully restart the pi-web process. Extension reload cannot transfer
+old queued-send ownership into the current logical-session claim registry. See the [orchestrator recovery
 boundary](pi-web-extensions.md#example-multi-agent-session-orchestration).
 Copied versions will not change automatically; symlinked examples follow checkout
 updates. No restart or configuration change is performed automatically.

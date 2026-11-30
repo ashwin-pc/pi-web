@@ -29,10 +29,10 @@ complete saved record in its own persistent SDK session file, across all branche
 Navigating the parent tree does not quarantine workers: wakeups go into whichever
 parent branch is active.
 
-**One-time upgrade requirement:** switching from the old experimental HTTP/core
-outbox protocol requires a full pi-web process restart before enabling this native
-delivery version. A live `/reload` cannot import the old runtime's queued-send
-ownership into the new registry. Subsequent reloads of this same native protocol
+**One-time upgrade requirement:** switching from an earlier unreleased HTTP/core
+outbox or filepath-keyed native version requires a full pi-web process restart.
+A live `/reload` cannot transfer old queued-send ownership or claim keys into the
+current logical-session registry. Subsequent reloads of this same native protocol
 are safe: their process-global claims persist.
 
 Submission is not acknowledgement: normal SDK queueing can delay saving a wakeup.

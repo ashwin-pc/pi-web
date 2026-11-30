@@ -758,10 +758,11 @@ Unknown reads still prevent retry. This sacrifices automatic same-process failur
 recovery, not normal queuing, and guarantees neither exactly-once model execution
 nor that the model read the wakeup. A failed batch does not stop worker observation.
 
-**Experimental upgrade:** switching from the unreleased HTTP/core-outbox protocol
-to this extension-owned registry requires a **full pi-web process restart**, not a
-live extension reload. The new registry cannot know old invisible queued sends.
-This one-time transition is separate from normal queuing and ambiguous-send recovery.
+**Experimental upgrade:** switching from an earlier unreleased HTTP/core-outbox
+or filepath-keyed native version to the current logical-session claim registry
+requires a **full pi-web process restart**, not a live extension reload. Reload
+cannot transfer old queued-send ownership or claim keys. This transition is
+separate from normal queuing and ambiguous-send recovery.
 
 Journal directory precedence is `PI_WEB_ORCHESTRATOR_STATE_DIR`, then
 `PI_WEB_HOME/orchestrator-state`, then `PI_CODING_AGENT_DIR/orchestrator-state`,
