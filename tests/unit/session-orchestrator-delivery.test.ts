@@ -4,8 +4,9 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { AgentSession, createAgentSession, DefaultResourceLoader, ModelRuntime, parseSessionEntries, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CompletionDelivery, SavedReceiptReader, CLAIM_CAPACITY, type CompletionInput, type CompletionMessage } from "../../examples/pi-web-extensions/session-orchestrator/delivery.js";
 import { PiSessionHandle as HostSessionHandle } from "../../server/session/piHandle.js";
 
@@ -81,6 +82,10 @@ vi.mock("node:fs/promises", async importOriginal => {
 const directories: string[] = [];
 afterEach(async () => { await Promise.all(directories.splice(0).map(path => rm(path, { recursive: true, force: true }))); });
 const input: CompletionInput = { deliveryId: "worker:task-1:finished", message: { customType: "worker-wakeup", content: "Outcome: done", display: true, details: { workers: [] } } };
+// Logical tests must not rely on filenames to isolate process-global claims.
+// Keep the delivery ID stable within each test, including reload/replay steps.
+// Never clear the shared registry to obtain isolation.
+beforeEach(() => { input.deliveryId = `worker:${randomUUID()}:finished`; });
 const header = `${JSON.stringify({ type: "session", version: 3, id: "parent", cwd: "/tmp" })}\n`;
 function record(id = "saved", nested = false) {
   const message = { ...input.message, details: { ...input.message.details, deliveryId: input.deliveryId } };

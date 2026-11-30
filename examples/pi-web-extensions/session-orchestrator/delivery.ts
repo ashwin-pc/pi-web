@@ -24,7 +24,9 @@ const globals = globalThis as typeof globalThis & { [REGISTRY]?: Registry };
 export const CLAIM_CAPACITY = 100_000;
 const registry = globals[REGISTRY] ??= { claims: new Map() };
 function key(parent: ParentIdentity, deliveryId: string): string {
-  return JSON.stringify([parent.sessionId, parent.sessionFile && resolve(parent.sessionFile), deliveryId]);
+  // Public SDK paths may alias one file. Copies sharing a UUID are ambiguous
+  // too: fail closed by sharing ownership, just like the journal namespace.
+  return JSON.stringify([parent.sessionId, deliveryId]);
 }
 function stamp(s: Awaited<ReturnType<typeof stat>>): string {
   return [s.dev, s.ino, s.size, s.mtimeMs, s.ctimeMs].join(":");
