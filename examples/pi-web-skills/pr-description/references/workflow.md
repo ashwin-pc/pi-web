@@ -22,6 +22,7 @@
 Keep the source in a persistent checkout so the symlink survives the session. Review the skill first. From the checkout root, use an absolute target and refuse collisions in both discovery locations:
 
 ```bash
+(
 source_dir="$(pwd -P)/examples/pi-web-skills/pr-description"
 test -f "$source_dir/SKILL.md" || exit 1
 for destination in "$HOME/.pi/agent/skills/pr-description" "$HOME/.agents/skills/pr-description"; do
@@ -32,6 +33,7 @@ for destination in "$HOME/.pi/agent/skills/pr-description" "$HOME/.agents/skills
 done
 mkdir -p "$HOME/.pi/agent/skills"
 ln -s "$source_dir" "$HOME/.pi/agent/skills/pr-description"
+)
 ```
 
 Never delete an unknown file or symlink to make installation succeed. Keep the checkout available while the skill is installed. No SDK extension or runtime code is needed.

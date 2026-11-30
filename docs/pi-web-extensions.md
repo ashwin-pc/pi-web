@@ -427,6 +427,13 @@ ln -sfn "$PWD/examples/pi-web-extensions/3d-modeling" ~/.pi/web/extensions/3d-mo
 
 Run `/reload` or restart pi-web after installing it.
 
+### Example: PR description skill
+
+The opt-in [`pr-description` skill](../examples/pi-web-skills/pr-description/SKILL.md)
+guides PR authors through before/after diagrams and reviewer-visible evidence.
+See its [workflow](../examples/pi-web-skills/pr-description/references/workflow.md#install-this-example-in-user-space)
+for safe installation and discovery; no extension or server restart is needed.
+
 ## Artifact preview action API
 
 `ctx.ui.web.setArtifactAction(key, action)` adds an action to matching Markdown, HTML, or video artifact preview cards. Match by preview kind, filename extension, or both. The handler receives the artifact's name, kind, and either an `/api/artifacts/...` path or a session-scoped `/api/session-artifacts/<session>/...` path. The scoped session always matches the invoking session; parse both path forms as described above. The handler may return Markdown or a plain-text message shown in the card.
