@@ -725,7 +725,17 @@ changing its watch. This is extension policy, not core command parsing.
 Admission is not consumption: the watcher finds its actual **user-entry** watermark
 in `GET /api/messages?scope=branch` before attributing later replies. That read is
 uncompacted live current lineage; an absent marker stays pending, never selecting
-an old reply or another worker branch's answer.
+an old reply or another worker branch's answer. An admission-unknown receipt is a
+non-error warning: the dispatch intent and watch remain `admissionPending` until
+explicit confirmation or the actual user-entry marker. **Do not resend** the task;
+the SDK may have deferred it. Transport failures after dispatch have the same
+uncertain outcome, unlike definite validation/preflight rejection.
+
+For automated interrupt-and-replace, SDK idle alone is insufficient: the extension
+requires `pendingMessageCount: 0` from the awaited abort before changing the watch
+or sending a new task. Positive, missing, or unknown user queue counts retain the
+previous watch and decline replacement. An ordinary user prompt can consume queued
+input; this needs no server restart and adds no global core prompt restriction.
 
 ### Durable wakeups and recovery
 
@@ -757,12 +767,6 @@ of the immutable journal payload after exhaustive saved absence is established.
 Unknown reads still prevent retry. This sacrifices automatic same-process failure
 recovery, not normal queuing, and guarantees neither exactly-once model execution
 nor that the model read the wakeup. A failed batch does not stop worker observation.
-
-**Experimental upgrade:** switching from an earlier unreleased HTTP/core-outbox
-or filepath-keyed native version to the current logical-session claim registry
-requires a **full pi-web process restart**, not a live extension reload. Reload
-cannot transfer old queued-send ownership or claim keys. This transition is
-separate from normal queuing and ambiguous-send recovery.
 
 Journal directory precedence is `PI_WEB_ORCHESTRATOR_STATE_DIR`, then
 `PI_WEB_HOME/orchestrator-state`, then `PI_CODING_AGENT_DIR/orchestrator-state`,
@@ -808,8 +812,9 @@ cp -r examples/pi-web-skills/session-orchestration ~/.pi/agent/skills/session-or
 
 Keep both extension paths together when updating or installing globally. The helper
 directory has no `index.ts`, so it is not separately auto-loaded as an extension;
-its runtime imports are self-contained. Reload resources after installation,
-except for the experimental protocol transition above, which requires full restart.
+its runtime imports are self-contained. Update core and installed extension files
+together, then reload resources. Copies need manual updates; symlinks follow source
+changes. Process claims survive same-protocol resource reloads.
 
 To uninstall this project copy, remove both installed files (the skill is separate):
 

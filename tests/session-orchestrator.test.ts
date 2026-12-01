@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { wrapRegisteredTool } from "@earendil-works/pi-coding-agent";
 import { SavedReceiptReader } from "../examples/pi-web-extensions/session-orchestrator/delivery.js";
 import sessionOrchestrator, {
+  admissionConfirmed,
   workerReport,
   formatWorkerReport,
   normalizeBedrockId,
@@ -27,6 +28,22 @@ import sessionOrchestrator, {
 // ---------------------------------------------------------------------------
 // Pure resolution helpers (Amendment 6 ordering)
 // ---------------------------------------------------------------------------
+
+describe("prompt admission confirmation", () => {
+  it.each([
+    [{ admission: "confirmed", accepted: true }, true],
+    [{ admission: "confirmed" }, true],
+    [{ accepted: true }, true],
+    [{ admission: "unknown", accepted: true }, false],
+    [{ admission: "unknown", accepted: false }, false],
+    [{ admission: "accepted" }, false],
+    [{ admission: "invalid", accepted: true }, false],
+    [{ admission: null, accepted: true }, false],
+    [{}, false], [null, false], [undefined, false],
+  ])("requires explicit confirmation from %j", (receipt, expected) => {
+    expect(admissionConfirmed(receipt as any)).toBe(expected);
+  });
+});
 
 describe("model token parsing", () => {
   it("splits on the first colon so ids may contain colons", () => {
@@ -209,12 +226,12 @@ function stubFetch(options: {
       const messages = (query.get("scope") === "branch" ? historyMessages.get(id) : undefined) || workerMessages.get(id) || [];
       payload = { ok: true, messages };
     } else if (path === "/api/abort") {
-      payload = { ok: true, idle: true };
+      payload = { ok: true, idle: true, pendingMessageCount: 0 };
     } else if (path === "/api/prompt" && (options.promptFails || (options.wakeupPromptFails && body?.sessionId === "parent-1"))) {
       payload = { ok: false, error: "prompt failed", status: options.promptFailureStatus ?? 400 };
     } else if (path === "/api/prompt") {
       workerMessages.set(body.sessionId, [{ role: "user", text: body.message, entryId: "prompt-entry" }]);
-      payload = { ok: true, admission: "accepted" };
+      payload = { ok: true, accepted: true, admission: "confirmed" };
     } else if (path === "/api/sessions/delete" && options.deleteFails) {
       payload = { ok: false, error: "delete failed" };
     }
@@ -941,6 +958,91 @@ describe("issue 190 durable delivery", () => {
     expect(journal().pending).toHaveLength(0);
   });
 
+  it.each([1, null, undefined])("retains the previous watch before interrupt redirect when SDK user queue count is %s", async pendingMessageCount => {
+    const ctx = makeCtx(); await spawn(ctx, { name: "existing", task: "old task" });
+    const before = journal(); calls.length = 0;
+    const fetch = globalThis.fetch;
+    globalThis.fetch = (async (url: any, init: any) => String(url) === "/api/abort"
+      ? { ok: true, json: async () => ({ ok: true, idle: true, pendingMessageCount }) } : fetch(url, init)) as any;
+    const result = await tools.get("sessions_prompt").execute("redirect", { id: "worker-1", message: "replacement", interrupt: true });
+    expect(result.isError).not.toBe(true);
+    expect(result.details).toMatchObject({ dispatched: false, watchRetained: true });
+    expect(resultText(result)).toContain("ordinary user prompt can consume queued input");
+    expect(journal()).toEqual(before);
+    expect(calls.some(c => c.path === "/api/prompt")).toBe(false);
+  });
+
+  it.each(["spawn", "prompt"])("returns non-error for deferred %s admission; waits for actual marker without automatic resend", async kind => {
+    const ctx = makeCtx(); await activate(ctx);
+    let attempts = 0; let dispatched: any;
+    const fetch = globalThis.fetch;
+    globalThis.fetch = (async (url: any, init: any) => {
+      if (String(url) !== "/api/prompt") return fetch(url, init);
+      attempts++; dispatched = JSON.parse(init.body);
+      // SDK agent_settled may return before consuming the deferred prompt.
+      workerMessages.set(dispatched.sessionId, [{ role: "assistant", text: "OLD RESULT", entryId: "old" }]);
+      return { ok: true, status: 202, json: async () => ({ ok: true, admission: "unknown" }) };
+    }) as any;
+    const result = kind === "spawn" ? await spawn(ctx, { name: "deferred", task: "same task" })
+      : await tools.get("sessions_prompt").execute("deferred", { id: "worker-1", message: "same task" });
+    expect(result.isError).not.toBe(true);
+    expect(result.details).toMatchObject({ admission: "unknown", admissionPending: true, doNotResend: true });
+    expect(resultText(result)).toContain("DO NOT RESEND");
+    expect(journal().watches[0].admissionPending).toBe(true);
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(saved.size).toBe(0);
+    expect(journal().watches[0].admissionPending).toBe(true);
+    workerMessages.get(dispatched.sessionId)!.push({ role: "user", text: dispatched.message, entryId: "actual-deferred-task" });
+    finalReply(dispatched.sessionId, "NEW RESULT");
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(journal().watches[0].admissionPending).toBe(false);
+    await vi.advanceTimersByTimeAsync(7500);
+    expect([...saved.values()][0].message.content).toContain("NEW RESULT");
+    expect([...saved.values()][0].message.content).not.toContain("OLD RESULT");
+    expect(attempts).toBe(1);
+    expect(calls.some(c => c.path === "/api/sessions/delete")).toBe(false);
+  });
+
+  it.each(["spawn", "prompt"])("retains %s dispatch intent on malformed receipts and post-dispatch failure", async kind => {
+    const ctx = makeCtx(); await activate(ctx);
+    let attempts = 0; const fetch = globalThis.fetch;
+    globalThis.fetch = (async (url: any, init: any) => {
+      if (String(url) !== "/api/prompt") return fetch(url, init);
+      attempts++;
+      if (kind === "prompt") throw new Error("connection lost after possible enqueue");
+      return { ok: true, json: async () => ({ ok: true, admission: "invalid", accepted: true }) };
+    }) as any;
+    const result = kind === "spawn" ? await spawn(ctx, { name: "uncertain", task: "same task" })
+      : await tools.get("sessions_prompt").execute("uncertain", { id: "worker-1", message: "same task" });
+    expect(result.isError).not.toBe(true);
+    expect(result.details).toMatchObject({ admissionPending: true, doNotResend: true });
+    expect(journal().watches[0].admissionPending).toBe(true);
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(attempts).toBe(1);
+  });
+
+  it.each([
+    { status: 202, receipt: { ok: true, admission: "unknown", accepted: false } },
+    { status: 200, receipt: { ok: true } },
+    { status: 503, receipt: { ok: false, error: "uncertain after dispatch" } },
+  ])("never restores a previous task watch for uncertain follow-up receipt %j", async ({ status, receipt }) => {
+    const ctx = makeCtx(); await spawn(ctx, { name: "existing", task: "old task" });
+    const old = journal().watches[0]; const fetch = globalThis.fetch;
+    let attempts = 0;
+    globalThis.fetch = (async (url: any, init: any) => {
+      if (String(url) !== "/api/prompt") return fetch(url, init);
+      attempts++;
+      return { ok: status < 400, status, json: async () => receipt };
+    }) as any;
+    const result = await tools.get("sessions_prompt").execute("follow", { id: "worker-1", message: "new task" });
+    expect(result.isError).not.toBe(true);
+    expect(resultText(result)).toContain("DO NOT RESEND");
+    expect(journal().watches[0]).toMatchObject({ admissionPending: true });
+    expect(journal().watches[0].watchId).not.toBe(old.watchId);
+    await vi.advanceTimersByTimeAsync(7500);
+    expect(attempts).toBe(1);
+  });
+
   it("waits for a slow abort before redirecting, not a 500ms sleep", async () => {
     const ctx = makeCtx(); await activate(ctx);
     const held = deferred<any>(); const fetch = globalThis.fetch;
@@ -948,7 +1050,7 @@ describe("issue 190 durable delivery", () => {
     const redirect = tools.get("sessions_prompt").execute("redirect", { id: "worker-1", message: "correct", interrupt: true });
     await vi.advanceTimersByTimeAsync(10000);
     expect(calls.some((c) => c.path === "/api/prompt")).toBe(false);
-    held.resolve({ ok: true, json: async () => ({ ok: true, idle: true }) });
+    held.resolve({ ok: true, json: async () => ({ ok: true, idle: true, pendingMessageCount: 0 }) });
     await redirect;
     expect(calls.find((c) => c.path === "/api/prompt")?.body.waitFor).toBe("admission");
   });
@@ -1031,7 +1133,7 @@ describe("issue 190 durable delivery", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(journal().watches[0]).toMatchObject({ dispatchId: dispatched.message.match(/^\[pi-web-dispatch:([^\]]+)\]/)[1], admissionPending: true });
     await restart(ctx);
-    held.resolve({ ok: true, json: async () => ({ admission: "accepted" }) });
+    held.resolve({ ok: true, json: async () => ({ accepted: true, admission: "confirmed" }) });
     await settled;
     await vi.advanceTimersByTimeAsync(5000);
     expect(saved.size).toBe(1);
@@ -1043,7 +1145,8 @@ describe("issue 190 durable delivery", () => {
     stubFetch({ promptFails: true, promptFailureStatus: status });
     const ctx = makeCtx();
     const result = await spawn(ctx, { name: "ambiguous", task: "task" });
-    expect(resultText(result)).toContain("ambiguous");
+    expect(resultText(result)).toContain("DO NOT RESEND");
+    expect(result.isError).not.toBe(true);
     const intent = journal().watches[0];
     expect(intent.admissionPending).toBe(true);
     expect(calls.some((c) => c.path === "/api/sessions/delete")).toBe(false);
@@ -1060,7 +1163,8 @@ describe("issue 190 durable delivery", () => {
     const fetch = globalThis.fetch;
     globalThis.fetch = (async (url: any, init: any) => { if (String(url) === "/api/prompt") throw new Error("admission timeout"); return fetch(url, init); }) as any;
     const result = await spawn(ctx, { name: "ambiguous", task: "task" });
-    expect(resultText(result)).toContain("ambiguous");
+    expect(resultText(result)).toContain("DO NOT RESEND");
+    expect(result.isError).not.toBe(true);
     expect(journal().watches[0].admissionPending).toBe(true);
     expect(calls.some((c) => c.path === "/api/sessions/delete")).toBe(false);
     await restart(ctx);
@@ -1079,7 +1183,7 @@ describe("issue 190 durable delivery", () => {
     await restart(ctx);
     await tools.get("sessions_prompt").execute("follow", { id: "worker-1", message: "new assignment" });
     const renewed = journal();
-    held.resolve({ ok: true, json: async () => ({ idle: true }) });
+    held.resolve({ ok: true, json: async () => ({ idle: true, pendingMessageCount: 0 }) });
     await rejected;
     expect(journal()).toEqual(renewed);
   });
@@ -1093,7 +1197,7 @@ describe("issue 190 durable delivery", () => {
     const follow = tools.get("sessions_prompt").execute("follow", { id: "worker-1", message: "new assignment" });
     await vi.advanceTimersByTimeAsync(10000);
     expect(calls.filter((c) => c.path === "/api/prompt")).toHaveLength(before);
-    held.resolve({ ok: true, json: async () => ({ idle: true }) });
+    held.resolve({ ok: true, json: async () => ({ idle: true, pendingMessageCount: 0 }) });
     await Promise.all([abort, follow]);
     expect(journal().watches).toHaveLength(1);
   });
@@ -1151,7 +1255,7 @@ describe("issue 190 durable delivery", () => {
     await restart(ctx);
     const before = readFileSync(join(stateDir, "parent-1.json"), "utf8");
     calls.length = 0;
-    held.resolve({ ok: true, json: async () => ({ ok: true, idle: true }) });
+    held.resolve({ ok: true, json: async () => ({ ok: true, idle: true, pendingMessageCount: 0 }) });
     await rejected;
     expect(calls).toEqual([]);
     expect(readFileSync(join(stateDir, "parent-1.json"), "utf8")).toBe(before);
@@ -1358,7 +1462,7 @@ describe("issue 190 durable delivery", () => {
     await vi.advanceTimersByTimeAsync(0);
     await restart(ctx);
     const restored = journal();
-    held.resolve({ ok: true, json: async () => ({ admission: "accepted" }) });
+    held.resolve({ ok: true, json: async () => ({ accepted: true, admission: "confirmed" }) });
     await rejected;
     expect(journal()).toEqual(restored);
   });

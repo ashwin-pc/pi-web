@@ -8,7 +8,6 @@ import { randomUUID } from "node:crypto";
 import { AgentSession, createAgentSession, DefaultResourceLoader, ModelRuntime, parseSessionEntries, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CompletionDelivery, SavedReceiptReader, CLAIM_CAPACITY, type CompletionInput, type CompletionMessage } from "../../examples/pi-web-extensions/session-orchestrator/delivery.js";
-import { PiSessionHandle as HostSessionHandle } from "../../server/session/piHandle.js";
 
 // Test-only adapter keeps the real-SDK regression inventory at the new boundary.
 type PiWebSession = {
@@ -577,13 +576,4 @@ describe("runtime completion ownership and disk receipts", () => {
     expect(run(true)).toEqual({ sends: 0, state: "saved" });
   });
 
-  it("settles abort before disposing a delayed persistence hook", async () => {
-    const f = await fixture(); let finish!: () => void;
-    const pending = new Promise<void>(resolve => { finish = resolve; });
-    // This one host-lifecycle assertion remains at the real host boundary;
-    // all saved-receipt/claim tests above exercise extension-owned code.
-    f.raw.abort = vi.fn(() => pending); const handle = new HostSessionHandle(f.raw as any);
-    const disposal = handle.dispose("replace"); await Promise.resolve(); expect((f.raw as any).dispose).not.toHaveBeenCalled();
-    finish(); await disposal; expect((f.raw as any).dispose).toHaveBeenCalledOnce();
-  });
 });

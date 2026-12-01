@@ -122,25 +122,33 @@ of admission, consumption, or persistence.
 
 `POST /api/prompt` remains asynchronous (**202**) by default. With
 `waitFor: "admission"`, **200** returns
-`{ ok: true, sessionId, admission: "accepted" }` only after the SDK reports
-`preflightResult(true)`. Rejected preflight fails the request. Acceptance does not
-mean the prompt was consumed, saved, or completed; streaming prompts may be queued.
-Core neither adds task markers nor parses commands for the caller. A timeout or
-client disposal does not prove an already admitted operation was canceled.
+`{ ok: true, sessionId, accepted: true, admission: "confirmed" }` only after the SDK
+reports `preflightResult(true)`. Definite preflight rejection fails the request.
+When admission cannot be proven (including an SDK-deferred call returning without
+its callback), **202** returns `{ ok: true, sessionId, admission: "unknown" }`,
+without an `accepted` field. This is a non-error, not proof of rejection: retain
+tracking and do not resend automatically. A transport error or timeout after
+submission also does not prove non-admission. Confirmation does not mean the
+prompt was consumed, saved, or completed; streaming prompts may be queued.
+Core neither adds task markers nor parses commands for the caller.
 
 ### Awaiting abort
 
 `POST /api/abort` remains **202** by default. With `waitFor: "idle"`, **200** returns
-`{ ok: true, sessionId, idle: true }` only after SDK abort **and pending host
-prompt/retry invocations settle**, including delayed preflight. Failures propagate;
-a bounded settlement timeout returns failure, never `idle: true`. Do not redirect
-on a failed receipt or substitute a fixed sleep. This does not clear human
+`{ ok: true, sessionId, idle: true, pendingMessageCount: number | null }` only after
+SDK abort **and pending host prompt/retry invocations settle**, including delayed
+preflight. `pendingMessageCount` snapshots the public SDK **user** steering and
+follow-up queue count; `null` means unknown. Idle does not prove queue emptiness,
+and zero user messages does not prove invisible custom queues empty. Failures
+propagate; a bounded settlement timeout returns failure, never `idle: true`.
+Do not redirect on a failed receipt or substitute a fixed sleep. Automated
+replacement should require a known zero user count; queued/unknown input need
+not prevent an ordinary user prompt from consuming it. This does not clear human
 steering, abort user shell work, or wait for recursive worker settlement.
 
-Pending prompt ownership also coordinates history navigation, extension reload,
-and actual runtime retirement. A timed-out retirement retains the old runtime
-and its pending ownership instead of overlapping a replacement. This is not a
-completion replay or runtime-incarnation capability.
+These options add no sticky global prompt gate or recovery-required error field.
+Ordinary non-wait prompt/abort, retry, navigation, reload, and disposal keep their
+baseline behavior. This is not a completion replay or runtime-incarnation capability.
 
 ### Uncompacted live lineage
 
@@ -230,13 +238,12 @@ can remove sessions across the instance. Delete is retained for existing rollbac
 cleanup when a worker spawn fails, rather than silently breaking that behavior.
 Extensions that do not need those powers should use default targets and omit
 create/delete, as in the least-privilege example above.
-Update both core and the installed extension. **Experimental protocol upgrade:**
-when replacing an earlier unreleased HTTP/core-outbox or filepath-keyed native
-orchestrator, fully restart the pi-web process. Extension reload cannot transfer
-old queued-send ownership into the current logical-session claim registry. See the [orchestrator recovery
-boundary](pi-web-extensions.md#example-multi-agent-session-orchestration).
-Copied versions will not change automatically; symlinked examples follow checkout
-updates. No restart or configuration change is performed automatically.
+Update both core and the installed extension. Copied versions will not change
+automatically; symlinked examples follow checkout updates. Reload resources after
+updating the installed files; same-protocol process claims survive reload.
+For genuinely uncertain wakeup submissions, see the separate
+[restart-only recovery boundary](pi-web-extensions.md#durable-wakeups-and-recovery).
+No restart or configuration change is performed automatically.
 
 Named API tokens remain the mechanism for **external** integrations. Browser
 sessions remain the mechanism for human login. Extension credentials are internal,

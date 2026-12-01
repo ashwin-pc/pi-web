@@ -145,6 +145,18 @@ function admissionRejected(error: unknown): boolean {
   return error instanceof ApiError && [400, 401, 403, 404, 409, 422].includes(error.status);
 }
 
+/** Explicit unknown wins over legacy accepted booleans; malformed receipts prove nothing. */
+export function admissionConfirmed(receipt: { admission?: unknown; accepted?: unknown } | null | undefined): boolean {
+  return receipt?.admission === "confirmed" || (receipt?.admission === undefined && receipt?.accepted === true);
+}
+
+function admissionWarning(sessionId: string) {
+  return {
+    content: [{ type: "text" as const, text: `Admission unconfirmed/may be deferred for session ${sessionId}; watch retained. DO NOT RESEND; wait for the actual user-entry marker and completion wakeup.` }],
+    details: { sessionId, admission: "unknown", admissionPending: true, watchRetained: true, doNotResend: true },
+  };
+}
+
 function trunc(value: unknown, max: number): string {
   const text = String(value ?? "").trim();
   if (text.length <= max) return text;
@@ -744,14 +756,14 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
         const intent = watched.get(sessionId)!;
         try {
           const receipt = await api("POST", "/api/prompt", { sessionId, message: trackedText(prompt, dispatchId), waitFor: "admission" });
-          if (receipt.admission !== "accepted") throw new Error("Prompt admission was not confirmed");
+          if (!admissionConfirmed(receipt)) return admissionWarning(sessionId);
         } catch (error) {
           console.error(`[session-orchestrator] failed to dispatch worker ${sessionId}: ${error instanceof Error ? error.message : error}`);
-          const definitive = admissionRejected(error);
-          if (definitive && isActive(spawnGeneration) && watched.get(sessionId)?.watchId === intent.watchId) { unwatch(sessionId); persist(); }
-          const cleanedUp = definitive ? await cleanupCreatedSession(sessionId) : false;
+          if (!admissionRejected(error)) return admissionWarning(sessionId);
+          if (isActive(spawnGeneration) && watched.get(sessionId)?.watchId === intent.watchId) { unwatch(sessionId); persist(); }
+          const cleanedUp = await cleanupCreatedSession(sessionId);
           return {
-            content: [{ type: "text", text: `ERROR: failed to confirm task admission for worker session ${sessionId}. ${definitive ? cleanupReport(sessionId, cleanedUp) : "Admission is ambiguous; its durable dispatch intent remains tracked. Do not resend the task blindly."}` }],
+            content: [{ type: "text", text: `ERROR: failed to confirm task admission for worker session ${sessionId}. ${cleanupReport(sessionId, cleanedUp)}` }],
             isError: true,
             details: { sessionId, categoryName, cleanedUp },
           };
@@ -1047,18 +1059,25 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
             const aborted = await api("POST", "/api/abort", { sessionId: params.id, waitFor: "idle" });
             if (!isActive(expectedGeneration)) throw new Error("Orchestrator instance was replaced");
             if (aborted.idle !== true) throw new Error("Abort did not confirm idle; redirect not sent");
+            // Idle proves settlement, not that SDK user steering/follow-up queues are empty.
+            // Missing counts from older hosts are unknown, never an implicit zero.
+            if (aborted.pendingMessageCount !== 0) return {
+              content: [{ type: "text" as const, text: "SDK stopped but queued/unknown input remains; no new task sent; previous watch retained. An ordinary user prompt can consume queued input; no server restart is needed." }],
+              details: { sessionId: params.id, dispatched: false, watchRetained: true, pendingMessageCount: aborted.pendingMessageCount ?? null },
+            };
           }
           const old = watched.get(params.id);
           watch(params.id, old?.name || shortId(params.id), old?.categoryName, dispatchId, true);
           const intent = watched.get(params.id)!;
           try {
             const receipt = await api("POST", "/api/prompt", { sessionId: params.id, message: trackedText(params.message, dispatchId), mode: "steer", waitFor: "admission" });
-            if (receipt.admission !== "accepted") throw new ApiError("Prompt admission was not confirmed", 409);
+            if (!admissionConfirmed(receipt)) return admissionWarning(params.id);
           } catch (error) {
             if (admissionRejected(error) && isActive(expectedGeneration) && watched.get(params.id)?.watchId === intent.watchId) {
               if (old) watched.set(params.id, old); else watched.delete(params.id);
               persist(); reportWatchedDependencies();
             }
+            if (!admissionRejected(error)) return admissionWarning(params.id);
             throw error;
           }
           if (!isActive(expectedGeneration)) throw new Error("Orchestrator instance was replaced");

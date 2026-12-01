@@ -29,11 +29,9 @@ complete saved record in its own persistent SDK session file, across all branche
 Navigating the parent tree does not quarantine workers: wakeups go into whichever
 parent branch is active.
 
-**One-time upgrade requirement:** switching from an earlier unreleased HTTP/core
-outbox or filepath-keyed native version requires a full pi-web process restart.
-A live `/reload` cannot transfer old queued-send ownership or claim keys into the
-current logical-session registry. Subsequent reloads of this same native protocol
-are safe: their process-global claims persist.
+Update pi-web and both installed extension files together; copied files need manual
+updates, while symlinks follow the source. Reload resources after installation or
+updates. Same-protocol process-global claims survive resource reloads.
 
 Submission is not acknowledgement: normal SDK queueing can delay saving a wakeup.
 The extension holds a process-global claim for every attempted send, even if it
@@ -122,8 +120,15 @@ the session's default model. Never guess model ids; pass a category **name**.
   fail before interruption, journaling, or replacing the previous watch. There
   is no command-registry validation round trip. Admission alone does not prove
   consumption: the watcher requires its actual user-entry marker in the worker's
-  uncompacted active lineage before attributing a later answer. Do not blindly
-  resend after an ambiguous admission error.
+  uncompacted active lineage before attributing a later answer. An **admission
+  unconfirmed/may be deferred** warning is a non-error: the watch and dispatch
+  intent remain pending. **DO NOT RESEND the same task**, including after a
+  transport failure that may have queued it. Wait for its actual user-entry marker
+  and completion wakeup, rather than treating the warning as a tool failure.
+  With `interrupt: true`, replacement requires the awaited abort's known zero
+  SDK user queue count. Queued, missing, or unknown counts mean **no new task was
+  sent and the previous watch is retained**. An ordinary user prompt can consume
+  queued input; do not restart the server for this condition.
 - `sessions_abort { id }` — stop a worker you no longer need.
 
 Trust evidence, not claims: a worker saying "done" is not done. Check its
