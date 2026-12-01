@@ -604,50 +604,63 @@ function refreshSettlementDependencies(sessionId: string) {
 
 async function refreshState() {
   const requestedSessionId = state.currentSessionId;
-  const query = requestedSessionId ? `?sessionId=${encodeURIComponent(requestedSessionId)}` : "";
-  const res = await fetch(`/api/state${query}`, { headers: api.headers() });
-  if (res.status === 401) {
-    try {
-      const challenge = await fetch("/api/auth/challenge");
-      if (challenge.ok) {
-        const value = await challenge.json() as { mode?: string; url?: string };
-        if (value.mode === "redirect" && value.url) { location.assign(value.url); return; }
-      }
-    } catch { /* fall through to the canonical login route */ }
-    location.assign("/api/auth/login");
-    return;
+  const readRequest = sessions.beginAutomaticRead(requestedSessionId);
+  try {
+    const query = requestedSessionId ? `?sessionId=${encodeURIComponent(requestedSessionId)}` : "";
+    const res = await fetch(`/api/state${query}`, { headers: api.headers() });
+    if (res.status === 401) {
+      readRequest.cancel();
+      try {
+        const challenge = await fetch("/api/auth/challenge");
+        if (challenge.ok) {
+          const value = await challenge.json() as { mode?: string; url?: string };
+          if (value.mode === "redirect" && value.url) { location.assign(value.url); return; }
+        }
+      } catch { /* fall through to the canonical login route */ }
+      location.assign("/api/auth/login");
+      return;
+    }
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    const preferencesWarning = sessionUiUnavailableWarning(data);
+    if (preferencesWarning) handleSessionUiStateWarning(preferencesWarning);
+    if (requestedSessionId && requestedSessionId !== state.currentSessionId) {
+      readRequest.cancel();
+      sessionState.applySnapshot(data);
+      return;
+    }
+    sessionState.applySnapshot(data, { activate: true });
+    // The first authorized /api/state is the auth gate for UI-state bootstrap.
+    // Do not turn a pre-login 401 into a permanent preferences-store failure.
+    const uiStateReady = sessions.startUiStateAfterAuth();
+    syncActiveSessionIdHistoryState(state.currentSessionId);
+    const dependencySessionId = requestedSessionId || (typeof data.sessionId === "string" ? data.sessionId : "");
+    refreshSettlementDependencies(dependencySessionId);
+    const [settingsResult, modelsResult, messagesResult, workspaceTrustResult] = await Promise.allSettled([
+      settings.refreshSettings(),
+      modelSettings.refreshModels(),
+      refreshMessages(),
+      workspaceTrust.refresh(state.currentSessionId),
+    ]);
+    for (const result of [settingsResult, modelsResult, messagesResult, workspaceTrustResult]) {
+      if (result.status === "rejected") messages.addMessage("system", result.reason instanceof Error ? result.reason.message : String(result.reason), "error");
+    }
+    state.initialSyncComplete = messagesResult.status === "fulfilled";
+    // A slow or unavailable preferences store must not delay chat setup.
+    void uiStateReady.then((ready) => {
+      if (!ready) showPreferencesWarning("Preference storage could not be loaded.");
+      const responseId = typeof data.sessionId === "string" ? data.sessionId : "";
+      if (ready && messagesResult.status === "fulfilled" && responseId) return readRequest.complete(responseId);
+      readRequest.cancel();
+    }).catch((error) => {
+      readRequest.cancel();
+      messages.addMessage("system", error instanceof Error ? error.message : String(error), "error");
+    });
+    composer.updatePrimaryAction();
+  } catch (error) {
+    readRequest.cancel();
+    throw error;
   }
-  if (!res.ok) throw new Error(await res.text());
-  const data = await res.json();
-  const preferencesWarning = sessionUiUnavailableWarning(data);
-  if (preferencesWarning) handleSessionUiStateWarning(preferencesWarning);
-  if (requestedSessionId && requestedSessionId !== state.currentSessionId) {
-    sessionState.applySnapshot(data);
-    return;
-  }
-  sessionState.applySnapshot(data, { activate: true });
-  // The first authorized /api/state is the auth gate for UI-state bootstrap.
-  // Do not turn a pre-login 401 into a permanent preferences-store failure.
-  const uiStateReady = sessions.startUiStateAfterAuth();
-  syncActiveSessionIdHistoryState(state.currentSessionId);
-  const dependencySessionId = requestedSessionId || (typeof data.sessionId === "string" ? data.sessionId : "");
-  refreshSettlementDependencies(dependencySessionId);
-  const [settingsResult, modelsResult, messagesResult, workspaceTrustResult] = await Promise.allSettled([
-    settings.refreshSettings(),
-    modelSettings.refreshModels(),
-    refreshMessages(),
-    workspaceTrust.refresh(state.currentSessionId),
-  ]);
-  for (const result of [settingsResult, modelsResult, messagesResult, workspaceTrustResult]) {
-    if (result.status === "rejected") messages.addMessage("system", result.reason instanceof Error ? result.reason.message : String(result.reason), "error");
-  }
-  state.initialSyncComplete = messagesResult.status === "fulfilled";
-  // A slow or unavailable preferences store must not delay chat setup.
-  void uiStateReady.then((ready) => {
-    if (!ready) showPreferencesWarning("Preference storage could not be loaded.");
-    else if (messagesResult.status === "fulfilled") sessions.markSessionRead().catch((error) => messages.addMessage("system", error instanceof Error ? error.message : String(error), "error"));
-  });
-  composer.updatePrimaryAction();
 }
 
 function initStaticIcons() {

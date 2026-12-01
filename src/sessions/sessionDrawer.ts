@@ -47,7 +47,8 @@ export type SessionsController = {
   markUiStateUnavailable: () => void;
   canEditUiState: () => boolean;
   saveBucketPreference: (patch: Pick<Partial<SessionUiState>, "bucketLabels" | "bucketOrder">, order?: UiIntent) => Promise<boolean>;
-  markSessionRead: (sessionId?: string) => Promise<void>;
+  markSessionRead: (sessionId: string) => Promise<void>;
+  beginAutomaticRead: (sessionId?: string) => AutomaticReadRequest;
   waitingInfoFor: (sessionId: string) => WaitingInfo | undefined;
   activeWorkersFor: (sessionId: string) => ActiveWorker[];
   openSessionTab: (sessionId: string, cwd: string) => Promise<"opened" | "missing" | "failed">;
@@ -164,6 +165,57 @@ function rememberSessionCwd(cwd?: string) {
   const cwds = new Set(readKnownSessionCwds());
   cwds.add(value);
   localStorage.setItem(knownSessionCwdsStorageKey, JSON.stringify(Array.from(cwds)));
+}
+
+export type AutomaticReadRequest = {
+  complete: (resolvedSessionId?: string) => Promise<void>;
+  cancel: () => void;
+};
+
+/** One genuine automatic-read intent, not a projection of unread state. */
+export function createAutomaticReadOwner(domain: {
+  currentId: () => string;
+  generation: () => number;
+  visible: () => boolean;
+  write: (id: string) => Promise<void>;
+}) {
+  type Token = { id: string; generation: number; ready: boolean };
+  let pending: Token | undefined;
+  function invalidate(id?: string) {
+    if (!id || !pending?.id || pending.id === id) pending = undefined;
+  }
+  async function flush() {
+    const token = pending;
+    if (!token || !token.ready) return;
+    if (token.generation !== domain.generation() || token.id !== domain.currentId()) {
+      if (pending === token) pending = undefined;
+      return;
+    }
+    if (!domain.visible()) return;
+    // No await separates final ownership validation from the canonical enqueue.
+    if (pending !== token) return;
+    pending = undefined;
+    await domain.write(token.id);
+  }
+  function begin(id = domain.currentId()): AutomaticReadRequest {
+    const token: Token = { id, generation: domain.generation(), ready: false };
+    pending = token;
+    const cancel = () => { if (pending === token) pending = undefined; };
+    return {
+      cancel,
+      async complete(resolvedId) {
+        if (pending !== token) return;
+        const target = token.id || resolvedId;
+        if (!target || resolvedId && resolvedId !== target || token.generation !== domain.generation() || target !== domain.currentId()) {
+          cancel(); return;
+        }
+        token.id = target;
+        token.ready = true;
+        await flush();
+      },
+    };
+  }
+  return { begin, flush, invalidate };
 }
 
 export function createSessions(options: {
@@ -362,6 +414,7 @@ export function createSessions(options: {
   function beginTranscriptLoading() {
     // New/clear and other external transcript navigation supersede tab opens.
     ++sessionOpenGeneration;
+    automaticReads.invalidate();
     pendingOpen = undefined;
     markTranscriptLoading();
   }
@@ -944,31 +997,30 @@ export function createSessions(options: {
       && !(recentsOpen && recentsOverlayMode.matches);
   }
 
+  const automaticReads = createAutomaticReadOwner({
+    currentId: () => state.currentSessionId,
+    generation: () => sessionOpenGeneration,
+    visible: () => uiSync.ready && conversationIsVisible(),
+    write: async id => { await uiSync.setUnread(id, false); },
+  });
+  function reportReadError(error: unknown) { addMessage("system", error instanceof Error ? error.message : String(error), "error"); }
   function scheduleConversationRead() {
-    // Resolve the current session after synchronous navigation/cover handoffs.
-    // No prior id or read debt survives a newer activation or reopened cover.
-    queueMicrotask(() => {
-      if (!uiSync.ready || !conversationIsVisible()) return;
-      const id = state.currentSessionId;
-      if (id && unreadStateForSession(id)) markSessionReadBestEffort(id);
-    });
+    // Coverage/loading signals only retry an existing genuine read request.
+    queueMicrotask(() => { void automaticReads.flush().catch(reportReadError); });
   }
 
-  async function markSessionRead(sessionId?: string) {
-    // Automatic current reads require actual visibility. Explicit id-based
-    // manual Mark read actions intentionally retain their canonical semantics.
-    if (!sessionId && !conversationIsVisible()) return;
-    const id = (sessionId ?? state.currentSessionId).trim();
-    if (id) await uiSync.setUnread(id, false);
+  async function markSessionRead(sessionId: string) {
+    const id = sessionId.trim();
+    if (!id) return;
+    automaticReads.invalidate(id);
+    await uiSync.setUnread(id, false);
   }
 
   async function markSessionUnread(sessionId = state.currentSessionId) {
     const id = sessionId.trim();
-    if (id) await uiSync.setUnread(id, true);
-  }
-
-  function markSessionReadBestEffort(sessionId?: string) {
-    markSessionRead(sessionId).catch((error) => addMessage("system", error instanceof Error ? error.message : String(error), "error"));
+    if (!id) return;
+    automaticReads.invalidate(id);
+    await uiSync.setUnread(id, true);
   }
 
   function markerForSession(sessionId: string) {
@@ -1421,6 +1473,7 @@ export function createSessions(options: {
 
   async function openSessionTab(sessionId: string, cwd: string): Promise<"opened" | "missing" | "failed"> {
     const openGeneration = ++sessionOpenGeneration;
+    automaticReads.invalidate();
     if (pendingOpen && pendingOpen.targetId !== state.currentSessionId) pendingOpen = undefined;
     const transaction = pendingOpen ?? {
       sessionId: state.currentSessionId,
@@ -1436,6 +1489,7 @@ export function createSessions(options: {
     if (targetLane) focusedLane = targetLane;
     sessionState.activate(sessionId);
     markTranscriptLoading();
+    const readRequest = automaticReads.begin(sessionId);
     clearMessages();
     renderSessionBar();
     try {
@@ -1457,11 +1511,12 @@ export function createSessions(options: {
       markCachedCurrentSession(sessionId, cwd);
       if (targetLane) { focusedSessionByLane[targetLane] = sessionId; saveLaneFocus(); }
       pendingOpen = undefined; // Release retained DOM/controller state after hydration.
-      markSessionReadBestEffort();
+      void readRequest.complete(sessionId).catch(reportReadError);
       options.onDerivedSessionStateChanged?.();
       return "opened";
     } catch (error) {
       if (!ownsOpen()) return "failed";
+      readRequest.cancel();
       // Any earlier pending open may already have acquired the viewer lease,
       // even when this latest request failed before acceptance. A fresh sequence
       // restores the stable lease and fences out older requests still in flight.
@@ -1482,6 +1537,7 @@ export function createSessions(options: {
     } finally {
       // External activation can bypass beginTranscriptLoading. Do not retain
       // its obsolete checkpoint, or release one owned by a newer tab click.
+      if (openGeneration !== sessionOpenGeneration || state.currentSessionId !== sessionId) readRequest.cancel();
       if (openGeneration === sessionOpenGeneration && pendingOpen === transaction && state.currentSessionId !== sessionId) pendingOpen = undefined;
       if (openGeneration === sessionOpenGeneration && !pendingOpen) scheduleConversationRead();
     }
@@ -2864,6 +2920,7 @@ export function createSessions(options: {
     canEditUiState: () => uiSync.ready,
     saveBucketPreference: (patch, order) => persistSessionUiState(patch, order),
     markSessionRead,
+    beginAutomaticRead: automaticReads.begin,
     waitingInfoFor,
     activeWorkersFor,
     openSessionTab,

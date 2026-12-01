@@ -664,6 +664,7 @@ export function createRealtime(options: {
         break;
       }
       case "agent_settled": {
+        const readRequest = !isReplay ? sessions.beginAutomaticRead(state.currentSessionId) : undefined;
         sessionState.patchRuntime(state.currentSessionId, { isStreaming: false, isRetrying: false }, { kind: "end" });
         // A provider may settle without a final text_end. Flush the buffered
         // prefix before the asynchronous persisted-transcript reconciliation.
@@ -675,9 +676,9 @@ export function createRealtime(options: {
             retryErrorCard = null;
             restoreTerminalFailureCard();
             restoreIncompleteResponseCard();
-            return sessions.markSessionRead();
+            return readRequest?.complete();
           })
-          .catch((error) => addMessage("system", error instanceof Error ? error.message : String(error), "error"));
+          .catch((error) => { readRequest?.cancel(); addMessage("system", error instanceof Error ? error.message : String(error), "error"); });
         if (!isReplay && conversationTree?.isOpen()) conversationTree.refreshTree().catch(() => undefined);
         status.refreshSessionTitle();
         break;
@@ -702,9 +703,12 @@ export function createRealtime(options: {
         setCompactionMessage(compactionEndText(event), extraClass);
         compactionMessage = null;
         if (event.result) {
-          if (!isReplay) refreshMessages()
-            .then(() => sessions.markSessionRead())
-            .catch((error) => addMessage("system", error instanceof Error ? error.message : String(error), "error"));
+          if (!isReplay) {
+            const readRequest = sessions.beginAutomaticRead(state.currentSessionId);
+            refreshMessages()
+              .then(() => readRequest.complete())
+              .catch((error) => { readRequest.cancel(); addMessage("system", error instanceof Error ? error.message : String(error), "error"); });
+          }
           if (!isReplay && conversationTree?.isOpen()) conversationTree.refreshTree().catch(() => undefined);
           status.refreshSessionTitle();
         }
@@ -782,13 +786,14 @@ export function createRealtime(options: {
         // Any dependency runtime change can update linked-session pill status.
         onSettlementDependenciesChanged?.();
         if (transition.isActive && transition.previous.isRunning && !transition.next.isRunning) {
+          const readRequest = sessions.beginAutomaticRead(String(data.sessionId));
           refreshMessages()
             .then(() => {
               restoreTerminalFailureCard();
               restoreIncompleteResponseCard();
-              return sessions.markSessionRead();
+              return readRequest.complete();
             })
-            .catch((error) => addMessage("system", error instanceof Error ? error.message : String(error), "error"));
+            .catch((error) => { readRequest.cancel(); addMessage("system", error instanceof Error ? error.message : String(error), "error"); });
           if (conversationTree?.isOpen()) conversationTree.refreshTree().catch(() => undefined);
           status.refreshSessionTitle();
         }

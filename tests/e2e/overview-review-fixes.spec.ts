@@ -3,8 +3,12 @@ import { seedSessionUiState } from "./helpers/sessionUiState.js";
 import { openAllLaneOverview } from "./helpers/sessionOverview.js";
 import { sessionLaneMeta } from "../../src/sessions/lanes.js";
 import { panelOverlayModeQuery } from "../../src/layout/responsive.js";
+import { settleForAutomaticRead } from "./helpers/automaticRead.js";
 const now = "2026-01-01T00:00:00.000Z";
-const unread = async (page: Page, id = "mock-current") => { await page.request.post("/api/session-ui-state/unread", { data: { sessionId: id } }); };
+const unread = async (page: Page, id = "mock-current") => {
+  await page.request.post("/api/session-ui-state/unread", { data: { sessionId: id } });
+  if (id === "mock-current") await settleForAutomaticRead(page, id);
+};
 const unreadIds = async (page: Page) => (await (await page.request.get("/api/session-ui-state")).json()).sessionUiState.sessionUnreadStates.map((entry: { sessionId: string }) => entry.sessionId);
 test.beforeEach(async ({ page }) => {
   await page.request.post("/api/mock/reset");
