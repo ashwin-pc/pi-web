@@ -20,7 +20,7 @@ export interface PiWebSession {
   thinkingLevel: string;
   readonly systemPrompt: string;
   messages: unknown[];
-  agent: { state: { messages: unknown[] } };
+  agent: { state: { messages: unknown[]; streamingMessage?: unknown } };
   sessionName?: string;
   sessionManager: {
     newSession(): void;

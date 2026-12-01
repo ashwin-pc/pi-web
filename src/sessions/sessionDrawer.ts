@@ -26,6 +26,8 @@ export async function fetchSessionList(url: string, headers: HeadersInit, timeou
 }
 
 export type SessionsController = {
+  previewTarget: (socketId?: string) => void;
+  previewSnapshot: (revision: number, id: string, value: import("../../server/shared/responsePreview.js").ResponsePreview) => void;
   init: () => void;
   refreshSessions: () => Promise<void>;
   setSessionDrawerOpen: (open: boolean) => void;
@@ -1910,6 +1912,17 @@ export function createSessions(options: {
 
   const overview = createSessionOverview({
     loadMetadata: () => refreshSessions(),
+    loadPreviews: async (ids, signal) => {
+      const query = new URLSearchParams(ids.map(id => ["id", id]));
+      const response = await fetch(`/api/sessions/response-previews?${query}`, { headers: api.headers(), signal });
+      if (!response.ok) throw Object.assign(new Error("Could not load previews"), { status: response.status });
+      return (await response.json()).previews;
+    },
+    subscribePreviews: async (socketId, revision, ids) => {
+      const response = await fetch("/api/sessions/response-previews/subscription", { method: "POST", headers: api.headers(), body: JSON.stringify({ socketId, revision, ids }) });
+      if (!response.ok) throw Object.assign(new Error("Could not subscribe previews"), { status: response.status });
+      await response.json();
+    },
     close: () => { void leaveOverview(); },
     snapshot: () => {
       const sessionsById = new Map(cachedSessions.map(item => [item.id, item]));
@@ -2952,6 +2965,8 @@ export function createSessions(options: {
     saveBucketPreference: (patch, order) => persistSessionUiState(patch, order),
     markSessionRead,
     showOverview,
+    previewTarget: overview.previewTarget,
+    previewSnapshot: overview.previewSnapshot,
     navigationGeneration: () => sessionOpenGeneration,
     waitingInfoFor,
     activeWorkersFor,

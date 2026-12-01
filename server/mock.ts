@@ -53,6 +53,7 @@ function largeStreamingMarkdownFixtureBlocks() {
 interface MockSessionOptions {
   piCwd: string;
   broadcast(value: unknown): void;
+  observeResponsePreview?(session: PiWebSession, event: Record<string, unknown>): void;
   isCurrentSession(session: PiWebSession): boolean;
   currentState(): unknown;
 }
@@ -279,6 +280,28 @@ export function createMockHarness(options: MockSessionOptions) {
     function broadcastPiEvent(input: Record<string, unknown>, activityAt?: string | false) {
       const lastActivityAt = activityAt === false ? runtimeLastActivityAt : markRuntimeActivity(activityAt || new Date().toISOString());
       const event = lastActivityAt ? { ...input, lastActivityAt } : input;
+      // Mirror the SDK-owned in-flight message so opening overview mid-stream
+      // can seed its prefix without retaining a second global preview cache.
+      const agentState = mockSession.agent.state;
+      if (input.type === "message_start") agentState.streamingMessage = input.message;
+      if (input.type === "message_update") {
+        const update = input.assistantMessageEvent as { type?: string; delta?: string; content?: string; thinking?: string; contentIndex?: number; partial?: unknown } | undefined;
+        if (input.message || update?.partial) agentState.streamingMessage = input.message || update?.partial;
+        else if (update) {
+          const current = agentState.streamingMessage as { role?: string; content?: Array<Record<string, unknown>> } | undefined;
+          if (current?.role === "assistant") {
+            const index = update.contentIndex ?? 0; const thinking = update.type?.startsWith("thinking_");
+            const key = thinking ? "thinking" : "text";
+            if (Number.isSafeInteger(index) && index >= 0 && index < 64) {
+              current.content ??= []; const part = current.content[index] ??= { type: thinking ? "thinking" : "text", [key]: "" };
+              if (update.type?.endsWith("_delta")) part[key] = String(part[key] || "") + (update.delta || "");
+              if (update.type?.endsWith("_end")) part[key] = update.content ?? update.thinking ?? part[key];
+            }
+          }
+        }
+      }
+      if (input.type === "message_end" || input.type === "agent_settled") agentState.streamingMessage = undefined;
+      options.observeResponsePreview?.(mockSession, event);
       const mapped = mapPiEvent(event as unknown as AgentSessionEvent);
       const committedMessage = input.type === "message_end" ? simplifyMessage(input.message) : undefined;
       if (mapped.kind === "event") broadcast({

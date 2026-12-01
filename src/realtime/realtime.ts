@@ -760,7 +760,11 @@ export function createRealtime(options: {
       }
       const isReplay = data.replay === true;
       if (data.type === "artifact_bridge_event") { receiveArtifactBridgeEvent(data); return; }
-      if (data.type === "hello") setArtifactBridgeSocket(data.artifactBridgeSocket);
+      if (data.type === "hello") { setArtifactBridgeSocket(data.artifactBridgeSocket); sessions.previewTarget(data.artifactBridgeSocket); }
+      if (data.type === "session_response_preview") {
+        if (Number.isSafeInteger(data.subscriptionRevision) && typeof data.sessionId === "string" && data.preview && typeof data.preview === "object") sessions.previewSnapshot(data.subscriptionRevision, data.sessionId, data.preview);
+        return;
+      }
       if (data.type === "hello" || data.type === "state_changed") {
         sessionState.applySnapshot(data, { activate: state.mainView.kind === "conversation" && data.type === "hello" && !state.currentSessionId });
         if (state.mainView.kind === "overview" || !state.currentSessionId || (data.sessionId && data.sessionId !== state.currentSessionId)) return;
@@ -898,6 +902,7 @@ export function createRealtime(options: {
       if (data.type === "server_error" && state.mainView.kind === "conversation" && state.currentSessionId && (!data.sessionId || data.sessionId === state.currentSessionId)) addMessage("system", data.error, "error");
     });
     ws.addEventListener("close", () => {
+      sessions.previewTarget();
       setArtifactBridgeSocket(undefined);
       status.markWebSocketClosed();
       composer.updatePrimaryAction();

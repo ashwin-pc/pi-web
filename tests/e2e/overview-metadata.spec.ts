@@ -4,7 +4,8 @@ import { openAllLaneOverview } from "./helpers/sessionOverview.js";
 
 const now = "2026-01-01T00:00:00.000Z";
 test.beforeEach(async ({ page }) => { await page.request.post("/api/mock/reset"); });
-test("metadata overview never requests previews/history and explicit current selection canonically marks read", async ({ page }) => {
+test("metadata List never requests previews/history and explicit current selection canonically marks read", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("pi-web.session-overview.v1", JSON.stringify({ version: 1, layout: "list" })));
   await seedSessionUiState(page, { lanes: [{ sessionId: "mock-current", lane: "pinned", since: now }] });
   await page.goto("/"); await expect(page.locator("#connectionStatus")).toBeHidden();
   const forbidden: string[] = []; page.on("request", request => { if (/response-previews|\/api\/messages/.test(request.url())) forbidden.push(request.url()); });

@@ -694,7 +694,8 @@ test.describe("session quick bar", () => {
     await page.reload();
     await expect(page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"]')).toBeVisible();
     await expect(hiddenOlder).toBeHidden();
-    expect(hydratedIds).toEqual([]); // Metadata Cards never hydrate transcript previews.
+    await expect.poll(() => hydratedIds.length).toBeGreaterThan(0);
+    expect([...new Set(hydratedIds)]).toEqual(["mock-current"]); // Only the filtered visible Card hydrates; List remains metadata-only.
     for (const handle of await page.locator(".sessionLaneDragHandle").all()) await expect(handle).toBeDisabled();
     await expect(page.locator(".sessionLaneDrawerSummary")).toHaveText("1 sessions");
 

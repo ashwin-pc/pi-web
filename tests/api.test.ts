@@ -161,6 +161,29 @@ describe("pi-web mock API", () => {
     if (settingsDir) await rm(settingsDir, { recursive: true, force: true });
   });
 
+  it("serves passive preview snapshots and exact-socket subscriptions with bounded validation", async () => {
+    const before = await (await fetch(`${baseUrl}/api/mock/live-sessions`)).json();
+    const response = await fetch(`${baseUrl}/api/sessions/response-previews?id=mock-current&id=mock-older`);
+    expect(response.status).toBe(200); expect(Buffer.byteLength(await response.clone().text())).toBeLessThanOrEqual(1024 * 1024 + 16 * 1024);
+    expect((await response.json()).previews["mock-current"]).toHaveProperty("generation");
+    for (const query of ["", "id=../bad", "id=mock-current&id=mock-current", Array.from({ length: 33 }, (_, i) => `id=s${i}`).join("&")]) expect((await fetch(`${baseUrl}/api/sessions/response-previews?${query}`)).status).toBe(400);
+    const after = await (await fetch(`${baseUrl}/api/mock/live-sessions`)).json(); expect(after).toEqual(before);
+    const ws = await mockWebSocket(baseUrl); const events: any[] = []; ws.on("message", data => events.push(JSON.parse(data.toString())));
+    try {
+      for (let n = 0; !events.some(e => e.type === "hello") && n < 100; n++) await new Promise(resolve => setTimeout(resolve, 10));
+      const hello = events.find(e => e.type === "hello"); expect(hello?.artifactBridgeSocket).toBeTruthy();
+      const post = (body: unknown) => fetch(`${baseUrl}/api/sessions/response-previews/subscription`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      expect((await post({ socketId: "other-socket", revision: 1, ids: ["mock-current"] })).status).toBe(403);
+      expect((await post({ socketId: hello.artifactBridgeSocket, revision: 1, ids: ["mock-current"], extra: true })).status).toBe(400);
+      expect((await post({ socketId: hello.artifactBridgeSocket, revision: 1, ids: ["mock-current"] })).status).toBe(200);
+      for (let n = 0; !events.some(e => e.type === "session_response_preview") && n < 100; n++) await new Promise(resolve => setTimeout(resolve, 10));
+      const preview = events.find(e => e.type === "session_response_preview"); expect(preview).toMatchObject({ subscriptionRevision: 1, sessionId: "mock-current" }); expect(preview).not.toHaveProperty("seq");
+      expect((await post({ socketId: hello.artifactBridgeSocket, revision: 3, ids: [] })).status).toBe(200);
+      expect(await (await post({ socketId: hello.artifactBridgeSocket, revision: 2, ids: ["mock-current"] })).json()).toMatchObject({ revision: 3 });
+      expect((await post({ socketId: hello.artifactBridgeSocket, revision: 4, ids: [], junk: "x".repeat(17000) })).status).toBe(413);
+    } finally { ws.close(); }
+  });
+
   it("returns state, models, messages, and sessions", async () => {
     const state = await (await fetch(`${baseUrl}/api/state`)).json();
     expect(state.sessionId).toBe("mock-current");

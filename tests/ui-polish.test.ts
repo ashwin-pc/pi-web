@@ -202,7 +202,9 @@ describe("tool card expand chevrons", () => {
     expect(css).toContain(".toolCard--error:not(.runtimeErrorCard) .toolCardExpandToggle");
     expect(css).toContain("display: inline-flex;");
     expect(toolCardsTs).toContain('!card.classList.contains("toolCard--error")');
-    expect(toolCardsTs).toContain('expandToggle.type = "button"');
+    const presentationTs = readFileSync(new URL("../src/messages/presentation.ts", import.meta.url), "utf8");
+    expect(toolCardsTs).toContain("createActivityHeader");
+    expect(presentationTs).toContain('toggle.type = "button"');
   });
 });
 

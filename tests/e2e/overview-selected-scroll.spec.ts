@@ -28,9 +28,12 @@ test("return target reveals once while saved scroll and explicit filters remain 
   await page.request.post("/api/session-ui-state/unread", { data: { sessionId: "mock-current" } });
   await expect(selected.locator(".sessionLaneDrawerStatus")).toHaveText("Unread");
   expect(await body.evaluate(el => el.scrollTop)).toBe(0);
+  await page.getByRole("button", { name: "List", exact: true }).click();
+  await expect(page.locator(".sessionLaneDrawer")).toHaveAttribute("data-layout", "list");
+  // Observe steady-state List traffic, not legitimate Cards work initiated
+  // while the preceding scroll/click interaction was still in flight.
   const previewRequests: string[] = [];
   page.on("request", request => { if (request.url().includes("/response-previews?")) previewRequests.push(request.url()); });
-  await page.getByRole("button", { name: "List", exact: true }).click();
   expect(await body.evaluate(el => el.scrollTop)).toBe(0);
   await page.getByRole("button", { name: "Filter lanes by bucket", exact: true }).click();
   await page.getByRole("button", { name: "Show Green bucket", exact: true }).click();

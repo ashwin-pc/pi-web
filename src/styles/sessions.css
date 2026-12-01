@@ -1349,3 +1349,16 @@ body[data-main-view="overview"] :is(#messages,#emptyCwdChooser,#pendingMessages,
 .sessionLaneDrawerEmpty { color:var(--muted);font-size:12px;padding:9px }
 :is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard:not(.marked):not(.current):not(.return-target):not(.running):not(.unread) { color:var(--muted) }
 @media(prefers-reduced-motion:reduce) { :is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard>.auroraRibbon { animation:none } }
+
+/* Cards are passive minimal transcripts at one uniform scale, never tiny source fonts. */
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerSection { grid-template-columns:repeat(auto-fill,minmax(min(100%,180px),1fr)); }
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerCard { aspect-ratio:2/3; }
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerItem { height:100%!important;display:flex;flex-direction:column;padding:10px;overflow:hidden; }
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerItemCopy { flex:none;width:100%;padding:0 20px;box-sizing:border-box; }
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerItemFirstMessage,.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerItemNote { display:none; }
+.sessionLaneDrawerPreview { display:none;pointer-events:none;contain:layout paint;color:var(--text); }
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerPreview { position:relative;display:block;flex:1;min-height:0;width:100%;overflow:hidden;margin-top:8px;text-align:left;font:inherit; }
+.sessionPreviewTranscript { display:flex;flex-direction:column;width:200%;transform:scale(.5);transform-origin:top left;font:inherit;text-align:left; }
+.sessionPreviewTruncated { display:block;color:var(--muted);font-style:italic; }
+.sessionPreviewTranscript .message { min-width:0; }
+@media(max-width:500px) { .sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerSection { grid-template-columns:repeat(2,minmax(0,1fr)); }.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerItem{padding:8px 5px}.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerItemCopy{padding:0 20px} }
