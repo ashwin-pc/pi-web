@@ -99,8 +99,8 @@ test.describe("keyboard shortcuts", () => {
         ctrlKey: true,
         shiftKey: true,
       });
-      // The title switches optimistically; the URL commits after hydration.
-      // Wait before issuing another shortcut that depends on the new session.
+      // The URL records navigation intent synchronously, not hydration completion.
+      // Observe the selected target before checking the optimistic title below.
       await expect.poll(() => new URL(page.url()).searchParams.get("sessionId")).not.toBe(previousSessionId);
     };
 

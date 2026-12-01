@@ -516,6 +516,7 @@ export function createSessions(options: {
   const startNewSession = queueNewSession(
     () => state.currentCwd,
     (cwd) => startOrReuseSession(cwd, cwd || state.currentCwd, state.currentSessionId),
+    () => sessionOpenGeneration,
   );
 
   async function startOrReuseSession(cwd: string | undefined, targetCwd: string, previousSessionId: string) {
@@ -1506,6 +1507,8 @@ export function createSessions(options: {
           } catch { /* Offline rollback stays local. */ }
           if (openGeneration !== sessionOpenGeneration) return "failed";
         }
+        // Repair only this current merged entry. Adjacent origin duplicates may
+        // remain; avoiding async success rewrites preserves newer panel history.
         if (transaction.citation?.entryId && transaction.citation.sessionId === transaction.sessionId) writeSessionCitationToUrl(transaction.citation, "replace");
         else writeActiveSessionIdToUrl(transaction.sessionId, "replace");
         sessionState.activate(transaction.sessionId);

@@ -1,20 +1,35 @@
 import type { AppState, SessionViewState } from "../app/types.js";
 
-/** One creation/switch at a time: coalesce a folder, queue a different folder. */
-export function queueNewSession(getCurrentCwd: () => string, start: (cwd?: string) => Promise<void>) {
-  let pending: Promise<void> | undefined;
-  let pendingCwd: string | undefined;
-  function run(cwd?: string): Promise<void> {
+/** Coalesce/serialize within one navigation-owned chain, never an obsolete one. */
+export function queueNewSession(getCurrentCwd: () => string, start: (cwd?: string) => Promise<void>, getNavigationGeneration?: () => number) {
+  type Chain = { owner: number | undefined };
+  type Pending = { promise: Promise<void>; cwd: string; chain: Chain };
+  let pending: Pending | undefined;
+  let activeChain: Chain | undefined;
+  const owns = (chain: Chain) => chain.owner === getNavigationGeneration?.();
+  function run(cwd?: string, queuedChain?: Chain): Promise<void> {
+    // A queued continuation must validate its original chain before it can see
+    // (and accidentally join) a replacement operation after external navigation.
+    if (queuedChain && !owns(queuedChain)) return Promise.resolve();
     const targetCwd = cwd || getCurrentCwd();
-    if (pending) {
-      if (pendingCwd === targetCwd) return pending;
-      return pending.then(() => run(targetCwd), () => run(targetCwd));
+    // Keep a still-owned chain through the microtask gap after an entry clears;
+    // a legitimate intervening New must not orphan its queued siblings.
+    const chain = queuedChain || (activeChain && owns(activeChain) ? activeChain : { owner: getNavigationGeneration?.() });
+    activeChain = chain;
+    if (pending?.chain === chain) {
+      if (pending.cwd === targetCwd) return pending.promise;
+      return pending.promise.then(() => run(targetCwd, chain), () => run(targetCwd, chain));
     }
-    pendingCwd = targetCwd;
-    pending = start(cwd).finally(() => { pending = undefined; pendingCwd = undefined; });
-    return pending;
+    const task = start(cwd);
+    // start claims the existing generation synchronously. Only a legitimate
+    // queued start advances this shared owner; asynchronous rollback never does.
+    chain.owner = getNavigationGeneration?.();
+    const entry: Pending = { promise: task, cwd: targetCwd, chain };
+    entry.promise = task.finally(() => { if (pending === entry) pending = undefined; });
+    pending = entry;
+    return entry.promise;
   }
-  return run;
+  return (cwd?: string) => run(cwd);
 }
 
 /** Eligible blank-tab candidates; cold candidates still need an authoritative snapshot. */

@@ -220,7 +220,9 @@ test("live prefixes stay sanitized and resolve late references before settlement
   // Hold the real stream at its first text_end instead of racing a 600ms mock
   // pause. Slow browsers must still assert the live (not settled) DOM.
   let release = () => {};
-  await page.routeWebSocket("**/ws", (socket) => {
+  let interceptions = 0;
+  await page.routeWebSocket("**/ws?*", (socket) => {
+    interceptions++;
     const server = socket.connectToServer();
     const buffered: (string | Buffer)[] = [];
     let held = false;
@@ -241,6 +243,7 @@ test("live prefixes stay sanitized and resolve late references before settlement
   await page.goto("/");
   await page.locator("#prompt").fill("streaming markdown benchmark paced interaction pause");
   await page.locator("#primaryButton").click();
+  expect(interceptions).toBeGreaterThan(0);
   const live = page.locator(".message.assistant .body.markdownBody:not([data-markdown-rendered])").first();
   await expect(live.locator("table")).toBeVisible({ timeout: 15_000 });
   await expect(live.locator("code.language-ts")).toContainText("accumulate");

@@ -76,7 +76,11 @@ test("Recents and its same-view history traversal do not open a conversation", a
 
 test("Back/Forward restores overview versus the same conversation through actual open", async ({ page }) => {
   await setup(page); await overviewBoot(page);
-  await page.getByRole("button", { name: "Close session overview", exact: true }).click(); await expect(page.locator("#messages")).toBeVisible(); await page.waitForLoadState("networkidle");
+  const closed = page.waitForResponse(response => response.url().endsWith("/api/session-ui-state/read") && response.request().postDataJSON().sessionId === "mock-current");
+  await page.getByRole("button", { name: "Close session overview", exact: true }).click();
+  // Visible loading chrome/networkidle is not canonical open completion. Its
+  // legitimate conversation requests must finish before observing the whole Back transition.
+  await (await closed).finished(); await expect(page.locator("#messages")).toBeVisible();
   const seen = requests(page); await page.goBack(); await expect(page.locator(".sessionLaneDrawer")).toBeVisible(); await page.waitForLoadState("networkidle");
   expect(forbidden(seen)).toEqual([]); seen.length = 0;
   await page.goForward(); await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0); await expect(page.locator("#messages")).toBeVisible();

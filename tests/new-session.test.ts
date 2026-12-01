@@ -61,6 +61,100 @@ describe("new-session creation queue", () => {
   });
 });
 
+describe("navigation-owned new-session queue", () => {
+  it("coalesces same-folder entrypoints after the synchronous generation claim", async () => {
+    let generation = 0;
+    const pending = gate();
+    const start = vi.fn(() => { generation++; return pending.promise; });
+    const run = queueNewSession(() => cwd, start, () => generation);
+    const first = run();
+    expect(generation).toBe(1);
+    expect(run(cwd)).toBe(first);
+    expect(start).toHaveBeenCalledTimes(1);
+    pending.release(); await first;
+  });
+
+  it("starts fresh after external navigation and old cleanup cannot erase the replacement", async () => {
+    let generation = 0;
+    const old = gate(), replacement = gate();
+    const start = vi.fn(() => { generation++; return start.mock.calls.length === 1 ? old.promise : replacement.promise; });
+    const run = queueNewSession(() => cwd, start, () => generation);
+    const first = run(); generation++;
+    const second = run();
+    expect(second).not.toBe(first);
+    expect(start).toHaveBeenCalledTimes(2);
+    old.release(); await first;
+    expect(run()).toBe(second);
+    expect(start).toHaveBeenCalledTimes(2);
+    replacement.release(); await second;
+  });
+
+  it("does not let an old queued folder adopt a replacement navigation chain", async () => {
+    let generation = 0;
+    const old = gate(), replacement = gate();
+    const start = vi.fn((_path?: string) => { generation++; return start.mock.calls.length === 1 ? old.promise : replacement.promise; });
+    const run = queueNewSession(() => cwd, start, () => generation);
+    const first = run(), queued = run("/obsolete"); generation++;
+    const fresh = run("/fresh");
+    old.release(); await first;
+    replacement.release(); await Promise.all([queued, fresh]);
+    expect(start.mock.calls).toEqual([[undefined], ["/fresh"]]);
+  });
+
+  it("serializes legitimate A/B/C starts while sharing each synchronous owner advance", async () => {
+    let generation = 0;
+    const steps = [gate(), gate(), gate()];
+    const start = vi.fn((_path?: string) => { generation++; return steps[start.mock.calls.length - 1]!.promise; });
+    const run = queueNewSession(() => cwd, start, () => generation);
+    const first = run(), second = run("/B"), third = run("/C");
+    expect(start).toHaveBeenCalledTimes(1);
+    steps[0]!.release(); await first;
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+    steps[1]!.release(); await second;
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(3));
+    steps[2]!.release(); await third;
+    expect(start.mock.calls).toEqual([[undefined], ["/B"], ["/C"]]);
+    expect(generation).toBe(3);
+  });
+
+  it("drains a rejected owned start into the next legitimate folder", async () => {
+    let generation = 0;
+    const pending = gate();
+    const start = vi.fn(async (path?: string) => { generation++; if (!path) { await pending.promise; throw new Error("offline"); } });
+    const run = queueNewSession(() => cwd, start, () => generation);
+    const first = run(), second = run("/other");
+    pending.release(); await expect(first).rejects.toThrow("offline"); await second;
+    expect(start.mock.calls).toEqual([[undefined], ["/other"]]);
+  });
+
+  for (const owned of [false, true]) it(`keeps serialization when a legitimate New starts between completion and queued continuation (owned=${owned})`, async () => {
+    let generation = 0;
+    const steps = [gate(), gate(), gate()];
+    const start = vi.fn((_path?: string) => { generation++; return steps[start.mock.calls.length - 1]!.promise; });
+    const run = queueNewSession(() => cwd, start, owned ? () => generation : undefined);
+    const first = run();
+    const inserted = first.then(() => run("/C"));
+    const queued = run("/B");
+    steps[0]!.release(); await first;
+    await vi.waitFor(() => expect(start.mock.calls).toEqual([[undefined], ["/C"]]));
+    steps[1]!.release(); await inserted;
+    await vi.waitFor(() => expect(start.mock.calls).toEqual([[undefined], ["/C"], ["/B"]]));
+    steps[2]!.release(); await queued;
+  });
+
+  it("does not adopt an asynchronous rollback generation as legitimate queued progress", async () => {
+    let generation = 0;
+    const pending = gate();
+    const start = vi.fn(async (path?: string) => { generation++; if (!path) { await pending.promise; generation++; throw new Error("rollback"); } });
+    const run = queueNewSession(() => cwd, start, () => generation);
+    const first = run(), queued = run("/obsolete");
+    pending.release(); await expect(first).rejects.toThrow("rollback"); await queued;
+    expect(start).toHaveBeenCalledTimes(1);
+    await run("/fresh");
+    expect(start.mock.calls).toEqual([[undefined], ["/fresh"]]);
+  });
+});
+
 describe("empty new-session reuse", () => {
   it("prefers the active empty tab, even after an explicit unpin", () => {
     expect(reusableEmptySession(state(empty("active"), empty("other")), cwd, noDraft)?.id).toBe("active");

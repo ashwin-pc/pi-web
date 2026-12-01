@@ -965,10 +965,12 @@ test.describe("session quick bar", () => {
     await openAllLaneOverview(page);
     let current = page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"]');
     await current.locator(".sessionLaneDrawerActions").click();
+    const parked = page.waitForResponse(response => response.ok() && response.url().endsWith("/api/session-ui-state") && response.request().method() === "PATCH" && response.request().postDataJSON().lanes?.some((entry: { sessionId: string; lane: string }) => entry.sessionId === "mock-current" && entry.lane === "parked"));
     await page.getByRole("button", { name: "Move to Parked" }).click();
     await expect(page.locator(".sessionNoteEditorBackdrop")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.locator(".sessionNoteEditorBackdrop")).toHaveCount(0);
+    await (await parked).finished();
     await expect(page.locator('.sessionLaneDrawerSection[data-lane="parked"] .sessionLaneDrawerCard[data-session-id="mock-current"]')).toHaveCount(1);
     await expect(page.locator(".sessionBarTab.active")).toHaveCount(0);
     const openedOlder = page.waitForResponse(response => response.url().endsWith("/api/session-ui-state/read") && response.request().postDataJSON().sessionId === "mock-older");
@@ -978,8 +980,13 @@ test.describe("session quick bar", () => {
     await openAllLaneOverview(page);
     current = page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"]');
     await current.locator(".sessionLaneDrawerActions").click();
+    const bookmarked = page.waitForResponse(response => response.ok() && response.url().endsWith("/api/session-ui-state") && response.request().method() === "PATCH" && response.request().postDataJSON().lanes?.some((entry: { sessionId: string; lane: string }) => entry.sessionId === "mock-current" && entry.lane === "bookmarks"));
     await page.getByRole("button", { name: "Move to Bookmarks" }).click();
-    await page.keyboard.press("Escape");
+    await (await bookmarked).finished();
+    // Only parking opens an optional note. Escape here would genuinely leave overview.
+    await expect(page.locator(".sessionNoteEditorBackdrop")).toHaveCount(0);
+    await expect(page.locator('.sessionLaneDrawerSection[data-lane="bookmarks"] .sessionLaneDrawerCard[data-session-id="mock-current"]')).toHaveCount(1);
+    await expect(page.getByRole("region", { name: "Session overview", exact: true })).toBeVisible();
     await expect(page.locator("#statusTitle")).toBeHidden();
     await expect(page.locator(".sessionBarTab.active")).toHaveCount(0);
     expect(await page.evaluate(() => JSON.parse(localStorage.getItem("pi-web-session-lane-focus") || "{}").sessions)).toMatchObject({ bookmarks: "mock-older" });
