@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openAllLaneOverview } from "./helpers/sessionOverview.js";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
 
 async function openShortcutTestApp(page: Page, pinnedSessions: Array<{ id: string }> = []) {
@@ -135,7 +136,7 @@ test.describe("keyboard shortcuts", () => {
       { sessionId: "mock-older", lane: "bookmarks", since: "2026-01-01T00:00:00.000Z" },
     ] });
     await page.goto("/");
-    await page.locator(".sessionLayersButton").click();
+    await openAllLaneOverview(page);
     await page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"] .sessionLaneDrawerItem').click();
 
     await page.keyboard.press("Control+Shift+ArrowRight");

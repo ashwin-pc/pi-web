@@ -229,6 +229,79 @@ async function fixtureService(options: FixtureServiceOptions = {}) {
   return { service, initial, fixture: sessions.get("current")!, creates, cwd };
 }
 
+describe("bounded preview service", () => {
+  it("keeps opaque provider metadata out of loaded hydration and preview wire snapshots", async () => {
+    const { service, fixture, initial } = await fixtureService({ clientCount: 1 });
+    const raw = JSON.stringify({ signature: "PRIVATE_SIGNATURE", technical: { token: "PRIVATE_TOKEN" } });
+    const message = { role: "assistant", content: [], errorMessage: raw, stopReason: "error" };
+    fixture.session.messages = [message];
+    expect(JSON.stringify(await service.responsePreviews([initial.sessionId]))).not.toMatch(/PRIVATE_SIGNATURE|PRIVATE_TOKEN/);
+    vi.useFakeTimers();
+    const events: SessionServiceEvent[] = []; service.subscribe(event => events.push(event));
+    for (const event of [{ type: "message_start", message }, { type: "message_end", message }, { type: "auto_retry_start", attempt: 2, maxAttempts: 5, delayMs: 1200, errorMessage: raw }, { type: "auto_retry_end", success: false, attempt: 5, maxAttempts: 5, finalError: raw }, { type: "agent_settled" }]) {
+      fixture.emit(event); vi.advanceTimersByTime(100);
+      const previews = events.filter(event => event.type === "wire" && (event.value as { type?: string }).type === "session_response_preview");
+      expect(JSON.stringify(previews)).not.toMatch(/PRIVATE_SIGNATURE|PRIVATE_TOKEN/);
+      const hydration = await service.responsePreviews([initial.sessionId]);
+      expect(JSON.stringify(hydration)).not.toMatch(/PRIVATE_SIGNATURE|PRIVATE_TOKEN/);
+      if (event.type === "auto_retry_start") expect(hydration[initial.sessionId].runtimeStatus?.subtitle).toContain("attempt 2/5) in 1s");
+      if (event.type === "auto_retry_end") expect(hydration[initial.sessionId].runtimeStatus?.subtitle).toContain("attempt 5/5");
+    }
+    for (const source of [
+      { role: "assistant", isError: false, text: "", raw: { role: "assistant", content: [{ type: "text", text: '{"signature":' }], errorMessage: raw } },
+      ...["user", "system", "unknown"].map(role => ({ role, text: "", raw: { role, content: [{ type: "text", text: "Explicit visible content" }], errorMessage: raw } })),
+      { role: "toolResult", isError: true, toolName: "read", content: [], output: raw },
+      { role: "bashExecution", exitCode: 1, content: [], output: raw },
+      { role: "toolResult", raw: { role: "toolResult", isError: true, content: " ", output: raw } },
+      { role: "bashExecution", raw: { role: "bashExecution", exitCode: 1, content: [], output: raw } },
+    ]) {
+      fixture.session.messages = [source]; fixture.emit({ type: "agent_settled" }); vi.advanceTimersByTime(100);
+      expect(JSON.stringify(await service.responsePreviews([initial.sessionId]))).not.toMatch(/PRIVATE_SIGNATURE|PRIVATE_TOKEN/);
+    }
+    vi.useRealTimers();
+  });
+  it("validates explicit IDs without loading unknown sessions", async () => {
+    const { service, creates } = await fixtureService();
+    for (const ids of [[], ["../outside"], ["current", "current"], Array.from({ length: 33 }, (_, i) => `id-${i}`)]) await expect(service.responsePreviews(ids)).rejects.toMatchObject({ status: 400 });
+    expect(await service.responsePreviews(["unknown", "current"])).toMatchObject({ unknown: { status: "unavailable" }, current: { status: "ready", messages: [{ role: "assistant", text: "read · success" }, { role: "toolResult", text: "ok" }] } });
+    expect(creates).toHaveLength(1);
+  });
+  it("orders branch/state hydration after delayed wire even without new text events", async () => {
+    const { service, fixture, initial } = await fixtureService({ clientCount: 1 });
+    vi.useFakeTimers();
+    const events: SessionServiceEvent[] = []; service.subscribe((event) => events.push(event));
+    fixture.emit({ type: "message_start", message: { role: "assistant" } });
+    fixture.emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "old branch" } });
+    vi.advanceTimersByTime(100);
+    const emitted = events.find((event) => event.type === "wire") as Extract<SessionServiceEvent, { type: "wire" }>;
+    const old = (emitted.value as { preview: { revision: number } }).preview;
+    fixture.emit({ type: "message_start", message: { role: "assistant" } });
+    fixture.emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "pending old branch" } });
+    fixture.emit({ type: "agent_settled" });
+    fixture.session.messages = [{ role: "assistant", content: "new active branch" }];
+    const hydration = (await service.responsePreviews([initial.sessionId]))[initial.sessionId];
+    expect(hydration).toMatchObject({ status: "ready", text: "new active branch" });
+    expect(hydration.revision).toBeGreaterThan(old.revision);
+    vi.advanceTimersByTime(100);
+    const latest = events.filter((event) => event.type === "wire").at(-1) as Extract<SessionServiceEvent, { type: "wire" }>;
+    expect(latest.value).toMatchObject({ preview: { text: "new active branch", revision: expect.any(Number) } });
+    expect((latest.value as { preview: { revision: number } }).preview.revision).toBeGreaterThan(hydration.revision!);
+    vi.useRealTimers();
+  });
+  it("hydrates authoritative loaded partials and coalesces wire snapshots to ten/second", async () => {
+    const { service, fixture, initial } = await fixtureService({ clientCount: 1 });
+    vi.useFakeTimers();
+    const events: SessionServiceEvent[] = []; service.subscribe((event) => events.push(event));
+    fixture.emit({ type: "message_start", message: { role: "assistant" } });
+    for (let i = 0; i < 100; i++) fixture.emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "x" } });
+    expect(events.filter((event) => event.type === "wire")).toHaveLength(0);
+    expect(await service.responsePreviews([initial.sessionId])).toMatchObject({ [initial.sessionId]: { status: "ready", text: "x".repeat(100) } });
+    vi.advanceTimersByTime(100);
+    expect(events.filter((event) => event.type === "wire")).toMatchObject([{ type: "wire", value: { type: "session_response_preview", sessionId: initial.sessionId, preview: { status: "ready", text: "x".repeat(100), truncated: false, messages: [{ role: "assistant", text: "read · success" }, { role: "toolResult", text: "ok" }, { role: "assistant", text: "x".repeat(100) }], generation: expect.any(String), revision: 2 } } }]);
+    vi.useRealTimers();
+  });
+});
+
 describe("model catalog refresh", () => {
   function runtimeFixture() {
     let models = [{ provider: "available", id: "cached", name: "Cached", reasoning: false, contextWindow: 1000, maxTokens: 100 }];

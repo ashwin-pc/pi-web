@@ -433,13 +433,40 @@ export function createSettings(options: {
     const container = elements.settingsPanel.querySelector<HTMLElement>("#settingBucketNames");
     if (!container) return;
     populateBucketColorSelect(elements.settingDefaultBucketColorSelect, state);
-    container.replaceChildren();
     const customLabelCount = Object.keys(state.bucketLabels).length;
     const defaultColors = orderedSessionMarkerColors(undefined);
     const reordered = state.bucketOrder.some((id, index) => id !== defaultColors[index]?.id);
     settingsShell?.setSummary("buckets", [customLabelCount ? `${customLabelCount} custom` : "", reordered ? "Custom order" : ""].filter(Boolean).join(" · ") || "Names and display order");
     settingsShell?.setSearchTerms("buckets", Object.values(state.bucketLabels).filter((label): label is string => Boolean(label)));
     const colors = orderedSessionMarkerColors(state.bucketOrder);
+    const rows = Array.from(container.querySelectorAll<HTMLElement>(".settingsBucketNameRow"));
+    const writable = canEditBucketPreference();
+    const gestureOwned = rows.some(row => row.classList.contains("isDragging") || row.classList.contains("isSettling"));
+    const active = document.activeElement;
+    const editing = active instanceof HTMLInputElement && container.contains(active)
+      && active.value !== (state.bucketLabels[active.closest<HTMLElement>(".settingsBucketNameRow")?.dataset.bucketColor as SessionMarkerColorId] || "");
+    // Keep the existing gesture/editor owner until release; cleanup and blur
+    // reconcile against current canonical state, never a pre-gesture snapshot.
+    if (writable && (gestureOwned || editing)) return;
+    const byColor = new Map(rows.map(row => [row.dataset.bucketColor, row]));
+    if (rows.length === colors.length && colors.every(color => byColor.has(color.id)) && !(gestureOwned && !writable)) {
+      const focused = active instanceof HTMLElement && container.contains(active) ? active : undefined;
+      colors.forEach((color, index) => {
+        const row = byColor.get(color.id)!;
+        const input = row.querySelector<HTMLInputElement>("input")!;
+        const handle = row.querySelector<HTMLButtonElement>(".settingsBucketDragHandle")!;
+        input.disabled = handle.disabled = !writable;
+        if (!writable || document.activeElement !== input) input.value = state.bucketLabels[color.id] || "";
+        const label = input.value.trim() || color.label;
+        handle.setAttribute("aria-label", `Reorder ${label} bucket`); handle.title = `Drag to reorder ${label}`;
+        const current = container.querySelectorAll(".settingsBucketNameRow")[index];
+        if (current !== row) container.insertBefore(row, current || null);
+      });
+      // A synchronous DOM move can blur its owner. Never override newer focus.
+      if (focused?.isConnected && document.activeElement === document.body) focused.focus({ preventScroll: true });
+      return;
+    }
+    container.replaceChildren();
     const instructions = document.createElement("p");
     instructions.className = "settingsBucketOrderInstructions";
     instructions.textContent = "Drag the grip to reorder. Keyboard: Space to pick up, arrow keys to move, Space to drop, Escape to cancel.";
@@ -451,9 +478,9 @@ export function createSettings(options: {
 
     const orderFromRows = () => Array.from(container.querySelectorAll<HTMLElement>(".settingsBucketNameRow"))
       .map((item) => item.dataset.bucketColor as SessionMarkerColorId);
-    const commitOrder = async (next: SessionMarkerColorId[], previous: SessionMarkerColorId[], movedColor: SessionMarkerColorId, focusOwner?: HTMLElement, delayMs = 0) => {
+    const commitOrder = async (next: SessionMarkerColorId[], previous: SessionMarkerColorId[], movedColor: SessionMarkerColorId, delayMs = 0) => {
       if (!canEditBucketPreference()) { setSettingsStatus("Session preferences are read-only; reload before editing buckets.", true); renderBucketNames(); return; }
-      if (next.every((id, index) => id === previous[index])) return;
+      if (next.every((id, index) => id === previous[index])) { renderBucketNames(); return; }
       state.bucketOrder = next;
       const index = next.indexOf(movedColor);
       const savedPromise = saveBucketPreference({ bucketOrder: next }, {
@@ -462,9 +489,7 @@ export function createSettings(options: {
       const [saved] = await Promise.all([savedPromise, new Promise<void>((resolve) => window.setTimeout(resolve, delayMs))]);
       // On failure the coordinator restores canonical state, not an obsolete
       // pre-gesture snapshot that could erase another client's newer order.
-      const restoreFocus = Boolean(focusOwner && document.activeElement === focusOwner);
       renderBucketNames();
-      if (restoreFocus) container.querySelector<HTMLElement>(`.settingsBucketNameRow[data-bucket-color="${movedColor}"] .settingsBucketDragHandle`)?.focus({ preventScroll: true });
       setSettingsStatus(saved ? "Bucket order saved" : "Bucket order was not saved. Reload before retrying.", !saved);
     };
 
@@ -530,7 +555,7 @@ export function createSettings(options: {
       let dragFrame: number | undefined;
       let autoScrollFrame: number | undefined;
       let scrollport: HTMLElement | undefined;
-      const reducedMotion = prefersReducedReorderMotion();
+      let reducedMotion = prefersReducedReorderMotion();
       const announcePosition = () => {
         const position = Array.from(container.querySelectorAll(".settingsBucketNameRow")).indexOf(row) + 1;
         live.textContent = `${input.value.trim() || color.label} bucket, position ${position} of ${colors.length}.`;
@@ -545,6 +570,7 @@ export function createSettings(options: {
         dragRows.forEach((item) => { item.style.transform = ""; });
         row.classList.remove("isDragging", "isSettling");
         container.classList.remove("isReordering");
+        renderBucketNames();
       };
       const paintDrag = () => {
         dragFrame = undefined;
@@ -584,6 +610,7 @@ export function createSettings(options: {
       handle.addEventListener("pointerdown", (event) => {
         if (event.button !== 0 || pointerId !== undefined) return;
         pointerId = event.pointerId;
+        reducedMotion = prefersReducedReorderMotion();
         originalOrder = [...state.bucketOrder];
         pointerIndex = originalOrder.indexOf(color.id);
         dragStartY = dragClientY = event.clientY;
@@ -618,7 +645,7 @@ export function createSettings(options: {
         next.splice(pointerIndex, 0, color.id);
         live.textContent = `${input.value.trim() || color.label} bucket dropped.`;
         const delay = reducedMotion ? 0 : 180;
-        void commitOrder(next, originalOrder, color.id, undefined, delay);
+        void commitOrder(next, originalOrder, color.id, delay);
         window.setTimeout(clearDragStyles, delay);
       });
       handle.addEventListener("pointercancel", cancelDrag);
@@ -638,7 +665,7 @@ export function createSettings(options: {
             row.classList.remove("isDragging");
             handle.removeAttribute("aria-pressed");
             live.textContent = `${input.value.trim() || color.label} bucket dropped.`;
-            void commitOrder(orderFromRows(), originalOrder, color.id, handle);
+            void commitOrder(orderFromRows(), originalOrder, color.id);
           }
         } else if (keyboardGrabbed && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
           event.preventDefault();
@@ -654,11 +681,17 @@ export function createSettings(options: {
           event.preventDefault();
           event.stopPropagation();
           keyboardGrabbed = false;
+          row.classList.remove("isDragging"); handle.removeAttribute("aria-pressed");
           live.textContent = "Reordering cancelled.";
           renderBucketNames();
-          container.querySelector<HTMLElement>(`.settingsBucketNameRow[data-bucket-color="${color.id}"] .settingsBucketDragHandle`)?.focus({ preventScroll: true });
         }
       });
+      row.addEventListener("focusout", () => queueMicrotask(() => {
+        if (keyboardGrabbed && document.activeElement !== handle) {
+          keyboardGrabbed = false; row.classList.remove("isDragging"); handle.removeAttribute("aria-pressed");
+        }
+        renderBucketNames();
+      }));
       row.append(handle, swatch, copy, input);
       container.append(row);
     });

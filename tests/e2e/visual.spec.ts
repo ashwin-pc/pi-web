@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openAllLaneOverview } from "./helpers/sessionOverview.js";
 import { ensurePreviewArtifact } from "./helpers/artifacts.js";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
 import { openLauncherAction } from "./helpers/actionLauncher.js";
@@ -797,11 +798,14 @@ test.describe("visual regression", () => {
 
     await seedSessionShowcaseState(page);
     await page.goto("/");
-    await page.locator(".sessionLayersButton").click();
+    await openAllLaneOverview(page);
     await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
     await expect(page.locator('.sessionLaneDrawerSection[data-lane="pinned"] .sessionLaneDrawerCard')).toHaveCount(2);
+    await expect(page.locator(".sessionLaneDrawerItemNote")).toHaveCount(0);
+    await page.getByRole("button", { name: "Cards", exact: true }).click();
     await expect(page.locator('.sessionLaneDrawerSection[data-lane="parked"]')).toContainText("Resume after the next release");
     await expect(page.locator('.sessionLaneDrawerSection[data-lane="bookmarks"]')).toContainText("Reference implementation");
+    await page.getByRole("button", { name: "List", exact: true }).click();
 
     await expect(page).toHaveScreenshot(`session-lanes-${testInfo.project.name}.png`, {
       fullPage: true,

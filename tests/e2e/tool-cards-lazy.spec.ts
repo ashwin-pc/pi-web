@@ -5,6 +5,7 @@ test("collapsed tool cards defer detail rendering and authenticated images until
   const bundle = await build({
     stdin: { contents: `import hljs from 'highlight.js/lib/common';
       import { createToolCards } from './src/tools/toolCards.ts';
+      import { renderTranscriptPreview } from './src/sessions/transcriptPreview.ts';
       const counts = { highlight: 0, auto: 0, fetch: 0 };
       const requests = [];
       const highlight = hljs.highlight.bind(hljs);
@@ -12,8 +13,8 @@ test("collapsed tool cards defer detail rendering and authenticated images until
       const auto = hljs.highlightAuto.bind(hljs);
       hljs.highlightAuto = (...args) => { counts.auto++; return auto(...args); };
       globalThis.fetch = async (input) => { counts.fetch++; requests.push(String(input)); return new Response(new Blob(['image'])); };
-      globalThis.toolFixture = { createToolCards, counts, requests };`, resolveDir: process.cwd() },
-    bundle: true, write: false, format: "iife", platform: "browser",
+      globalThis.toolFixture = { createToolCards, renderTranscriptPreview, counts, requests };`, resolveDir: process.cwd() },
+    bundle: true, write: false, format: "iife", platform: "browser", external: ["mermaid", "katex"],
   });
   await page.route("**/tool-cards-fixture", (route) => route.fulfill({
     contentType: "text/html",
@@ -24,11 +25,17 @@ test("collapsed tool cards defer detail rendering and authenticated images until
   const result = await page.evaluate(async () => {
     const fixture = (window as typeof window & { toolFixture: {
       createToolCards: typeof import("../../src/tools/toolCards.js").createToolCards;
+      renderTranscriptPreview: typeof import("../../src/sessions/transcriptPreview.js").renderTranscriptPreview;
       counts: { highlight: number; auto: number; fetch: number };
       requests: string[];
     } }).toolFixture;
     document.documentElement.dataset.density = "compact";
+    // An arbitrary controller root has no .messages CSS ancestor. Passive
+    // previews share factories but never register owned detail callbacks.
     const messages = document.querySelector<HTMLDivElement>("#messages")!;
+    const passive = document.createElement("div"); document.body.append(passive);
+    fixture.renderTranscriptPreview(passive, { status: "ready", text: "Passive result", truncated: false, messages: [{ role: "toolResult", text: "Passive result", truncated: false, parts: [{ type: "tool", name: "read", status: "success", text: "Passive result" }] }] }, "passive-owner");
+    const passiveBefore = passive.innerHTML;
     let activeSession = "producer-session";
     const tools = fixture.createToolCards(messages, () => {}, () => ({ Authorization: "Bearer fixture" }), undefined, () => {}, () => activeSession);
     tools.addToolHistoryCard("write", false, { content: [{ type: "text", text: "saved" }, { type: "image", imageUrl: "/api/artifacts/nested/output%20final.png" }] }, { path: "sample.ts", content: "const answer = 42;\nconsole.log(answer);" });
@@ -78,7 +85,7 @@ test("collapsed tool cards defer detail rendering and authenticated images until
     tools.addRuntimeErrorCard({ title: "Runtime error", technicalDetails: "Visible runtime details" });
     const runtime = messages.lastElementChild?.querySelector(".toolCardBody")?.textContent;
     tools.clearActiveToolCards();
-    return { collapsed, expanded, repeated, bounded, restored, partial, completed, comfortable, errorHidden, errorExpanded, runtime, requests: fixture.requests };
+    return { collapsed, expanded, repeated, bounded, restored, partial, completed, comfortable, errorHidden, errorExpanded, runtime, passiveBefore, passiveAfter: passive.innerHTML, requests: fixture.requests };
   });
   expect(result.collapsed).toEqual({ highlight: 0, auto: 0, fetch: 0, children: 1 });
   expect(result.expanded).toEqual({ highlight: 1, auto: 0, fetch: 1, args: 1, images: 1, body: "saved\n[image]" });
@@ -92,6 +99,7 @@ test("collapsed tool cards defer detail rendering and authenticated images until
   expect(result.partial).toBe("first partial");
   expect(result.completed).toBe("final output");
   expect(result.comfortable).toBe("comfortable result");
+  expect(result.passiveAfter).toBe(result.passiveBefore);
   expect(result.errorHidden).toBe(0);
   expect(result.errorExpanded).toBe(1);
   expect(result.runtime).toBe("Visible runtime details");

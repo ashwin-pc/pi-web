@@ -441,6 +441,7 @@ const mockHarness = createMockHarness({
   broadcast,
   isCurrentSession: (value: PiWebSession) => value === session,
   currentState,
+  observeResponsePreview: (value, event) => sessionService?.observeResponsePreview(value, event),
 });
 const { mockSessions, createMockSession, resetMockSessions, getMockLifecycle, setWebsiteWorkflowExtensionEnabled, setRecommendedAddonsExtensionEnabled } = mockHarness;
 
@@ -1139,6 +1140,10 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         const entryId = url.searchParams.get("entryId")?.trim() || "";
         if (!sessionId || !entryId) return sendJson(res, 400, { ok: false, error: "sessionId and entryId are required" });
         return sendJson(res, 200, { ok: true, ...await sessionService.readSession({ sessionId, entryId }, 1) });
+      }
+
+      if (method === "GET" && url.pathname === "/api/sessions/response-previews") {
+        return sendJson(res, 200, { ok: true, previews: await sessionService.responsePreviews(url.searchParams.getAll("id")) });
       }
 
       if (method === "GET" && url.pathname === "/api/sessions") {

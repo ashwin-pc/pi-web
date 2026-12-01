@@ -11,51 +11,8 @@
  * Core stays generic here: no extension or tool name is special-cased.
  */
 
-export type SessionRef = { sessionId: string; name?: string; status?: string };
-
-/** Bounds: extension details are untrusted input and may be persisted. */
-export const maxSessionRefs = 8;
-export const maxSessionRefLabel = 60;
-const sessionIdPattern = /^[A-Za-z0-9._:-]{1,100}$/;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function cleanLabel(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const cleaned = value.replace(/[\u0000-\u001F\u007F]/g, "").trim();
-  return cleaned ? cleaned.slice(0, maxSessionRefLabel) : undefined;
-}
-
-/**
- * Extract bounded, de-duplicated session references from an extension-provided
- * `details` payload. Returns an empty array when nothing valid is referenced.
- */
-export function sessionRefsFromDetails(details: unknown): SessionRef[] {
-  if (!isRecord(details)) return [];
-
-  const lists = [details.sessionRefs, details.sessions, details.workers].filter(Array.isArray) as unknown[][];
-  if (lists.length === 0) return [];
-
-  const refs: SessionRef[] = [];
-  const seen = new Set<string>();
-  for (const list of lists) {
-    for (const entry of list) {
-      if (refs.length >= maxSessionRefs) return refs;
-      if (!isRecord(entry)) continue;
-      const sessionId = typeof entry.sessionId === "string" ? entry.sessionId.trim() : "";
-      if (!sessionIdPattern.test(sessionId) || seen.has(sessionId)) continue;
-      seen.add(sessionId);
-      refs.push({
-        sessionId,
-        name: cleanLabel(entry.name),
-        status: typeof entry.status === "string" ? entry.status.slice(0, 24) : undefined,
-      });
-    }
-  }
-  return refs;
-}
+import type { SessionRef } from "../../server/shared/sessionRefs.js";
+export { sessionRefsFromDetails, maxSessionRefs, maxSessionRefLabel, type SessionRef } from "../../server/shared/sessionRefs.js";
 
 /** Shared presentation for a session-reference chip. */
 export function sessionRefChipText(ref: SessionRef): string {
@@ -80,15 +37,19 @@ export function sessionRefHref(ref: SessionRef): string {
  * a full document navigation costs a complete app restart (state, models and
  * transcript refetch) for what should be an instant switch.
  */
+export function createSessionRefPresentation(ref: SessionRef, readonly = true): HTMLSpanElement | HTMLAnchorElement {
+  const chip = document.createElement(readonly ? "span" : "a");
+  chip.className = sessionRefChipClass(ref); chip.textContent = sessionRefChipText(ref);
+  if (chip instanceof HTMLAnchorElement) { chip.href = sessionRefHref(ref); chip.title = `Open session ${ref.sessionId}`; }
+  return chip;
+}
+
 export function createSessionRefChip(
   ref: SessionRef,
   options: { className?: string; openSession?: (sessionId: string) => void } = {},
 ): HTMLAnchorElement {
-  const chip = document.createElement("a");
-  chip.className = options.className ?? sessionRefChipClass(ref);
-  chip.href = sessionRefHref(ref);
-  chip.textContent = sessionRefChipText(ref);
-  chip.title = `Open session ${ref.sessionId}`;
+  const chip = createSessionRefPresentation(ref, false) as HTMLAnchorElement;
+  if (options.className) chip.className = options.className;
   const { openSession } = options;
   if (openSession) {
     chip.addEventListener("click", (event) => {

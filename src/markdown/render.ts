@@ -832,9 +832,24 @@ function enhanceArtifactLinks(root: ParentNode, sessionId = artifactActionSessio
 export function renderStandaloneMarkdown(
   body: HTMLElement,
   text: string,
-  options: { artifactLinks?: boolean; sessionId?: string } = {},
+  options: { mode: "passive"; sessionId: string } | { mode?: "interactive"; artifactLinks?: boolean; sessionId?: string } = {},
 ) {
   body.classList.add("markdownBody");
+  if (options.mode === "passive") {
+    // Parse into an inert template: even detached <img src> elements can fetch.
+    // This positive allowlist is basic markup only, never an enhancement surface.
+    const template = document.createElement("template"); template.innerHTML = markdownHtml(text);
+    const allowed = new Set(["P", "BR", "STRONG", "EM", "B", "I", "S", "DEL", "CODE", "PRE", "UL", "OL", "LI", "TABLE", "THEAD", "TBODY", "TR", "TH", "TD", "BLOCKQUOTE", "HR", "H1", "H2", "H3", "H4", "H5", "H6", "SPAN"]);
+    for (const element of Array.from(template.content.querySelectorAll("*")).reverse()) {
+      if (element.tagName === "IMG") { element.replaceWith(document.createTextNode(`[Image: ${element.getAttribute("alt") || "attachment"}]`)); continue; }
+      if (["IFRAME", "VIDEO", "AUDIO", "SOURCE", "OBJECT", "EMBED", "SCRIPT", "STYLE", "LINK"].includes(element.tagName)) { element.remove(); continue; }
+      if (!allowed.has(element.tagName)) { element.replaceWith(...element.childNodes); continue; }
+      for (const attribute of Array.from(element.attributes)) element.removeAttribute(attribute.name);
+    }
+    body.dataset.ownerSessionId = options.sessionId;
+    body.replaceChildren(template.content);
+    return;
+  }
   body.innerHTML = markdownHtml(text);
   enhanceSessionCitationLinks(body);
   enhanceMermaid(body);

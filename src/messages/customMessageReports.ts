@@ -1,80 +1,15 @@
-import { createSessionRefChip, sessionRefsFromDetails, type SessionRef } from "../app/sessionRefs.js";
+import { createSessionRefChip, createSessionRefPresentation } from "../app/sessionRefs.js";
+import { customMessageReportData, type CustomMessageReportInput, type CustomMessageReportData } from "../../server/shared/customMessageReports.js";
+export { customMessageReportData, type CustomMessageReportInput, type CustomMessageReportData, type CustomMessageReportTone } from "../../server/shared/customMessageReports.js";
 import type { MarkdownRenderer } from "../markdown/render.js";
 
-export type CustomMessageReportInput = {
-  text?: string;
-  customType?: string;
-  details?: unknown;
-  isError?: boolean;
-  raw?: unknown;
-};
-
-export type CustomMessageReportTone = "neutral" | "accent" | "warning" | "danger";
-export type CustomMessageReportData = {
-  text: string;
-  customType: string;
-  label: string;
-  preview: string;
-  tone: CustomMessageReportTone;
-  refs: SessionRef[];
-};
-
-const maxLabelLength = 80;
-const maxPreviewLength = 320;
-const tones = new Set<CustomMessageReportTone>(["neutral", "accent", "warning", "danger"]);
 let reportId = 0;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function cleanText(value: unknown, max: number): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const cleaned = value.replace(/[\u0000-\u001F\u007F]/g, " ").replace(/\s+/g, " ").trim();
-  return cleaned ? cleaned.slice(0, max) : undefined;
-}
-
-function cleanPreview(value: string): string {
-  return value
-    .replace(/^\s{0,3}(?:#{1,6}|>|[-+*])\s+/gm, "")
-    .replace(/!?(?:\[([^\]]+)\])\([^\s)]+(?:\s+"[^"]*")?\)/g, "$1")
-    .replace(/(`{1,3}|\*\*|__|~~)/g, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, maxPreviewLength);
-}
-
-function typeLabel(type: string): string {
-  const label = (type || "notification").replace(/[-_]+/g, " ").trim();
-  return label.charAt(0).toUpperCase() + label.slice(1);
-}
-
-/**
- * Optional, bounded presentation metadata supplied by any custom-message owner.
- * Core owns rendering; extensions own the meaning of labels, summaries and tone.
- */
-export function customMessageReportData(message: CustomMessageReportInput): CustomMessageReportData | undefined {
-  const text = String(message.text || "").trim();
-  const raw = isRecord(message.raw) ? message.raw : {};
-  const customType = message.customType || (typeof raw.customType === "string" ? raw.customType : "");
-  const details = message.details ?? raw.details;
-  const refs = sessionRefsFromDetails(details);
-  if (!text && !refs.length) return undefined;
-
-  const candidate = isRecord(details) && isRecord(details.presentation) ? details.presentation : undefined;
-  const presentation = candidate?.kind === "expandable-report" ? candidate : undefined;
-  const label = cleanText(presentation?.label, maxLabelLength) || typeLabel(customType);
-  const preview = cleanText(presentation?.preview, maxPreviewLength) || cleanPreview(text);
-  const requestedTone = presentation?.tone;
-  const tone = typeof requestedTone === "string" && tones.has(requestedTone as CustomMessageReportTone)
-    ? requestedTone as CustomMessageReportTone
-    : "neutral";
-
-  return { text, customType, label, preview, tone, refs };
-}
 
 export type RenderCustomMessageReportOptions = {
   markdown: Pick<MarkdownRenderer, "renderAssistantMarkdown">;
+  /** Stateless preclassified data; main passes its trusted full report, preview a bounded report. */
+  data?: CustomMessageReportData;
+  readonly?: boolean;
   openSession?: (sessionId: string) => void;
   entryId?: string;
   expanded?: boolean;
@@ -86,12 +21,12 @@ export function renderCustomMessageReport(
   message: CustomMessageReportInput,
   options: RenderCustomMessageReportOptions,
 ): HTMLDivElement | undefined {
-  const data = customMessageReportData(message);
+  const data = options.data ?? customMessageReportData(message);
   if (!data) return undefined;
   const expanded = Boolean(options.expanded);
   const card = document.createElement("div");
   const typeClass = data.customType.replace(/[^a-zA-Z0-9_-]+/g, "-");
-  const error = message.isError || data.tone === "danger" || data.refs.some(ref => ref.status === "error");
+  const error = data.error || message.isError;
   card.className = `message custom customCard customMessageReport customMessageReport--${data.tone}${expanded ? "" : " collapsed"}${typeClass ? ` custom--${typeClass}` : ""}${error ? " error" : ""}`;
   card.dataset.sessionRefs = data.refs.map(ref => ref.sessionId).join(",");
   if (options.entryId) card.dataset.notificationKey = options.entryId;
@@ -99,12 +34,14 @@ export function renderCustomMessageReport(
   const header = document.createElement("div");
   header.className = "customMessageReportHeader";
   const bodyId = `custom-message-report-${++reportId}`;
-  const toggle = document.createElement("button");
-  toggle.type = "button";
+  const toggle = document.createElement(options.readonly ? "div" : "button");
+  if (toggle instanceof HTMLButtonElement) toggle.type = "button";
   toggle.className = "customMessageReportToggle";
-  toggle.setAttribute("aria-expanded", String(expanded));
-  toggle.setAttribute("aria-controls", bodyId);
-  toggle.setAttribute("aria-label", `${expanded ? "Hide" : "Show"} full ${data.label} report`);
+  if (!options.readonly) {
+    toggle.setAttribute("aria-expanded", String(expanded));
+    toggle.setAttribute("aria-controls", bodyId);
+    toggle.setAttribute("aria-label", `${expanded ? "Hide" : "Show"} full ${data.label} report`);
+  }
   const label = document.createElement("strong");
   label.className = "customMessageReportLabel";
   label.textContent = data.label;
@@ -113,7 +50,7 @@ export function renderCustomMessageReport(
   preview.className = "customMessageReportPreview";
   preview.textContent = data.preview || "No report summary";
   toggle.append(label, preview);
-  toggle.addEventListener("click", () => {
+  if (!options.readonly) toggle.addEventListener("click", () => {
     const nowExpanded = !card.classList.toggle("collapsed");
     toggle.setAttribute("aria-expanded", String(nowExpanded));
     toggle.setAttribute("aria-label", `${nowExpanded ? "Hide" : "Show"} full ${data.label} report`);
@@ -131,8 +68,9 @@ export function renderCustomMessageReport(
     links.className = "customMessageReportLinks";
     links.setAttribute("aria-label", "Referenced sessions");
     data.refs.forEach(ref => {
-      const link = createSessionRefChip(ref, { className: `customMessageReportSessionLink${ref.status === "error" ? " status-error" : ref.status === "aborted" ? " status-aborted" : ""}`, openSession: options.openSession });
-      link.textContent = data.refs.length === 1 ? "Open session ↗" : `Open ${ref.name || ref.sessionId.slice(-8)} ↗`;
+      const link = options.readonly ? createSessionRefPresentation(ref) : createSessionRefChip(ref, { openSession: options.openSession });
+      link.className = `customMessageReportSessionLink${ref.status === "error" ? " status-error" : ref.status === "aborted" ? " status-aborted" : ""}`;
+      if (!options.readonly) link.textContent = data.refs.length === 1 ? "Open session ↗" : `Open ${ref.name || ref.sessionId.slice(-8)} ↗`;
       links.append(link);
     });
     body.prepend(links);

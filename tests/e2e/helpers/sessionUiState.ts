@@ -13,7 +13,7 @@ export async function seedSessionUiState(page: Page, fields: Record<string, unkn
     expect(Number.isSafeInteger(sessionUiState?.revision) && sessionUiState.revision >= 0).toBe(true);
     expect(typeof sessionUiState.initialized).toBe("boolean");
     const response = await request.patch("/api/session-ui-state", {
-      data: { ...fields, expectedRevision: sessionUiState.revision, ...(!sessionUiState.initialized ? { initialize: true } : {}) },
+      data: { ...fields, laneSchemaVersion: 4, expectedRevision: sessionUiState.revision, ...(!sessionUiState.initialized ? { initialize: true } : {}) },
     });
     if (response.status() === 409) continue;
     expect(response.ok(), `Cannot seed UI state: PATCH returned ${response.status()} ${await response.text()}`).toBe(true);

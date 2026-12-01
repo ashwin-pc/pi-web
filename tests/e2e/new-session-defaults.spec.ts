@@ -559,6 +559,60 @@ test.describe("new-session defaults", () => {
     expect(openPosts).toBe(1);
   });
 
+  for (const scenario of [
+    { name: "newer open", initial: false, intents: [true], expected: true },
+    { name: "newer close", initial: true, intents: [false], expected: false },
+    { name: "close then reopen", initial: true, intents: [false, true], expected: true },
+    { name: "open then close", initial: false, intents: [true, false], expected: false },
+    { name: "no newer intent", initial: true, intents: [] as boolean[], expected: undefined },
+  ]) test(`new-session hydration respects Recents visibility: ${scenario.name}`, async ({ page }) => {
+    await setPinNewSessions(page, true);
+    const drawer = page.locator("#sessionDrawer");
+    const setOpen = async (open: boolean) => {
+      if (await drawer.isVisible() !== open) {
+        if (open) await page.locator("#sessionButton").evaluate((button: HTMLButtonElement) => button.click());
+        else await page.locator("#sessionCloseButton").click();
+      }
+      await expect(drawer).toBeVisible({ visible: open });
+    };
+    await setOpen(scenario.initial);
+    let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
+    let requested!: () => void; const held = new Promise<void>(resolve => { requested = resolve; }); let intercepted = false;
+    await page.route("**/api/state?**", async route => {
+      const id = new URL(route.request().url()).searchParams.get("sessionId");
+      if (!intercepted && id && id !== "mock-current") { intercepted = true; requested(); await gate; }
+      await route.continue();
+    });
+    try {
+      await createNewSession(page); await held;
+      for (const open of scenario.intents) await setOpen(open);
+    } finally { release(); }
+    await expect(page.locator("#emptyCwdChooser")).toBeVisible();
+    const autoClose = await page.evaluate(() => matchMedia("(max-width: 1024px), (max-height: 520px)").matches);
+    await expect(drawer).toBeVisible({ visible: scenario.expected ?? !autoClose });
+  });
+
+  for (const newerIntent of [false, true]) test(`row-open hydration respects Recents visibility (newer=${newerIntent})`, async ({ page }) => {
+    await expect(page.getByRole("button", { name: "Pin Current mock session", exact: true })).toBeEnabled();
+    await page.locator("#sessionButton").evaluate((button: HTMLButtonElement) => button.click());
+    let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
+    let requested!: () => void; const held = new Promise<void>(resolve => { requested = resolve; });
+    await page.route("**/api/messages?sessionId=mock-older", async route => { requested(); await gate; await route.continue(); });
+    const read = page.waitForResponse(response => response.url().endsWith("/api/session-ui-state/read") && response.request().postDataJSON()?.sessionId === "mock-older");
+    try {
+      await page.locator('.sessionItem[data-session-id="mock-older"] .sessionItemNavBtn').click(); await held;
+      if (newerIntent) {
+        await page.locator("#sessionCloseButton").click();
+        await page.locator("#sessionButton").evaluate((button: HTMLButtonElement) => button.click());
+        await expect(page.locator("#sessionDrawer")).toBeVisible();
+      }
+    } finally { release(); }
+    await read;
+    await expect.poll(() => activeSessionId(page)).toBe("mock-older");
+    const autoClose = await page.evaluate(() => matchMedia("(max-width: 1024px), (max-height: 520px)").matches);
+    await expect(page.locator("#sessionDrawer")).toBeVisible({ visible: newerIntent || !autoClose });
+  });
+
   test("drafts and worker/parked tabs are not reused; explicit unpin stays unpinned", async ({ page }) => {
     await setPinNewSessions(page, true);
     const firstId = await createNewSession(page);

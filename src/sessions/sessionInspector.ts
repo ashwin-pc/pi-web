@@ -1,5 +1,6 @@
-import type { SessionLaneId, SessionMarkerColorId } from "../app/types.js";
-import { sessionLaneIcon, sessionLaneMeta } from "./lanes.js";
+import type { SessionLaneDefinition, SessionLaneId, SessionMarkerColorId } from "../app/types.js";
+import { sessionLaneIcon } from "./lanes.js";
+import { isBuiltinLane } from "../../server/shared/sessionLanes.js";
 
 export type SessionInspectorItem = {
   sessionId: string;
@@ -14,6 +15,7 @@ export type SessionInspectorInvocationContext = "tab" | "lane" | "session";
 
 type InspectorOptions = {
   item: (sessionId: string) => SessionInspectorItem;
+  laneDefinitions: () => SessionLaneDefinition[];
   moveToLane: (sessionId: string, lane: SessionLaneId) => void;
   setBucket: (sessionId: string, color: SessionMarkerColorId) => void;
   bucketColors: () => { id: SessionMarkerColorId; label: string }[];
@@ -26,19 +28,23 @@ type InspectorOptions = {
 export function buildSessionInspector(options: InspectorOptions) {
   let backdrop: HTMLDivElement | undefined;
   let suppressClickUntil = 0;
-  const close = () => { backdrop?.remove(); backdrop = undefined; };
+  let returnFocus: HTMLElement | undefined;
+  const close = () => { backdrop?.remove(); backdrop = undefined; if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true }); returnFocus = undefined; };
 
   const show = (clientX: number, clientY: number, item: SessionInspectorItem, context: SessionInspectorInvocationContext) => {
     close();
+    returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     backdrop = document.createElement("div"); backdrop.className = "sessionInspectorBackdrop";
-    const card = document.createElement("section"); card.className = "sessionInspector"; card.setAttribute("role", "dialog"); card.setAttribute("aria-label", `Actions for ${item.name}`);
+    const card = document.createElement("section"); card.className = "sessionInspector"; card.setAttribute("role", "dialog"); card.setAttribute("aria-modal", "true"); card.tabIndex = -1; card.setAttribute("aria-label", `Actions for ${item.name}`);
     const header = document.createElement("header"); const title = document.createElement("strong"); title.textContent = item.name; header.append(title); card.append(header);
 
     const laneRow = document.createElement("div"); laneRow.className = "sessionInspectorRow"; const laneLabel = document.createElement("span"); laneLabel.textContent = "Lane"; laneRow.append(laneLabel);
     const lanes = document.createElement("div"); lanes.className = "sessionInspectorLanes";
-    const none = document.createElement("button"); none.type = "button"; none.textContent = "×"; none.title = "Remove from lanes"; none.className = item.lane ? "" : "selected"; none.addEventListener("click", () => { options.removeFromLanes(item.sessionId); close(); }); lanes.append(none);
-    for (const lane of ["pinned", "parked", "bookmarks"] as SessionLaneId[]) {
-      const button = document.createElement("button"); button.type = "button"; button.className = item.lane === lane ? "selected" : ""; button.title = sessionLaneMeta[lane].label; button.setAttribute("aria-label", `Move to ${sessionLaneMeta[lane].label}`); button.append(sessionLaneIcon(lane)); button.addEventListener("click", () => { if (item.lane !== lane) options.moveToLane(item.sessionId, lane); close(); }); lanes.append(button);
+    const none = document.createElement("button"); none.type = "button"; none.textContent = "×"; none.title = "Remove from lanes"; none.setAttribute("aria-label", none.title); none.className = item.lane ? "" : "selected"; none.addEventListener("click", () => { options.removeFromLanes(item.sessionId); close(); }); lanes.append(none);
+    for (const { id: lane, name } of options.laneDefinitions()) {
+      const button = document.createElement("button"); button.type = "button"; button.className = item.lane === lane ? "selected" : ""; button.title = name; button.setAttribute("aria-label", `Move to ${name}`); button.append(sessionLaneIcon(lane));
+      if (!isBuiltinLane(lane)) { button.classList.add("customLaneChoice"); const label = document.createElement("span"); label.textContent = name; button.append(label); }
+      button.addEventListener("click", () => { if (item.lane !== lane) options.moveToLane(item.sessionId, lane); close(); }); lanes.append(button);
     }
     laneRow.append(lanes); card.append(laneRow);
 
@@ -67,15 +73,24 @@ export function buildSessionInspector(options: InspectorOptions) {
     backdrop.append(card); document.body.append(backdrop);
 
     requestAnimationFrame(() => {
+      if (!card.isConnected) return;
       const rect = card.getBoundingClientRect(); const margin = 8;
       const left = Math.max(margin, Math.min(window.innerWidth - rect.width - margin, clientX - rect.width / 2));
       const top = clientY + rect.height + 8 <= window.innerHeight ? clientY + 8 : Math.max(margin, clientY - rect.height - 8);
-      card.style.left = `${left}px`; card.style.top = `${top}px`; backdrop?.classList.add("open");
+      card.style.left = `${left}px`; card.style.top = `${top}px`; backdrop?.classList.add("open"); card.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
     });
     backdrop.addEventListener("pointerdown", (event) => { if (event.target === backdrop) close(); });
   };
 
-  document.addEventListener("keydown", (event) => { if (event.key === "Escape" && backdrop?.isConnected && !event.defaultPrevented) { event.preventDefault(); close(); } });
+  document.addEventListener("keydown", (event) => {
+    if (!backdrop?.isConnected || event.defaultPrevented) return;
+    if (event.key === "Escape") { event.preventDefault(); close(); return; }
+    if (event.key !== "Tab") return;
+    const buttons = Array.from(backdrop.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
+    const first = buttons[0]; const last = buttons[buttons.length - 1];
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+  });
   const attach = (element: HTMLElement, sessionId: string, context: SessionInspectorInvocationContext, holdDelayMs = 280, touchHoldOwner: "inspector" | "external" = "inspector") => {
     let timer: number | undefined; let startX = 0; let startY = 0; let touchHoldReady = false;
     const cancel = () => { if (timer !== undefined) window.clearTimeout(timer); timer = undefined; touchHoldReady = false; element.classList.remove("sessionInspectorPressing"); };
