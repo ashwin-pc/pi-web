@@ -682,7 +682,7 @@ export class LocalSessionService implements SessionService {
   async prompt(sessionId: string, input: SessionPromptInput) {
     const value = await this.require(sessionId);
     const admission = await this.startSessionPrompt(value, input);
-    return { sessionId: value.sessionId, ...(admission ? { admission, ...(admission === "confirmed" ? { accepted: true as const } : {}) } : {}) };
+    return { sessionId: value.sessionId, ...(admission ? { admission } : {}) };
   }
 
   async retry(sessionId: string) {
@@ -1458,57 +1458,27 @@ export class LocalSessionService implements SessionService {
   private async startSessionPrompt(value: PiWebSession, input: SessionPromptInput) {
     const message = input.message || defaultPromptForAttachments(input.attachments);
     const promptText = serializeAttachmentMarkup(message, input.attachments);
-    let accept!: (value: "confirmed" | "unknown") => void;
-    let reject!: (error: unknown) => void;
-    const admission = input.waitFor === "admission" ? new Promise<"confirmed" | "unknown">((resolve, fail) => { accept = resolve; reject = fail; }) : undefined;
-    let definitiveRejection = false;
-    let queuedCancellation = false;
+    const tracking = this.liveSessions.get(sessionPathKey(value))!.prompts.track({ waitForAdmission: input.waitFor === "admission" });
     if (!this.deps.sessionFactory?.isMock && input.clientMessageId && input.sourceClientId) this.rememberPromptCorrelation(sessionPathKey(value), { clientMessageId: input.clientMessageId, sourceClientId: input.sourceClientId, createdAt: Date.now() });
     const promptSessionFile = value.sessionFile;
-    const runtimeEntry = this.liveSessions.get(sessionPathKey(value));
-    const abortEpoch = runtimeEntry?.prompts.epoch;
     const streamingBehavior = value.isStreaming ? input.mode : undefined;
     void this.withWorkLease(value, "prompt", "general", () => {
       if (!value.isStreaming && !value.isCompacting) this.emitRuntime(value, "ensure");
       return this.runtimeFor(value).prompt(promptText, {
         ...(streamingBehavior ? { streamingBehavior } : {}),
-        preflightResult: (success: boolean) => {
-          if (!success) {
-            // SDK can report false while unwinding a true callback that threw
-            // AFTER queue mutation. That does not undo the queued steer.
-            if (!queuedCancellation) definitiveRejection = true;
-            return;
-          }
-          const queued = streamingBehavior !== undefined || value.isStreaming;
-          try { runtimeEntry?.prompts.admitted(abortEpoch, queued); }
-          catch (error) {
-            queuedCancellation = queued;
-            definitiveRejection = !queued;
-            if (admission && definitiveRejection) reject(error);
-            throw error;
-          }
-          if (admission) accept("confirmed");
-        },
+        preflightResult: success => tracking.preflightResult(success, streamingBehavior !== undefined || value.isStreaming),
       });
-    }, true).then(() => {
-      // SDK agent_settled deferral returns before running preflight. Keep the
-      // callback alive for epoch cancellation, but never encourage a resend.
-      if (admission) {
-        if (definitiveRejection) reject(new SessionServiceError("Prompt rejected before admission", 409));
-        else accept("unknown");
+    }, true).then(() => tracking.finish()).catch((error) => {
+      tracking.finish(error);
+      if (!tracking.queuedCancellation) {
+        if (!this.deps.sessionFactory?.isMock && input.clientMessageId) this.forgetPromptCorrelation(sessionPathKey(value), input.clientMessageId);
+        this.emitError(value, error, input.clientMessageId);
       }
-    }).catch((error) => {
-      if (admission) {
-        if (definitiveRejection) reject(error);
-        else accept("unknown");
-      }
-      if (!this.deps.sessionFactory?.isMock && input.clientMessageId) this.forgetPromptCorrelation(sessionPathKey(value), input.clientMessageId);
-      this.emitError(value, error, input.clientMessageId);
     }).finally(() => {
       const lastMessage = Array.isArray(value.agent?.state?.messages) ? value.agent.state.messages.at(-1) : undefined;
       this.emitRuntime(value, "completed", promptSessionFile, isAssistantAbortedMessage(lastMessage));
     });
-    return admission ? await admission : undefined;
+    return tracking.admission;
   }
 
   private trailingRetryTarget(value: PiWebSession): RetrySessionTarget | undefined {

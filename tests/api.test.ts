@@ -1331,7 +1331,9 @@ describe("additional API coverage", () => {
       body: JSON.stringify({ message: "slow admission receipt", waitFor: "admission" }),
     });
     expect(admitted.status).toBe(200);
-    expect(await admitted.json()).toMatchObject({ ok: true, accepted: true, admission: "confirmed" });
+    const receipt = await admitted.json();
+    expect(receipt).toMatchObject({ ok: true, admission: "confirmed" });
+    expect(receipt).not.toHaveProperty("accepted");
     const messages = await (await fetch(`${baseUrl}/api/messages`)).json();
     expect(JSON.stringify(messages)).not.toContain("pi-web-dispatch");
     const branch = await fetch(`${baseUrl}/api/messages?scope=branch`);

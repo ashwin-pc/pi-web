@@ -263,7 +263,7 @@ export interface SessionService {
   setModel(sessionId: string, provider: string, id: string, thinkingLevel?: string): Promise<BaseSessionStateDto>;
   executeShell(sessionId: string, command: string, excludeFromContext: boolean): Promise<Record<string, JsonValue | undefined>>;
   executeCommand(sessionId: string, command: string): Promise<{ message: string; state: BaseSessionStateDto }>;
-  prompt(sessionId: string, input: SessionPromptInput): Promise<{ sessionId: string; admission?: "confirmed" | "unknown"; accepted?: true }>;
+  prompt(sessionId: string, input: SessionPromptInput): Promise<{ sessionId: string; admission?: "confirmed" | "unknown" }>;
   retry(sessionId: string): Promise<{ sessionId: string }>;
   abort(sessionId: string, waitFor?: "idle"): Promise<{ sessionId: string; idle?: true; pendingMessageCount?: number | null }>;
   abortCompaction(sessionId: string): Promise<{ sessionId: string }>;
