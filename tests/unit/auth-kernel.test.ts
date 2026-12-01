@@ -203,7 +203,7 @@ describe("auth kernel", () => {
   });
 
   it("serializes atomic updates", async () => {
-    const s = await store(); await Promise.all(Array.from({ length: 20 }, (_, i) => s.update(async x => { await new Promise(r => setTimeout(r, i % 3)); x.apiTokens.push({ id: String(i), name: "x", hash: "h", createdAt: 0, expiresAt: 1 }); })));
+    const s = await store(); await Promise.all(Array.from({ length: 20 }, (_, i) => s.update(async x => { await new Promise(r => setTimeout(r, i % 3)); x.apiTokens.push({ id: String(i), name: "x", hash: "h", createdAt: Date.now(), expiresAt: Date.now() + 86_400_000 }); })));
     expect((await s.read()).apiTokens).toHaveLength(20);
   });
 });

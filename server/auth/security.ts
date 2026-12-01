@@ -190,7 +190,7 @@ export async function handleSecurityRoute(
           current: hash === auth.sessionHash,
         })),
       apiTokens: state.apiTokens
-        .filter((t) => !t.revokedAt)
+        .filter((t) => !t.revokedAt && t.expiresAt > now)
         .map(({ hash, ...t }) => t),
       deviceGrants: (state.deviceGrants || [])
         .filter((g) => !g.usedAt && !g.cancelledAt && g.expiresAt > now)
