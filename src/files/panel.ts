@@ -102,7 +102,9 @@ export function initFilesPanel(options: {
   wrapToggle.setAttribute("aria-pressed", String(editorLineWrap));
 
   function query(path = "") {
-    const params = new URLSearchParams({ sessionId: getSessionId() });
+    const sessionId = getSessionId();
+    if (!sessionId) throw new Error("Session context is unavailable. Open a conversation to browse its files.");
+    const params = new URLSearchParams({ sessionId });
     if (path) params.set("path", path);
     return params;
   }
@@ -191,7 +193,9 @@ export function initFilesPanel(options: {
     saveButton.disabled = true; status.textContent = "Saving…";
     try {
       const content = doc.view.state.doc.toString();
-      const data = await responseJson(await fetch("/api/files/write", { method: "PUT", headers: apiHeaders(), body: JSON.stringify({ sessionId: getSessionId(), path: doc.path, content, expectedRevision: doc.revision }) }));
+      const sessionId = getSessionId();
+      if (!sessionId) throw new Error("Session context is unavailable. Open a conversation before saving.");
+      const data = await responseJson(await fetch("/api/files/write", { method: "PUT", headers: apiHeaders(), body: JSON.stringify({ sessionId, path: doc.path, content, expectedRevision: doc.revision }) }));
       doc.saved = content; doc.revision = data.revision; status.textContent = "Saved"; renderTabs();
     } catch (error) { status.textContent = error instanceof Error ? error.message : String(error); onError(error); }
     finally { saveButton.disabled = !dirty(doc); }

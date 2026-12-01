@@ -569,6 +569,23 @@ export function createRealtime(options: {
     rememberIncompleteResponse(transcriptState.incomplete || null);
   }
 
+  async function reconcileOpenConversation() {
+    const sessionId = state.currentSessionId;
+    const navigation = sessions.navigationGeneration();
+    const ownsNavigation = () => navigation === sessions.navigationGeneration() && state.currentSessionId === sessionId;
+    if (!sessionId) return;
+    try {
+      await refreshMessages();
+      if (!ownsNavigation()) return;
+      retryErrorCard = null;
+      restoreTerminalFailureCard();
+      restoreIncompleteResponseCard();
+      await sessions.markSessionRead(sessionId);
+    } catch (error) {
+      if (ownsNavigation()) addMessage("system", error instanceof Error ? error.message : String(error), "error");
+    }
+  }
+
   function handlePiEvent(event: PiEvent, isReplay = false, envelope?: { clientMessageId?: string; sourceClientId?: string }) {
     switch (event.type) {
       case "session_info_changed":
@@ -670,14 +687,7 @@ export function createRealtime(options: {
         messages.resetStreamingAssistant();
         messages.endStreamFollow();
         tools.clearActiveToolCards();
-        if (!isReplay) refreshMessages()
-          .then(() => {
-            retryErrorCard = null;
-            restoreTerminalFailureCard();
-            restoreIncompleteResponseCard();
-            return sessions.markSessionRead();
-          })
-          .catch((error) => addMessage("system", error instanceof Error ? error.message : String(error), "error"));
+        if (!isReplay) void reconcileOpenConversation();
         if (!isReplay && conversationTree?.isOpen()) conversationTree.refreshTree().catch(() => undefined);
         status.refreshSessionTitle();
         break;
@@ -702,9 +712,9 @@ export function createRealtime(options: {
         setCompactionMessage(compactionEndText(event), extraClass);
         compactionMessage = null;
         if (event.result) {
-          if (!isReplay) refreshMessages()
-            .then(() => sessions.markSessionRead())
-            .catch((error) => addMessage("system", error instanceof Error ? error.message : String(error), "error"));
+          if (!isReplay) {
+            void reconcileOpenConversation();
+          }
           if (!isReplay && conversationTree?.isOpen()) conversationTree.refreshTree().catch(() => undefined);
           status.refreshSessionTitle();
         }
@@ -752,9 +762,8 @@ export function createRealtime(options: {
       if (data.type === "artifact_bridge_event") { receiveArtifactBridgeEvent(data); return; }
       if (data.type === "hello") setArtifactBridgeSocket(data.artifactBridgeSocket);
       if (data.type === "hello" || data.type === "state_changed") {
-        const appliesToCurrentSession = !data.sessionId || !state.currentSessionId || data.sessionId === state.currentSessionId;
-        sessionState.applySnapshot(data, { activate: data.type === "hello" && !state.currentSessionId });
-        if (!appliesToCurrentSession) return;
+        sessionState.applySnapshot(data, { activate: state.mainView.kind === "conversation" && data.type === "hello" && !state.currentSessionId });
+        if (state.mainView.kind === "overview" || !state.currentSessionId || (data.sessionId && data.sessionId !== state.currentSessionId)) return;
         if (data.thinkingLevels) models.updateThinkingOptions(data.thinkingLevels);
         if (elements.modelSelectEl.options.length) elements.modelSelectEl.value = state.currentModelKey;
         if (data.type === "state_changed" && !isReplay && data.sourceClientId !== api.clientId) {
@@ -782,20 +791,14 @@ export function createRealtime(options: {
         // Any dependency runtime change can update linked-session pill status.
         onSettlementDependenciesChanged?.();
         if (transition.isActive && transition.previous.isRunning && !transition.next.isRunning) {
-          refreshMessages()
-            .then(() => {
-              restoreTerminalFailureCard();
-              restoreIncompleteResponseCard();
-              return sessions.markSessionRead();
-            })
-            .catch((error) => addMessage("system", error instanceof Error ? error.message : String(error), "error"));
+          void reconcileOpenConversation();
           if (conversationTree?.isOpen()) conversationTree.refreshTree().catch(() => undefined);
           status.refreshSessionTitle();
         }
         return;
       }
       if (data.type === "models_updated") {
-        if (!data.sessionId || data.sessionId === state.currentSessionId) models.populateModelSelect(data.models || [], state.currentModelKey);
+        if (state.mainView.kind === "conversation" && state.currentSessionId && (!data.sessionId || data.sessionId === state.currentSessionId)) models.populateModelSelect(data.models || [], state.currentModelKey);
         return;
       }
       if (data.type === "session_stats_changed") {
@@ -843,7 +846,7 @@ export function createRealtime(options: {
         return;
       }
       if (data.type === "committed_message") {
-        const appliesToCurrentSession = !data.sessionId || data.sessionId === state.currentSessionId;
+        const appliesToCurrentSession = state.mainView.kind === "conversation" && Boolean(state.currentSessionId) && (!data.sessionId || data.sessionId === state.currentSessionId);
         if (isReplay && appliesToCurrentSession) {
           if (replayTranscriptRefreshTimer !== undefined) window.clearTimeout(replayTranscriptRefreshTimer);
           replayTranscriptRefreshTimer = window.setTimeout(() => {
@@ -873,7 +876,7 @@ export function createRealtime(options: {
         if (!isReplay && data.event?.type === "session_info_changed") {
           sessions.updateSessionName(String(data.sessionId || ""), String(data.event.name || ""));
         } else if (!isReplay && shouldRefreshSessionsForPiEvent(data.event)) scheduleSessionRefresh();
-        const appliesToCurrentSession = !data.sessionId || data.sessionId === state.currentSessionId;
+        const appliesToCurrentSession = state.mainView.kind === "conversation" && Boolean(state.currentSessionId) && (!data.sessionId || data.sessionId === state.currentSessionId);
         if (data.sessionId && !appliesToCurrentSession) {
           if (data.event?.type === "agent_start") {
             sessionState.replaceRuntime(String(data.sessionId), { loaded: true, isRunning: true, isStreaming: true, isRetrying: false, isCompacting: false, startedAt: data.event.startedAt, lastActivityAt: data.event.lastActivityAt, pendingMessageCount: 0 }, { kind: "preserve" });
@@ -892,7 +895,7 @@ export function createRealtime(options: {
         if (appliesToCurrentSession) handlePiEvent(data.event, isReplay, data);
         return;
       }
-      if (data.type === "server_error" && (!data.sessionId || data.sessionId === state.currentSessionId)) addMessage("system", data.error, "error");
+      if (data.type === "server_error" && state.mainView.kind === "conversation" && state.currentSessionId && (!data.sessionId || data.sessionId === state.currentSessionId)) addMessage("system", data.error, "error");
     });
     ws.addEventListener("close", () => {
       setArtifactBridgeSocket(undefined);

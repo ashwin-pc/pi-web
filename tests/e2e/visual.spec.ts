@@ -1,3 +1,4 @@
+import { openAllLaneOverview } from "./helpers/sessionOverview.js";
 import { expect, test } from "@playwright/test";
 import { ensurePreviewArtifact } from "./helpers/artifacts.js";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
@@ -797,7 +798,7 @@ test.describe("visual regression", () => {
 
     await seedSessionShowcaseState(page);
     await page.goto("/");
-    await page.locator(".sessionLayersButton").click();
+    await openAllLaneOverview(page);
     await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
     await expect(page.locator('.sessionLaneDrawerSection[data-lane="pinned"] .sessionLaneDrawerCard')).toHaveCount(2);
     await expect(page.locator('.sessionLaneDrawerSection[data-lane="parked"]')).toContainText("Resume after the next release");

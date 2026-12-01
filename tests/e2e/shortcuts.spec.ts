@@ -1,3 +1,4 @@
+import { openAllLaneOverview } from "./helpers/sessionOverview.js";
 import { expect, test, type Page } from "@playwright/test";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
 
@@ -98,8 +99,8 @@ test.describe("keyboard shortcuts", () => {
         ctrlKey: true,
         shiftKey: true,
       });
-      // The title switches optimistically; the URL commits after hydration.
-      // Wait before issuing another shortcut that depends on the new session.
+      // The URL records navigation intent synchronously, not hydration completion.
+      // Observe the selected target before checking the optimistic title below.
       await expect.poll(() => new URL(page.url()).searchParams.get("sessionId")).not.toBe(previousSessionId);
     };
 
@@ -135,7 +136,7 @@ test.describe("keyboard shortcuts", () => {
       { sessionId: "mock-older", lane: "bookmarks", since: "2026-01-01T00:00:00.000Z" },
     ] });
     await page.goto("/");
-    await page.locator(".sessionLayersButton").click();
+    await openAllLaneOverview(page);
     await page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"] .sessionLaneDrawerItem').click();
 
     await page.keyboard.press("Control+Shift+ArrowRight");

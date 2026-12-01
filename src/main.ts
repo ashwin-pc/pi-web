@@ -19,6 +19,8 @@ import {
   createAppState,
   readActiveSessionIdFromHistoryState,
   readActiveSessionIdFromUrl,
+  readMainViewFromHistoryState,
+  type MainView,
   readSessionCitationFromUrl,
   sessionCitationHref,
   sessionUiUnavailableWarning,
@@ -81,6 +83,11 @@ initSwAutoReload();
 
 const elements = getAppElements();
 const state = createAppState();
+function panelSessionReference() {
+  const view = readMainViewFromHistoryState();
+  if (view.kind === "overview") return view.returnSessionId;
+  return readActiveSessionIdFromUrl() || readActiveSessionIdFromHistoryState() || state.currentSessionId;
+}
 let preferencesWarningShown = false;
 function showPreferencesWarning(warning: string) {
   if (preferencesWarningShown) return;
@@ -99,8 +106,8 @@ const sessionDrafts = createSessionDraftStore();
 initDebugDiagnostics(state);
 const rightPanels = createRightPanelManager();
 const api = createApiClient(state);
-configureArtifactPreviewActions({ headers: api.headers, getSessionId: () => state.currentSessionId });
-configureArtifactPreviews({ headers: api.headers, getSessionId: () => state.currentSessionId });
+configureArtifactPreviewActions({ headers: api.headers, getSessionId: panelSessionReference });
+configureArtifactPreviews({ headers: api.headers, getSessionId: panelSessionReference });
 
 let messages: MessageList;
 let composer: ComposerController;
@@ -120,7 +127,7 @@ let statusBar: StatusBar;
 let conversationTree: ConversationTreeController;
 let gitPanel: GitPanelController;
 let filesPanel: FilesPanelController;
-const webPanels: WebPanelsController = createWebPanels({ rightPanels, apiHeaders: api.headers, getSessionId: () => state.currentSessionId });
+const webPanels: WebPanelsController = createWebPanels({ rightPanels, apiHeaders: api.headers, getSessionId: panelSessionReference });
 let actionLauncher: ActionLauncherController;
 let realtime: RealtimeController;
 type PendingCitation = { reference: SessionCitation & { entryId: string }; serial: number };
@@ -254,13 +261,13 @@ async function openCitation(reference: SessionCitation) {
   const serial = ++citationSerial;
   pendingCitation = undefined;
   closeCitationDialog();
-  if (reference.sessionId !== state.currentSessionId) {
-    await sessions.openSessionById(reference.sessionId);
-    if (serial !== citationSerial || state.currentSessionId !== reference.sessionId) return;
-    // The existing opener pushed the new session URL; replace it with this citation.
-    writeSessionCitationToUrl(reference, "replace");
-  } else {
-    writeSessionCitationToUrl(reference);
+  const changesSession = reference.sessionId !== state.currentSessionId;
+  writeSessionCitationToUrl(reference);
+  if (changesSession) {
+    const opened = sessions.openSessionById(reference.sessionId, "none");
+    const navigation = sessions.navigationGeneration();
+    await opened;
+    if (navigation !== sessions.navigationGeneration() || serial !== citationSerial || state.currentSessionId !== reference.sessionId) return;
   }
   queueCitation(reference);
   revealPendingCitation();
@@ -485,11 +492,22 @@ function restoreComposerSession(sessionId: string) {
   }
 }
 
-function activateSession(sessionId: string) {
+function presentMainView(view: MainView, sessionId = "") {
   workspaceTrust?.activate(sessionId);
   restoreComposerSession(sessionId);
+  sessionDrafts.flush();
   selectSession(state, sessionId);
+  state.mainView = view;
+  document.body.dataset.mainView = view.kind;
+  for (const id of ["messages", "emptyCwdChooser", "pendingMessages", "waitingSessions", "promptForm", "statusTitle", "statusPath", "copySessionLinkButton", "headerActions"]) {
+    const node = document.getElementById(id);
+    if (node) node.inert = view.kind === "overview";
+  }
   renderActiveSession();
+}
+
+function activateSession(sessionId: string) {
+  presentMainView({ kind: "conversation" }, sessionId);
 }
 
 function runtimePresentationChanged(
@@ -511,7 +529,7 @@ function applySessionSnapshot(value: unknown, options: ApplySessionSnapshotOptio
   const view = reduceSessionSnapshot(state, value);
   if (!view) return undefined;
 
-  const activatesSession = Boolean(options.activate || !state.currentSessionId);
+  const activatesSession = state.mainView.kind === "conversation" && Boolean(options.activate || !state.currentSessionId);
   if (activatesSession) {
     workspaceTrust?.activate(view.id);
     restoreComposerSession(view.id);
@@ -573,6 +591,7 @@ const sessionState: SessionStateController = {
 };
 
 async function refreshMessages() {
+  if (state.mainView.kind === "overview") return;
   const runtime = sessionRuntime(state);
   await messages.refreshMessages({
     sessionId: state.currentSessionId,
@@ -602,52 +621,89 @@ function refreshSettlementDependencies(sessionId: string) {
   }).catch(() => { /* live dependency reports will reconcile this best-effort snapshot */ });
 }
 
-async function refreshState() {
-  const requestedSessionId = state.currentSessionId;
-  const query = requestedSessionId ? `?sessionId=${encodeURIComponent(requestedSessionId)}` : "";
-  const res = await fetch(`/api/state${query}`, { headers: api.headers() });
-  if (res.status === 401) {
-    try {
-      const challenge = await fetch("/api/auth/challenge");
-      if (challenge.ok) {
-        const value = await challenge.json() as { mode?: string; url?: string };
-        if (value.mode === "redirect" && value.url) { location.assign(value.url); return; }
-      }
-    } catch { /* fall through to the canonical login route */ }
-    location.assign("/api/auth/login");
-    return;
-  }
-  if (!res.ok) throw new Error(await res.text());
-  const data = await res.json();
-  const preferencesWarning = sessionUiUnavailableWarning(data);
-  if (preferencesWarning) handleSessionUiStateWarning(preferencesWarning);
-  if (requestedSessionId && requestedSessionId !== state.currentSessionId) {
-    sessionState.applySnapshot(data);
-    return;
-  }
-  sessionState.applySnapshot(data, { activate: true });
-  // The first authorized /api/state is the auth gate for UI-state bootstrap.
-  // Do not turn a pre-login 401 into a permanent preferences-store failure.
-  const uiStateReady = sessions.startUiStateAfterAuth();
-  syncActiveSessionIdHistoryState(state.currentSessionId);
-  const dependencySessionId = requestedSessionId || (typeof data.sessionId === "string" ? data.sessionId : "");
-  refreshSettlementDependencies(dependencySessionId);
+async function hydrateConversation(ownsNavigation: () => boolean) {
+  const sessionId = state.currentSessionId;
+  const ownsConversation = () => Boolean(sessionId) && ownsNavigation()
+    && state.mainView.kind === "conversation" && state.currentSessionId === sessionId;
+  if (!ownsConversation()) return;
   const [settingsResult, modelsResult, messagesResult, workspaceTrustResult] = await Promise.allSettled([
-    settings.refreshSettings(),
-    modelSettings.refreshModels(),
-    refreshMessages(),
-    workspaceTrust.refresh(state.currentSessionId),
+    settings.refreshSettings(), modelSettings.refreshModels(), refreshMessages(), workspaceTrust.refresh(sessionId),
   ]);
-  for (const result of [settingsResult, modelsResult, messagesResult, workspaceTrustResult]) {
+  if (!ownsConversation()) return;
+  return { ownsConversation, settingsResult, modelsResult, messagesResult, workspaceTrustResult };
+}
+
+function completeConversationHydration(hydration: NonNullable<Awaited<ReturnType<typeof hydrateConversation>>>) {
+  if (!hydration.ownsConversation()) return false;
+  for (const result of [hydration.settingsResult, hydration.modelsResult, hydration.messagesResult, hydration.workspaceTrustResult]) {
     if (result.status === "rejected") messages.addMessage("system", result.reason instanceof Error ? result.reason.message : String(result.reason), "error");
   }
-  state.initialSyncComplete = messagesResult.status === "fulfilled";
-  // A slow or unavailable preferences store must not delay chat setup.
-  void uiStateReady.then((ready) => {
-    if (!ready) showPreferencesWarning("Preference storage could not be loaded.");
-    else if (messagesResult.status === "fulfilled") sessions.markSessionRead().catch((error) => messages.addMessage("system", error instanceof Error ? error.message : String(error), "error"));
-  });
+  state.initialSyncComplete = hydration.messagesResult.status === "fulfilled";
   composer.updatePrimaryAction();
+  return true;
+}
+
+async function refreshState() {
+  const navigation = sessions.navigationGeneration();
+  const ownsNavigation = () => navigation === sessions.navigationGeneration();
+  if (state.mainView.kind === "overview") {
+    // Neutral overview bootstrap: no default session, transcript, models or trust activation.
+    const response = await fetch("/api/settings", { headers: api.headers() });
+    if (await redirectUnauthorized(response)) return;
+    if (!response.ok) throw new Error(await response.text());
+    const data = await response.json();
+    if (!ownsNavigation()) return;
+    settings.applySettings(data.settings);
+    if (Array.isArray(data.webSettingsSchemas)) settings.applyWebSettingsSchemas(data.webSettingsSchemas);
+    await sessions.startUiStateAfterAuth();
+    if (!ownsNavigation()) return;
+    await sessions.refreshSessions();
+    return;
+  }
+  const requestedSessionId = state.currentSessionId;
+  try {
+    const query = requestedSessionId ? `?sessionId=${encodeURIComponent(requestedSessionId)}` : "";
+    const res = await fetch(`/api/state${query}`, { headers: api.headers() });
+    if (await redirectUnauthorized(res)) return;
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    const preferencesWarning = sessionUiUnavailableWarning(data);
+    if (preferencesWarning) handleSessionUiStateWarning(preferencesWarning);
+    if (!ownsNavigation() || state.mainView.kind !== "conversation" || (requestedSessionId && requestedSessionId !== state.currentSessionId)) return;
+    sessionState.applySnapshot(data, { activate: true });
+    // The first authorized /api/state is the auth gate for UI-state bootstrap.
+    // Do not turn a pre-login 401 into a permanent preferences-store failure.
+    const uiStateReady = sessions.startUiStateAfterAuth();
+    syncActiveSessionIdHistoryState(state.currentSessionId);
+    const dependencySessionId = requestedSessionId || (typeof data.sessionId === "string" ? data.sessionId : "");
+    refreshSettlementDependencies(dependencySessionId);
+    const hydration = await hydrateConversation(ownsNavigation);
+    if (!hydration || !completeConversationHydration(hydration)) return;
+    const { messagesResult } = hydration;
+    // A slow or unavailable preferences store must not delay chat setup.
+    void uiStateReady.then((ready) => {
+      if (!ready) showPreferencesWarning("Preference storage could not be loaded.");
+      const responseId = typeof data.sessionId === "string" ? data.sessionId : "";
+      if (ownsNavigation() && ready && messagesResult.status === "fulfilled" && responseId && state.mainView.kind === "conversation" && state.currentSessionId === responseId) return sessions.markSessionRead(responseId);
+    }).catch((error) => {
+      messages.addMessage("system", error instanceof Error ? error.message : String(error), "error");
+    });
+  } catch (error) {
+    if (ownsNavigation()) throw error;
+  }
+}
+
+async function redirectUnauthorized(response: Response) {
+  if (response.status !== 401) return false;
+  try {
+    const challenge = await fetch("/api/auth/challenge");
+    if (challenge.ok) {
+      const value = await challenge.json() as { mode?: string; url?: string };
+      if (value.mode === "redirect" && value.url) { location.assign(value.url); return true; }
+    }
+  } catch { /* fall through to the canonical login route */ }
+  location.assign("/api/auth/login");
+  return true;
 }
 
 function initStaticIcons() {
@@ -726,7 +782,16 @@ sessions = createSessions({
   refreshModels: () => modelSettings.refreshModels(),
   refreshMessages,
   refreshState,
-  refreshSessionTitle: () => statusBar.refreshSessionTitle(),
+  hydrateConversation: async (ownsNavigation) => {
+    const hydration = await hydrateConversation(ownsNavigation);
+    if (!hydration) return false;
+    // Ordinary opens retain their required models/messages failure semantics:
+    // reject before touching readiness, so a valid rollback stays usable.
+    for (const result of [hydration.modelsResult, hydration.messagesResult]) {
+      if (result.status === "rejected") throw result.reason;
+    }
+    return completeConversationHydration(hydration);
+  },
   onUiStateUnavailable: handleSessionUiStateWarning,
   onDerivedSessionStateChanged: () => {
     workspaceTrust.settle(state.currentSessionId);
@@ -738,14 +803,20 @@ sessions = createSessions({
     }
     activeWorkerDock?.refresh();
   },
+  presentOverview: (returnSessionId) => {
+    citationSerial++;
+    queueCitation(undefined);
+    presentMainView({ kind: "overview", returnSessionId });
+  },
   checkpointTranscript: () => {
     const transcript = messages.checkpoint();
     const toolState = tools.checkpoint();
     return { restore() { transcript.restore(); toolState.restore(); } };
   },
   clearMessages: () => {
+    for (const media of elements.messagesEl.querySelectorAll<HTMLMediaElement>("audio,video")) media.pause();
     tools.clearActiveToolCards();
-    messages.clear();
+    messages.clear(); // Removing frames releases their browsing contexts; drafts live in the composer store.
   },
   addMessage: messages.addMessage,
   hasSessionDraft: (sessionId) => composer?.hasSessionDraft(sessionId) ?? false,
@@ -937,7 +1008,7 @@ const keyboardShortcuts: Shortcut[] = [
     key: ".",
     description: "Focus composer",
     scope: "global",
-    when: () => document.activeElement !== elements.promptEl
+    when: () => state.mainView.kind === "conversation" && document.activeElement !== elements.promptEl
       && !hasBlockingShortcutOverlay(),
     run: () => elements.promptEl.focus(),
   },
@@ -985,7 +1056,7 @@ filesPanel = initFilesPanel({
   panel: elements.filesPanel,
   rightPanels,
   apiHeaders: api.headers,
-  getSessionId: () => state.currentSessionId,
+  getSessionId: panelSessionReference,
   onError: showSystemError,
 });
 configureArtifactPanelOpener((url, opener) => filesPanel.openArtifact(url, opener));
@@ -999,29 +1070,35 @@ gitPanel = initGitPanel({
   panel: elements.gitPanel,
   rightPanels,
   apiHeaders: api.headers,
-  getSessionId: () => state.currentSessionId,
+  getSessionId: panelSessionReference,
   onComposerContext: (context) => composer.addContextAttachment(context),
 });
 window.addEventListener("popstate", (event) => {
   citationSerial++;
   const reference = readSessionCitationFromUrl();
   queueCitation(reference);
+  const nextView = readMainViewFromHistoryState(event.state);
+  if (nextView.kind === "overview") {
+    if (state.mainView.kind !== "overview" || state.mainView.returnSessionId !== nextView.returnSessionId) sessions.showOverview(nextView.returnSessionId, "none");
+    return;
+  }
   const nextSessionId = readActiveSessionIdFromHistoryState(event.state) ?? reference?.sessionId ?? readActiveSessionIdFromUrl();
-  if (nextSessionId === state.currentSessionId) {
+  if (state.mainView.kind === "conversation" && nextSessionId === state.currentSessionId) {
     syncActiveSessionIdHistoryState(nextSessionId);
     revealPendingCitation();
     return;
   }
-  syncActiveSessionIdHistoryState(nextSessionId);
-  sessionState.activate(nextSessionId);
-  tools.clearActiveToolCards();
-  sessions.beginTranscriptLoading();
-  messages.clear();
-  sessions.renderSessionBar();
-  sessions.refreshSessions().catch(() => undefined);
-  refreshState().catch(showSystemError);
+  if (nextSessionId) void sessions.openSessionById(nextSessionId, "none");
+  else {
+    sessions.beginTranscriptLoading();
+    sessionState.activate("");
+    tools.clearActiveToolCards();
+    messages.clear();
+    refreshState().catch(showSystemError);
+  }
 });
 composer.updatePrimaryAction();
-queueCitation(readSessionCitationFromUrl());
+if (state.mainView.kind === "overview") sessions.showOverview(state.mainView.returnSessionId, "none");
+else queueCitation(readSessionCitationFromUrl());
 refreshState().catch(showSystemError);
 realtime.connect();

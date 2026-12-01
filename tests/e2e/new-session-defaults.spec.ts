@@ -422,19 +422,24 @@ test.describe("new-session defaults", () => {
     await expectPinned(page, b);
 
     await page.locator("#sessionButton").evaluate((button: HTMLButtonElement) => button.click());
+    const sourceRead = page.waitForResponse(response => response.url().endsWith("/api/session-ui-state/read") && response.request().postDataJSON()?.sessionId === "mock-current");
     await page.locator('.sessionItem[data-session-id="mock-current"] .sessionItemNavBtn').click();
     await expect.poll(() => activeSessionId(page)).toBe("mock-current");
+    await sourceRead;
+    await page.waitForLoadState("networkidle");
 
     // Simulate a shallow/cold session listing that does not expose messageCount.
+    let listingStarted = 0, listingCompleted = 0;
     await page.route("**/api/sessions**", async (route) => {
       if (new URL(route.request().url()).pathname !== "/api/sessions") return route.continue();
+      listingStarted++;
       const response = await route.fetch();
       const data = await response.json();
       for (const session of data.sessions || []) delete session.messageCount;
       await route.fulfill({ response, json: data });
+      listingCompleted++;
     });
-    // Session switching does not replace the URL; reload the selected session's
-    // canonical URL to exercise cold startup with mock-current active.
+    // Reload the fully opened source's canonical URL to exercise cold startup.
     await page.goto("/?sessionId=mock-current");
     await expect.poll(() => activeSessionId(page)).toBe("mock-current");
 
@@ -459,13 +464,19 @@ test.describe("new-session defaults", () => {
       if (request.url().endsWith("/api/sessions/new") && request.method() === "POST") newPosts += 1;
     });
 
+    const canonicalRead = page.waitForResponse(response => response.url().endsWith("/api/session-ui-state/read") && response.request().postDataJSON()?.sessionId === b);
     await clickHeaderNew(page);
     await coldStateRead;
     expect(activeWhenRead).toBe("mock-current");
     expect(stateReadClientId).toBeUndefined();
     await opened;
     await expect.poll(() => activeSessionId(page)).toBe(b);
+    // Open/optimistic selection precede hydration and the pane's final index fetch.
+    // Keep this fixture alive until those legitimate routed callbacks finish.
+    await canonicalRead;
+    await page.waitForLoadState("networkidle");
     expect(newPosts).toBe(0);
+    expect(listingCompleted).toBe(listingStarted);
   });
 
   test("creates a replacement when a cached empty pinned tab was deleted elsewhere", async ({ page }) => {

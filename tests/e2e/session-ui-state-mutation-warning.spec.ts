@@ -1,3 +1,4 @@
+import { openAllLaneOverview } from "./helpers/sessionOverview.js";
 import { expect, test } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
@@ -249,7 +250,7 @@ test("successful deletion warns and stays read-only while the active chat remain
   await expect(page.locator('.sessionBarTab.pinned[data-session-id="mock-current"]')).toBeVisible();
   await drawer.getByRole("button", { name: "Close sessions" }).click();
   await expect(drawer).toBeHidden();
-  await page.locator(".sessionLayersButton").click();
+  await openAllLaneOverview(page);
   await expect(page.locator(`.sessionLaneDrawerCard[data-session-id="${olderId}"]`)).toHaveCount(0);
   await expect(page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"]')).toBeVisible();
   await page.keyboard.press("Escape");
