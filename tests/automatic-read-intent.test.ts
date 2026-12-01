@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createAutomaticReadOwner } from "../src/sessions/sessionDrawer.js";
+import { createAutomaticReadOwner } from "../src/sessions/automaticRead.js";
 import { SessionUiCoordinator } from "../src/sessions/sessionUiSync.js";
 import { defaultSessionUiState } from "../src/app/types.js";
 function setup() {
@@ -40,6 +40,44 @@ describe("one genuine automatic-read owner", () => {
   });
   it("a nonmatching manual action does not cancel another session's real request", async () => {
     const { owner, write } = setup(); const request = owner.begin("A"); owner.invalidate("B"); await request.complete(); expect(write.mock.calls).toEqual([["A"]]);
+  });
+  it("a failed later explicit same-session refresh cannot discard an already-ready covered read", async () => {
+    const { state, owner, write } = setup(); state.visible = false;
+    await owner.begin("A").complete(); const later = owner.begin("A"); later.cancel();
+    state.visible = true; await owner.flush(); expect(write.mock.calls).toEqual([["A"]]);
+  });
+  it("manual invalidation defeats canceled and completed borrowers without touching a later genuine owner", async () => {
+    const { state, owner, write } = setup(); state.visible = false;
+    await owner.begin("A").complete(); const borrower = owner.begin("A"); owner.invalidate("A"); borrower.cancel();
+    state.visible = true; await borrower.complete("A"); await owner.flush(); expect(write).not.toHaveBeenCalled();
+    const next = owner.begin("A"); borrower.cancel(); await borrower.complete("A"); await next.complete();
+    expect(write.mock.calls).toEqual([["A"]]);
+  });
+  it("different session or generation replaces rather than saves a prior ready owner", async () => {
+    const { state, owner, write } = setup(); state.visible = false;
+    await owner.begin("A").complete(); const borrower = owner.begin("A");
+    state.id = "B"; state.generation++; const b = owner.begin("B"); b.cancel();
+    state.id = "A"; state.generation++; state.visible = true; await borrower.complete("A"); await owner.flush();
+    expect(write).not.toHaveBeenCalled();
+    state.visible = false; await owner.begin("A").complete(); state.generation++; const newer = owner.begin("A"); newer.cancel();
+    state.visible = true; await owner.flush(); expect(write).not.toHaveBeenCalled();
+  });
+  it("nested borrower cancellation and wrong response IDs never rebind or destroy the ready owner", async () => {
+    const { state, owner, write } = setup(); state.visible = false;
+    await owner.begin("A").complete(); const first = owner.begin("A"), second = owner.begin("A");
+    first.cancel(); second.cancel(); await second.complete("wrong-response"); expect(write).not.toHaveBeenCalled();
+    state.visible = true; await first.complete("A"); await second.complete("A"); await owner.flush();
+    expect(write.mock.calls).toEqual([["A"]]);
+  });
+  it("not-ready, implicit and unbound requests do not borrow or resurrect a prior token", async () => {
+    const { state, owner, write } = setup(); state.visible = false;
+    const notReady = owner.begin("A"), replacing = owner.begin("A"); replacing.cancel(); await notReady.complete("A");
+    state.visible = true; await owner.flush(); expect(write).not.toHaveBeenCalled();
+    for (const target of [undefined, ""]) {
+      state.visible = false; await owner.begin("A").complete(); const ambiguous = owner.begin(target); ambiguous.cancel();
+      state.visible = true; await owner.flush();
+    }
+    expect(write).not.toHaveBeenCalled();
   });
   it("existing coordinator FIFO preserves later manual unread after an automatic read is already enqueued", async () => {
     const stamp = "2026-01-01T00:00:00.000Z";
