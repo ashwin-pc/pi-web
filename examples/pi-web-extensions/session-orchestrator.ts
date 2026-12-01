@@ -150,7 +150,19 @@ export function admissionConfirmed(receipt: { admission?: unknown; accepted?: un
   return receipt?.admission === "confirmed" || (receipt?.admission === undefined && receipt?.accepted === true);
 }
 
-function admissionWarning(sessionId: string) {
+type DispatchDetails = {
+  sessionId?: string;
+  admission?: "unknown";
+  admissionPending?: boolean;
+  watchRetained?: boolean;
+  doNotResend?: boolean;
+  dispatched?: boolean;
+  pendingMessageCount?: number | null;
+};
+
+type DispatchResult = { content: { type: "text"; text: string }[]; details: DispatchDetails };
+
+function admissionWarning(sessionId: string): DispatchResult {
   return {
     content: [{ type: "text" as const, text: `Admission unconfirmed/may be deferred for session ${sessionId}; watch retained. DO NOT RESEND; wait for the actual user-entry marker and completion wakeup.` }],
     details: { sessionId, admission: "unknown", admissionPending: true, watchRetained: true, doNotResend: true },
@@ -1046,7 +1058,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
       message: Type.String({ description: "The message to deliver" }),
       interrupt: Type.Optional(Type.Boolean({ description: "Abort the session's current turn before delivering (default false)" })),
     }),
-    async execute(_toolCallId: string, params: any) {
+    async execute(_toolCallId: string, params: any): Promise<DispatchResult> {
       validateTask(params.message);
       const expectedGeneration = generation;
       const previous = dispatchQueues.get(params.id) || Promise.resolve();
