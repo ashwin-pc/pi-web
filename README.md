@@ -22,8 +22,9 @@ Existing per-file overrides take precedence. With `PI_WEB_HOME` unset (or empty)
 | Settings | `pi-web-settings.json` | `PI_WEB_SETTINGS_FILE` |
 | Global web extensions | `extensions/` | — |
 | Example notepad | `notepad.json`, `notepad-archive.jsonl`, legacy `notepad.md` | `PI_WEB_NOTEPAD_FILE` (archive/markdown follow its location) |
+| Example session orchestrator | `orchestrator-state/` | `PI_WEB_ORCHESTRATOR_STATE_DIR` |
 
-Project extensions remain in `<cwd>/.pi/web/extensions`. This version's notepad has no separate database/vault, and the session orchestrator uses a ledger in agent session files rather than a delegation spool; those sessions remain under the agent home. Extensions with their own resolvable `@ashwin-pc/pi-web` dependency can import the shared `resolveWebHomePath(file, legacyPath, override?)` helper from `@ashwin-pc/pi-web/extensions`. Copied standalone extensions should keep runtime path helpers self-contained and package imports type-only: a global or `npx` install is not on their Node package resolution path.
+Project extensions remain in `<cwd>/.pi/web/extensions`. This version's notepad has no separate database/vault. The session orchestrator owns durable watches and pending wakeup batches; its state-directory precedence is `PI_WEB_ORCHESTRATOR_STATE_DIR`, then `PI_WEB_HOME/orchestrator-state`, then `PI_CODING_AGENT_DIR/orchestrator-state`, defaulting to `~/.pi/agent/orchestrator-state`. Paths use SDK-compatible tilde expansion and absolute resolution. Agent sessions remain under the agent home. See [orchestrator delivery and recovery](docs/pi-web-extensions.md#example-multi-agent-session-orchestration). Extensions with their own resolvable `@ashwin-pc/pi-web` dependency can import the shared `resolveWebHomePath(file, legacyPath, override?)` helper from `@ashwin-pc/pi-web/extensions`. Copied standalone extensions should keep runtime path helpers self-contained and package imports type-only: a global or `npx` install is not on their Node package resolution path.
 
 ### Launcher (requires tmux)
 

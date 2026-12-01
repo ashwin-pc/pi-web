@@ -19,9 +19,35 @@ complete transcripts the user can open, watch, and even type into.
    final output. This starts a new turn for you if you were idle.
 4. Review, then either finish, `sessions_prompt` a follow-up, or spawn the next phase.
 
-Wakeups are durable: watches are persisted in your session file, so if this
-session is reloaded or the server restarts, watchers re-arm on load and any
-workers that finished in the meantime produce catch-up wakeups.
+Watches and immutable pending wakeup batches are persisted in the extension's
+journal (explicit `PI_WEB_ORCHESTRATOR_STATE_DIR`, otherwise
+`PI_WEB_HOME/orchestrator-state`, otherwise `PI_CODING_AGENT_DIR/orchestrator-state`,
+default `~/.pi/agent/orchestrator-state/`). On reload or server restart, watchers
+re-arm and finished workers produce catch-up wakeups. The session-file ledger is
+only a fallback. A watch closes only after the extension verifies an exact,
+complete saved record in its own persistent SDK session file, across all branches.
+Navigating the parent tree does not quarantine workers: wakeups go into whichever
+parent branch is active.
+
+Update pi-web and both installed extension files together; copied files need manual
+updates, while symlinks follow the source. Reload resources after installation or
+updates. Same-protocol process-global claims survive resource reloads.
+
+Submission is not acknowledgement: normal SDK queueing can delay saving a wakeup.
+The extension holds a process-global claim for every attempted send, even if it
+throws. `/reload`, idle status, and runtime rematerialization never authorize a
+second send. If an unconfirmed submission is genuinely stuck, recovery requires
+**fully stopping and restarting the pi-web process**; reload is not a replacement.
+A new process retries only after a complete saved read proves absence. Unreadable,
+malformed, partial, or uncertain files stay pending; in-memory parents cannot prove
+saved delivery. No automatic server restart occurs. `sessions_status` explains
+pending confirmations. Claims, including acknowledged IDs, are retained for the
+process lifetime; at 100,000 claims new sends fail closed until full process
+restart. Existing watches and payloads remain journaled.
+
+Empty resolved journals are removed. For deleted parents, maintenance is explicit:
+with pi-web stopped, confirm the parent really was deleted and remove only its
+orphan journal. Never delete pending journals by age, temporary 404, or read error.
 
 **Never poll for completion.** Do not call `sessions_status` in a loop and do
 not sleep in bash while waiting. Wakeups are pushed to you. Ending your turn
@@ -85,7 +111,24 @@ the session's default model. Never guess model ids; pass a category **name**.
   whole process into your context.
 - `sessions_prompt { id, message, interrupt? }` — follow up, or with
   `interrupt: true` stop a worker that is going down the wrong path and
-  redirect it. Also works to re-engage a worker that already went idle.
+  redirect it. Also works to re-engage a worker that already went idle. Send
+  literal instructions: **all** `/commands`, `/templates`, `/skill:...`, unknown
+  slash input and path-led tasks (`/src/foo.ts fails, fix it`) are literal text,
+  never executed SDK commands. This also applies to spawn tasks. The extension
+  prefixes each tracked prompt with a visible dispatch marker and preserves the
+  exact task text after its wrapper. Non-string, empty or whitespace-only tasks
+  fail before interruption, journaling, or replacing the previous watch. There
+  is no command-registry validation round trip. Admission alone does not prove
+  consumption: the watcher requires its actual user-entry marker in the worker's
+  uncompacted active lineage before attributing a later answer. An **admission
+  unconfirmed/may be deferred** warning is a non-error: the watch and dispatch
+  intent remain pending. **DO NOT RESEND the same task**, including after a
+  transport failure that may have queued it. Wait for its actual user-entry marker
+  and completion wakeup, rather than treating the warning as a tool failure.
+  With `interrupt: true`, replacement requires the awaited abort's known zero
+  SDK user queue count. Queued, missing, or unknown counts mean **no new task was
+  sent and the previous watch is retained**. An ordinary user prompt can consume
+  queued input; do not restart the server for this condition.
 - `sessions_abort { id }` — stop a worker you no longer need.
 
 Trust evidence, not claims: a worker saying "done" is not done. Check its

@@ -17,6 +17,7 @@ import { EphemeralCaptureStore } from "../extensions/captureStore.js";
 import type { ResilientResourceLoader } from "../extensions/resilientLoader.js";
 import { mapPiEvent } from "./piEventMap.js";
 import { PiSessionHandle } from "./piHandle.js";
+import { PromptLifecycle, withSettleTimeout } from "./promptLifecycle.js";
 import { resolveRawTranscriptImage } from "./transcriptImages.js";
 import { createSettingsStore } from "../settings.js";
 import type {
@@ -33,12 +34,13 @@ import type {
   PromptProvenanceDto,
   PromptProvenanceSourceKind,
   SessionService,
+  SessionPromptInput,
   SessionServiceEvent,
   SlashCommandDto,
 } from "./dto.js";
 import { PiSessionFactory, piSessionDirectory, type LocalSessionFactory, type LocalSessionInfo } from "./piFactory.js";
 export type { LocalSessionFactory, LocalSessionFactoryInput } from "./piFactory.js";
-import { sessionsReadTail, truncateSessionText, type SessionReadResult, type SessionReadText } from "./referenceTools.js";
+import { branchMessages, sessionsReadTail, truncateSessionText, type SessionReadResult, type SessionReadText } from "./referenceTools.js";
 import {
   conversationTreeForSession,
   getSessionSlashCommands,
@@ -101,6 +103,7 @@ type LiveSessionEntry = {
   handle: PiSessionHandle;
   viewerClientIds: Set<string>;
   workLeases: Map<symbol, WorkLease>;
+  prompts: PromptLifecycle;
   disposeTimer?: ReturnType<typeof setTimeout>;
   disposing?: boolean;
 };
@@ -309,6 +312,7 @@ export class LocalSessionService implements SessionService {
   private readonly idleGraceMs = envMs("PI_WEB_SESSION_IDLE_GRACE_MS", 24 * 60 * 60 * 1000);
   private readonly viewerGraceMs = envMs("PI_WEB_VIEWER_LEASE_GRACE_MS", Math.min(30_000, this.idleGraceMs));
   private readonly workLeaseWatchdogMs = envMs("PI_WEB_WORK_LEASE_WATCHDOG_MS", 3 * 60 * 1000);
+  private readonly operationSettleTimeoutMs = Math.max(1, envMs("PI_WEB_OPERATION_SETTLE_TIMEOUT_MS", 10_000));
   private readonly captureStore = new EphemeralCaptureStore();
   private readonly webUiBridge;
 
@@ -448,6 +452,10 @@ export class LocalSessionService implements SessionService {
     return value;
   }
 
+  private waitForSettlement(operation: Promise<unknown>, label: string) {
+    return withSettleTimeout(operation, label, this.operationSettleTimeoutMs, (message, status) => new SessionServiceError(message, status));
+  }
+
   async state(sessionId: string) { return this.projectState(await this.require(sessionId)); }
 
   async context(sessionId: string): Promise<SessionContextDto> {
@@ -556,8 +564,13 @@ export class LocalSessionService implements SessionService {
     catch (error) { throw new SessionServiceError(errorMessage(error), 400); }
   }
 
-  async messages(sessionId: string): Promise<MessageDto[]> {
-    return jsonSafe(this.runtimeFor(await this.require(sessionId)).messages());
+  async messages(sessionId: string, scope?: "branch"): Promise<MessageDto[]> {
+    const value = await this.require(sessionId);
+    if (scope === "branch") {
+      if (!value.sessionManager.getBranch) throw new SessionServiceError("Active session branch is unavailable", 503);
+      return jsonSafe(branchMessages(value.sessionManager.getBranch()));
+    }
+    return jsonSafe(this.runtimeFor(value).messages());
   }
 
   async transcriptImage(sessionId: string, imageId: string): Promise<{ data: Buffer; mimeType: string } | undefined> {
@@ -666,10 +679,10 @@ export class LocalSessionService implements SessionService {
     return this.executeSlashCommand(command, await this.require(sessionId));
   }
 
-  async prompt(sessionId: string, input: { message: string; mode: string; attachments: AttachmentDto[]; clientMessageId?: string; sourceClientId?: string }) {
+  async prompt(sessionId: string, input: SessionPromptInput) {
     const value = await this.require(sessionId);
-    await this.startSessionPrompt(value, input);
-    return { sessionId: value.sessionId };
+    const admission = await this.startSessionPrompt(value, input);
+    return { sessionId: value.sessionId, ...(admission ? { admission } : {}) };
   }
 
   async retry(sessionId: string) {
@@ -678,10 +691,17 @@ export class LocalSessionService implements SessionService {
     return { sessionId: value.sessionId };
   }
 
-  async abort(sessionId: string) {
+  async abort(sessionId: string, waitFor?: "idle") {
     const value = await this.require(sessionId);
-    void this.abortSession(value);
-    return { sessionId: value.sessionId };
+    if (waitFor === "idle") {
+      await this.waitForSettlement(this.abortSession(value, true).then(async () => {
+        const entry = this.liveSessions.get(sessionPathKey(value));
+        await entry?.prompts.settle();
+      }), "Session interruption");
+    } else void this.abortSession(value);
+    if (waitFor !== "idle") return { sessionId: value.sessionId };
+    const pending = value.pendingMessageCount;
+    return { sessionId: value.sessionId, idle: true as const, pendingMessageCount: typeof pending === "number" && Number.isFinite(pending) ? pending : null };
   }
 
   async abortCompaction(sessionId: string) {
@@ -1011,7 +1031,7 @@ export class LocalSessionService implements SessionService {
     if (!key || this.liveSessions.get(key)?.session === value) return value;
     const handle = this.runtimeFor(value);
     handle.subscribe((event) => this.handlePiEvent(value, event));
-    this.liveSessions.set(key, { session: value, handle, viewerClientIds: new Set(), workLeases: new Map() });
+    this.liveSessions.set(key, { session: value, handle, viewerClientIds: new Set(), workLeases: new Map(), prompts: new PromptLifecycle((message, status) => new SessionServiceError(message, status)) });
     this.liveById.set(value.sessionId, value);
     if (value.sessionFile) this.sessionLocations.set(value.sessionId, { path: resolve(value.sessionFile), cwd: resolve(this.sessionCwd(value)) });
     this.rememberSessionName(value);
@@ -1149,10 +1169,12 @@ export class LocalSessionService implements SessionService {
     this.emitRuntime(value, "changed");
   }
 
-  private async withWorkLease<T>(value: PiWebSession, label: string, kind: WorkLeaseKind, operation: () => T | Promise<T>): Promise<T> {
+  private async withWorkLease<T>(value: PiWebSession, label: string, kind: WorkLeaseKind, operation: () => T | Promise<T>, trackPrompt = false): Promise<T> {
+    const entry = this.liveSessions.get(sessionPathKey(value));
+    const safety = trackPrompt ? entry?.prompts.begin() : undefined;
     const token = this.acquireWorkLease(value, label, kind);
     try { return await operation(); }
-    finally { this.releaseWorkLease(value, token); }
+    finally { safety?.finish(); this.releaseWorkLease(value, token); }
   }
 
   private clearWorkLeases(value: PiWebSession, reason: string) {
@@ -1160,6 +1182,7 @@ export class LocalSessionService implements SessionService {
     const key = located?.[0] || sessionPathKey(value);
     const entry = located?.[1] || this.liveSessions.get(key);
     if (!entry?.workLeases.size) return;
+    // Visible leases may clear on Stop; prompt ownership lasts until finally.
     const leases = Array.from(entry.workLeases.values());
     for (const lease of leases) this.clearTimer(lease.watchdogTimer);
     entry.workLeases.clear();
@@ -1183,7 +1206,7 @@ export class LocalSessionService implements SessionService {
     if (entry.disposeTimer) return;
     entry.disposeTimer = setTimeout(() => {
       entry.disposeTimer = undefined;
-      void this.disposeLiveSession(key, "idle");
+      void this.disposeLiveSession(key, "idle").catch(error => this.emitError(entry.session, error));
     }, this.idleGraceMs);
   }
 
@@ -1198,6 +1221,7 @@ export class LocalSessionService implements SessionService {
     const entry = this.liveSessions.get(key);
     if (!entry || entry.disposing || (!force && this.shouldKeepLiveSession(entry))) return;
     entry.disposing = true;
+    entry.prompts.stop();
     this.cancelLiveSessionCleanup(entry);
     for (const lease of entry.workLeases.values()) this.clearTimer(lease.watchdogTimer);
     entry.workLeases.clear();
@@ -1417,30 +1441,44 @@ export class LocalSessionService implements SessionService {
     }
   }
 
-  private abortSession(value: PiWebSession) {
+  private abortSession(value: PiWebSession, propagateError = false) {
+    const entry = this.liveSessions.get(sessionPathKey(value));
+    entry?.prompts.stop();
     const wasSdkActive = Boolean(value.isStreaming || value.isCompacting);
-    const aborting = this.runtimeFor(value).interrupt().catch((error) => this.emitError(value, error));
-    if (!wasSdkActive) this.clearWorkLeases(value, "abort while SDK idle");
-    else void aborting.then(() => {
-      if (!value.isStreaming && !value.isCompacting) this.clearWorkLeases(value, "active abort settled");
+    const aborting = this.runtimeFor(value).interrupt().catch((error) => {
+      this.emitError(value, error);
+      if (propagateError) throw error;
     });
-    return aborting;
+    if (!wasSdkActive) this.clearWorkLeases(value, "abort while SDK idle");
+    return aborting.then(() => {
+      if (wasSdkActive && !value.isStreaming && !value.isCompacting) this.clearWorkLeases(value, "active abort settled");
+    });
   }
 
-  private async startSessionPrompt(value: PiWebSession, input: { message: string; mode: string; attachments: AttachmentDto[]; clientMessageId?: string; sourceClientId?: string }) {
-    const promptText = serializeAttachmentMarkup(input.message || defaultPromptForAttachments(input.attachments), input.attachments);
+  private async startSessionPrompt(value: PiWebSession, input: SessionPromptInput) {
+    const message = input.message || defaultPromptForAttachments(input.attachments);
+    const promptText = serializeAttachmentMarkup(message, input.attachments);
+    const tracking = this.liveSessions.get(sessionPathKey(value))!.prompts.track({ waitForAdmission: input.waitFor === "admission" });
     if (!this.deps.sessionFactory?.isMock && input.clientMessageId && input.sourceClientId) this.rememberPromptCorrelation(sessionPathKey(value), { clientMessageId: input.clientMessageId, sourceClientId: input.sourceClientId, createdAt: Date.now() });
-    if (!value.isStreaming && !value.isCompacting) this.emitRuntime(value, "ensure");
     const promptSessionFile = value.sessionFile;
-    void this.withWorkLease(value, "prompt", "general", () => this.runtimeFor(value).prompt(promptText, {
-      ...(value.isStreaming ? { streamingBehavior: input.mode } : {}),
-    })).catch((error) => {
-      if (!this.deps.sessionFactory?.isMock && input.clientMessageId) this.forgetPromptCorrelation(sessionPathKey(value), input.clientMessageId);
-      this.emitError(value, error, input.clientMessageId);
+    const streamingBehavior = value.isStreaming ? input.mode : undefined;
+    void this.withWorkLease(value, "prompt", "general", () => {
+      if (!value.isStreaming && !value.isCompacting) this.emitRuntime(value, "ensure");
+      return this.runtimeFor(value).prompt(promptText, {
+        ...(streamingBehavior ? { streamingBehavior } : {}),
+        preflightResult: success => tracking.preflightResult(success, streamingBehavior !== undefined || value.isStreaming),
+      });
+    }, true).then(() => tracking.finish()).catch((error) => {
+      tracking.finish(error);
+      if (!tracking.queuedCancellation) {
+        if (!this.deps.sessionFactory?.isMock && input.clientMessageId) this.forgetPromptCorrelation(sessionPathKey(value), input.clientMessageId);
+        this.emitError(value, error, input.clientMessageId);
+      }
     }).finally(() => {
       const lastMessage = Array.isArray(value.agent?.state?.messages) ? value.agent.state.messages.at(-1) : undefined;
       this.emitRuntime(value, "completed", promptSessionFile, isAssistantAbortedMessage(lastMessage));
     });
+    return tracking.admission;
   }
 
   private trailingRetryTarget(value: PiWebSession): RetrySessionTarget | undefined {
@@ -1515,7 +1553,7 @@ export class LocalSessionService implements SessionService {
     this.emitRuntime(value, "ensure");
     const retrySessionFile = value.sessionFile;
     const usesCompatibilityFallback = !value.retryFromFailure;
-    void this.withWorkLease(value, "retry", "retry", () => this.retryFromFailure(value)).catch((error) => {
+    void this.withWorkLease(value, "retry", "retry", () => this.retryFromFailure(value), true).catch((error) => {
       this.emitRuntime(value, "clear", retrySessionFile);
       this.emitError(value, error);
     }).finally(() => {

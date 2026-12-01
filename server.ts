@@ -1108,9 +1108,12 @@ const server = createServer(withAccessLog(async (req, res, url) => {
       }
 
       if (method === "GET" && url.pathname === "/api/messages") {
+        const scopes = url.searchParams.getAll("scope");
+        if (scopes.length > 1 || (scopes.length === 1 && scopes[0] !== "branch")) throw new SessionServiceError("scope must be branch");
+        const scope = scopes.length ? "branch" as const : undefined;
         const requestedSessionId = resolveSessionId(url.searchParams.get("sessionId"));
         const target = await sessionService.require(requestedSessionId);
-        const messages = decorateMessages(await sessionService.messages(target.sessionId), target.sessionFile);
+        const messages = decorateMessages(await sessionService.messages(target.sessionId, scope), target.sessionFile);
         // Explicit compatibility opt-in for API clients that consume embedded images.
         const wireMessages = url.searchParams.get("images") === "inline" ? messages : referenceTranscriptImages(messages, target.sessionId);
         return await sendNegotiatedJson(req, res, 200, { ok: true, messages: wireMessages });
@@ -1434,7 +1437,8 @@ const server = createServer(withAccessLog(async (req, res, url) => {
       }
 
       if (method === "POST" && url.pathname === "/api/prompt") {
-        const body = await readBody(req) as { sessionId?: unknown; clientMessageId?: unknown; message?: unknown; mode?: unknown; attachments?: unknown; images?: unknown };
+        const body = await readBody(req) as { sessionId?: unknown; clientMessageId?: unknown; message?: unknown; mode?: unknown; attachments?: unknown; images?: unknown; waitFor?: unknown };
+        if (body.waitFor !== undefined && body.waitFor !== "admission") throw new SessionServiceError("waitFor must be admission");
         const message = String(body.message || "").trim();
         const target = await sessionService.require(resolveSessionId(body.sessionId));
         const attachments = normalizeSubmittedAttachments(sessionService.cwdForSession(target), body.attachments);
@@ -1453,8 +1457,9 @@ const server = createServer(withAccessLog(async (req, res, url) => {
           attachments,
           clientMessageId,
           sourceClientId,
+          ...(body.waitFor === "admission" ? { waitFor: "admission" as const } : {}),
         });
-        return sendJson(res, 202, { ok: true, ...result });
+        return sendJson(res, result.admission === "confirmed" ? 200 : 202, { ok: true, ...result });
       }
 
       if (method === "POST" && url.pathname === "/api/session/retry") {
@@ -1463,8 +1468,9 @@ const server = createServer(withAccessLog(async (req, res, url) => {
       }
 
       if (method === "POST" && url.pathname === "/api/abort") {
-        const body = await readBody(req) as { sessionId?: unknown };
-        return sendJson(res, 202, { ok: true, ...await sessionService.abort(resolveSessionId(body.sessionId)) });
+        const body = await readBody(req) as { sessionId?: unknown; waitFor?: unknown };
+        if (body.waitFor !== undefined && body.waitFor !== "idle") throw new SessionServiceError("waitFor must be idle");
+        return sendJson(res, body.waitFor === "idle" ? 200 : 202, { ok: true, ...await sessionService.abort(resolveSessionId(body.sessionId), body.waitFor) });
       }
 
       if (method === "POST" && url.pathname === "/api/compaction/abort") {

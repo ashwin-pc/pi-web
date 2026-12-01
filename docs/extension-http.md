@@ -92,7 +92,8 @@ workers as well as newly spawned children. Neither route scope nor target scope 
 inferred from UI focus. Both are checked server-side even for a copied credential.
 GET routes accept a single `sessionId`. The exact-reference route additionally
 accepts one `entryId`; `/api/messages/image` requires one bounded `imageId`;
-`/api/messages` permits the optional `images=inline` compatibility selector.
+`/api/messages` permits the optional `images=inline` compatibility selector or
+`scope=branch` for uncompacted live lineage.
 Unknown or duplicate selectors are rejected. POST routes accept no query
 parameters. Browser viewer identity headers are rejected, and extension requests
 never acquire or move browser viewer leases (including body `clientId`).
@@ -110,6 +111,64 @@ verified package provenance**. Access logs include the core-bound parent agent
 session and this label, never the credential. Scopes limit the supported API and
 credential blast radius; they do not sandbox malicious in-process extensions,
 prevent prompt-driven code execution, or introduce multi-user resource ownership.
+
+## Admission, interruption, and live branch reads
+
+These generic, opt-in contracts do not implement an extension's task or delivery
+policy. Older hosts may not support them; HTTP **202** is not an acknowledgement
+of admission, consumption, or persistence.
+
+### Prompt admission
+
+`POST /api/prompt` remains asynchronous (**202**) by default. With
+`waitFor: "admission"`, **200** returns
+`{ ok: true, sessionId, admission: "confirmed" }` only after the SDK
+reports `preflightResult(true)`. Definite preflight rejection fails the request.
+When admission cannot be proven (including an SDK-deferred call returning without
+its callback), **202** returns `{ ok: true, sessionId, admission: "unknown" }`.
+This is a non-error, not proof of rejection: retain
+tracking and do not resend automatically. A transport error or timeout after
+submission also does not prove non-admission. Confirmation does not mean the
+prompt was consumed, saved, or completed; streaming prompts may be queued.
+Core neither adds task markers nor parses commands for the caller.
+
+### Awaiting abort
+
+`POST /api/abort` remains **202** by default. With `waitFor: "idle"`, **200** returns
+`{ ok: true, sessionId, idle: true, pendingMessageCount: number | null }` only after
+SDK abort **and pending host prompt/retry invocations settle**, including delayed
+preflight. `pendingMessageCount` snapshots the public SDK **user** steering and
+follow-up queue count; `null` means unknown. Idle does not prove queue emptiness,
+and zero user messages does not prove invisible custom queues empty. Failures
+propagate; a bounded settlement timeout returns failure, never `idle: true`.
+Do not redirect on a failed receipt or substitute a fixed sleep. Automated
+replacement should require a known zero user count; queued/unknown input need
+not prevent an ordinary user prompt from consuming it. This does not clear human
+steering, abort user shell work, or wait for recursive worker settlement.
+
+These options add no sticky global prompt gate or recovery-required error field.
+Ordinary non-wait prompt/abort, retry, navigation, reload, and disposal keep their
+baseline behavior. This is not a completion replay or runtime-incarnation capability.
+
+### Uncompacted live lineage
+
+`GET /api/messages?sessionId=<id>&scope=branch` returns the existing
+`{ ok: true, messages: MessageDto[] }` envelope for the **uncompacted current
+lineage**, with projected `entryId`, `parentEntryId`, `role`, `text`, and `raw`.
+Images are omitted, not replaced with compacted-context image references. The
+route requires `sessions.read` and the usual target authorization; invalid or
+duplicate `scope` selectors return **400**. Without `scope`, the existing model
+context projection is unchanged.
+
+This is live SDK history, potentially memory-only, not saved-disk proof. The
+extension must locate its own task boundary; core does not filter by markers.
+Neither this route nor the bounded text `/api/session/reference` is an exhaustive
+saved custom-message receipt reader.
+
+Custom-message delivery remains the existing trusted **in-process** SDK
+`pi.sendMessage` API, not a scoped HTTP write capability. The bundled
+[orchestrator](pi-web-extensions.md#example-multi-agent-session-orchestration)
+owns its journal, saved verification, and restart-only ambiguous-send recovery.
 
 ## Transcript images
 
@@ -179,9 +238,12 @@ can remove sessions across the instance. Delete is retained for existing rollbac
 cleanup when a worker spawn fails, rather than silently breaking that behavior.
 Extensions that do not need those powers should use default targets and omit
 create/delete, as in the least-privilege example above.
-Update both core and the installed extension, then reload extensions. Existing
-copied versions will not change automatically; symlinked examples follow checkout
-updates. No live restart or configuration change is performed by this feature.
+Update both core and the installed extension. Copied versions will not change
+automatically; symlinked examples follow checkout updates. Reload resources after
+updating the installed files; same-protocol process claims survive reload.
+For genuinely uncertain wakeup submissions, see the separate
+[restart-only recovery boundary](pi-web-extensions.md#durable-wakeups-and-recovery).
+No restart or configuration change is performed automatically.
 
 Named API tokens remain the mechanism for **external** integrations. Browser
 sessions remain the mechanism for human login. Extension credentials are internal,

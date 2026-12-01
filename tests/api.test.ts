@@ -875,6 +875,17 @@ describe("pi-web mock API", () => {
     ws.close();
   });
 
+  it("removes validation and custom-message HTTP authority without bypassing browser intent", async () => {
+    for (const path of ["/api/prompt/validate", "/api/session/completion"]) {
+      const body = JSON.stringify({ sessionId: "mock-current", message: { customType: "forged", content: "no" } });
+      const denied = await nativeFetch(`${baseUrl}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body });
+      expect(denied.status).toBe(403);
+      const removed = await fetch(`${baseUrl}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body });
+      expect(removed.status).toBe(404);
+    }
+    expect((await fetch(`${baseUrl}/api/session/history?dispatchId=anything`)).status).toBe(404);
+  });
+
   it("rejects empty prompts", async () => {
     const res = await fetch(`${baseUrl}/api/prompt`, {
       method: "POST",
@@ -1253,6 +1264,19 @@ describe("artifact serving", () => {
       });
       expect(diagnostics.status).toBe(200);
       expect(await diagnostics.json()).toMatchObject({ ok: true, liveSessions: expect.any(Array) });
+      const validate = (authorization?: string) => nativeFetch(`${tokenBaseUrl}/api/abort`, {
+        method: "POST", headers: { "content-type": "application/json", ...(authorization ? { authorization } : {}) },
+        body: JSON.stringify({ sessionId: "mock-current", waitFor: "idle" }),
+      });
+      expect((await validate()).status).toBe(401);
+      expect((await validate("Bearer retired-legacy-token")).status).toBe(401);
+      const validation = await validate(`Bearer ${minted.secret}`);
+      expect(validation.status).toBe(200); // Originless named API clients remain supported.
+      expect(await validation.json()).toMatchObject({ ok: true, idle: true });
+      await new AuthStore(authEnv.PI_WEB_AUTH_STORE!).update(state => {
+        state.apiTokens.find(token => token.id === minted.id)!.revokedAt = Date.now();
+      });
+      expect((await validate(`Bearer ${minted.secret}`)).status).toBe(401);
     } finally {
       tokenChild.kill();
     }
@@ -1301,6 +1325,35 @@ describe("additional API coverage", () => {
     expect(state).not.toHaveProperty("tokenRequired");
   });
 
+  it("offers explicit prompt admission and awaited idle receipts without changing legacy 202", async () => {
+    const admitted = await fetch(`${baseUrl}/api/prompt`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "slow admission receipt", waitFor: "admission" }),
+    });
+    expect(admitted.status).toBe(200);
+    const receipt = await admitted.json();
+    expect(receipt).toMatchObject({ ok: true, admission: "confirmed" });
+    expect(receipt).not.toHaveProperty("accepted");
+    const messages = await (await fetch(`${baseUrl}/api/messages`)).json();
+    expect(JSON.stringify(messages)).not.toContain("pi-web-dispatch");
+    const branch = await fetch(`${baseUrl}/api/messages?scope=branch`);
+    expect(branch.status).toBe(200);
+    expect(await branch.json()).toMatchObject({ ok: true, messages: expect.any(Array) });
+    for (const query of ["scope=all", "scope=", "scope=branch&scope=branch"]) {
+      expect((await fetch(`${baseUrl}/api/messages?${query}`)).status).toBe(400);
+    }
+    const idle = await fetch(`${baseUrl}/api/abort`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ waitFor: "idle" }),
+    });
+    expect(idle.status).toBe(200);
+    expect(await idle.json()).toMatchObject({ ok: true, idle: true, pendingMessageCount: null });
+    const invalid = await fetch(`${baseUrl}/api/prompt`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "must not submit", waitFor: "invalid" }),
+    });
+    expect(invalid.status).toBe(400);
+  });
+
   it("aborts the current session via POST /api/abort", async () => {
     // Start a slow prompt so the session is streaming
     void fetch(`${baseUrl}/api/prompt`, {
@@ -1318,10 +1371,21 @@ describe("additional API coverage", () => {
       body: JSON.stringify({}),
     });
     expect(abortRes.status).toBe(202);
-    expect((await abortRes.json()).ok).toBe(true);
+    const legacyAbort = await abortRes.json();
+    expect(legacyAbort.ok).toBe(true);
+    expect(legacyAbort).not.toHaveProperty("idle");
+    expect(legacyAbort).not.toHaveProperty("pendingMessageCount");
 
     const state = await (await fetch(`${baseUrl}/api/state`)).json();
     expect(state.isStreaming).toBe(false);
+    // Legacy 202 and the SDK streaming flag do not prove that the detached
+    // prompt operation has settled. Finish cleanup before later model mutations.
+    const settled = await fetch(`${baseUrl}/api/abort`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ waitFor: "idle" }),
+    });
+    expect(settled.status).toBe(200);
+    expect(await settled.json()).toMatchObject({ ok: true, idle: true });
   });
 
   it("switches model via POST /api/model", async () => {

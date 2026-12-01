@@ -705,14 +705,78 @@ pi-web into a multi-agent workspace where each worker is a **normal, fully
 visible session** in the sidebar rather than a hidden subagent.
 
 It registers four tools — `sessions_spawn`, `sessions_status`, `sessions_prompt`,
-and `sessions_abort` — and a zero-token background poller that delivers a wakeup
-message when a worker goes idle, so the parent never polls. Transcript inspection
+and `sessions_abort` — and a background poller that observes workers without
+model turns and delivers completion wakeups, so the parent need not poll. Transcript inspection
 uses core `sessions_read`, which accepts a session ID or message link in `id` and
 an optional `tail`. Update pi-web alongside the extension; the extension no longer
 registers its own reader.
 Worker models are chosen from user-authored **categories** (name + "when to use"
 prose + a model) configured through the Settings API above; the concrete model
 mapping stays private to the config and the spawn tool resolves it fail-closed.
+
+### Task text and attribution
+
+The extension prefixes every tracked message with its own UUID watermark, visible
+to the model and transcript UI. **All slash commands, prompt templates, and skills
+in tracked task text are literal text, not executed commands**, including registered
+commands and path-led tasks. Blank tasks are rejected before aborting a worker or
+changing its watch. This is extension policy, not core command parsing.
+
+Admission is not consumption: the watcher finds its actual **user-entry** watermark
+in `GET /api/messages?scope=branch` before attributing later replies. That read is
+uncompacted live current lineage; an absent marker stays pending, never selecting
+an old reply or another worker branch's answer. An admission-unknown receipt is a
+non-error warning: the dispatch intent and watch remain `admissionPending` until
+explicit confirmation or the actual user-entry marker. **Do not resend** the task;
+the SDK may have deferred it. Transport failures after dispatch have the same
+uncertain outcome, unlike definite validation/preflight rejection.
+
+For automated interrupt-and-replace, SDK idle alone is insufficient: the extension
+requires `pendingMessageCount: 0` from the awaited abort before changing the watch
+or sending a new task. Positive, missing, or unknown user queue counts retain the
+previous watch and decline replacement. An ordinary user prompt can consume queued
+input; this needs no server restart and adds no global core prompt restriction.
+
+### Durable wakeups and recovery
+
+The extension journals immutable delivery IDs, message payloads, and watch IDs
+before sending through the existing trusted SDK
+`pi.sendMessage(message, { triggerTurn: true, deliverAs: "steer" })`. It closes only
+the matching watches after verifying the matching custom message and
+`details.deliveryId` on disk. A renewed task's watch cannot be closed by an older
+batch. Wakeups target the currently active parent branch; saved duplicate checks
+cover **all saved branches**.
+
+Saved verification uses the public SDK `getSessionFile()` and `getSessionId()`:
+complete UTF-8, newline-terminated JSONL records, validated session identity, and
+the immutable message must match. SDK memory and bounded reference reads are not
+persistence proof. Read errors, partial/malformed files, or uncertain identity stay
+pending, not absent. A known persistent path with no file yet permits a first send;
+in-memory parents cannot support reliable wakeups and retain pending obligations.
+
+A process-global submitted-ID claim is taken **before** every send invocation,
+even one that throws or returns void. Claims survive extension reload and runtime
+replacement in the same process; idle state and zero pending **user** messages do
+not prove an invisible custom queue empty. Claims are not evicted to allow retries;
+at 100,000 process claims, new submissions stay pending until full process restart.
+
+**Normal queued wakeups settle automatically once saved; they need no restart.**
+An uncertain failed submission instead stays pending without same-process resend.
+Only a full pi-web process restart, after the old process is gone, permits retry
+of the immutable journal payload after exhaustive saved absence is established.
+Unknown reads still prevent retry. This sacrifices automatic same-process failure
+recovery, not normal queuing, and guarantees neither exactly-once model execution
+nor that the model read the wakeup. A failed batch does not stop worker observation.
+
+Journal directory precedence is `PI_WEB_ORCHESTRATOR_STATE_DIR`, then
+`PI_WEB_HOME/orchestrator-state`, then `PI_CODING_AGENT_DIR/orchestrator-state`,
+defaulting to `~/.pi/agent/orchestrator-state`. Paths use SDK-compatible tilde
+expansion and absolute resolution, with parent-instance isolation.
+Completed empty journals clean themselves up. For orphan maintenance, stop the
+owning process, back up the journal directory, inspect the parent identity, and
+manually remove only a journal whose parent is explicitly confirmed deleted.
+A 404, read failure, age, or bounded inventory is not proof of deletion; never
+TTL-delete pending wakeups for an existing parent.
 
 pi-web renders the orchestration state generically: spawned sessions are
 indented under their parent in the session drawer, a waiting indicator shows
@@ -736,13 +800,30 @@ settled. A `settlement_dependencies_changed` event publishes snapshot changes to
 browser clients, and a `session-settled` event is emitted on the existing
 replayable WebSocket stream when `settled` transitions from false to true.
 
-Install the extension into a pi-web extension directory, and the companion skill
-into a pi skills directory:
+From the checkout root, install **both** the extension entry and its adjacent
+helper, plus the companion skill:
 
 ```bash
+mkdir -p .pi/web/extensions/session-orchestrator ~/.pi/agent/skills
 cp examples/pi-web-extensions/session-orchestrator.ts .pi/web/extensions/session-orchestrator.ts
+cp examples/pi-web-extensions/session-orchestrator/delivery.ts .pi/web/extensions/session-orchestrator/delivery.ts
 cp -r examples/pi-web-skills/session-orchestration ~/.pi/agent/skills/session-orchestration
 ```
+
+Keep both extension paths together when updating or installing globally. The helper
+directory has no `index.ts`, so it is not separately auto-loaded as an extension;
+its runtime imports are self-contained. Update core and installed extension files
+together, then reload resources. Copies need manual updates; symlinks follow source
+changes. Process claims survive same-protocol resource reloads.
+
+To uninstall this project copy, remove both installed files (the skill is separate):
+
+```bash
+rm .pi/web/extensions/session-orchestrator.ts .pi/web/extensions/session-orchestrator/delivery.ts
+rmdir .pi/web/extensions/session-orchestrator
+```
+
+Then reload resources. `rmdir` leaves a nonempty helper directory untouched.
 
 The skill at
 [`examples/pi-web-skills/session-orchestration/SKILL.md`](../examples/pi-web-skills/session-orchestration/SKILL.md)
