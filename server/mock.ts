@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { PiWebSession, PiWebSessionInfo } from "./types.js";
-import { simplifyMessage } from "./session/projection.js";
+import { projectCommittedMessage } from "./session/projection.js";
 import { mapPiEvent } from "./session/piEventMap.js";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import websiteWorkflowExtension from "./fixtures/websiteWorkflowExtension.js";
@@ -53,7 +53,6 @@ function largeStreamingMarkdownFixtureBlocks() {
 interface MockSessionOptions {
   piCwd: string;
   broadcast(value: unknown): void;
-  observeResponsePreview?(session: PiWebSession, event: Record<string, unknown>): void;
   isCurrentSession(session: PiWebSession): boolean;
   currentState(): unknown;
 }
@@ -254,7 +253,7 @@ export function createMockHarness(options: MockSessionOptions) {
       if (!message) return;
       appendMockMessage({ role: "user", content: message, timestamp: new Date().toISOString() });
       broadcastQueueUpdate();
-      broadcastPiEvent({ type: "message_end", message: { role: "user", content: message } });
+      broadcastPiEvent({ type: "message_end", message: mockMessages.at(-1) });
     }
 
     function setRuntimeStartedAt(startedAt = new Date().toISOString(), lastActivityAt = startedAt) {
@@ -301,9 +300,8 @@ export function createMockHarness(options: MockSessionOptions) {
         }
       }
       if (input.type === "message_end" || input.type === "agent_settled") agentState.streamingMessage = undefined;
-      options.observeResponsePreview?.(mockSession, event);
       const mapped = mapPiEvent(event as unknown as AgentSessionEvent);
-      const committedMessage = input.type === "message_end" ? simplifyMessage(input.message) : undefined;
+      const committedMessage = input.type === "message_end" ? projectCommittedMessage(mockSession, input.message) : undefined;
       if (mapped.kind === "event") broadcast({
         type: "agent_event",
         sessionId: mockSession.sessionId,
@@ -606,7 +604,7 @@ export function createMockHarness(options: MockSessionOptions) {
           return isCurrentMockRun() && Boolean(mockSession.isStreaming || mockSession.isRetrying || mockSession.isCompacting);
         };
         appendMockMessage({ role: "user", content: message, timestamp: new Date().toISOString() });
-        broadcastPiEvent({ type: "message_end", message: { role: "user", content: message } });
+        broadcastPiEvent({ type: "message_end", message: mockMessages.at(-1) });
         const withCompaction = /compact|compaction/i.test(message);
         if (withCompaction) {
           await runMockCompaction(undefined, /slow/i.test(message));

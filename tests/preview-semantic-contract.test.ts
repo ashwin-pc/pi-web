@@ -90,6 +90,19 @@ describe("bounded preview semantic contract", () => {
       expect(JSON.stringify(preview)).not.toContain("SECRET_MEDIA"); expect(JSON.stringify(preview)).not.toContain("data:");
     }
   });
+  it("updates one transient retry presentation instead of duplicating committed error cards", () => {
+    const failure = { role: "assistant", content: [], errorMessage: "429 Rate limited", stopReason: "error" };
+    let preview = applyPreviewEvent(undefined, { type: "message_end", message: failure });
+    preview = applyPreviewEvent(preview, { type: "auto_retry_start", attempt: 1, maxAttempts: 3, errorMessage: "429 Rate limited" });
+    expect(preview?.runtimeStatus?.title).toBe("retrying assistant request");
+    expect(preview?.status === "ready" && preview.messages?.filter(message => message.presentation?.kind === "runtime-error")).toEqual([]);
+    // Also cover the opposite order: the canonical committed DTO is deferred.
+    preview = applyPreviewEvent(preview, { type: "message_end", message: { ...failure, entryId: "deferred" } });
+    expect(preview?.runtimeStatus?.title).toBe("retrying assistant request");
+    expect(preview?.status === "ready" && preview.messages?.filter(message => message.presentation?.kind === "runtime-error")).toEqual([]);
+    const seeded = assistantPreview([failure], false, { streaming: false, retrying: true, settled: false });
+    expect(seeded.runtimeStatus?.title).toBe("retrying assistant request"); expect(seeded.status === "ready" && seeded.messages).toEqual([]);
+  });
   it("shares live retry text/status policy without carrying provider payloads or changing after the next prompt", () => {
     let preview = applyPreviewEvent(undefined, { type: "agent_start" });
     const event = { type: "auto_retry_start", attempt: 1, maxAttempts: 3, delayMs: 1000, errorMessage: "429 Rate limited" };

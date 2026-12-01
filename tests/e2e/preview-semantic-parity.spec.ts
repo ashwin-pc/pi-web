@@ -1,11 +1,17 @@
 import { expect, test } from "@playwright/test";
 import { build } from "esbuild";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { simplifyMessage } from "../../server/session/projection.js";
 import { assistantPreview } from "../../server/shared/responsePreview.js";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
 const report = { role: "custom", entryId: "report", customType: "orchestrator", text: "Scout completed the inspection", details: { private: "PRIVATE_DETAIL", presentation: { kind: "expandable-report", label: "Orchestrator", preview: "Scout finished", tone: "accent" }, workers: [{ sessionId: "worker-scout", name: "Scout", status: "completed" }] } };
 const opaqueFailure = JSON.stringify({ signature: "PRIVATE_SIGNATURE", technical: { token: "PRIVATE_TOKEN" } });
+const checkpoint = SessionManager.inMemory();
+checkpoint.appendMessage({ role: "system", content: "CHECKPOINT SYSTEM", timestamp: 1 } as any);
+checkpoint.appendCompaction("SDK COMPACTION SUMMARY", null, 4200);
 const fixtures = [
+  { name: "raw-branch-summary", messages: [{ role: "branchSummary", summary: "LATEST BRANCH SUMMARY", fromId: "branch-origin", timestamp: 1 }], selector: ".message.system", compare: [".body"] },
+  { name: "sdk-compaction-checkpoint", messages: checkpoint.buildSessionContext().messages, selector: ".message", compare: [".body"] },
   { name: "orchestrator", messages: [report], selector: ".customMessageReport", compare: [".customMessageReportLabel", ".customMessageReportPreview"] },
   { name: "worker-error-refs-only", messages: [{ ...report, text: "", details: { workers: [{ sessionId: "worker-scout", name: "Scout", status: "error" }] } }], selector: ".customMessageReport", compare: [".customMessageReportLabel", ".customMessageReportPreview"] },
   { name: "aborted-canonical-projection", messages: [simplifyMessage({ role: "assistant", content: [{ type: "text", text: "Partial response" }], stopReason: "aborted" })!], selector: ".runtimeErrorCard", compare: [".toolCardName", ".toolCardSubtitle"] },
@@ -31,10 +37,9 @@ for (const fixture of fixtures) test(`canonical saved minimal session versus pas
   await page.route("**/api/messages?*", route => route.fulfill({ json: { messages: fixture.messages.filter(message => !(message.role === "custom" && "display" in message && message.display === false)) } }));
   const preview = assistantPreview(fixture.messages);
   const publication = preview;
-  await page.route("**/api/sessions/response-previews/subscription", route => route.fulfill({ json: { ok: true } }));
   await page.route("**/api/sessions/response-previews?*", async route => { const response = await route.fetch(); const body = await response.json(); body.previews["mock-current"] = publication; await route.fulfill({ response, json: body }); });
   await page.goto("/"); await expect(page.locator("#connectionStatus")).toBeHidden();
-  const count = ["aborted-canonical-projection", "opaque-assistant-derived-suffix"].includes(fixture.name) ? 2 : 1;
+  const count = ["aborted-canonical-projection", "opaque-assistant-derived-suffix", "sdk-compaction-checkpoint"].includes(fixture.name) ? 2 : 1;
   const main = page.locator(`#messages ${fixture.selector}`); await expect(main).toHaveCount(count);
   const baseline = await Promise.all(fixture.compare.map(selector => main.locator(selector).allTextContents()));
   await seedSessionUiState(page, { lanes: [{ sessionId: "mock-current", lane: "pinned", since: new Date().toISOString() }] });

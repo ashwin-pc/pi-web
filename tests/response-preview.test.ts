@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { savedResponsePreview, PREVIEW_SCAN_BYTES } from "../server/session/responsePreview.js";
 import { assistantPreview, applyPreviewEvent, PREVIEW_TEXT_LIMIT, PREVIEW_PART_LIMIT, PREVIEW_MESSAGE_PART_LIMIT, PREVIEW_PAYLOAD_BYTES } from "../server/shared/responsePreview.js";
-import { ResponsePreviews } from "../src/sessions/responsePreviews.js";
 
 const roots: string[] = [];
 afterEach(async () => { vi.useRealTimers(); await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });
@@ -99,6 +98,33 @@ describe("bounded branch-correct response projection", () => {
 
 });
 
+describe("bounded recent source context before classification", () => {
+  it("ignores an unsupported identity outside the recent semantic context", () => {
+    const old = { role: "assistant", content: [{ type: "toolCall", id: "x".repeat(1025), name: "read" }] };
+    const result = assistantPreview([old, ...Array.from({ length: 100 }, (_, i) => ({ role: "assistant", content: `recent ${i}` }))]);
+    expect(result).toMatchObject({ status: "ready", text: "recent 99" });
+  });
+  it("extends a 70-error retry run before counting, and marks exhausted context uncertain", () => {
+    const error = { role: "assistant", content: [], errorMessage: "429 Rate limited", stopReason: "error" };
+    const complete = assistantPreview([{ role: "user", content: "try" }, ...Array(70).fill(error)]);
+    expect(complete.runtimeStatus?.subtitle).toContain("70 attempts");
+    const partial = assistantPreview(Array(300).fill(error));
+    expect(partial.uncertain).toBe(true); expect(JSON.stringify(partial)).not.toContain("256 attempts");
+  });
+  it("bounds inspected source bytes without serializing or traversing tool arguments", () => {
+    const source = { role: "assistant", content: [{ type: "toolCall", id: "call", name: "read", arguments: { toJSON() { throw new Error("must not serialize private arguments"); }, huge: "PRIVATE_ARGS".repeat(100000) } }] };
+    expect(assistantPreview([source]).status).toBe("ready");
+    const oversized = { role: "assistant", content: "x".repeat(600000), errorMessage: '{"secret":"DO_NOT_CLASSIFY_OVERSIZE"}' };
+    expect(assistantPreview([oversized])).toMatchObject({ status: "unavailable", uncertain: true });
+    expect(assistantPreview([{ role: "assistant", content: "\ud800".repeat(90000) }])).toMatchObject({ status: "unavailable", uncertain: true });
+    expect(assistantPreview([oversized, { role: "assistant", content: "useful recent tail" }])).toMatchObject({ status: "ready", text: "useful recent tail", incomplete: true });
+  });
+  it("extends original tool-pair context outside the nominal 64-message span", () => {
+    const call = { role: "assistant", content: [{ type: "toolCall", id: "call|item", name: "read" }] };
+    const result = assistantPreview([call, ...Array.from({ length: 70 }, () => ({ role: "system", content: "notice" })), { role: "toolResult", toolCallId: "call|item", toolName: "read", content: "result" }]);
+    expect(result.uncertain).not.toBe(true); expect(result.runtimeStatus?.title).toBe("response incomplete");
+  });
+});
 describe("structured presentation boundaries", () => {
   it("hidden custom start/end records do not change the active assistant lifecycle", () => {
     let value = applyPreviewEvent(undefined, { type: "message_start", message: { role: "assistant", content: [] } })!;
@@ -156,7 +182,7 @@ describe("structured presentation boundaries", () => {
     expect(JSON.stringify(preview)).toContain("Attachments omitted");
   });
   it("bounds messages, total parts, per-message text, metadata and serialized payload even for UTF8", () => {
-    const preview = assistantPreview(Array.from({ length: 20 }, (_, i) => ({ role: "assistant", entryId: "i".repeat(10000), content: Array.from({ length: 100 }, (_, index) => index % 2 ? { type: "text", text: "🌊".repeat(1500) } : { type: "toolCall", id: "id".repeat(400), name: "name".repeat(10000), arguments: { huge: "x".repeat(10000) } }) })));
+    const preview = assistantPreview(Array.from({ length: 20 }, (_, i) => ({ role: "assistant", entryId: "i".repeat(10000), content: Array.from({ length: 100 }, (_, index) => index % 2 ? { type: "text", text: "🌊".repeat(1500) } : { type: "toolCall", id: "id".repeat(400), name: "name".repeat(10), arguments: { huge: "x".repeat(10000) } }) })));
     expect(new TextEncoder().encode(JSON.stringify(preview)).length).toBeLessThanOrEqual(PREVIEW_PAYLOAD_BYTES);
     expect(preview.status).toBe("ready");
     if (preview.status !== "ready") return;
@@ -183,123 +209,4 @@ describe("structured presentation boundaries", () => {
     preview = applyPreviewEvent(preview, { type: "tool_execution_end", toolCallId: "live-call", toolName: "read", isError: true, result: { content: [{ type: "text", text: "failed safely" }] } })!;
     expect(preview).toMatchObject({ messages: [{ role: "user" }, { role: "assistant", parts: [{ type: "thinking" }, { type: "tool", status: "error", text: "failed safely" }] }] });
   });
-});
-
-function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>((done) => { resolve = done; }); return { resolve, promise }; }
-const ready = (text: string) => ({ status: "ready" as const, text, truncated: false });
-describe("open-drawer preview lifecycle", () => {
-  it("never lets delayed hydration replace a newer authoritative stream snapshot", async () => {
-    const request = deferred<Record<string, ReturnType<typeof ready>>>();
-    const changed = vi.fn();
-    const store = new ResponsePreviews(changed, () => request.promise);
-    store.open(["a"]);
-    store.snapshot("a", ready("complete streamed prefix"));
-    request.resolve({ a: ready("stale disk") });
-    await Promise.resolve(); await Promise.resolve();
-    expect(store.values.get("a")).toEqual(ready("complete streamed prefix"));
-    store.close();
-  });
-  it("newer HTTP publication beats an intervening older wire in the same server generation", async () => {
-    const request = deferred<Record<string, ReturnType<typeof ready> & { generation: string; revision: number }>>();
-    const store = new ResponsePreviews(vi.fn(), () => request.promise);
-    store.open(["a"]); store.snapshot("a", { ...ready("old wire"), generation: "s", revision: 9 });
-    request.resolve({ a: { ...ready("new hydration"), generation: "s", revision: 10 } });
-    await Promise.resolve(); await Promise.resolve();
-    expect(store.values.get("a")).toMatchObject({ text: "new hydration", revision: 10 }); store.close();
-  });
-  it("accepts restart hydration after old-generation wire and rejects retired-generation delivery", async () => {
-    const request = deferred<Record<string, ReturnType<typeof ready> & { generation: string; revision: number }>>();
-    const load = vi.fn().mockResolvedValueOnce({ a: { ...ready("before restart"), generation: "s1", revision: 8 } }).mockReturnValueOnce(request.promise);
-    const store = new ResponsePreviews(vi.fn(), load); store.open(["a"]); await Promise.resolve(); await Promise.resolve();
-    const hydration = store.hydrate(); store.snapshot("a", { ...ready("old wire"), generation: "s1", revision: 9 });
-    request.resolve({ a: { ...ready("new server"), generation: "s2", revision: 1 } }); await hydration;
-    expect(store.values.get("a")).toMatchObject({ text: "new server", generation: "s2" });
-    store.snapshot("a", { ...ready("delayed old server"), generation: "s1", revision: 100 });
-    expect(store.values.get("a")).toMatchObject({ text: "new server", generation: "s2" }); store.close();
-  });
-  it("old-generation HTTP cannot replace a new-generation wire delivered during the request", async () => {
-    const request = deferred<Record<string, ReturnType<typeof ready> & { generation: string; revision: number }>>();
-    const load = vi.fn().mockResolvedValueOnce({ a: { ...ready("old"), generation: "s1", revision: 8 } }).mockReturnValueOnce(request.promise);
-    const store = new ResponsePreviews(vi.fn(), load); store.open(["a"]); await Promise.resolve(); await Promise.resolve();
-    const hydration = store.hydrate(); store.snapshot("a", { ...ready("new wire"), generation: "s2", revision: 1 });
-    request.resolve({ a: { ...ready("old HTTP"), generation: "s1", revision: 100 } }); await hydration;
-    expect(store.values.get("a")).toMatchObject({ text: "new wire", generation: "s2" }); store.close();
-  });
-  it("guards reconnect generations and close/reopen, even if fetch ignores abort", async () => {
-    const first = deferred<Record<string, ReturnType<typeof ready>>>();
-    const second = deferred<Record<string, ReturnType<typeof ready>>>();
-    const third = deferred<Record<string, ReturnType<typeof ready>>>();
-    const load = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise).mockReturnValueOnce(third.promise);
-    const store = new ResponsePreviews(vi.fn(), load);
-    store.open(["a"]); const reconcile = store.hydrate();
-    second.resolve({ a: ready("reconnect") }); await reconcile;
-    first.resolve({ a: ready("stale initial") }); await Promise.resolve();
-    expect(store.values.get("a")).toEqual(ready("reconnect"));
-    store.close(); store.open(["b"]);
-    third.resolve({ b: ready("reopened") }); await Promise.resolve(); await Promise.resolve();
-    expect([...store.values.keys()]).toEqual(["b"]);
-    expect(store.values.get("b")).toEqual(ready("reopened")); store.close();
-  });
-  it("rejects delayed older wire snapshots after newer hydration and accepts a new server generation", async () => {
-    const store = new ResponsePreviews(vi.fn(), async () => ({ a: { ...ready("new hydration"), generation: "server-one", revision: 10 } }));
-    store.open(["a"]); await Promise.resolve(); await Promise.resolve();
-    store.snapshot("a", { ...ready("delayed old wire"), generation: "server-one", revision: 9 });
-    expect(store.values.get("a")).toMatchObject({ text: "new hydration", revision: 10 });
-    store.snapshot("a", { ...ready("restarted server"), generation: "server-two", revision: 1 });
-    expect(store.values.get("a")).toMatchObject({ text: "restarted server", revision: 1 }); store.close();
-  });
-  it("coalesces token bursts, ignores out-of-view IDs, clears pending work on close", async () => {
-    vi.useFakeTimers(); const changed = vi.fn();
-    const store = new ResponsePreviews(changed, async () => ({})); store.open(["a"]);
-    for (let i = 0; i < 100; i++) store.snapshot("a", ready(String(i)));
-    store.snapshot("invisible", ready("not retained"));
-    expect(store.values.size).toBe(1); expect(changed).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(100); expect(changed).toHaveBeenCalledTimes(1);
-    store.snapshot("a", ready("last")); store.close(); vi.advanceTimersByTime(100);
-    expect(changed).toHaveBeenCalledTimes(1);
-  });
-  it("caps retained visible membership to one bounded batch", async () => {
-    const load = vi.fn(async () => ({})); const store = new ResponsePreviews(vi.fn(), load);
-    store.open(Array.from({ length: 70 }, (_, i) => `session-${i}`));
-    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
-    expect(load.mock.calls.map((call: unknown[]) => (call[0] as string[]).length)).toEqual([32]); expect(store.values.size).toBe(32); store.close();
-  });
-  it("loads scrolled-in cards only, stops observing hidden cards, and retains no state after close", async () => {
-    const load = vi.fn(async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, ready(id)])));
-    const store = new ResponsePreviews(vi.fn(), load);
-    store.open([]); expect(load).not.toHaveBeenCalled();
-    store.visible(["a", "b"]); await Promise.resolve(); await Promise.resolve();
-    expect(load.mock.calls[0][0]).toEqual(["a", "b"]);
-    store.visible(["c"]); await Promise.resolve(); await Promise.resolve();
-    expect(load.mock.calls[1][0]).toEqual(["c"]);
-    store.snapshot("a", ready("offscreen change")); expect(store.values.has("a")).toBe(false);
-    store.visible([]); await store.hydrate(); expect(load).toHaveBeenCalledTimes(2);
-    store.close(); expect(store.values.size).toBe(0);
-  });
-  it("aborts pending viewport work on hide and close even if transport resolves later", async () => {
-    const signals: AbortSignal[] = []; const pending = deferred<Record<string, ReturnType<typeof ready>>>();
-    const store = new ResponsePreviews(vi.fn(), (_ids, signal) => { signals.push(signal); return pending.promise; });
-    store.open([]); store.visible(["a"]); expect(signals[0].aborted).toBe(false);
-    store.visible([]); expect(signals[0].aborted).toBe(true);
-    store.visible(["b"]); store.close(); expect(signals[1].aborted).toBe(true);
-    pending.resolve({ a: ready("too late"), b: ready("also too late") }); await Promise.resolve(); await Promise.resolve();
-    expect(store.values.size).toBe(0);
-  });
-  it("retries busy admission without poisoning visible previews and cancels retry on close", async () => {
-    vi.useFakeTimers();
-    const load = vi.fn().mockRejectedValueOnce(Object.assign(new Error("busy"), { status: 429 })).mockResolvedValue({ a: ready("recovered") });
-    const store = new ResponsePreviews(vi.fn(), load); store.open(["a"]);
-    await Promise.resolve(); await Promise.resolve(); expect(store.values.get("a")).toMatchObject({ status: "loading" });
-    await vi.advanceTimersByTimeAsync(1000); expect(store.values.get("a")).toMatchObject({ status: "ready", text: "recovered" });
-    store.close(); expect(vi.getTimerCount()).toBe(0);
-  });
-  it("distinguishes initial loading, network error, empty and unavailable", async () => {
-    const load = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({ a: { status: "empty" }, b: { status: "unavailable" } });
-    const store = new ResponsePreviews(vi.fn(), load);
-    store.open(["a", "b"]); expect(store.values.get("a")).toEqual({ status: "loading" });
-    await Promise.resolve(); await Promise.resolve(); expect(store.values.get("a")).toEqual({ status: "error" });
-    await store.hydrate(); expect(store.values.get("a")).toEqual({ status: "empty" }); expect(store.values.get("b")).toEqual({ status: "unavailable" });
-    store.close();
-  });
-
 });

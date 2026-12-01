@@ -16,7 +16,7 @@ import { resolveWebHomePath } from "../shared/webHome.js";
 import { EphemeralCaptureStore } from "../extensions/captureStore.js";
 import type { ResilientResourceLoader } from "../extensions/resilientLoader.js";
 import { mapPiEvent } from "./piEventMap.js";
-import { ResponsePreviewTracker } from "./responsePreview.js";
+import { ResponsePreviewReader } from "./responsePreview.js";
 import { PiSessionHandle } from "./piHandle.js";
 import { PromptLifecycle, withSettleTimeout } from "./promptLifecycle.js";
 import { resolveRawTranscriptImage } from "./transcriptImages.js";
@@ -316,7 +316,7 @@ export class LocalSessionService implements SessionService {
   private readonly operationSettleTimeoutMs = Math.max(1, envMs("PI_WEB_OPERATION_SETTLE_TIMEOUT_MS", 10_000));
   private readonly captureStore = new EphemeralCaptureStore();
   private readonly webUiBridge;
-  readonly responsePreviews = new ResponsePreviewTracker({
+  readonly responsePreviews = new ResponsePreviewReader({
     loaded: id => this.liveById.get(id),
     locate: id => this.findSessionLocationById(id),
   });
@@ -1046,7 +1046,6 @@ export class LocalSessionService implements SessionService {
   }
 
   private handlePiEvent(value: PiWebSession, event: unknown) {
-    this.responsePreviews.observe(value, event as import("../shared/responsePreview.js").PreviewEvent);
     const e = event as AgentSessionEvent;
     const sessionId = value.sessionId;
     const sessionFile = value.sessionFile;

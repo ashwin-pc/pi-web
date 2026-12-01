@@ -26,8 +26,9 @@ export async function fetchSessionList(url: string, headers: HeadersInit, timeou
 }
 
 export type SessionsController = {
-  previewTarget: (socketId?: string) => void;
-  previewSnapshot: (revision: number, id: string, value: import("../../server/shared/responsePreview.js").ResponsePreview) => void;
+  previewConnection: () => void;
+  previewReady: (seq: number) => void;
+  previewWire: (wire: Parameters<import("./responsePreviews.js").ResponsePreviews["wire"]>[0], frame?: string) => void;
   init: () => void;
   refreshSessions: () => Promise<void>;
   setSessionDrawerOpen: (open: boolean) => void;
@@ -1916,12 +1917,7 @@ export function createSessions(options: {
       const query = new URLSearchParams(ids.map(id => ["id", id]));
       const response = await fetch(`/api/sessions/response-previews?${query}`, { headers: api.headers(), signal });
       if (!response.ok) throw Object.assign(new Error("Could not load previews"), { status: response.status });
-      return (await response.json()).previews;
-    },
-    subscribePreviews: async (socketId, revision, ids) => {
-      const response = await fetch("/api/sessions/response-previews/subscription", { method: "POST", headers: api.headers(), body: JSON.stringify({ socketId, revision, ids }) });
-      if (!response.ok) throw Object.assign(new Error("Could not subscribe previews"), { status: response.status });
-      await response.json();
+      return await response.json();
     },
     close: () => { void leaveOverview(); },
     snapshot: () => {
@@ -2965,8 +2961,9 @@ export function createSessions(options: {
     saveBucketPreference: (patch, order) => persistSessionUiState(patch, order),
     markSessionRead,
     showOverview,
-    previewTarget: overview.previewTarget,
-    previewSnapshot: overview.previewSnapshot,
+    previewConnection: overview.previewConnection,
+    previewReady: overview.previewReady,
+    previewWire: overview.previewWire,
     navigationGeneration: () => sessionOpenGeneration,
     waitingInfoFor,
     activeWorkersFor,

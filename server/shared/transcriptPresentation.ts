@@ -140,7 +140,10 @@ export function presentationMessage(value: unknown): MessageDto {
   const message: Record<string, any> = { ...source, role: known ? role : "unknown", ...(known ? {} : { originalRole: role }), raw: source.raw ?? source };
   // Outer content belongs to committed runtime messages; canonical DTOs keep
   // precomputed text plus optional raw, never an outer content field.
-  if (role !== "assistant" && !Object.hasOwn(source, "raw") && (source.content !== undefined || source.text === undefined)) message.text = textFromRawContent(source.content);
+  if (role !== "assistant" && !Object.hasOwn(source, "raw") && (source.content !== undefined || source.text === undefined)) {
+    message.text = role === "branchSummary" || role === "compactionSummary"
+      ? messageText(source) : textFromRawContent(source.content);
+  }
   if (role === "bashExecution") {
     message.exitCode = source.exitCode ?? original.exitCode;
     message.cancelled = source.cancelled ?? original.cancelled ?? false;

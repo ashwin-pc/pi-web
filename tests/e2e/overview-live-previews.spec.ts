@@ -24,7 +24,12 @@ test("List is metadata-only; Cards hydrate visible members and clear passive con
 });
 
 for (const width of [320, 390, 768]) test(`Cards preserve canonical fonts at uniform half scale and adaptive portrait geometry ${width}`, async ({ page }) => {
-  await page.setViewportSize({ width, height: 844 }); await seed(page); await page.goto("/");
+  await page.setViewportSize({ width, height: 844 }); await seed(page);
+  const cold = await (await page.request.get("/api/sessions/response-previews?id=mock-older")).json();
+  expect(cold.previews["mock-older"]).toMatchObject({ status: "unavailable" });
+  // Populate this fixture through an ordinary authorized session read; overview
+  // previews themselves must never activate an otherwise cold mock runtime.
+  await page.request.get("/api/state?sessionId=mock-older"); await page.goto("/");
   const cards = page.locator(".sessionLaneDrawerCard"); await expect(cards).toHaveCount(2);
   await expect(cards.first().locator(".sessionPreviewTranscript")).toBeVisible();
   const geometry = await cards.evaluateAll(cards => cards.map(card => { const rect = card.getBoundingClientRect(); const transcript = card.querySelector(".sessionPreviewTranscript")!; return { x: rect.x, width: rect.width, height: rect.height, transform: getComputedStyle(transcript).transform, overflow: document.documentElement.scrollWidth > innerWidth }; }));
@@ -33,22 +38,98 @@ for (const width of [320, 390, 768]) test(`Cards preserve canonical fonts at uni
   await page.screenshot({ path: `.pi/web/artifacts/pr2/cards-${width}.png`, animations: "disabled" });
 });
 
+test("intentionally unavailable cold card retains portrait geometry and readable metadata", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 }); await seed(page); await page.goto("/");
+  const card = page.locator('.sessionLaneDrawerCard[data-session-id="mock-older"]');
+  await expect(card.locator(".sessionLaneDrawerPreview")).toHaveText("Preview unavailable");
+  await expect(card.locator(".sessionLaneDrawerItemTitle")).toHaveText("Older mock session");
+  await expect(card.locator(".sessionLaneDrawerItemTitle")).toHaveCSS("font-size", "13px");
+  const rect = await card.boundingBox(); expect(rect).not.toBeNull(); expect(rect!.width / rect!.height).toBeCloseTo(2 / 3, 1);
+});
+
 test("only intersecting cards hydrate; scrolling evicts offscreen rendered content", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 }); await page.request.post("/api/mock/reset");
   await seedSessionUiState(page, { lanes: Array.from({ length: 45 }, (_, i) => ({ sessionId: `visible-${i}`, lane: "pinned", since: new Date().toISOString() })) });
   await seedOverviewHistory(page, { lane: "all", layout: "cards", showRead: true });
   const batches: string[][] = [];
-  await page.route("**/api/sessions/response-previews?*", route => {
+  await page.route("**/api/sessions/response-previews?*", async route => {
     const ids = new URL(route.request().url()).searchParams.getAll("id"); batches.push(ids);
-    return route.fulfill({ json: { ok: true, previews: Object.fromEntries(ids.map(id => [id, { status: "ready", text: `preview ${id}`, truncated: false, messages: [{ role: "assistant", text: `preview ${id}`, truncated: false }] }])) } });
+    const response = await route.fetch(); const cuts = await response.json();
+    return route.fulfill({ json: { ...cuts, previews: Object.fromEntries(ids.map(id => [id, { status: "ready", text: `preview ${id}`, truncated: false, messages: [{ role: "assistant", text: `preview ${id}`, truncated: false }] }])) } });
   });
-  await page.route("**/api/sessions/response-previews/subscription", route => route.fulfill({ json: { ok: true } }));
   await page.goto("/"); const first = page.locator('.sessionLaneDrawerCard[data-session-id="visible-0"] .sessionLaneDrawerPreview');
   await expect(first).toContainText("preview visible-0");
   expect(batches.flat()).not.toContain("visible-44");
   await page.locator(".sessionLaneDrawerBody").evaluate(body => { body.scrollTop = body.scrollHeight; });
   await expect(page.locator('.sessionLaneDrawerCard[data-session-id="visible-44"] .sessionLaneDrawerPreview')).toContainText("preview visible-44");
   await expect(first).toBeEmpty(); expect(batches.every(ids => ids.length <= 32)).toBe(true);
+});
+
+test("24 cold visible lookups seed once each without self-induced admission failures", async ({ page }) => {
+  await page.setViewportSize({ width: 3840, height: 2160 }); await page.request.post("/api/mock/reset");
+  const ids = Array.from({ length: 24 }, (_, i) => `cold-visible-${i}`);
+  await seedSessionUiState(page, { lanes: ids.map(sessionId => ({ sessionId, lane: "pinned", since: new Date().toISOString() })) });
+  await seedOverviewHistory(page, { lane: "all", layout: "cards", showRead: true });
+  const requested: string[] = []; const statuses: number[] = [];
+  page.on("request", request => { if (request.url().includes("/response-previews?")) requested.push(...new URL(request.url()).searchParams.getAll("id")); });
+  page.on("response", response => { if (response.url().includes("/response-previews?")) statuses.push(response.status()); });
+  await page.goto("/");
+  await expect(page.locator('.sessionLaneDrawerPreview[data-status="unavailable"]')).toHaveCount(24);
+  expect(requested.slice().sort()).toEqual(ids.slice().sort()); expect(statuses).toEqual([200]);
+});
+
+test("structural lane rebuild keeps retained visible values without loading flash or refetch", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 844 }); await seed(page);
+  const batches: string[][] = [];
+  await page.route("**/api/sessions/response-previews?*", async route => {
+    const ids = new URL(route.request().url()).searchParams.getAll("id"); batches.push(ids);
+    const response = await route.fetch(); const cuts = await response.json();
+    return route.fulfill({ json: { ...cuts, previews: Object.fromEntries(ids.map(id => [id, { status: "ready", text: `retained ${id}`, truncated: false }])) } });
+  });
+  await page.goto("/"); const current = page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"] .sessionLaneDrawerPreview');
+  await expect(current).toContainText("retained mock-current");
+  await page.evaluate(() => {
+    (window as any).__previewFlashed = false;
+    const observer = new MutationObserver(() => {
+      const text = document.querySelector('.sessionLaneDrawerCard[data-session-id="mock-current"] .sessionLaneDrawerPreview')?.textContent;
+      if (text?.includes("Loading messages")) (window as any).__previewFlashed = true;
+    });
+    observer.observe(document.querySelector("main.app")!, { childList: true, subtree: true });
+  });
+  await page.getByRole("searchbox").focus();
+  await seedSessionUiState(page, { lanes: ["mock-current", "mock-older", "new-visible"].map(sessionId => ({ sessionId, lane: "pinned", since: new Date().toISOString() })) });
+  await expect(page.locator('.sessionLaneDrawerCard[data-session-id="new-visible"] .sessionLaneDrawerPreview')).toContainText("retained new-visible");
+  await expect(current).toContainText("retained mock-current");
+  expect(batches.flat().filter(id => id === "mock-current")).toHaveLength(1);
+  expect(batches.flat().filter(id => id === "mock-older")).toHaveLength(1);
+  expect(await page.evaluate(() => (window as any).__previewFlashed)).toBe(false);
+  await expect(page.getByRole("searchbox")).toBeFocused();
+});
+
+test("live retry uses one safe transient card, including a mid-backoff seed after reload", async ({ page }) => {
+  await seed(page); await page.goto("/");
+  const preview = page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"] .sessionLaneDrawerPreview');
+  await expect(preview.locator(".sessionPreviewTranscript")).toBeVisible();
+  await page.request.post("/api/prompt", { data: { sessionId: "mock-current", message: "retry failure screenshot" } });
+  await expect(preview.locator(".runtimeErrorCard .toolCardName")).toHaveText("retrying assistant request");
+  await expect(preview.locator(".runtimeErrorCard")).toHaveCount(1);
+  await expect(preview).not.toContainText("_readableState");
+  await page.reload();
+  await expect(preview.locator(".runtimeErrorCard .toolCardName")).toHaveText("retrying assistant request");
+  await expect(preview.locator(".runtimeErrorCard")).toHaveCount(1);
+  await expect(preview.locator(".runtimeErrorCard .toolCardName")).toHaveText("response failed", { timeout: 10000 });
+  await expect(preview).not.toContainText("_readableState"); await expect(page.locator("#messages")).toBeHidden();
+});
+for (const prompt of ["aborted assistant", "incomplete tool"]) test(`settled ${prompt} follows canonical incomplete and unread policy`, async ({ page }) => {
+  await seed(page); await page.goto("/");
+  const preview = page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"] .sessionLaneDrawerPreview');
+  await expect(preview.locator(".sessionPreviewTranscript")).toBeVisible();
+  await page.request.post("/api/prompt", { data: { sessionId: "mock-current", message: prompt } });
+  await expect(preview.locator(".runtimeErrorCard .toolCardName", { hasText: "response incomplete" })).toHaveCount(1);
+  await expect(page.locator("#messages")).toBeHidden();
+  // Canonical unread tracking marks non-aborted settlement only; previews do
+  // not invent unread for an aborted run or consume it for a completed tool run.
+  await expect.poll(async () => (await (await page.request.get("/api/session-ui-state")).json()).sessionUiState.sessionUnreadStates.some((entry: any) => entry.sessionId === "mock-current")).toBe(prompt === "incomplete tool");
 });
 
 test("opening midstream uses canonical prefix, stays inactive/unread and reconnect rehydrates", async ({ page }) => {

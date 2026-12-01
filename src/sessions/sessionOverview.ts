@@ -6,7 +6,6 @@ import { animateReorderLayout, prefersReducedReorderMotion } from "../components
 
 import { ResponsePreviews } from "./responsePreviews.js";
 import { renderTranscriptPreview } from "./transcriptPreview.js";
-import type { ResponsePreview } from "../../server/shared/responsePreview.js";
 
 const laneOrder: SessionLaneId[] = ["pinned", "parked", "bookmarks"];
 export interface OverviewItem {
@@ -21,8 +20,7 @@ export interface OverviewSnapshot {
 interface OverviewActions {
   snapshot(): OverviewSnapshot;
   loadMetadata(): Promise<void>;
-  loadPreviews(ids: string[], signal: AbortSignal): Promise<Record<string, ResponsePreview>>;
-  subscribePreviews(socketId: string, revision: number, ids: string[]): Promise<void>;
+  loadPreviews(ids: string[], signal: AbortSignal): Promise<import("../../server/session/responsePreview.js").PreviewSeeds>;
   close(): void;
   openSession(id: string, cwd?: string): void;
   openRecents(): void;
@@ -55,8 +53,7 @@ export function createSessionOverview(actions: OverviewActions) {
   let structure = "";
   let snapshot: OverviewSnapshot;
   let observer: IntersectionObserver | undefined;
-  const previewCards = new Set<HTMLElement>();
-  const previews = new ResponsePreviews(paintPreviews, actions.loadPreviews, actions.subscribePreviews);
+  const previews = new ResponsePreviews(paintPreviews, actions.loadPreviews);
   function paintPreviews() {
     if (!root || root.querySelector(".reorder-pressed,.dragging")) return;
     for (const card of root.querySelectorAll<HTMLElement>(".sessionLaneDrawerCard")) {
@@ -67,9 +64,9 @@ export function createSessionOverview(actions: OverviewActions) {
     }
   }
   function updateVisiblePreviews() {
-    if (!root || !body) return;
+    if (!root || !body || !snapshot.layoutReady) return;
     const viewport = body.getBoundingClientRect();
-    const ids = [...previewCards].filter(card => {
+    const ids = [...root.querySelectorAll<HTMLElement>(".sessionLaneDrawerCard")].filter(card => {
       const rect = card.getBoundingClientRect();
       return layout === "cards" && !card.hidden && !card.closest<HTMLElement>(".sessionLaneDrawerSection")?.hidden && rect.bottom > viewport.top && rect.top < viewport.bottom;
     }).slice(0, 32).map(card => card.dataset.sessionId!);
@@ -105,7 +102,7 @@ export function createSessionOverview(actions: OverviewActions) {
     if (!root) return;
     scrollTop = restoringScroll?.top ?? body?.scrollTop ?? 0;
     restoringScroll = undefined;
-    cleanup?.(); cleanup = undefined; root = body = undefined;
+    cleanup?.(); cleanup = undefined; previews.close(); root = body = undefined;
     save();
     if (!document.querySelector(".sessionInspectorBackdrop,.sessionNoteEditorBackdrop")) (returnFocus?.isConnected ? returnFocus : document.querySelector<HTMLElement>(".sessionOverviewButton"))?.focus({ preventScroll: true });
     returnFocus = undefined;
@@ -175,7 +172,6 @@ export function createSessionOverview(actions: OverviewActions) {
     const itemsById = new Map(snapshot.items.map(item => [item.id, item]));
     for (const card of drawer.querySelectorAll<HTMLElement>(".sessionLaneDrawerCard")) renderCard(card, itemsById.get(card.dataset.sessionId!));
     renderSections(drawer);
-    updateVisiblePreviews();
     if (restoringScroll !== undefined && snapshot.layoutReady && body) {
       body.scrollTop = restoringScroll.top;
       if (restoringScroll.revealReturn) {
@@ -190,6 +186,7 @@ export function createSessionOverview(actions: OverviewActions) {
       restoringScroll = undefined;
       save();
     }
+    updateVisiblePreviews();
   }
   function renderControls(drawer: HTMLElement) {
     drawer.dataset.layout = layout; root!.dataset.layout = layout; drawer.dataset.singleLane = String(lane !== "all");
@@ -273,13 +270,12 @@ export function createSessionOverview(actions: OverviewActions) {
     container.addEventListener("scroll", onScroll, { passive: true });
     const onPageHide = () => { if (!ownsBody()) return; scrollTop = container.scrollTop; save(); };
     window.addEventListener("pagehide", onPageHide);
-    observer = new IntersectionObserver(entries => {
-      for (const entry of entries) { if (entry.isIntersecting) previewCards.add(entry.target as HTMLElement); else previewCards.delete(entry.target as HTMLElement); }
-      updateVisiblePreviews();
+    observer = new IntersectionObserver(() => {
+      if (ownsBody()) updateVisiblePreviews();
     }, { root: container });
     for (const card of container.querySelectorAll<HTMLElement>(".sessionLaneDrawerCard")) observer.observe(card);
     cleanup = () => {
-      observer?.disconnect(); observer = undefined; previewCards.clear(); previews.close();
+      observer?.disconnect(); observer = undefined;
       if (saveTimer !== undefined) clearTimeout(saveTimer);
       saveTimer = undefined;
       cancelReorder?.(); cancelReorder = undefined;
@@ -419,8 +415,9 @@ export function createSessionOverview(actions: OverviewActions) {
   }
   return {
     open, hide, patch,
-    previewTarget: (socketId?: string) => previews.target(socketId),
-    previewSnapshot: (revision: number, id: string, value: ResponsePreview) => previews.envelope(revision, id, value),
+    previewConnection: () => previews.connection(),
+    previewReady: (seq: number) => previews.hello(seq),
+    previewWire: (wire: Parameters<ResponsePreviews["wire"]>[0], frame?: string) => previews.wire(wire, frame),
     showError(message: string) {
       const drawer = root?.querySelector(".sessionLaneDrawer");
       if (!drawer) return;

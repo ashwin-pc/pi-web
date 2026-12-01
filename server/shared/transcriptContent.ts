@@ -212,6 +212,10 @@ function selectMessageText(message: any): MessageTextSelection {
     const header = `Context compacted from ${tokenText} tokens.`;
     return { text: raw.summary ? `${header}\n\n${raw.summary}` : header, origin: "summary" };
   }
+  if ((message?.role === "branchSummary" || message?.raw?.role === "branchSummary") && !message?.text) {
+    const raw = message.raw || message;
+    if (typeof raw.summary === "string") return { text: raw.summary, origin: "summary" };
+  }
   // Retain the existing precomputed/error/content precedence exactly. A
   // server-precomputed diagnostic is still diagnostic text, not authored prose.
   const precomputed: string = message?.text || "";

@@ -13,10 +13,10 @@ for (const width of [320, 390, 1280]) test(`shared minimal preview Cards visual 
   await page.setViewportSize({ width, height: 844 }); await page.request.post("/api/mock/reset");
   await seedSessionUiState(page, { lanes: Object.keys(sources).map(sessionId => ({ sessionId, lane: "pinned", since: "2026-01-01T00:00:00.000Z" })) });
   await seedOverviewHistory(page, { lane: "all", layout: "cards", showRead: true });
-  await page.route("**/api/sessions/response-previews/subscription", route => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/sessions/response-previews?*", route => {
+  await page.route("**/api/sessions/response-previews?*", async route => {
     const ids = new URL(route.request().url()).searchParams.getAll("id");
-    return route.fulfill({ json: { ok: true, previews: Object.fromEntries(ids.map(id => [id, assistantPreview(sources[id as keyof typeof sources])])) } });
+    const response = await route.fetch(); const cuts = await response.json();
+    return route.fulfill({ json: { ...cuts, previews: Object.fromEntries(ids.map(id => [id, assistantPreview(sources[id as keyof typeof sources])])) } });
   });
   await page.goto("/"); const drawer = page.locator(".sessionLaneDrawer");
   await expect(drawer.locator(".sessionPreviewTranscript")).toHaveCount(3);

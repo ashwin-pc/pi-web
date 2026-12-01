@@ -440,7 +440,6 @@ function takeCreatedSessionUiWarning(sessionId: string): string | undefined {
 const mockHarness = createMockHarness({
   piCwd,
   broadcast,
-  observeResponsePreview: (value, event) => sessionService.responsePreviews.observe(value, event),
   isCurrentSession: (value: PiWebSession) => value === session,
   currentState,
 });
@@ -1151,19 +1150,17 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         const controller = new AbortController();
         const abort = () => controller.abort(); res.once("close", abort);
         try {
-          const previews = await sessionService.responsePreviews.read(url.searchParams.getAll("id"), controller.signal);
-          if (!res.destroyed) return sendJson(res, 200, { ok: true, previews });
+          const seeds = await sessionService.responsePreviews.read(url.searchParams.getAll("id"), {
+            latest: () => realtimeHub.latestSeq,
+            interval: (id, start) => realtimeHub.sessionUnchangedSince(id, start),
+            context: value => {
+              const runtime = sessionActivity.runtimeForPath(value.sessionFile);
+              return { streaming: runtime.isStreaming, retrying: runtime.isRetrying, settled: !runtime.isRunning };
+            },
+          }, controller.signal);
+          if (!res.destroyed) return sendJson(res, 200, { ok: true, ...seeds });
           return;
         } finally { res.off("close", abort); }
-      }
-      if (method === "POST" && url.pathname === "/api/sessions/response-previews/subscription") {
-        let body: Record<string, unknown>;
-        try { body = JSON.parse((await readBytes(req, 16 * 1024)).toString("utf8")); }
-        catch (error) { if (error instanceof HttpError) throw error; throw new PreviewRequestError("Malformed preview subscription"); }
-        if (!body || Array.isArray(body) || typeof body !== "object" || Object.keys(body).some(key => !["socketId", "revision", "ids"].includes(key)) || typeof body.socketId !== "string" || body.socketId.length > 128 || !Array.isArray(body.ids) || typeof body.revision !== "number") throw new PreviewRequestError("Invalid preview subscription");
-        const target = realtimeHub.target(body.socketId, auth.identity.id);
-        if (!target) return sendJson(res, 403, { ok: false, error: "Preview socket unavailable" });
-        return sendJson(res, 200, { ok: true, ...await sessionService.responsePreviews.subscribe(body.socketId, body.revision, body.ids as string[], target) });
       }
 
       if (method === "GET" && url.pathname === "/api/sessions") {
