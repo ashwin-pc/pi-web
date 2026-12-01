@@ -4,7 +4,7 @@ const item: OverviewItem = { id: "session", title: "Title", firstMessage: "First
 describe("overview canonical metadata membership", () => {
   it("closed patches do not acquire domain snapshots", () => {
     const snapshot = vi.fn();
-    const overview = createSessionOverview({ snapshot, loadMetadata: vi.fn(), conversationRevealed: vi.fn(), openSession: vi.fn(), openRecents: vi.fn(), switchLane: vi.fn(), attachInspector: vi.fn(), inspect: vi.fn(), reorder: vi.fn() }, false);
+    const overview = createSessionOverview({ snapshot, loadMetadata: vi.fn(), coverageChanged: vi.fn(), openSession: vi.fn(), openRecents: vi.fn(), switchLane: vi.fn(), attachInspector: vi.fn(), inspect: vi.fn(), reorder: vi.fn() }, false);
     overview.patch(); overview.patch();
     expect(snapshot).not.toHaveBeenCalled();
   });

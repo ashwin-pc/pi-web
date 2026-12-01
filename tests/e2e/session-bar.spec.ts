@@ -4,6 +4,7 @@ import { seedSessionUiState } from "./helpers/sessionUiState.js";
 import { nextRealtimeHello } from "./helpers/realtimeReady.js";
 import { sessionTabBox } from "./helpers/sessionBar.js";
 import { openAllLaneOverview } from "./helpers/sessionOverview.js";
+import { panelOverlayModeQuery } from "../../src/layout/responsive.js";
 
 async function seedServerSessionUiState(page: import("@playwright/test").Page, state: {
   pinnedSessions?: Array<{ id: string; cwd?: string }>;
@@ -86,16 +87,32 @@ test.describe("session quick bar", () => {
   });
 
   test("a stale mark-read response cannot unpin a newly pinned active session", async ({ page }) => {
+    const stamp = new Date().toISOString();
+    await seedServerSessionUiState(page, { sessionUnreadStates: [{ sessionId: "mock-older", unreadAt: stamp, updatedAt: stamp }] });
+    const unreadIds = async () => (await (await page.request.get("/api/session-ui-state")).json()).sessionUiState.sessionUnreadStates.map((entry: { sessionId: string }) => entry.sessionId);
+    expect(await unreadIds()).toContain("mock-older");
     const held = await holdSessionReadSnapshot(page, "mock-older");
-    await page.goto("/");
-    await page.locator("#sessionButton").click();
-    await page.locator(".sessionItem").filter({ hasText: "Older mock session" }).locator(".sessionItemNavBtn").click();
-    await held.seen;
-    await page.locator(".sessionBarTab.temporary .sessionBarTabAction").click();
+    let releaseOpen!: () => void, opened!: () => void;
+    const gate = new Promise<void>(resolve => { releaseOpen = resolve; }), seen = new Promise<void>(resolve => { opened = resolve; });
+    await page.route("**/api/sessions/open", async route => {
+      if (route.request().postDataJSON()?.sessionId !== "mock-older") return route.continue();
+      const response = await route.fetch(); opened(); await gate; await route.fulfill({ response });
+    });
+    let reads = 0; page.on("request", request => { if (request.url().endsWith("/api/session-ui-state/read") && request.postDataJSON()?.sessionId === "mock-older") reads++; });
     try {
+      await page.goto("/");
+      await page.locator("#sessionButton").click();
+      await page.locator(".sessionItem").filter({ hasText: "Older mock session" }).locator(".sessionItemNavBtn").click();
+      await seen;
+      await expect(page.locator("#sessionDrawer")).toBeVisible();
+      expect(await unreadIds()).toContain("mock-older"); expect(reads).toBe(0);
+      releaseOpen(); await held.seen;
+      if (await page.evaluate(query => matchMedia(query).matches, panelOverlayModeQuery)) await expect(page.locator("#sessionDrawer")).toBeHidden();
+      expect(reads).toBe(1);
+      await page.locator(".sessionBarTab.temporary .sessionBarTabAction").click();
       await expect(page.locator(".sessionBarTab.pinned").filter({ hasText: "Older mock session" })).toHaveCount(1);
     } finally {
-      held.release();
+      releaseOpen(); held.release();
     }
     await held.delivery;
     await expect.poll(async () => {

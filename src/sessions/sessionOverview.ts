@@ -17,7 +17,7 @@ export interface OverviewSnapshot {
 interface OverviewActions {
   snapshot(): OverviewSnapshot;
   loadMetadata(): void;
-  conversationRevealed(): void;
+  coverageChanged(): void;
   openSession(id: string, cwd?: string): void;
   openRecents(): void;
   switchLane(lane: SessionLaneId): void;
@@ -74,7 +74,7 @@ export function createSessionOverview(actions: OverviewActions, deepLink: boolea
   const button = (label: string, action: () => void) => {
     const node = document.createElement("button"); node.type = "button"; node.textContent = label; node.setAttribute("aria-label", label); node.addEventListener("click", () => action()); return node;
   };
-  function close(reason: "dismiss" | "navigation" = "dismiss") {
+  function close() {
     restoration.cancel();
     if (!root) { save(false); return; }
     scrollTop = body?.scrollTop || 0;
@@ -82,9 +82,9 @@ export function createSessionOverview(actions: OverviewActions, deepLink: boolea
     save(false);
     if (!document.querySelector(".sessionInspectorBackdrop,.sessionNoteEditorBackdrop")) (returnFocus?.isConnected ? returnFocus : document.querySelector<HTMLElement>(".sessionOverviewButton"))?.focus({ preventScroll: true });
     returnFocus = undefined;
-    if (reason === "dismiss") actions.conversationRevealed();
+    actions.coverageChanged();
   }
-  function select(action: () => void) { close("navigation"); action(); }
+  function select(action: () => void) { close(); action(); }
   function buildHeader(drawer: HTMLElement) {
     const header = document.createElement("header");
     const title = document.createElement("h2"); title.textContent = "Sessions";

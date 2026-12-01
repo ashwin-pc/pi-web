@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
 import { openAllLaneOverview } from "./helpers/sessionOverview.js";
 import { sessionLaneMeta } from "../../src/sessions/lanes.js";
+import { panelOverlayModeQuery } from "../../src/layout/responsive.js";
 const now = "2026-01-01T00:00:00.000Z";
 const unread = async (page: Page, id = "mock-current") => { await page.request.post("/api/session-ui-state/unread", { data: { sessionId: id } }); };
 const unreadIds = async (page: Page) => (await (await page.request.get("/api/session-ui-state")).json()).sessionUiState.sessionUnreadStates.map((entry: { sessionId: string }) => entry.sessionId);
@@ -20,15 +21,23 @@ for (const dismiss of ["button", "Escape", "backdrop"] as const) test(`${dismiss
   expect(reads).toEqual(["mock-current"]);
   await page.keyboard.press("Escape"); expect(reads).toEqual(["mock-current"]);
 });
-for (const destination of ["session", "Recents", "inspector"] as const) test(`${destination} navigation does not consume the old current session unread`, async ({ page }) => {
+for (const destination of ["session", "Recents", "inspector"] as const) test(`${destination} exit reconciles only the conversation actually revealed`, async ({ page }) => {
   await page.goto("/"); await openAllLaneOverview(page); await unread(page); await unread(page, "mock-older");
   const reads: string[] = []; page.on("request", request => { if (request.url().endsWith("/api/session-ui-state/read")) reads.push(request.postDataJSON()?.sessionId); });
   if (destination === "Recents") await page.getByRole("button", { name: "Recents", exact: true }).click();
   else if (destination === "session") await page.locator('.sessionLaneDrawerCard[data-session-id="mock-older"] .sessionLaneDrawerItem').click();
   else { await page.locator('.sessionLaneDrawerCard[data-session-id="mock-older"] .sessionLaneDrawerActions').click(); await page.locator(".sessionInspector").getByRole("button", { name: "↗ Open", exact: true }).click(); }
   await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
-  if (destination !== "Recents") { await expect(page.locator("#statusTitle")).toHaveText("Older mock session"); await expect.poll(() => unreadIds(page)).not.toContain("mock-older"); }
-  expect(await unreadIds(page)).toContain("mock-current"); expect(reads).not.toContain("mock-current");
+  if (destination === "Recents") {
+    if (await page.evaluate(query => matchMedia(query).matches, panelOverlayModeQuery)) {
+      expect(await unreadIds(page)).toContain("mock-current"); expect(reads).not.toContain("mock-current");
+    } else await expect.poll(() => unreadIds(page)).not.toContain("mock-current");
+    await page.locator("#sessionCloseButton").click();
+    await expect.poll(() => unreadIds(page)).not.toContain("mock-current");
+  } else {
+    await expect(page.locator("#statusTitle")).toHaveText("Older mock session"); await expect.poll(() => unreadIds(page)).not.toContain("mock-older");
+    expect(await unreadIds(page)).toContain("mock-current"); expect(reads).not.toContain("mock-current");
+  }
 });
 test("saved-open dismissal reads current, while background dismissal does not", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("pi-web.session-overview.v1", JSON.stringify({ version: 1, open: true, lane: "all", layout: "list", showRead: true, search: "", scrollTop: 0 })));
@@ -37,7 +46,8 @@ test("saved-open dismissal reads current, while background dismissal does not", 
   await openAllLaneOverview(page); await unread(page);
   await page.evaluate(() => Object.defineProperty(document, "hidden", { configurable: true, get: () => true }));
   await page.getByRole("button", { name: "Close session overview", exact: true }).click(); expect(await unreadIds(page)).toContain("mock-current");
-  await page.evaluate(() => { delete (document as unknown as Record<string, unknown>).hidden; });
+  await page.evaluate(() => { delete (document as unknown as Record<string, unknown>).hidden; document.dispatchEvent(new Event("visibilitychange")); });
+  await expect.poll(() => unreadIds(page)).not.toContain("mock-current");
 });
 test("launcher retains focused lane icon/name/highlight and opaque sticky geometry", async ({ page }) => {
   await page.goto("/"); await openAllLaneOverview(page);

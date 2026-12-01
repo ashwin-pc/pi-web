@@ -5,7 +5,7 @@ import type { AppElements } from "../app/elements.js";
 import { iconElement, setIcon, type IconName } from "../app/icons.js";
 import { blurActiveEditableOnMobile } from "../app/focus.js";
 import type { RightPanelHandle, RightPanelManager } from "../layout/rightPanel.js";
-import { sessionDrawerAutoCloseQuery } from "../layout/responsive.js";
+import { panelOverlayModeQuery, sessionDrawerAutoCloseQuery } from "../layout/responsive.js";
 import type { AppState, SessionInfo, SessionLaneEntry, SessionLaneId, SessionMarkerColorId, SessionUiState } from "../app/types.js";
 import { sessionRuntime, type SessionStateController } from "../app/sessionState.js";
 import { defaultSessionUiState, normalizeSessionUiState, orderedSessionMarkerColors, persistCollapsedSessionFolders, persistExpandedWorkerBranches, sessionFolderPreviewLimit, sessionMarkerColors, sessionUiStateFromResponse, sessionUiMutationWarning, sessionUiUnavailableWarning, writeActiveSessionIdToUrl } from "../app/types.js";
@@ -217,6 +217,7 @@ export function createSessions(options: {
   let closeSessionActionsMenu: (() => void) | undefined;
 
   let sessionPanelHandle: RightPanelHandle | undefined;
+  const recentsOverlayMode = window.matchMedia(panelOverlayModeQuery);
   let currentSessionPinButton: HTMLButtonElement | undefined;
   let sessionSearchInput: HTMLInputElement | undefined;
   let sessionWorkerCollapseAllButton: HTMLButtonElement | undefined;
@@ -344,7 +345,7 @@ export function createSessions(options: {
     bucketColors: () => bucketColors().map((color) => ({ id: color.id, label: markerColorLabel(color.id) })),
     editNote: editSessionNote,
     removeFromLanes,
-    openSession: (sessionId) => { overview.close("navigation"); void openSessionById(sessionId); },
+    openSession: (sessionId) => { overview.close(); void openSessionById(sessionId); },
     setUnread: (sessionId, unread) => { (unread ? markSessionUnread(sessionId) : markSessionRead(sessionId)).catch((error) => addMessage("system", error instanceof Error ? error.message : String(error), "error")); },
   });
 
@@ -391,6 +392,7 @@ export function createSessions(options: {
     }
     transcriptLoading = false;
     updateEmptyCwdChooser();
+    scheduleConversationRead();
   }
 
   let animationBlob: Promise<Blob> | undefined;
@@ -409,6 +411,7 @@ export function createSessions(options: {
     if (generation !== transcriptLoadGeneration) return;
     transcriptLoading = false;
     updateEmptyCwdChooser();
+    scheduleConversationRead();
     const animation = elements.emptyCwdChooserEl.querySelector<HTMLImageElement>("#identityNewSessionAnimation");
     if (!animation) return;
     const canonicalUrl = animation.dataset.canonicalUrl || animation.src.split("?")[0];
@@ -578,6 +581,7 @@ export function createSessions(options: {
   function applySessionDrawerOpen(open: boolean) {
     persistSessionDrawerOpen(open);
     document.body.classList.toggle("sessionDrawerOpen", open);
+    scheduleConversationRead();
     if (!open) {
       closeOpenSessionActionsMenu();
       closeOpenSessionColorFilterMenu();
@@ -813,6 +817,7 @@ export function createSessions(options: {
         if (ready && uiSync.ready && state.sessionsById[sessionId] && !laneEntry(sessionId)) moveToLane(sessionId, "pinned", { cwd });
       }
       overview.settle(ready);
+      scheduleConversationRead();
       return uiSync.ready;
     }, error => { overview.settle(false); throw error; });
     return uiStateInitialization.then(() => uiSync.ready);
@@ -933,10 +938,26 @@ export function createSessions(options: {
     renderSessionColorFilterButton();
   }
 
+  function conversationIsVisible() {
+    const recentsOpen = sessionPanelHandle ? sessionPanelHandle.isOpen() : !elements.sessionDrawer.hidden;
+    return !document.hidden && !overview.covering && !pendingOpen && !transcriptLoading
+      && !(recentsOpen && recentsOverlayMode.matches);
+  }
+
+  function scheduleConversationRead() {
+    // Resolve the current session after synchronous navigation/cover handoffs.
+    // No prior id or read debt survives a newer activation or reopened cover.
+    queueMicrotask(() => {
+      if (!uiSync.ready || !conversationIsVisible()) return;
+      const id = state.currentSessionId;
+      if (id && unreadStateForSession(id)) markSessionReadBestEffort(id);
+    });
+  }
+
   async function markSessionRead(sessionId?: string) {
-    // Passive refresh cannot consume activity covered by a saved/open overview.
-    // Explicit selections always supply an id and retain canonical read writes.
-    if (!sessionId && overview.covering) return;
+    // Automatic current reads require actual visibility. Explicit id-based
+    // manual Mark read actions intentionally retain their canonical semantics.
+    if (!sessionId && !conversationIsVisible()) return;
     const id = (sessionId ?? state.currentSessionId).trim();
     if (id) await uiSync.setUnread(id, false);
   }
@@ -1435,8 +1456,8 @@ export function createSessions(options: {
       rememberSessionCwd(cwd);
       markCachedCurrentSession(sessionId, cwd);
       if (targetLane) { focusedSessionByLane[targetLane] = sessionId; saveLaneFocus(); }
-      markSessionReadBestEffort(sessionId);
       pendingOpen = undefined; // Release retained DOM/controller state after hydration.
+      markSessionReadBestEffort();
       options.onDerivedSessionStateChanged?.();
       return "opened";
     } catch (error) {
@@ -1462,6 +1483,7 @@ export function createSessions(options: {
       // External activation can bypass beginTranscriptLoading. Do not retain
       // its obsolete checkpoint, or release one owned by a newer tab click.
       if (openGeneration === sessionOpenGeneration && pendingOpen === transaction && state.currentSessionId !== sessionId) pendingOpen = undefined;
+      if (openGeneration === sessionOpenGeneration && !pendingOpen) scheduleConversationRead();
     }
   }
 
@@ -1836,7 +1858,7 @@ export function createSessions(options: {
     loadMetadata: () => {
       if (cachedSessions.length === 0) void refreshSessions().catch(() => undefined);
     },
-    conversationRevealed: () => { if (!document.hidden) markSessionReadBestEffort(state.currentSessionId); },
+    coverageChanged: scheduleConversationRead,
     snapshot: () => {
       const sessionsById = new Map(cachedSessions.map(item => [item.id, item]));
       const unreadIds = new Set(state.sessionUnreadStates.map(item => item.sessionId));
@@ -2713,6 +2735,8 @@ export function createSessions(options: {
   }
 
   function init() {
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) scheduleConversationRead(); });
+    recentsOverlayMode.addEventListener("change", scheduleConversationRead);
     document.addEventListener("pi-web-bucket-labels-changed", () => {
       renderSessionList(cachedSessions);
       renderSessionBar();
