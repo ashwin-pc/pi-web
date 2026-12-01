@@ -14,7 +14,8 @@ export async function initializeAuth(
     state.password ||
     state.credentials.length ||
     state.sessions.length ||
-    state.apiTokens.length
+    state.apiTokens.length ||
+    state.apiTokensConfigured
   )
     return;
   const token = randomSecret();

@@ -84,6 +84,8 @@ export type AuthState = {
   credentials: CredentialRecord[];
   sessions: SessionRecord[];
   apiTokens: ApiTokenRecord[];
+  /** Durable token-setup history, even after the last dead token is pruned. */
+  apiTokensConfigured?: boolean;
   password?: PasswordRecord;
   bootstrap?: BootstrapRecord;
   deviceGrants?: DeviceGrantRecord[];
@@ -219,9 +221,16 @@ export class AuthStore {
             (grant) =>
               !grant.usedAt && !grant.cancelledAt && grant.expiresAt > now,
           );
+          const hadApiTokens = state.apiTokens.length > 0;
           const changed = await mutator(state);
           result = state;
           if (changed === false) return;
+          if (hadApiTokens || state.apiTokens.length) state.apiTokensConfigured = true;
+          const retentionCutoff = now - 7 * DAY;
+          state.apiTokens = state.apiTokens.filter(
+            (token) => token.expiresAt >= retentionCutoff &&
+              (token.revokedAt === undefined || token.revokedAt >= retentionCutoff),
+          );
           await mkdir(dirname(this.path), { recursive: true });
           const temp = `${this.path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
           await writeFile(temp, JSON.stringify(state, null, 2), {

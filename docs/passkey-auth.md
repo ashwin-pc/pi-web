@@ -138,6 +138,20 @@ running `server.ts` directly cannot accept raw external identity headers.
 
 Named, expiring API tokens work through the canonical Authorization-header gate independently of the human methods. Tokens may read security inventory as before, but cannot mutate credentials, issue additional tokens, enroll passkeys, change passwords/methods, delegate devices, or revoke sessions. Token secrets are shown once and stored hashed. They never become browser sessions.
 
+For **local scripts**, request a short-lived token on demand instead of saving a long-lived secret:
+
+```sh
+TOKEN=$(pi-web auth print-token --name my-script) || exit 1
+curl --fail-with-body -H "Authorization: Bearer $TOKEN" http://localhost:8787/api/state
+unset TOKEN
+```
+
+`print-token` requires `--name` and prints only the token plus a newline to stdout; errors go to stderr with a non-zero exit status. The default lifetime is 60 minutes; `--minutes` accepts an integer from 5 to 1440. Run it as the server's OS user with the same `PI_WEB_AUTH_STORE` (if overridden). It writes directly to the owner-only auth store, needs no existing credential, and a running server accepts the token immediately without a restart. Filesystem access is the trust boundary, just as for `token-create`.
+
+Keep the token in memory for its lifetime. A long-running client should request a fresh token on a 401 and retry at most once; surface any remaining error instead of silently continuing. Do not log tokens or enable shell tracing around credential commands. Every invocation mints an independent named token; reusing a name does not revoke other running copies of a script. Tokens have the same machine restrictions and can be revoked by ID. Security inventory omits expired and revoked tokens; store writes remove records that have been expired or revoked for more than seven days, without resetting an instance's configured status.
+
+For **remote clients such as CI**, continue using `token-create` and store the secret in the client's secret manager. The credential helper is local-only, not a remote sign-in protocol:
+
 ```sh
 pi-web auth token-create --name CI --days 30
 curl -H 'Authorization: Bearer piw_…' https://host/api/state
