@@ -145,9 +145,9 @@ function admissionRejected(error: unknown): boolean {
   return error instanceof ApiError && [400, 401, 403, 404, 409, 422].includes(error.status);
 }
 
-/** Explicit unknown wins over legacy accepted booleans; malformed receipts prove nothing. */
-export function admissionConfirmed(receipt: { admission?: unknown; accepted?: unknown } | null | undefined): boolean {
-  return receipt?.admission === "confirmed" || (receipt?.admission === undefined && receipt?.accepted === true);
+/** Only explicit admission confirmation proves acceptance; malformed receipts prove nothing. */
+export function admissionConfirmed(receipt: { admission?: unknown } | null | undefined): boolean {
+  return receipt?.admission === "confirmed";
 }
 
 type DispatchDetails = {

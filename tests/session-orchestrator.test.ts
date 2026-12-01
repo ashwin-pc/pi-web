@@ -31,9 +31,9 @@ import sessionOrchestrator, {
 
 describe("prompt admission confirmation", () => {
   it.each([
-    [{ admission: "confirmed", accepted: true }, true],
+    [{ ok: true, admission: "confirmed" }, true],
     [{ admission: "confirmed" }, true],
-    [{ accepted: true }, true],
+    [{ accepted: true }, false],
     [{ admission: "unknown", accepted: true }, false],
     [{ admission: "unknown", accepted: false }, false],
     [{ admission: "accepted" }, false],
@@ -231,7 +231,7 @@ function stubFetch(options: {
       payload = { ok: false, error: "prompt failed", status: options.promptFailureStatus ?? 400 };
     } else if (path === "/api/prompt") {
       workerMessages.set(body.sessionId, [{ role: "user", text: body.message, entryId: "prompt-entry" }]);
-      payload = { ok: true, accepted: true, admission: "confirmed" };
+      payload = { ok: true, admission: "confirmed" };
     } else if (path === "/api/sessions/delete" && options.deleteFails) {
       payload = { ok: false, error: "delete failed" };
     }
@@ -1024,6 +1024,7 @@ describe("issue 190 durable delivery", () => {
   it.each([
     { status: 202, receipt: { ok: true, admission: "unknown", accepted: false } },
     { status: 200, receipt: { ok: true } },
+    { status: 200, receipt: { ok: true, accepted: true } },
     { status: 503, receipt: { ok: false, error: "uncertain after dispatch" } },
   ])("never restores a previous task watch for uncertain follow-up receipt %j", async ({ status, receipt }) => {
     const ctx = makeCtx(); await spawn(ctx, { name: "existing", task: "old task" });
@@ -1133,7 +1134,7 @@ describe("issue 190 durable delivery", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(journal().watches[0]).toMatchObject({ dispatchId: dispatched.message.match(/^\[pi-web-dispatch:([^\]]+)\]/)[1], admissionPending: true });
     await restart(ctx);
-    held.resolve({ ok: true, json: async () => ({ accepted: true, admission: "confirmed" }) });
+    held.resolve({ ok: true, json: async () => ({ admission: "confirmed" }) });
     await settled;
     await vi.advanceTimersByTimeAsync(5000);
     expect(saved.size).toBe(1);
@@ -1462,7 +1463,7 @@ describe("issue 190 durable delivery", () => {
     await vi.advanceTimersByTimeAsync(0);
     await restart(ctx);
     const restored = journal();
-    held.resolve({ ok: true, json: async () => ({ accepted: true, admission: "confirmed" }) });
+    held.resolve({ ok: true, json: async () => ({ admission: "confirmed" }) });
     await rejected;
     expect(journal()).toEqual(restored);
   });

@@ -122,11 +122,11 @@ of admission, consumption, or persistence.
 
 `POST /api/prompt` remains asynchronous (**202**) by default. With
 `waitFor: "admission"`, **200** returns
-`{ ok: true, sessionId, accepted: true, admission: "confirmed" }` only after the SDK
+`{ ok: true, sessionId, admission: "confirmed" }` only after the SDK
 reports `preflightResult(true)`. Definite preflight rejection fails the request.
 When admission cannot be proven (including an SDK-deferred call returning without
-its callback), **202** returns `{ ok: true, sessionId, admission: "unknown" }`,
-without an `accepted` field. This is a non-error, not proof of rejection: retain
+its callback), **202** returns `{ ok: true, sessionId, admission: "unknown" }`.
+This is a non-error, not proof of rejection: retain
 tracking and do not resend automatically. A transport error or timeout after
 submission also does not prove non-admission. Confirmation does not mean the
 prompt was consumed, saved, or completed; streaming prompts may be queued.
