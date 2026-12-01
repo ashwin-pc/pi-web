@@ -10,7 +10,7 @@ for (const mode of ["Cards", "List"]) test(`${mode}: selected read session bypas
   ], sessionUnreadStates: [] });
   await page.goto("/");
   await expect(page.locator("#connectionStatus")).toBeHidden();
-  await page.getByRole("button", { name: "Session overview", exact: true }).click();
+  await page.getByRole("button", { name: /^Session overview — / }).click();
   await page.getByRole("button", { name: mode, exact: true }).click();
   const current = page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"]');
   const older = page.locator('.sessionLaneDrawerCard[data-session-id="mock-older"]');

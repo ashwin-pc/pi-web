@@ -13,7 +13,7 @@ test("fresh overview reveals selected once without overriding later scroll or ex
   });
   await page.goto("/");
   await expect(page.locator("#connectionStatus")).toBeHidden();
-  await page.getByRole("button", { name: "Session overview", exact: true }).click();
+  await page.getByRole("button", { name: /^Session overview — / }).click();
   const body = page.locator(".sessionLaneDrawerBody");
   const selected = page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"]');
   await expect(selected).toBeInViewport();
@@ -40,7 +40,7 @@ test("fresh overview reveals selected once without overriding later scroll or ex
   await expect(page.locator('.sessionLaneDrawerBucketFilters [aria-label="Show Green bucket"]')).toHaveAttribute("aria-pressed", "true");
   await expect(selected).toBeHidden();
   await page.getByRole("button", { name: "Close session overview", exact: true }).click();
-  await page.getByRole("button", { name: "Session overview", exact: true }).click();
+  await page.getByRole("button", { name: /^Session overview — / }).click();
   await expect(selected).toBeHidden();
   await expect(selected).not.toBeInViewport();
   expect(previewRequests).toEqual([]); // List and its hidden retained cards never hydrate.

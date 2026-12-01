@@ -1212,7 +1212,7 @@ body.hasPinnedSessions .app {
 /* Session lanes */
 .sessionOverviewButton { flex:0 0 38px; align-self:flex-start; width:38px; height:28px; min-width:38px; min-height:28px; max-height:28px; padding:0; border:0; border-right:1px solid var(--border); border-radius:0; background:var(--bg); color:var(--muted); display:grid; place-items:center; cursor:pointer; position:sticky; left:0; z-index:4 }
 .sessionOverviewButton svg,.sessionLaneFilter svg,.sessionLaneBadge svg { width:16px;height:16px;display:block }
-.sessionOverviewButton:hover { color:var(--accent,#d8a657); background:color-mix(in srgb,var(--accent,#d8a657) 8%,var(--bg)) }
+.sessionOverviewButton:hover,.sessionOverviewButton.cur { color:var(--accent,#d8a657); background:color-mix(in srgb,var(--accent,#d8a657) 8%,var(--bg)) }
 .sessionBarTab.away { opacity:.62; filter:saturate(.6) }.sessionBarTab.away.active { opacity:.9 }
 .sessionLaneFilters { box-sizing:border-box;display:flex;flex:0 0 42px;min-height:42px;align-items:center;gap:4px;padding:7px 8px;position:sticky;top:0;z-index:3;overflow:visible;background:var(--bg) }
 .sessionLaneFilter { box-sizing:border-box;flex:0 0 28px;width:28px;min-width:28px;height:26px;min-height:26px;padding:0;border:1px solid var(--border);background:transparent;color:var(--muted);border-radius:999px;display:grid;place-items:center;cursor:pointer;font:inherit }
@@ -1265,7 +1265,6 @@ body.hasPinnedSessions .app {
 .sessionInspectorPressing{filter:brightness(1.14)}
 
 /* Fullscreen metadata overview: no transcript surface or transition ownership. */
-.sessionOverviewButton { flex:0 0 36px; width:36px; height:36px; border:0; background:transparent; color:var(--muted); font-size:23px; cursor:pointer }
 .sessionLaneDrawerBackdrop { position:fixed;inset:0;z-index:1200;display:flex;justify-content:center;align-items:stretch; background:var(--bg); transition:none }
 .sessionLaneDrawerBackdrop.open { background:var(--bg) }
 .sessionLaneDrawer { box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;background:var(--panel);width:100%;max-width:none;height:100dvh;max-height:none;border:0;border-radius:0;box-shadow:none;transform:none;opacity:1;transition:none;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom) }

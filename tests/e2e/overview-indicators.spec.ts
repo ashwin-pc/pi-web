@@ -7,7 +7,7 @@ test("metadata overview reuses canonical running/waiting/unread activity and red
   const runtime = (isRunning: boolean, pendingMessageCount = 0) => ({ loaded: true, isRunning, isStreaming: isRunning, isRetrying: false, isCompacting: false, pendingMessageCount });
   await page.request.post("/api/mock/event", { data: { type: "settlement_dependencies_changed", sessionId: "mock-current", childIds: ["remote-session"] } });
   await page.request.post("/api/mock/event", { data: { type: "session_runtime_changed", sessionId: "remote-session", runtime: runtime(false, 1) } });
-  await page.getByRole("button", { name: "Session overview", exact: true }).click();
+  await page.getByRole("button", { name: /^Session overview — / }).click();
   const card = page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"]'); const tab = page.locator('.sessionBarTab[data-session-id="mock-current"]');
   await page.request.post("/api/session-ui-state/unread", { data: { sessionId: "mock-current" } });
   await expect(card.locator(".sessionLaneDrawerStatus")).toHaveText("Waiting"); await expect(card.locator(".auroraRibbon")).toHaveCount(1); await expect(card).not.toHaveClass(/\bunread\b/);

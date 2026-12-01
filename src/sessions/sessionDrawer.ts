@@ -13,7 +13,7 @@ import { SessionUiCoordinator, type UiIntent } from "./sessionUiSync.js";
 import { activeWorkersFrom, runningChildIdsOf, sessionIndicatorKind, waitingInfoFrom, type ActiveWorker, type WaitingInfo } from "./lineage.js";
 import { buildSpawnWorkerForest, deriveWorkerBranchView, type WorkerBranchView } from "./workerBranches.js";
 import { buildSessionInspector } from "./sessionInspector.js";
-import { sessionLaneMeta } from "./lanes.js";
+import { sessionLaneIcon, sessionLaneMeta } from "./lanes.js";
 import { emptySessionCandidates, queueNewSession, reusableEmptySession } from "./newSession.js";
 import { animateReorderLayout, edgeScrollVelocity, insertionIndex, prefersReducedReorderMotion } from "../components/reorderMotion.js";
 import { openFolderPicker as showFolderPicker, type FolderListing } from "../files/folderPicker.js";
@@ -344,7 +344,7 @@ export function createSessions(options: {
     bucketColors: () => bucketColors().map((color) => ({ id: color.id, label: markerColorLabel(color.id) })),
     editNote: editSessionNote,
     removeFromLanes,
-    openSession: (sessionId) => { overview.close(); void openSessionById(sessionId); },
+    openSession: (sessionId) => { overview.close("navigation"); void openSessionById(sessionId); },
     setUnread: (sessionId, unread) => { (unread ? markSessionUnread(sessionId) : markSessionRead(sessionId)).catch((error) => addMessage("system", error instanceof Error ? error.message : String(error), "error")); },
   });
 
@@ -829,12 +829,12 @@ export function createSessions(options: {
     });
   }
 
-  function runtimeForSession(sessionId: string) {
-    return state.sessionsById[sessionId]?.runtime ?? cachedSessions.find((session) => session.id === sessionId)?.runtime;
+  function runtimeForSession(sessionId: string, metadata?: ReadonlyMap<string, SessionInfo>) {
+    return state.sessionsById[sessionId]?.runtime ?? (metadata ? metadata.get(sessionId) : cachedSessions.find((session) => session.id === sessionId))?.runtime;
   }
 
-  function isSessionRunning(sessionId: string, fallbackRunning = false) {
-    return Boolean(fallbackRunning || runtimeForSession(sessionId)?.isRunning);
+  function isSessionRunning(sessionId: string, fallbackRunning = false, metadata?: ReadonlyMap<string, SessionInfo>) {
+    return Boolean(fallbackRunning || runtimeForSession(sessionId, metadata)?.isRunning);
   }
 
   // ── Session origin (creation provenance) helpers ────────────────────────
@@ -858,8 +858,8 @@ export function createSessions(options: {
    * Derived "waiting" state: session is idle but sessions it spawned are still
    * running. Computed purely from origins + live runtimes — nothing to reset.
    */
-  function describeWorker(childId: string) {
-    const cached = cachedSessions.find((item) => item.id === childId);
+  function describeWorker(childId: string, metadata?: ReadonlyMap<string, SessionInfo>) {
+    const cached = metadata ? metadata.get(childId) : cachedSessions.find((item) => item.id === childId);
     const cachedName = (cached ? sessionTitle(cached) : "").replace(/^[⑂⤑]\s*/, "");
     return {
       name: cachedName || knownSessionNames.get(childId) || "",
@@ -867,15 +867,15 @@ export function createSessions(options: {
     };
   }
 
-  function waitingInfoFor(sessionId: string): WaitingInfo | undefined {
-    const self = cachedSessions.find((item) => item.id === sessionId);
+  function waitingInfoFor(sessionId: string, metadata?: ReadonlyMap<string, SessionInfo>): WaitingInfo | undefined {
+    const self = metadata ? metadata.get(sessionId) : cachedSessions.find((item) => item.id === sessionId);
     return waitingInfoFrom(sessionId, state.settlementDependencies[sessionId] || [], {
-      selfRunning: isSessionRunning(sessionId, Boolean(self?.runtime?.isRunning)),
+      selfRunning: isSessionRunning(sessionId, Boolean(self?.runtime?.isRunning), metadata),
       isRunning: (childId) => {
-        const runtime = runtimeForSession(childId);
+        const runtime = runtimeForSession(childId, metadata);
         return Boolean(runtime?.isRunning || Number(runtime?.pendingMessageCount || 0) > 0);
       },
-      describe: describeWorker,
+      describe: childId => describeWorker(childId, metadata),
     });
   }
 
@@ -891,16 +891,16 @@ export function createSessions(options: {
    * unread. Exactly one indicator is shown per session, everywhere (tab bar
    * and drawer rows).
    */
-  function sessionIndicator(sessionId: string, fallbacks: { running?: boolean; unread?: boolean; includeCurrentUnread?: boolean }):
+  function sessionIndicator(sessionId: string, fallbacks: { running?: boolean; unread?: boolean; includeCurrentUnread?: boolean }, metadata?: ReadonlyMap<string, SessionInfo>):
     | { kind: "running" }
     | { kind: "waiting"; waiting: { count: number; names: string[] } }
     | { kind: "unread" }
     | { kind: "none" } {
-    const waiting = waitingInfoFor(sessionId);
+    const waiting = waitingInfoFor(sessionId, metadata);
     const kind = sessionIndicatorKind({
-      running: isSessionRunning(sessionId, Boolean(fallbacks.running)),
+      running: isSessionRunning(sessionId, Boolean(fallbacks.running), metadata),
       waiting: Boolean(waiting),
-      unread: fallbacks.includeCurrentUnread ? Boolean(unreadStateForSession(sessionId) || fallbacks.unread) : isSessionUnread(sessionId, Boolean(fallbacks.unread), Boolean(fallbacks.running)),
+      unread: fallbacks.includeCurrentUnread ? Boolean(fallbacks.unread) : isSessionUnread(sessionId, Boolean(fallbacks.unread), Boolean(fallbacks.running)),
     });
     if (kind === "waiting" && waiting) return { kind: "waiting", waiting };
     if (kind === "running") return { kind: "running" };
@@ -1833,20 +1833,30 @@ export function createSessions(options: {
   }
 
   const overview = createSessionOverview({
-    snapshot: () => ({
+    loadMetadata: () => {
+      if (cachedSessions.length === 0) void refreshSessions().catch(() => undefined);
+    },
+    conversationRevealed: () => { if (!document.hidden) markSessionReadBestEffort(state.currentSessionId); },
+    snapshot: () => {
+      const sessionsById = new Map(cachedSessions.map(item => [item.id, item]));
+      const unreadIds = new Set(state.sessionUnreadStates.map(item => item.sessionId));
+      const notesById = new Map(state.sessionNotes.map(item => [item.sessionId, item.note]));
+      const markersById = new Map(state.sessionMarkers.map(item => [item.sessionId, item.color]));
+      return {
       entries: state.lanes, currentId: state.currentSessionId, writable: uiSync.ready,
       buckets: bucketColors().map(color => ({ id: color.id, label: markerColorLabel(color.id) })),
       items: state.lanes.map(entry => {
-        const live = cachedSessions.find(item => item.id === entry.sessionId);
-        const unread = Boolean(unreadStateForSession(entry.sessionId) || live?.unread);
-        const running = isSessionRunning(entry.sessionId, Boolean(live?.runtime?.isRunning));
+        const live = sessionsById.get(entry.sessionId);
+        const unread = Boolean(unreadIds.has(entry.sessionId) || live?.unread);
+        const running = isSessionRunning(entry.sessionId, Boolean(live?.runtime?.isRunning), sessionsById);
         return { id: entry.sessionId, title: live ? sessionTitle(live) : titleForSessionId(entry.sessionId),
-          firstMessage: live?.firstMessage, note: noteForSession(entry.sessionId), cwd: live?.cwd || entry.cwd,
+          firstMessage: live?.firstMessage, note: notesById.get(entry.sessionId), cwd: live?.cwd || entry.cwd,
           age: live?.modified ? formatRelativeTime(live.modified) : undefined, stale: isStale(entry),
-          marker: markerForSession(entry.sessionId)?.color, unread,
-          indicator: sessionIndicator(entry.sessionId, { running, unread, includeCurrentUnread: true }) };
+          marker: markersById.get(entry.sessionId), unread,
+          indicator: sessionIndicator(entry.sessionId, { running, unread, includeCurrentUnread: true }, sessionsById) };
       }),
-    }),
+      };
+    },
     openSession: (id, cwd) => { void openSessionTab(id, cwd || state.currentCwd); },
     openRecents: () => setSessionDrawerOpen(true),
     switchLane: lane => { void switchFocusedLane(lane); },
@@ -1870,7 +1880,6 @@ export function createSessions(options: {
   }, Boolean(initialSessionDeepLink));
   function openLaneDrawer() {
     overview.open();
-    if (cachedSessions.length === 0) void refreshSessions().then(() => overview.patch());
   }
 
   function renderSessionBar() {
@@ -1941,7 +1950,7 @@ export function createSessions(options: {
     bar.onpointermove = continueLaneSwipe;
     bar.onpointerup = (event) => { continueLaneSwipe(event); laneSwipe = undefined; };
     bar.onpointercancel = () => { laneSwipe = undefined; };
-    const launcher = document.createElement("button"); launcher.type = "button"; launcher.className = "sessionOverviewButton"; launcher.title = "Session overview"; launcher.setAttribute("aria-label", launcher.title); launcher.append(iconElement("layout-grid")); launcher.addEventListener("click", () => openLaneDrawer()); bar.append(launcher);
+    const launcher = document.createElement("button"); launcher.type = "button"; launcher.className = `sessionOverviewButton${focusedLane !== "pinned" ? " away cur" : ""}`; launcher.title = `Session overview — ${sessionLaneMeta[focusedLane].label}`; launcher.setAttribute("aria-label", launcher.title); launcher.append(focusedLane === "pinned" ? iconElement("layout-grid") : sessionLaneIcon(focusedLane)); launcher.addEventListener("click", () => openLaneDrawer()); bar.append(launcher);
 
     updateCurrentSessionPinButton();
 

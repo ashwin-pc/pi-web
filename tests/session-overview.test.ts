@@ -1,7 +1,13 @@
-import { describe, expect, it } from "vitest";
-import { matchesOverviewItem, type OverviewItem } from "../src/sessions/sessionOverview.js";
+import { describe, expect, it, vi } from "vitest";
+import { createSessionOverview, matchesOverviewItem, type OverviewItem } from "../src/sessions/sessionOverview.js";
 const item: OverviewItem = { id: "session", title: "Title", firstMessage: "First metadata", note: "Note", stale: false, marker: "blue", unread: false, indicator: { kind: "none" } };
 describe("overview canonical metadata membership", () => {
+  it("closed patches do not acquire domain snapshots", () => {
+    const snapshot = vi.fn();
+    const overview = createSessionOverview({ snapshot, loadMetadata: vi.fn(), conversationRevealed: vi.fn(), openSession: vi.fn(), openRecents: vi.fn(), switchLane: vi.fn(), attachInspector: vi.fn(), inspect: vi.fn(), reorder: vi.fn() }, false);
+    overview.patch(); overview.patch();
+    expect(snapshot).not.toHaveBeenCalled();
+  });
   it("current exemption affects read only, never explicit search or bucket", () => {
     expect(matchesOverviewItem(item, item.id, { search: "", showRead: false })).toBe(true);
     expect(matchesOverviewItem(item, item.id, { search: "absent", showRead: false })).toBe(false);

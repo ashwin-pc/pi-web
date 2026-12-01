@@ -5,7 +5,7 @@ test("overview restores local open state and controls without reading covered se
   await page.request.post("/api/mock/reset");
   await seedSessionUiState(page, { lanes: [{ sessionId: "mock-current", lane: "pinned", since: new Date().toISOString() }], sessionUnreadStates: [] });
   await page.goto("/"); await expect(page.locator("#connectionStatus")).toBeHidden();
-  await page.getByRole("button", { name: "Session overview", exact: true }).click();
+  await page.getByRole("button", { name: /^Session overview — / }).click();
   await page.getByRole("button", { name: "List", exact: true }).click();
   await page.getByRole("tab", { name: "All lanes", exact: true }).click();
   await page.getByRole("button", { name: "Show read", exact: true }).click();
@@ -39,7 +39,7 @@ test("newer open/close intent wins over a delayed saved-open startup", async ({ 
     const response = await route.fetch(); seen(); await gate; await route.fulfill({ response });
   });
   await page.goto("/"); await pending;
-  await page.getByRole("button", { name: "Session overview", exact: true }).click();
+  await page.getByRole("button", { name: /^Session overview — / }).click();
   await page.getByRole("button", { name: "List", exact: true }).click();
   await page.getByRole("searchbox", { name: "Search lanes" }).fill("new intent");
   await page.getByRole("button", { name: "Close session overview", exact: true }).click();
@@ -59,7 +59,7 @@ test("unavailable initialization does not create a phantom overview cover", asyn
   await page.goto("/");
   await expect(page.locator("#connectionStatus")).toBeHidden();
   await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
-  await page.getByRole("button", { name: "Session overview", exact: true }).click();
+  await page.getByRole("button", { name: /^Session overview — / }).click();
   await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
   await page.getByRole("button", { name: "Close session overview", exact: true }).click();
   await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
