@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { LocalSessionService, type LocalSessionServiceDependencies } from "../server/session/service.js";
 import type { PiWebSession } from "../server/types.js";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { createAssistantMessageEventStream, type AssistantMessage } from "@earendil-works/pi-ai";
 import { parseAttachmentMarkup } from "../server/shared/attachments.js";
 import { referenceTranscriptImages } from "../server/session/transcriptImages.js";
 
@@ -52,7 +53,7 @@ describe("generic prompt admission and settled interruption", () => {
     expect(settled).toBe(false);
     expect(vi.mocked(raw.prompt).mock.calls[0][0]).toBe(prompt.message);
     admit();
-    expect(await request).toEqual({ sessionId: "parent", admission: "accepted" });
+    expect(await request).toEqual({ sessionId: "parent", admission: "confirmed", accepted: true });
     expect(service.hasActiveWorkForPath(raw.sessionFile)).toBe(true);
     finish();
     await vi.waitFor(() => expect(service.hasActiveWorkForPath(raw.sessionFile)).toBe(false));
@@ -68,7 +69,24 @@ describe("generic prompt admission and settled interruption", () => {
   it("does not fabricate admission if a prompt settles without the SDK callback", async () => {
     const { raw, service } = await fixture();
     raw.prompt = vi.fn(async () => {});
-    await expect(service.prompt(raw.sessionId, prompt)).rejects.toMatchObject({ status: 503 });
+    await expect(service.prompt(raw.sessionId, prompt)).resolves.toEqual({ sessionId: "parent", admission: "unknown" });
+  });
+
+  it("keeps late callback epoch cancellation after returning an unknown receipt", async () => {
+    const { raw, service } = await fixture();
+    let late!: () => void;
+    raw.prompt = vi.fn(async (_text, options) => { late = () => options?.preflightResult?.(true); });
+    await expect(service.prompt(raw.sessionId, prompt)).resolves.toEqual({ sessionId: "parent", admission: "unknown" });
+    await service.abort(raw.sessionId, "idle");
+    expect(late).toThrow("canceled before admission");
+    raw.prompt = vi.fn(async (_text, options) => { options?.preflightResult?.(true); });
+    await expect(service.prompt(raw.sessionId, prompt)).resolves.toMatchObject({ accepted: true, admission: "confirmed" });
+  });
+
+  it("returns unknown for an SDK error without definitive callback evidence", async () => {
+    const { raw, service } = await fixture();
+    raw.prompt = vi.fn(async () => { throw new Error("SDK outcome uncertain"); });
+    await expect(service.prompt(raw.sessionId, prompt)).resolves.toEqual({ sessionId: "parent", admission: "unknown" });
   });
 
   it("keeps late preflight owned after Stop, while metadata/shell/compact retain baseline behavior", async () => {
@@ -82,7 +100,6 @@ describe("generic prompt admission and settled interruption", () => {
     await vi.waitFor(() => expect(raw.prompt).toHaveBeenCalledOnce());
     await service.abort(raw.sessionId);
     expect(service.hasActiveWorkForPath(raw.sessionFile)).toBe(false);
-    await expect(service.prompt(raw.sessionId, prompt)).rejects.toMatchObject({ status: 409, recoveryRequired: true });
     await service.rename(raw.sessionId, "Renamed");
     await service.setModel(raw.sessionId, "test", "model");
     raw.executeBash = vi.fn(async () => ({ output: "ok", exitCode: 0, cancelled: false, truncated: false }));
@@ -96,7 +113,7 @@ describe("generic prompt admission and settled interruption", () => {
     expect(idle).toBe(false); // raw idle is not pending-host-call settlement
     admit(); await rejected;
     expect(run).not.toHaveBeenCalled();
-    expect(await stopped).toEqual({ sessionId: "parent", idle: true });
+    expect(await stopped).toEqual({ sessionId: "parent", idle: true, pendingMessageCount: null });
   });
 
   it("retains pending ownership after an idle timeout; never clears human steering", async () => {
@@ -105,55 +122,58 @@ describe("generic prompt admission and settled interruption", () => {
     raw.clearQueue = vi.fn();
     raw.prompt = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
     await service.prompt(raw.sessionId, { ...prompt, waitFor: undefined });
-    await expect(service.abort(raw.sessionId, "idle")).rejects.toMatchObject({ status: 503, recoveryRequired: true });
-    await expect(service.prompt(raw.sessionId, prompt)).rejects.toMatchObject({ status: 409 });
+    await expect(service.abort(raw.sessionId, "idle")).rejects.toMatchObject({ status: 503 });
+    raw.prompt = vi.fn(async (_text, options) => { options?.preflightResult?.(true); });
+    await expect(service.prompt(raw.sessionId, prompt)).resolves.toMatchObject({ admission: "confirmed" });
     expect(raw.clearQueue).not.toHaveBeenCalled();
     finish();
     await expect(service.abort(raw.sessionId, "idle")).resolves.toMatchObject({ idle: true });
   });
 
-  it("keeps ambiguous late streaming enqueue pending until SDK idle and empty user queue", async () => {
+  it("preserves a steer queued after Stop and lets an ordinary prompt consume it", async () => {
     const { raw, service } = await fixture();
-    raw.isStreaming = true; raw.pendingMessageCount = 1;
+    raw.isStreaming = true; raw.pendingMessageCount = 0;
+    const userQueue: string[] = [];
+    raw.clearQueue = vi.fn();
     let admit!: () => void;
     raw.prompt = vi.fn((_text, options) => new Promise<void>((resolve, reject) => {
       admit = () => { try { options?.preflightResult?.(true); resolve(); } catch (error) { reject(error); } };
     }));
-    const rejected = expect(service.prompt(raw.sessionId, prompt)).rejects.toMatchObject({ status: 503 });
+    const receipt = service.prompt(raw.sessionId, prompt);
     await vi.waitFor(() => expect(raw.prompt).toHaveBeenCalledOnce());
     await service.abort(raw.sessionId);
-    admit(); await rejected;
-    await expect(service.abort(raw.sessionId, "idle")).rejects.toMatchObject({ status: 503 });
-    Object.defineProperty(raw, "isIdle", { value: true }); raw.pendingMessageCount = 0;
-    await expect(service.abort(raw.sessionId, "idle")).resolves.toMatchObject({ idle: true });
+    // SDK ordering: input handlers return while still streaming, queue mutation
+    // occurs BEFORE preflightResult. Stop's initial clear has already happened.
+    userQueue.push("human steer"); raw.pendingMessageCount = 1;
+    admit();
+    expect(await receipt).toMatchObject({ admission: "unknown" });
+    raw.isStreaming = false;
+    await expect(service.abort(raw.sessionId, "idle")).resolves.toMatchObject({ idle: true, pendingMessageCount: 1 });
+    await expect(service.navigate(raw.sessionId, "earlier", {})).resolves.toMatchObject({ cancelled: false });
+    await expect(service.reloadExtensions(raw.sessionId)).rejects.toMatchObject({ status: 404 }); // baseline: fixture has no loader
+    raw.agent.state.messages.push({ role: "assistant", content: [], stopReason: "error", errorMessage: "controlled failure" });
+    raw.retryFromFailure = vi.fn(async () => {});
+    await expect(service.retry(raw.sessionId)).resolves.toEqual({ sessionId: "parent" });
+    await vi.waitFor(() => expect(raw.retryFromFailure).toHaveBeenCalledOnce());
+    raw.prompt = vi.fn(async (_text, options) => {
+      options?.preflightResult?.(true);
+      expect(userQueue.shift()).toBe("human steer"); raw.pendingMessageCount = 0;
+    });
+    await expect(service.prompt(raw.sessionId, { ...prompt, waitFor: undefined })).resolves.toEqual({ sessionId: "parent" });
+    expect(raw.clearQueue).not.toHaveBeenCalled();
+    await expect(service.abort(raw.sessionId, "idle")).resolves.toMatchObject({ idle: true, pendingMessageCount: 0 });
   });
 
-  it("waits for pending host preflight during disposal and gates only lifecycle-sensitive work", async () => {
-    const { raw, service } = await fixture();
-    let finish!: () => void;
-    raw.prompt = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
-    await service.prompt(raw.sessionId, { ...prompt, waitFor: undefined });
-    let disposed = false;
-    const disposal = service.disposeAll().then(() => { disposed = true; });
-    await Promise.resolve();
-    expect(disposed).toBe(false);
-    await expect(service.prompt(raw.sessionId, prompt)).rejects.toMatchObject({ status: 409 });
-    await service.rename(raw.sessionId, "Still mutable");
-    await service.setModel(raw.sessionId, "test", "model");
-    finish(); await disposal;
-  });
-
-  it("retains a timed-out retiring runtime until pending host prompt settlement", async () => {
+  it("disposes without implicit abort or waiting for pending host preflight (main behavior)", async () => {
     const { raw, service } = await fixture(10);
     let finish!: () => void;
     raw.prompt = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
+    const disposed = vi.fn(); Object.assign(raw, { dispose: disposed });
     await service.prompt(raw.sessionId, { ...prompt, waitFor: undefined });
-    await expect(service.disposeAll()).rejects.toMatchObject({ status: 503, recoveryRequired: true });
-    expect(await service.require(raw.sessionId)).toBe(raw);
-    expect((await service.state(raw.sessionId)).sessionId).toBe(raw.sessionId);
-    await expect(service.prompt(raw.sessionId, prompt)).rejects.toMatchObject({ status: 409 });
-    await expect(service.disposeAll()).rejects.toMatchObject({ status: 503 });
-    finish(); await service.disposeAll();
+    await service.disposeAll();
+    expect(disposed).toHaveBeenCalledOnce();
+    expect(raw.abort).not.toHaveBeenCalled();
+    finish();
   });
 
   it("allows independent prompting after admitted Stop without abandoning the old host call", async () => {
@@ -167,15 +187,15 @@ describe("generic prompt admission and settled interruption", () => {
     });
     await service.prompt(raw.sessionId, prompt);
     await service.abort(raw.sessionId);
-    await expect(service.prompt(raw.sessionId, prompt)).resolves.toMatchObject({ admission: "accepted" });
-    await expect(service.navigate(raw.sessionId, "earlier", {})).rejects.toMatchObject({ status: 409 });
+    await expect(service.prompt(raw.sessionId, prompt)).resolves.toMatchObject({ admission: "confirmed" });
+    await expect(service.navigate(raw.sessionId, "earlier", {})).resolves.toMatchObject({ cancelled: false });
     finish();
     await expect(service.abort(raw.sessionId, "idle")).resolves.toMatchObject({ idle: true });
   });
 
   it.each(["steer", "followUp"])("treats streaming %s admission as queue acceptance only", async mode => {
     const { raw, service } = await fixture(); raw.isStreaming = true;
-    expect(await service.prompt(raw.sessionId, { ...prompt, mode })).toMatchObject({ admission: "accepted" });
+    expect(await service.prompt(raw.sessionId, { ...prompt, mode })).toMatchObject({ admission: "confirmed" });
     expect(vi.mocked(raw.prompt).mock.calls[0][1]).toMatchObject({ streamingBehavior: mode });
     expect(raw.agent.state.messages).toEqual([]);
   });
@@ -217,7 +237,7 @@ describe("generic prompt admission and settled interruption", () => {
       vi.spyOn(modelRuntime, "hasConfiguredAuth").mockReturnValue(false);
       vi.spyOn(modelRuntime, "checkAuth").mockImplementation(async () => { entered(); await gate; return auth; });
       const { session } = await createAgentSession({ cwd, agentDir: cwd, modelRuntime, model, settingsManager: SettingsManager.inMemory(), sessionManager: SessionManager.open(join(cwd, "parent.jsonl")), resourceLoader });
-      session.agent.streamFn = providerRun;
+      session.agent.streamFunction = providerRun;
       return session as unknown as PiWebSession;
     });
     const rejected = expect(service.prompt(raw.sessionId, prompt)).rejects.toMatchObject({ status: 409 });
@@ -230,6 +250,103 @@ describe("generic prompt admission and settled interruption", () => {
     expect(await stopped).toMatchObject({ idle: true });
     expect(providerRun).not.toHaveBeenCalled();
     expect(raw.sessionManager.getBranch?.().some((entry: any) => entry.message?.role === "user")).toBe(false);
+  });
+
+  it("preserves a real SDK steer queued by an input handler after Stop", async () => {
+    let entered!: () => void; let release!: () => void;
+    const checking = new Promise<void>(resolve => { entered = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const stream = createAssistantMessageEventStream();
+    let complete!: () => void;
+    let runs = 0;
+    const { raw, service } = await fixture(undefined, async cwd => {
+      const resourceLoader = new DefaultResourceLoader({
+        cwd, agentDir: cwd, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+        extensionFactories: [pi => { pi.on("input", async event => {
+          if (event.text === "queued steer") { entered(); await gate; }
+          return { action: "continue" };
+        }); }],
+      });
+      await resourceLoader.reload();
+      const modelRuntime = await ModelRuntime.create({ authPath: join(cwd, "auth.json"), modelsPath: null, refreshOnCreate: false });
+      await modelRuntime.setRuntimeApiKey("openai", "offline-test-key");
+      const model = modelRuntime.getAvailableSnapshot().find(model => model.provider === "openai")!;
+      const { session } = await createAgentSession({ cwd, agentDir: cwd, modelRuntime, model, settingsManager: SettingsManager.inMemory(), sessionManager: SessionManager.open(join(cwd, "parent.jsonl")), resourceLoader });
+      session.agent.streamFunction = () => {
+        runs++;
+        const result = runs === 1 ? stream : createAssistantMessageEventStream();
+        const message: AssistantMessage = {
+          role: "assistant", content: [], api: model.api, provider: model.provider, model: model.id,
+          stopReason: runs === 1 ? "aborted" : "stop", timestamp: Date.now(),
+          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        };
+        if (runs === 1) complete = () => { result.push({ type: "error", reason: "aborted", error: message }); };
+        else result.push({ type: "done", reason: "stop", message });
+        return result;
+      };
+      return session as unknown as PiWebSession;
+    });
+    await service.prompt(raw.sessionId, prompt);
+    await vi.waitFor(() => expect(runs).toBe(1));
+    const receipt = service.prompt(raw.sessionId, { ...prompt, message: "queued steer" });
+    await checking;
+    await service.abort(raw.sessionId); // SDK abort remains pending on our controlled stream
+    expect(raw.isStreaming).toBe(true);
+    release();
+    expect(await receipt).toMatchObject({ admission: "unknown" });
+    expect(raw.pendingMessageCount).toBe(1);
+    complete();
+    await expect(service.abort(raw.sessionId, "idle")).resolves.toMatchObject({ idle: true, pendingMessageCount: 1 });
+    await service.prompt(raw.sessionId, { ...prompt, message: "ordinary next prompt", waitFor: undefined });
+    await vi.waitFor(() => expect(raw.pendingMessageCount).toBe(0));
+    await service.abort(raw.sessionId, "idle");
+    expect(raw.sessionManager.getBranch?.().some((entry: any) => entry.message?.role === "user" && JSON.stringify(entry.message).includes("queued steer"))).toBe(true);
+  });
+
+  it("returns unknown for a real SDK agent_settled deferred prompt, which runs later", async () => {
+    let onSettled = async () => {};
+    let second = false;
+    let receipt: unknown;
+    const providerRun = vi.fn(() => { throw new Error("offline controlled provider failure"); });
+    const { raw, service } = await fixture(undefined, async cwd => {
+      const resourceLoader = new DefaultResourceLoader({
+        cwd, agentDir: cwd, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+        extensionFactories: [pi => { pi.on("agent_settled", async () => { await onSettled(); }); }],
+      });
+      await resourceLoader.reload();
+      const modelRuntime = await ModelRuntime.create({ authPath: join(cwd, "auth.json"), modelsPath: null, refreshOnCreate: false });
+      await modelRuntime.setRuntimeApiKey("openai", "offline-test-key");
+      const model = modelRuntime.getAvailableSnapshot().find(model => model.provider === "openai");
+      const { session } = await createAgentSession({ cwd, agentDir: cwd, modelRuntime, model, settingsManager: SettingsManager.inMemory(), sessionManager: SessionManager.open(join(cwd, "parent.jsonl")), resourceLoader });
+      session.agent.streamFunction = providerRun;
+      return session as unknown as PiWebSession;
+    });
+    onSettled = async () => {
+      if (second) return;
+      second = true;
+      // Public extension hook holds the SDK's settled emission open while the
+      // host submits another prompt. No private SDK methods/flags are touched.
+      receipt = await service.prompt(raw.sessionId, { ...prompt, message: "deferred task" });
+      expect(receipt).toEqual({ sessionId: "parent", admission: "unknown" });
+      expect(providerRun).toHaveBeenCalledOnce();
+    };
+    await service.prompt(raw.sessionId, prompt);
+    await vi.waitFor(() => expect(providerRun).toHaveBeenCalledTimes(2));
+    expect(receipt).toEqual({ sessionId: "parent", admission: "unknown" });
+    await service.abort(raw.sessionId, "idle");
+    expect(raw.sessionManager.getBranch?.().filter((entry: any) => entry.message?.role === "user")).toHaveLength(2);
+  });
+
+  it("awaits the actual SDK abort promise in opt-in idle mode", async () => {
+    const { raw, service } = await fixture();
+    let finish!: () => void;
+    raw.abort = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
+    let idle = false;
+    const request = service.abort(raw.sessionId, "idle").then(result => { idle = true; return result; });
+    await vi.waitFor(() => expect(raw.abort).toHaveBeenCalledOnce());
+    expect(idle).toBe(false);
+    finish();
+    expect(await request).toMatchObject({ idle: true, pendingMessageCount: null });
   });
 
   it("propagates abort rejection instead of returning idle", async () => {

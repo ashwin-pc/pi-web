@@ -17,7 +17,7 @@ import { EphemeralCaptureStore } from "../extensions/captureStore.js";
 import type { ResilientResourceLoader } from "../extensions/resilientLoader.js";
 import { mapPiEvent } from "./piEventMap.js";
 import { PiSessionHandle } from "./piHandle.js";
-import { PromptLifecycle, type PromptOperation } from "./promptLifecycle.js";
+import { PromptLifecycle, withSettleTimeout } from "./promptLifecycle.js";
 import { resolveRawTranscriptImage } from "./transcriptImages.js";
 import { createSettingsStore } from "../settings.js";
 import type {
@@ -61,7 +61,7 @@ function isMissingPath(error: unknown): boolean {
 }
 
 export class SessionServiceError extends Error {
-  constructor(message: string, readonly status = 400, readonly recoveryRequired = false) { super(message); }
+  constructor(message: string, readonly status = 400) { super(message); }
 }
 
 export interface SessionDefaults {
@@ -453,7 +453,7 @@ export class LocalSessionService implements SessionService {
   }
 
   private waitForSettlement(operation: Promise<unknown>, label: string) {
-    return new PromptLifecycle((message, status, recovery) => new SessionServiceError(message, status, recovery)).wait(operation, label, this.operationSettleTimeoutMs);
+    return withSettleTimeout(operation, label, this.operationSettleTimeoutMs, (message, status) => new SessionServiceError(message, status));
   }
 
   async state(sessionId: string) { return this.projectState(await this.require(sessionId)); }
@@ -681,14 +681,12 @@ export class LocalSessionService implements SessionService {
 
   async prompt(sessionId: string, input: SessionPromptInput) {
     const value = await this.require(sessionId);
-    this.liveSessions.get(sessionPathKey(value))?.prompts.assertPrompt(value);
-    await this.startSessionPrompt(value, input);
-    return { sessionId: value.sessionId, ...(input.waitFor === "admission" ? { admission: "accepted" as const } : {}) };
+    const admission = await this.startSessionPrompt(value, input);
+    return { sessionId: value.sessionId, ...(admission ? { admission, ...(admission === "confirmed" ? { accepted: true as const } : {}) } : {}) };
   }
 
   async retry(sessionId: string) {
     const value = await this.require(sessionId);
-    this.liveSessions.get(sessionPathKey(value))?.prompts.assertPrompt(value);
     await this.startSessionRetry(value);
     return { sessionId: value.sessionId };
   }
@@ -699,10 +697,11 @@ export class LocalSessionService implements SessionService {
       await this.waitForSettlement(this.abortSession(value, true).then(async () => {
         const entry = this.liveSessions.get(sessionPathKey(value));
         await entry?.prompts.settle();
-        if (entry?.prompts.requiresRecovery(value)) throw new SessionServiceError("Canceled prompt queue ownership is ambiguous; wait for SDK idle and an empty user queue or restart the server", 503, true);
       }), "Session interruption");
     } else void this.abortSession(value);
-    return { sessionId: value.sessionId, ...(waitFor === "idle" ? { idle: true as const } : {}) };
+    if (waitFor !== "idle") return { sessionId: value.sessionId };
+    const pending = value.pendingMessageCount;
+    return { sessionId: value.sessionId, idle: true as const, pendingMessageCount: typeof pending === "number" && Number.isFinite(pending) ? pending : null };
   }
 
   async abortCompaction(sessionId: string) {
@@ -728,10 +727,8 @@ export class LocalSessionService implements SessionService {
 
   async navigate(sessionId: string, targetId: string, options: Record<string, unknown>): Promise<NavigationResult> {
     const value = await this.require(sessionId);
-    this.liveSessions.get(sessionPathKey(value))?.prompts.assertPrompt(value);
     if (value.isStreaming) throw new SessionServiceError("Wait for the current response to finish before navigating the tree", 409);
     if (value.isCompacting) throw new SessionServiceError("Wait for the current compaction to finish before navigating the tree", 409);
-    if (this.liveSessions.get(sessionPathKey(value))?.prompts.hasWork) throw new SessionServiceError("Wait for active session work to finish before navigating the tree", 409);
     if (!value.navigateTree) throw new SessionServiceError("Tree navigation is not available");
     return this.withWorkLease(value, "navigate", "general", async () => {
       const result = await value.navigateTree!(targetId, options as any);
@@ -818,7 +815,6 @@ export class LocalSessionService implements SessionService {
 
   async reloadExtensions(sessionId: string) {
     const value = this.openExtensionSession(sessionId);
-    this.liveSessions.get(sessionPathKey(value))?.prompts.assertPrompt(value);
     if (value.isStreaming) throw new SessionServiceError("Wait for the current response to finish before retrying extensions.", 409);
     if (value.isCompacting) throw new SessionServiceError("Wait for compaction to finish before retrying extensions.", 409);
     const loader = this.productionFactory.loaderFor(value);
@@ -1035,7 +1031,7 @@ export class LocalSessionService implements SessionService {
     if (!key || this.liveSessions.get(key)?.session === value) return value;
     const handle = this.runtimeFor(value);
     handle.subscribe((event) => this.handlePiEvent(value, event));
-    this.liveSessions.set(key, { session: value, handle, viewerClientIds: new Set(), workLeases: new Map(), prompts: new PromptLifecycle((message, status, recovery) => new SessionServiceError(message, status, recovery)) });
+    this.liveSessions.set(key, { session: value, handle, viewerClientIds: new Set(), workLeases: new Map(), prompts: new PromptLifecycle((message, status) => new SessionServiceError(message, status)) });
     this.liveById.set(value.sessionId, value);
     if (value.sessionFile) this.sessionLocations.set(value.sessionId, { path: resolve(value.sessionFile), cwd: resolve(this.sessionCwd(value)) });
     this.rememberSessionName(value);
@@ -1173,11 +1169,11 @@ export class LocalSessionService implements SessionService {
     this.emitRuntime(value, "changed");
   }
 
-  private async withWorkLease<T>(value: PiWebSession, label: string, kind: WorkLeaseKind, operation: (lease?: PromptOperation) => T | Promise<T>, trackPrompt = false): Promise<T> {
+  private async withWorkLease<T>(value: PiWebSession, label: string, kind: WorkLeaseKind, operation: () => T | Promise<T>, trackPrompt = false): Promise<T> {
     const entry = this.liveSessions.get(sessionPathKey(value));
     const safety = trackPrompt ? entry?.prompts.begin() : undefined;
     const token = this.acquireWorkLease(value, label, kind);
-    try { return await operation(safety); }
+    try { return await operation(); }
     finally { safety?.finish(); this.releaseWorkLease(value, token); }
   }
 
@@ -1223,45 +1219,28 @@ export class LocalSessionService implements SessionService {
 
   private async disposeLiveSession(key: string, reason: "idle" | "delete" | "reset", force = false) {
     const entry = this.liveSessions.get(key);
-    if (!entry || (!entry.prompts.retirement && !force && this.shouldKeepLiveSession(entry))) return;
-    if (!entry.prompts.retirement) {
-      entry.disposing = true;
-      this.cancelLiveSessionCleanup(entry);
-      const value = entry.session;
-      // Keep this one retirement promise after a timeout. Its old runtime must
-      // not be replaced while a delayed hook can still append. Reads and Stop
-      // remain available; retries join the same retirement instead of overlapping.
-      const retirement = entry.prompts.retire(async () => {
-        await entry.handle.interrupt();
-        // Lifetime-only dialogs/capture cannot append on behalf of the host;
-        // shutdown invalidates their UI contexts rather than waiting 120 seconds.
-        await entry.prompts.settle();
-        for (const lease of entry.workLeases.values()) this.clearTimer(lease.watchdogTimer);
-        entry.workLeases.clear();
-        const sessionId = value.sessionId;
-        const sessionFile = value.sessionFile || key;
-        for (const [clientId, lease] of this.viewerLeases) {
-          if (lease.sessionKey !== key) continue;
-          this.clearTimer(lease.releaseTimer);
-          this.viewerLeases.delete(clientId);
-          for (const connection of lease.sockets) this.viewerConnections.delete(connection);
-          lease.sockets.clear();
-        }
-        await entry.handle.dispose(reason);
-        this.webUiBridge.releaseSessionSettings(value);
-        this.liveSessions.delete(key);
-        this.pendingPromptCorrelations.delete(key);
-        if (this.liveById.get(sessionId) === value) this.liveById.delete(sessionId);
-        this.emit({ type: "shutdown", sessionId, sessionFile, sessionKey: key });
-      });
-      // Observe late rejection even after the bounded caller stopped waiting.
-      void retirement.then(() => { entry.disposing = false; }, error => {
-        entry.disposing = false;
-        this.emitError(value, error);
-      });
+    if (!entry || entry.disposing || (!force && this.shouldKeepLiveSession(entry))) return;
+    entry.disposing = true;
+    entry.prompts.stop();
+    this.cancelLiveSessionCleanup(entry);
+    for (const lease of entry.workLeases.values()) this.clearTimer(lease.watchdogTimer);
+    entry.workLeases.clear();
+    const value = entry.session;
+    const sessionId = value.sessionId;
+    const sessionFile = value.sessionFile || key;
+    for (const [clientId, lease] of this.viewerLeases) {
+      if (lease.sessionKey !== key) continue;
+      this.clearTimer(lease.releaseTimer);
+      this.viewerLeases.delete(clientId);
+      for (const connection of lease.sockets) this.viewerConnections.delete(connection);
+      lease.sockets.clear();
     }
-    try { await entry.prompts.wait(entry.prompts.retirement!, "Session disposal", this.operationSettleTimeoutMs); }
-    finally { entry.disposing = false; }
+    await entry.handle.dispose(reason);
+    this.webUiBridge.releaseSessionSettings(value);
+    this.liveSessions.delete(key);
+    this.pendingPromptCorrelations.delete(key);
+    if (this.liveById.get(sessionId) === value) this.liveById.delete(sessionId);
+    this.emit({ type: "shutdown", sessionId, sessionFile, sessionKey: key });
   }
 
   private rememberSessionLocation(info: { id: string; path: string; cwd?: string }, cwd = this.deps.globalCwd()) {
@@ -1479,37 +1458,57 @@ export class LocalSessionService implements SessionService {
   private async startSessionPrompt(value: PiWebSession, input: SessionPromptInput) {
     const message = input.message || defaultPromptForAttachments(input.attachments);
     const promptText = serializeAttachmentMarkup(message, input.attachments);
-    let accept!: () => void;
+    let accept!: (value: "confirmed" | "unknown") => void;
     let reject!: (error: unknown) => void;
-    const admission = input.waitFor === "admission" ? new Promise<void>((resolve, fail) => { accept = resolve; reject = fail; }) : undefined;
+    const admission = input.waitFor === "admission" ? new Promise<"confirmed" | "unknown">((resolve, fail) => { accept = resolve; reject = fail; }) : undefined;
+    let definitiveRejection = false;
+    let queuedCancellation = false;
     if (!this.deps.sessionFactory?.isMock && input.clientMessageId && input.sourceClientId) this.rememberPromptCorrelation(sessionPathKey(value), { clientMessageId: input.clientMessageId, sourceClientId: input.sourceClientId, createdAt: Date.now() });
     const promptSessionFile = value.sessionFile;
     const runtimeEntry = this.liveSessions.get(sessionPathKey(value));
     const abortEpoch = runtimeEntry?.prompts.epoch;
     const streamingBehavior = value.isStreaming ? input.mode : undefined;
-    void this.withWorkLease(value, "prompt", "general", operation => {
+    void this.withWorkLease(value, "prompt", "general", () => {
       if (!value.isStreaming && !value.isCompacting) this.emitRuntime(value, "ensure");
       return this.runtimeFor(value).prompt(promptText, {
         ...(streamingBehavior ? { streamingBehavior } : {}),
         preflightResult: (success: boolean) => {
-          if (!success) return;
-          runtimeEntry?.prompts.admitted(operation, abortEpoch, streamingBehavior !== undefined || value.isStreaming);
-          if (admission) accept();
+          if (!success) {
+            // SDK can report false while unwinding a true callback that threw
+            // AFTER queue mutation. That does not undo the queued steer.
+            if (!queuedCancellation) definitiveRejection = true;
+            return;
+          }
+          const queued = streamingBehavior !== undefined || value.isStreaming;
+          try { runtimeEntry?.prompts.admitted(abortEpoch, queued); }
+          catch (error) {
+            queuedCancellation = queued;
+            definitiveRejection = !queued;
+            if (admission && definitiveRejection) reject(error);
+            throw error;
+          }
+          if (admission) accept("confirmed");
         },
       });
     }, true).then(() => {
-      // Real SDK paths call preflightResult even for consumed extension commands.
-      // A missing callback must not turn a completed stub into false admission.
-      if (admission) reject(new SessionServiceError("Prompt completed without admission confirmation", 503));
+      // SDK agent_settled deferral returns before running preflight. Keep the
+      // callback alive for epoch cancellation, but never encourage a resend.
+      if (admission) {
+        if (definitiveRejection) reject(new SessionServiceError("Prompt rejected before admission", 409));
+        else accept("unknown");
+      }
     }).catch((error) => {
-      if (admission) reject(error);
+      if (admission) {
+        if (definitiveRejection) reject(error);
+        else accept("unknown");
+      }
       if (!this.deps.sessionFactory?.isMock && input.clientMessageId) this.forgetPromptCorrelation(sessionPathKey(value), input.clientMessageId);
       this.emitError(value, error, input.clientMessageId);
     }).finally(() => {
       const lastMessage = Array.isArray(value.agent?.state?.messages) ? value.agent.state.messages.at(-1) : undefined;
       this.emitRuntime(value, "completed", promptSessionFile, isAssistantAbortedMessage(lastMessage));
     });
-    if (admission) await admission;
+    return admission ? await admission : undefined;
   }
 
   private trailingRetryTarget(value: PiWebSession): RetrySessionTarget | undefined {

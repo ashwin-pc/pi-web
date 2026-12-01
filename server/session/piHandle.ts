@@ -61,8 +61,6 @@ export class PiSessionHandle {
   }
 
   private async disposeOnce(reason: string) {
-    // SDK dispose only signals abort; await idle before releasing the runtime.
-    await this.interrupt();
     const runner = this.raw.extensionRunner as (PiWebSession["extensionRunner"] & {
       hasHandlers?(name: string): boolean;
       emit?(event: { type: "session_shutdown"; reason: "quit" }): Promise<unknown>;

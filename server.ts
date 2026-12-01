@@ -1459,7 +1459,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
           sourceClientId,
           ...(body.waitFor === "admission" ? { waitFor: "admission" as const } : {}),
         });
-        return sendJson(res, body.waitFor === "admission" ? 200 : 202, { ok: true, ...result });
+        return sendJson(res, result.admission === "confirmed" ? 200 : 202, { ok: true, ...result });
       }
 
       if (method === "POST" && url.pathname === "/api/session/retry") {
@@ -1553,7 +1553,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
     serveStatic(req, res);
   } catch (error) {
     const status = error instanceof SessionUiStateUnavailableError || error instanceof AuthStoreBusyError ? 503 : error instanceof SessionServiceError || error instanceof HttpError ? error.status : 500;
-    sendJson(res, status, { ok: false, error: error instanceof Error ? error.message : String(error), ...(error instanceof SessionServiceError && error.recoveryRequired ? { recoveryRequired: true } : {}) });
+    sendJson(res, status, { ok: false, error: error instanceof Error ? error.message : String(error) });
   }
 }));
 

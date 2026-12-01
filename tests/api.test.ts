@@ -1331,7 +1331,7 @@ describe("additional API coverage", () => {
       body: JSON.stringify({ message: "slow admission receipt", waitFor: "admission" }),
     });
     expect(admitted.status).toBe(200);
-    expect(await admitted.json()).toMatchObject({ ok: true, admission: "accepted" });
+    expect(await admitted.json()).toMatchObject({ ok: true, accepted: true, admission: "confirmed" });
     const messages = await (await fetch(`${baseUrl}/api/messages`)).json();
     expect(JSON.stringify(messages)).not.toContain("pi-web-dispatch");
     const branch = await fetch(`${baseUrl}/api/messages?scope=branch`);
@@ -1344,7 +1344,7 @@ describe("additional API coverage", () => {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ waitFor: "idle" }),
     });
     expect(idle.status).toBe(200);
-    expect(await idle.json()).toMatchObject({ ok: true, idle: true });
+    expect(await idle.json()).toMatchObject({ ok: true, idle: true, pendingMessageCount: null });
     const invalid = await fetch(`${baseUrl}/api/prompt`, {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ message: "must not submit", waitFor: "invalid" }),
@@ -1369,7 +1369,10 @@ describe("additional API coverage", () => {
       body: JSON.stringify({}),
     });
     expect(abortRes.status).toBe(202);
-    expect((await abortRes.json()).ok).toBe(true);
+    const legacyAbort = await abortRes.json();
+    expect(legacyAbort.ok).toBe(true);
+    expect(legacyAbort).not.toHaveProperty("idle");
+    expect(legacyAbort).not.toHaveProperty("pendingMessageCount");
 
     const state = await (await fetch(`${baseUrl}/api/state`)).json();
     expect(state.isStreaming).toBe(false);
