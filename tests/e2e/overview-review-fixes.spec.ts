@@ -2,12 +2,10 @@ import { expect, test, type Page } from "@playwright/test";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
 import { openAllLaneOverview } from "./helpers/sessionOverview.js";
 import { sessionLaneMeta } from "../../src/sessions/lanes.js";
-import { panelOverlayModeQuery } from "../../src/layout/responsive.js";
-import { settleForAutomaticRead } from "./helpers/automaticRead.js";
+import { seedOverviewHistory } from "./helpers/overviewHistory.js";
 const now = "2026-01-01T00:00:00.000Z";
 const unread = async (page: Page, id = "mock-current") => {
   await page.request.post("/api/session-ui-state/unread", { data: { sessionId: id } });
-  if (id === "mock-current") await settleForAutomaticRead(page, id);
 };
 const unreadIds = async (page: Page) => (await (await page.request.get("/api/session-ui-state")).json()).sessionUiState.sessionUnreadStates.map((entry: { sessionId: string }) => entry.sessionId);
 test.beforeEach(async ({ page }) => {
@@ -31,25 +29,24 @@ for (const destination of ["session", "Recents", "inspector"] as const) test(`${
   if (destination === "Recents") await page.getByRole("button", { name: "Recents", exact: true }).click();
   else if (destination === "session") await page.locator('.sessionLaneDrawerCard[data-session-id="mock-older"] .sessionLaneDrawerItem').click();
   else { await page.locator('.sessionLaneDrawerCard[data-session-id="mock-older"] .sessionLaneDrawerActions').click(); await page.locator(".sessionInspector").getByRole("button", { name: "↗ Open", exact: true }).click(); }
-  await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
   if (destination === "Recents") {
-    if (await page.evaluate(query => matchMedia(query).matches, panelOverlayModeQuery)) {
-      expect(await unreadIds(page)).toContain("mock-current"); expect(reads).not.toContain("mock-current");
-    } else await expect.poll(() => unreadIds(page)).not.toContain("mock-current");
+    await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
+    expect(await unreadIds(page)).toContain("mock-current"); expect(reads).toEqual([]);
     await page.locator("#sessionCloseButton").click();
-    await expect.poll(() => unreadIds(page)).not.toContain("mock-current");
+    await expect(page.locator(".sessionLaneDrawer")).toBeVisible(); expect(reads).toEqual([]);
   } else {
+    await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
     await expect(page.locator("#statusTitle")).toHaveText("Older mock session"); await expect.poll(() => unreadIds(page)).not.toContain("mock-older");
     expect(await unreadIds(page)).toContain("mock-current"); expect(reads).not.toContain("mock-current");
   }
 });
-test("saved-open dismissal reads current, while background dismissal does not", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("pi-web.session-overview.v1", JSON.stringify({ version: 1, open: true, lane: "all", layout: "list", showRead: true, search: "", scrollTop: 0 })));
+test("history overview exit always opens and reads, including when the document is hidden", async ({ page }) => {
+  await seedOverviewHistory(page, { lane: "all", layout: "list", showRead: true, search: "", scrollTop: 0 });
   await page.goto("/"); await expect(page.locator(".sessionLaneDrawer")).toBeVisible(); await unread(page);
   await page.getByRole("button", { name: "Close session overview", exact: true }).click(); await expect.poll(() => unreadIds(page)).not.toContain("mock-current");
   await openAllLaneOverview(page); await unread(page);
   await page.evaluate(() => Object.defineProperty(document, "hidden", { configurable: true, get: () => true }));
-  await page.getByRole("button", { name: "Close session overview", exact: true }).click(); expect(await unreadIds(page)).toContain("mock-current");
+  await page.getByRole("button", { name: "Close session overview", exact: true }).click(); await expect.poll(() => unreadIds(page)).not.toContain("mock-current");
   await page.evaluate(() => { delete (document as unknown as Record<string, unknown>).hidden; document.dispatchEvent(new Event("visibilitychange")); });
   await expect.poll(() => unreadIds(page)).not.toContain("mock-current");
 });
@@ -85,7 +82,7 @@ test("metadata patches do not persist preferences; scroll writes coalesce and cl
   await body.evaluate(el => { el.scrollTop = 350; el.dispatchEvent(new Event("scroll")); });
   await page.getByRole("button", { name: "Close session overview", exact: true }).click();
   await page.waitForTimeout(150);
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("pi-web.session-overview.v1")!).open)).toBe(false);
+  expect(await page.evaluate(() => history.state.piWebMainView.kind)).toBe("conversation");
   const closedWrites = await writes(); await unread(page); await page.waitForTimeout(150); expect(await writes()).toBe(closedWrites);
 });
 test("default hidden-read and filtered drag handles explain how to enable reordering", async ({ page }) => {

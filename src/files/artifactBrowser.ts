@@ -201,7 +201,9 @@ export function initArtifactBrowser(options: {
   }
 
   function query(path = "") {
-    const params = new URLSearchParams({ sessionId: getSessionId() });
+    const sessionId = getSessionId();
+    if (!sessionId) throw new Error("Session context is unavailable. Open a conversation to browse its artifacts.");
+    const params = new URLSearchParams({ sessionId });
     if (path) params.set("path", path);
     return params;
   }
@@ -217,9 +219,7 @@ export function initArtifactBrowser(options: {
     const relative = artifactRelativePath(path);
     const encoded = relative.split("/").filter(Boolean).map(encodeURIComponent).join("/");
     const sessionId = getSessionId();
-    return sessionId
-      ? `/api/session-artifacts/${encodeURIComponent(sessionId)}/${encoded}`
-      : `/api/artifacts/${encoded}`;
+    return sessionId ? `/api/session-artifacts/${encodeURIComponent(sessionId)}/${encoded}` : "";
   }
 
   function clearDeferredPreviews() {
@@ -300,6 +300,7 @@ export function initArtifactBrowser(options: {
     const kind = artifactKind(entry.path);
     host.className = `artifactGalleryCardVisual artifactGalleryCardVisual--${kind}`;
     const url = artifactUrl(entry.path);
+    if (!url) { host.textContent = "Session context unavailable"; return; }
     if (kind === "image") {
       const image = document.createElement("img"); image.alt = ""; image.loading = "lazy"; image.decoding = "async"; host.append(image);
       deferPreview(image, () => { image.src = url; });
@@ -426,6 +427,11 @@ export function initArtifactBrowser(options: {
     const generation = ++previewGeneration;
     const kind = artifactKind(entry.path);
     const url = artifactUrl(entry.path, entry.url);
+    if (!url) {
+      previewOpen.removeAttribute("href"); previewDownload.removeAttribute("href");
+      renderPreviewError("Session context is unavailable. Open a conversation to browse its artifacts.");
+      return;
+    }
     preview.dataset.artifactKind = kind;
     previewTitle.textContent = entry.name;
     previewOpen.href = url;

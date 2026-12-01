@@ -1,75 +1,54 @@
 import { expect, test } from "@playwright/test";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
+import { seedOverviewHistory } from "./helpers/overviewHistory.js";
 
-test("overview restores local open state and controls without reading covered session", async ({ page }) => {
+test("overview restores history view and local controls without opening or reading a session", async ({ page }) => {
   await page.request.post("/api/mock/reset");
-  await seedSessionUiState(page, { lanes: [{ sessionId: "mock-current", lane: "pinned", since: new Date().toISOString() }], sessionUnreadStates: [] });
-  await page.goto("/"); await expect(page.locator("#connectionStatus")).toBeHidden();
+  await seedSessionUiState(page, { lanes: [{ sessionId: "mock-current", lane: "pinned", since: new Date().toISOString() }] });
+  await page.goto("/?sessionId=mock-current"); await page.waitForLoadState("networkidle");
   await page.getByRole("button", { name: /^Session overview — / }).click();
-  await page.getByRole("button", { name: "List", exact: true }).click();
-  await page.getByRole("tab", { name: "All lanes", exact: true }).click();
-  await page.getByRole("button", { name: "Show read", exact: true }).click();
-  await page.getByRole("searchbox", { name: "Search lanes" }).fill("mock");
+  await page.getByRole("button", { name: "List", exact: true }).click(); await page.getByRole("tab", { name: "All lanes", exact: true }).click();
+  await page.getByRole("button", { name: "Show read", exact: true }).click(); await page.getByRole("searchbox", { name: "Search lanes" }).fill("mock");
   await page.request.post("/api/session-ui-state/unread", { data: { sessionId: "mock-current" } });
-  await expect(page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"] .sessionLaneDrawerStatus')).toHaveText("Unread");
-  const reads: string[] = [];
-  page.on("request", request => { if (request.url().endsWith("/api/session-ui-state/read")) reads.push(request.url()); });
-  await page.reload();
-  await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
-  await expect(page.locator(".sessionLaneDrawer")).toHaveAttribute("data-layout", "list");
-  await expect(page.getByRole("searchbox", { name: "Search lanes" })).toHaveValue("mock");
+  const requests: string[] = []; page.on("request", request => requests.push(new URL(request.url()).pathname));
+  await page.reload(); await expect(page.locator(".sessionLaneDrawer")).toBeVisible(); await page.waitForLoadState("networkidle");
+  await expect(page.locator(".sessionLaneDrawer")).toHaveAttribute("data-layout", "list"); await expect(page.getByRole("searchbox", { name: "Search lanes" })).toHaveValue("mock");
   await expect(page.getByRole("tab", { name: "All lanes", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("button", { name: "Show read", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"] .sessionLaneDrawerStatus')).toHaveText("Unread");
-  expect(reads).toEqual([]);
-  await page.keyboard.press("Escape"); await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
-  await page.reload(); await expect(page.locator("#connectionStatus")).toBeHidden();
-  await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
+  expect(requests.filter(path => ["/api/state", "/api/messages", "/api/session-ui-state/read"].includes(path))).toEqual([]);
+  await page.keyboard.press("Escape"); await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0); await page.waitForLoadState("networkidle");
+  await page.reload(); await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
 });
 
-test("newer open/close intent wins over a delayed saved-open startup", async ({ page }) => {
+test("slow preference initialization cannot resurrect overview after a newer session-open intent", async ({ page }) => {
   await page.request.post("/api/mock/reset");
-  await page.addInitScript(() => localStorage.setItem("pi-web.session-overview.v1", JSON.stringify({ version: 1, open: true, lane: "pinned", layout: "cards", showRead: false, search: "", scrollTop: 0 })));
-  let release!: () => void;
-  const gate = new Promise<void>(resolve => { release = resolve; });
-  let seen!: () => void;
-  const pending = new Promise<void>(resolve => { seen = resolve; });
+  await seedOverviewHistory(page, { lane: "pinned", layout: "cards", showRead: false, search: "", scrollTop: 0 });
+  let release!: () => void, entered!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; }); const held = new Promise<void>(resolve => { entered = resolve; });
   await page.route("**/api/session-ui-state", async route => {
     if (route.request().method() !== "GET") return route.continue();
-    const response = await route.fetch(); seen(); await gate; await route.fulfill({ response });
+    const response = await route.fetch(); entered(); await gate; await route.fulfill({ response });
   });
-  await page.goto("/"); await pending;
-  await page.getByRole("button", { name: /^Session overview — / }).click();
-  await page.getByRole("button", { name: "List", exact: true }).click();
-  await page.getByRole("searchbox", { name: "Search lanes" }).fill("new intent");
-  await page.getByRole("button", { name: "Close session overview", exact: true }).click();
-  await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
-  release();
-  await expect(page.locator("#connectionStatus")).toBeHidden();
-  await page.waitForTimeout(150);
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("pi-web.session-overview.v1")!).open)).toBe(false);
-  await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("pi-web.session-overview.v1")!))).toMatchObject({ open: false, layout: "list", search: "new intent" });
+  try {
+    await page.goto("/"); await held; await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
+    await page.getByRole("button", { name: "List", exact: true }).click(); await page.getByRole("searchbox").fill("new intent");
+    await page.getByRole("button", { name: "Close session overview", exact: true }).click(); await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
+    release(); await page.waitForLoadState("networkidle"); await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
+    const preferences = await page.evaluate(() => JSON.parse(localStorage.getItem("pi-web.session-overview.v1")!));
+    expect(preferences).toMatchObject({ layout: "list", search: "new intent" }); expect(preferences).not.toHaveProperty("open");
+  } finally { release(); }
 });
 
-test("unavailable initialization does not create a phantom overview cover", async ({ page }) => {
-  await page.request.post("/api/mock/reset");
-  await page.addInitScript(() => localStorage.setItem("pi-web.session-overview.v1", JSON.stringify({ version: 1, open: true, lane: "pinned", layout: "cards", showRead: false, search: "", scrollTop: 0 })));
+test("unavailable preferences do not change the history-owned overview view", async ({ page }) => {
+  await page.request.post("/api/mock/reset"); await seedOverviewHistory(page, { lane: "pinned", layout: "cards" });
   await page.route("**/api/session-ui-state", route => route.fulfill({ status: 503, json: { ok: false, error: "fixture unavailable" } }));
-  await page.goto("/");
-  await expect(page.locator("#connectionStatus")).toBeHidden();
-  await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
-  await page.getByRole("button", { name: /^Session overview — / }).click();
-  await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
-  await page.getByRole("button", { name: "Close session overview", exact: true }).click();
-  await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("pi-web.session-overview.v1")!).open)).toBe(false);
+  await page.goto("/"); await expect(page.locator(".sessionLaneDrawer")).toBeVisible(); await page.waitForLoadState("networkidle");
+  expect(await page.evaluate(() => history.state.piWebMainView.kind)).toBe("overview"); await expect(page.locator("#messages")).toBeHidden();
 });
 
-test("removed persisted lane falls back to an existing lane", async ({ page }) => {
-  await page.request.post("/api/mock/reset");
-  await page.addInitScript(() => localStorage.setItem("pi-web.session-overview.v1", JSON.stringify({ version: 1, open: true, lane: "deleted-lane", layout: "cards", showRead: false, search: "", scrollTop: 0 })));
-  await page.goto("/");
-  await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
+test("removed local lane falls back without overriding the history main view", async ({ page }) => {
+  await page.request.post("/api/mock/reset"); await seedOverviewHistory(page, { lane: "deleted-lane", layout: "cards", showRead: false });
+  await page.goto("/"); await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
   await expect(page.getByRole("tab", { name: "All lanes", exact: true })).toHaveAttribute("aria-selected", "true");
 });

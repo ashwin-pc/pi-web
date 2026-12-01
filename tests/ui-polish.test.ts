@@ -303,7 +303,7 @@ describe("configurable accent color", () => {
     expect(composerCss).toContain("--thinking-accent: var(--accent);");
     expect(sessionsCss).toContain(".sessionUnreadDot {");
     expect(sessionsCss).toContain("background: var(--accent);");
-    expect(sessionsCss).toContain('.sessionBarTab.active,\n:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard.current {\n  border-top-color: var(--accent);');
+    expect(sessionsCss).toContain('.sessionBarTab:is(.active,.return-target),\n:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard:is(.current,.return-target) {\n  border-top-color: var(--accent);');
   });
 
   it("keeps bucket colors prominent on marked session tabs", () => {

@@ -2,7 +2,6 @@ import { sessionMarkerColors, type SessionLaneId, type SessionMarkerColorId } fr
 
 export const overviewPreferencesKey = "pi-web.session-overview.v1";
 export interface OverviewPreferences {
-  open: boolean;
   lane: SessionLaneId | "all";
   layout: "cards" | "list";
   showRead: boolean;
@@ -10,26 +9,11 @@ export interface OverviewPreferences {
   bucket?: SessionMarkerColorId;
   scrollTop: number;
 }
-// One pending owner: explicit intent cancels startup, and settlement always
-// releases its temporary read guard even when canonical initialization fails.
-export function createOverviewRestoration(savedOpen: boolean) {
-  let pending = savedOpen;
-  return {
-    get pending() { return pending; },
-    cancel() { pending = false; },
-    settle(ready: boolean, restore: () => void) {
-      const shouldRestore = pending && ready;
-      pending = false;
-      if (shouldRestore) restore();
-    },
-  };
-}
 export function readOverviewPreferences(): OverviewPreferences | undefined {
   try {
     const value = JSON.parse(localStorage.getItem(overviewPreferencesKey) || "null");
     if (!value || value.version !== 1) return;
     return {
-      open: value.open === true,
       lane: ["all", "pinned", "parked", "bookmarks"].includes(value.lane) ? value.lane : "all",
       layout: value.layout === "list" ? "list" : "cards",
       showRead: value.showRead === true,

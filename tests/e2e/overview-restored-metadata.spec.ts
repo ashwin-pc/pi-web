@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
+import { seedOverviewHistory } from "./helpers/overviewHistory.js";
 
 async function seedRestoredOverview(page: Page, lane: "parked" | "bookmarks", search = "") {
   await page.request.post("/api/mock/reset");
@@ -8,10 +9,8 @@ async function seedRestoredOverview(page: Page, lane: "parked" | "bookmarks", se
     lanes: [{ sessionId: "mock-older", lane, since: now }, { sessionId: "mock-current", lane: lane === "parked" ? "bookmarks" : "parked", since: now }],
     sessionOrigins: [], sessionUnreadStates: [{ sessionId: "mock-current", unreadAt: now }],
   });
-  await page.addInitScript(({ lane, search }) => {
-    localStorage.setItem("pi-web-session-drawer-open", "false");
-    localStorage.setItem("pi-web.session-overview.v1", JSON.stringify({ version: 1, open: true, lane, search, layout: "cards", showRead: true, scrollTop: 0 }));
-  }, { lane, search });
+  await seedOverviewHistory(page, { lane, search, layout: "cards", showRead: true, scrollTop: 0 });
+  await page.addInitScript(() => localStorage.setItem("pi-web-session-drawer-open", "false"));
 }
 async function holdMetadata(page: Page) {
   let release!: () => void;
@@ -74,22 +73,22 @@ for (const intent of ["close", "deep link"] as const) test(`late restored metada
       await page.goto("/?sessionId=mock-older"); await read;
       await expect(page.locator("#statusTitle")).toHaveText("Older mock session");
     }
-    await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
+    if (intent === "close") await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
+    else await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
     held.release();
-    await page.waitForTimeout(100);
     await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
-    if (intent === "close") expect(await page.evaluate(() => JSON.parse(localStorage.getItem("pi-web.session-overview.v1")!).open)).toBe(false);
+    if (intent === "close") expect(await page.evaluate(() => history.state.piWebMainView.kind)).toBe("conversation");
     else await expect(page).toHaveURL(/sessionId=mock-older/);
   } finally { held.release(); }
 });
-test("failed metadata read neither rejects open nor strands the read guard after close", async ({ page }) => {
+test("failed metadata leaves inactive overview with a visible retry error instead of opening a default session", async ({ page }) => {
   await seedRestoredOverview(page, "parked");
   const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
   let requests = 0;
   await page.route(/\/api\/sessions(?:\?|$)/, route => { requests++; return route.fulfill({ status: 503, body: "metadata unavailable" }); });
-  await page.goto("/"); await expect(page.locator(".sessionLaneDrawer")).toBeVisible(); await expect.poll(() => requests).toBe(1);
-  await page.request.post("/api/mock/event", { data: { type: "agent_event", sessionId: "mock-current", event: { type: "agent_settled" } } });
-  const read = page.waitForRequest(request => request.url().endsWith("/api/session-ui-state/read") && request.postDataJSON()?.sessionId === "mock-current");
-  await page.getByRole("button", { name: "Close session overview", exact: true }).click(); await read;
-  await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0); expect(errors).toEqual([]);
+  await page.goto("/"); await expect(page.locator(".sessionLaneDrawer")).toBeVisible(); await expect.poll(() => requests).toBeGreaterThanOrEqual(1);
+  const reads: string[] = []; page.on("request", request => { if (request.url().endsWith("/api/session-ui-state/read")) reads.push(request.url()); });
+  await page.getByRole("button", { name: "Close session overview", exact: true }).click();
+  await expect(page.locator(".overviewNavigationError")).toContainText("metadata unavailable");
+  await expect(page.locator(".sessionLaneDrawer")).toBeVisible(); expect(reads).toEqual([]); expect(errors).toEqual([]);
 });

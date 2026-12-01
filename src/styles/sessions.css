@@ -769,8 +769,8 @@
   background: color-mix(in srgb, var(--text) 6%, transparent);
   color: var(--muted);
 }
-.sessionBarTab.active,
-:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard.current {
+.sessionBarTab:is(.active,.return-target),
+:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard:is(.current,.return-target) {
   border-top-color: var(--accent);
   color: var(--text);
   background: #1f1f1f;
@@ -787,14 +787,14 @@
   color: color-mix(in srgb, var(--session-tab-accent) 86%, var(--text));
   background: color-mix(in srgb, var(--session-tab-accent) 38%, transparent);
 }
-.sessionBarTab.marked.active,
-:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard.marked.current,
+.sessionBarTab.marked:is(.active,.return-target),
+:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard.marked:is(.current,.return-target),
 .sessionBarTab.marked.running,
 :is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard.marked.running {
   color: color-mix(in srgb, var(--session-tab-accent) 88%, var(--text));
 }
-.sessionBarTab.marked.active,
-:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard.marked.current {
+.sessionBarTab.marked:is(.active,.return-target),
+:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard.marked:is(.current,.return-target) {
   border-top-color: var(--session-tab-accent);
   background: color-mix(in srgb, var(--session-tab-accent) 24%, #1f1f1f);
 }
@@ -1078,22 +1078,22 @@
     display: none !important;
   }
 }
-.sessionBarTab.running:not(.active),
-:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard.running:not(.current) {
+.sessionBarTab.running:not(.active):not(.return-target),
+:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard.running:not(.current):not(.return-target) {
   color: color-mix(in srgb, var(--muted) 76%, transparent);
   background: transparent;
 }
-.sessionBarTab.marked.running:not(.active),
-:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard.marked.running:not(.current) {
+.sessionBarTab.marked.running:not(.active):not(.return-target),
+:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard.marked.running:not(.current):not(.return-target) {
   color: color-mix(in srgb, var(--session-tab-accent) 42%, var(--muted));
   background: color-mix(in srgb, var(--session-tab-accent) 6%, transparent);
 }
-.sessionBarTab.unread:not(.active),
-:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard.unread:not(.current) {
+.sessionBarTab.unread:not(.active):not(.return-target),
+:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard.unread:not(.current):not(.return-target) {
   color: color-mix(in srgb, var(--session-tab-accent) 72%, var(--text));
   background: color-mix(in srgb, var(--session-tab-accent) 8%, transparent);
 }
-.sessionBarTab.unread:not(.active) .sessionBarTabLabel {
+.sessionBarTab.unread:not(.active):not(.return-target) .sessionBarTabLabel {
   font-weight: 800;
 }
 .sessionBarUnreadDot {
@@ -1213,7 +1213,7 @@ body.hasPinnedSessions .app {
 .sessionOverviewButton { flex:0 0 38px; align-self:flex-start; width:38px; height:28px; min-width:38px; min-height:28px; max-height:28px; padding:0; border:0; border-right:1px solid var(--border); border-radius:0; background:var(--bg); color:var(--muted); display:grid; place-items:center; cursor:pointer; position:sticky; left:0; z-index:4 }
 .sessionOverviewButton svg,.sessionLaneFilter svg,.sessionLaneBadge svg { width:16px;height:16px;display:block }
 .sessionOverviewButton:hover,.sessionOverviewButton.cur { color:var(--accent,#d8a657); background:color-mix(in srgb,var(--accent,#d8a657) 8%,var(--bg)) }
-.sessionBarTab.away { opacity:.62; filter:saturate(.6) }.sessionBarTab.away.active { opacity:.9 }
+.sessionBarTab.away { opacity:.62; filter:saturate(.6) }.sessionBarTab.away:is(.active,.return-target) { opacity:.9 }
 .sessionLaneFilters { box-sizing:border-box;display:flex;flex:0 0 42px;min-height:42px;align-items:center;gap:4px;padding:7px 8px;position:sticky;top:0;z-index:3;overflow:visible;background:var(--bg) }
 .sessionLaneFilter { box-sizing:border-box;flex:0 0 28px;width:28px;min-width:28px;height:26px;min-height:26px;padding:0;border:1px solid var(--border);background:transparent;color:var(--muted);border-radius:999px;display:grid;place-items:center;cursor:pointer;font:inherit }
 .sessionLaneFilter-all { flex-basis:38px;width:38px;min-width:38px }
@@ -1265,9 +1265,10 @@ body.hasPinnedSessions .app {
 .sessionInspectorPressing{filter:brightness(1.14)}
 
 /* Fullscreen metadata overview: no transcript surface or transition ownership. */
-.sessionLaneDrawerBackdrop { position:fixed;inset:0;z-index:1200;display:flex;justify-content:center;align-items:stretch; background:var(--bg); transition:none }
+body[data-main-view="overview"] :is(#messages,#emptyCwdChooser,#pendingMessages,#waitingSessions,#promptForm,.extensionFooter,#statusTitle,#statusPath,#copySessionLinkButton,#activityStatus,#headerActions) { display:none !important }
+.sessionLaneDrawerBackdrop { grid-column:1;grid-row:2 / 6;position:relative;min-height:0;min-width:0;display:flex;justify-content:center;align-items:stretch;background:var(--bg);transition:none }
 .sessionLaneDrawerBackdrop.open { background:var(--bg) }
-.sessionLaneDrawer { box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;background:var(--panel);width:100%;max-width:none;height:100dvh;max-height:none;border:0;border-radius:0;box-shadow:none;transform:none;opacity:1;transition:none;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom) }
+.sessionLaneDrawer { box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;background:var(--panel);width:100%;max-width:none;height:100%;max-height:none;border:0;border-radius:0;box-shadow:none;transform:none;opacity:1;transition:none;padding:0 0 env(safe-area-inset-bottom) }
 .sessionLaneDrawer>header { display:flex;align-items:center;gap:10px;padding:8px 12px;flex-shrink:0 }
 .sessionLaneDrawer>header h2 { margin:0;font-size:16px }
 .sessionLaneDrawer>header button { padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--panel);color:var(--text) }
@@ -1288,7 +1289,7 @@ body.hasPinnedSessions .app {
 .sessionLaneDrawerHeading { display:flex;align-items:center;width:100%;gap:6px;border:0;background:transparent;color:var(--muted);text-align:left;font-size:12px;padding:10px 3px }
 .sessionLaneDrawerHeading svg { width:14px;height:14px }
 .sessionLaneDrawerCount { margin-left:6px }
-.sessionLaneDrawerCard { --session-tab-accent:var(--accent);--overview-card-background:transparent;box-sizing:border-box;position:relative;min-width:0;margin:0;border:1px solid var(--border);border-radius:8px;overflow:hidden }
+.sessionLaneDrawerCard { --session-tab-accent:var(--accent);--overview-card-background:var(--panel);box-sizing:border-box;position:relative;min-width:0;margin:0;border:1px solid var(--border);border-radius:8px;overflow:hidden }
 .sessionLaneDrawerItem { box-sizing:border-box;position:relative;z-index:2;width:100%;height:auto!important;min-height:72px!important;padding:10px 36px;border:0;border-radius:0;background:transparent;color:inherit;text-align:left;font:inherit }
 .sessionLaneDrawerItemCopy { display:flex;flex-direction:column;align-items:stretch;gap:5px;min-width:0 }
 .sessionLaneDrawerItemTitle { font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis }
@@ -1299,15 +1300,15 @@ body.hasPinnedSessions .app {
 .sessionLaneDrawerActions,.sessionLaneDragHandle { z-index:3;top:4px;width:30px!important;height:30px!important;min-width:30px!important;min-height:30px!important;padding:0!important }
 :is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="cards"] .sessionLaneDrawerSection { display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:8px;align-items:start }
 :is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="cards"] .sessionLaneDrawerHeading,:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="cards"] .sessionLaneDrawerEmpty { grid-column:1/-1 }
-:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="cards"] .sessionLaneDrawerCard.current { border-color:var(--accent);box-shadow:inset 0 0 0 2px var(--accent) }
+:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="cards"] .sessionLaneDrawerCard:is(.current,.return-target) { border-color:var(--accent);box-shadow:inset 0 0 0 2px var(--accent) }
 :is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard { border:0;border-bottom:1px solid var(--border);border-left:2px solid transparent;border-radius:0 }
 :is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerItem { min-height:44px!important;padding-top:8px;padding-bottom:8px }
 :is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerItemCopy { flex-direction:row;align-items:center;gap:8px }
 :is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerItemTitle { flex:1;min-width:0 }
 :is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerItemFirstMessage,:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerItemNote { display:none }
 .sessionLaneDrawerCard.marked { --session-tab-accent:var(--session-marker-color);--overview-card-background:color-mix(in srgb,var(--session-tab-accent) 30%,transparent);color:color-mix(in srgb,var(--session-tab-accent) 78%,var(--text));background:color-mix(in srgb,var(--session-tab-accent) 30%,transparent) }
-:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard.current { border-left-color:var(--session-tab-accent);background:color-mix(in srgb,var(--session-tab-accent) 24%,#1f1f1f) }
-.sessionLaneDrawerCard.unread:not(.current) .sessionLaneDrawerItemTitle { font-weight:800 }
+:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard:is(.current,.return-target) { border-left-color:var(--session-tab-accent);background:color-mix(in srgb,var(--session-tab-accent) 24%,#1f1f1f) }
+.sessionLaneDrawerCard.unread:not(.current):not(.return-target) .sessionLaneDrawerItemTitle { font-weight:800 }
 .sessionLaneDrawer [hidden] { display:none!important }
 .sessionLaneDrawer:focus { outline:none }
 .sessionLaneDrawer button:focus-visible,.sessionLaneDrawer input:focus-visible,.sessionLaneDrawer summary:focus-visible { outline:2px solid var(--accent);outline-offset:-3px }
@@ -1346,5 +1347,5 @@ body.hasPinnedSessions .app {
 .sessionLaneDragHandle { position:absolute;left:4px;border:0;border-radius:6px;background:transparent;color:var(--muted);cursor:grab;touch-action:none }
 .sessionLaneDragHandle:disabled{opacity:.3;cursor:not-allowed}
 .sessionLaneDrawerEmpty { color:var(--muted);font-size:12px;padding:9px }
-:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard:not(.marked):not(.current):not(.running):not(.unread) { color:var(--muted) }
+:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard:not(.marked):not(.current):not(.return-target):not(.running):not(.unread) { color:var(--muted) }
 @media(prefers-reduced-motion:reduce) { :is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard>.auroraRibbon { animation:none } }

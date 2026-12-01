@@ -582,6 +582,7 @@ export type AppState = {
   currentModelDisplay: string;
   currentThinkingLevel: string;
   currentSessionId: string;
+  mainView: MainView;
   currentCwd: string;
   currentSessionTitle: string;
   statusTitleEditing: boolean;
@@ -633,6 +634,11 @@ const collapsedFoldersStorageKey = "pi-web-collapsed-session-folders";
 const expandedWorkerBranchesStorageKey = "pi-web-expanded-worker-branches";
 const sessionIdUrlParam = "sessionId";
 const sessionIdHistoryStateKey = "piWebSessionId";
+const mainViewHistoryStateKey = "piWebMainView";
+
+/** A return reference is not an active/open conversation. */
+export type MainView = { kind: "conversation" } | { kind: "overview"; returnSessionId: string };
+
 const sessionScopedHistoryStateKeys = ["piWebArtifactView", "piWebWorkspaceView"] as const;
 
 export type SessionCitation = SessionReference;
@@ -667,32 +673,71 @@ export function readActiveSessionIdFromHistoryState(value: unknown = history.sta
   return typeof sessionId === "string" ? sessionId : undefined;
 }
 
+/** Old entries are conversations. A stale overview record must not mask a fresh deep link. */
+export function readMainViewFromHistoryState(value: unknown = history.state, href = location.href): MainView {
+  const record = objectHistoryState(value);
+  const candidate = objectHistoryState(record[mainViewHistoryStateKey]);
+  if (candidate.kind !== "overview" || typeof candidate.returnSessionId !== "string") return { kind: "conversation" };
+  const returnSessionId = candidate.returnSessionId;
+  if (returnSessionId !== returnSessionId.trim()
+    || record[sessionIdHistoryStateKey] !== returnSessionId
+    || (new URL(href).searchParams.get(sessionIdUrlParam) || "") !== returnSessionId) return { kind: "conversation" };
+  return { kind: "overview", returnSessionId };
+}
+
+/** Overview uses the same navigation entry as panels/artifacts, without owning their keys. */
+export function writeOverviewToHistory(returnSessionId: string, mode: "push" | "replace" = "push") {
+  const url = new URL(location.href);
+  if (readActiveSessionIdFromUrl() !== returnSessionId) url.searchParams.delete("entryId");
+  if (returnSessionId) url.searchParams.set(sessionIdUrlParam, returnSessionId);
+  else url.searchParams.delete(sessionIdUrlParam);
+  const view: MainView = { kind: "overview", returnSessionId };
+  const nextState: Record<string, unknown> = {
+    ...objectHistoryState(history.state),
+    [sessionIdHistoryStateKey]: returnSessionId,
+    [mainViewHistoryStateKey]: view,
+  };
+  if (historySessionReference() !== returnSessionId) for (const key of sessionScopedHistoryStateKeys) delete nextState[key];
+  history[mode === "replace" ? "replaceState" : "pushState"](nextState, "", url.toString());
+}
+
 export function syncActiveSessionIdHistoryState(sessionId: string) {
   if (readActiveSessionIdFromHistoryState() === sessionId) return;
   history.replaceState({ ...objectHistoryState(history.state), [sessionIdHistoryStateKey]: sessionId }, "");
 }
 
-function writeSessionUrl(url: URL, sessionId: string, mode: "push" | "replace") {
-  if (url.href === location.href) {
+function historySessionReference() {
+  return readActiveSessionIdFromUrl() || readActiveSessionIdFromHistoryState() || "";
+}
+
+function writeSessionUrl(url: URL, sessionId: string, mode: "push" | "replace", citationNavigation = false, forceHistoryEntry = false) {
+  const sameUrl = url.href === location.href;
+  if (sameUrl && !forceHistoryEntry && readMainViewFromHistoryState().kind === "conversation") {
     syncActiveSessionIdHistoryState(sessionId);
     return;
   }
-  const nextState: Record<string, unknown> = { ...objectHistoryState(history.state), [sessionIdHistoryStateKey]: sessionId };
-  for (const key of sessionScopedHistoryStateKeys) delete nextState[key];
+  const nextState: Record<string, unknown> = {
+    ...objectHistoryState(history.state),
+    [sessionIdHistoryStateKey]: sessionId,
+    [mainViewHistoryStateKey]: { kind: "conversation" } satisfies MainView,
+  };
+  if (historySessionReference() !== sessionId || (citationNavigation && !sameUrl)) {
+    for (const key of sessionScopedHistoryStateKeys) delete nextState[key];
+  }
   history[mode === "replace" ? "replaceState" : "pushState"](nextState, "", url.toString());
 }
 
-export function writeActiveSessionIdToUrl(sessionId: string, mode: "push" | "replace" = "push") {
+export function writeActiveSessionIdToUrl(sessionId: string, mode: "push" | "replace" = "push", forceHistoryEntry = false) {
   const url = new URL(location.href);
   if (sessionId) url.searchParams.set(sessionIdUrlParam, sessionId);
   else url.searchParams.delete(sessionIdUrlParam);
   url.searchParams.delete("entryId");
-  writeSessionUrl(url, sessionId, mode);
+  writeSessionUrl(url, sessionId, mode, false, forceHistoryEntry);
 }
 
 /** Citation navigation intentionally drops incidental token and panel query state. */
 export function writeSessionCitationToUrl(reference: SessionCitation, mode: "push" | "replace" = "push") {
-  writeSessionUrl(new URL(sessionCitationHref(reference), location.origin), reference.sessionId, mode);
+  writeSessionUrl(new URL(sessionCitationHref(reference), location.origin), reference.sessionId, mode, true);
 }
 
 function readCollapsedSessionFolders() {
@@ -722,11 +767,13 @@ export function persistExpandedWorkerBranches(sessionIds: Set<string>) {
 }
 
 export function createAppState(): AppState {
+  const mainView: MainView = typeof history === "undefined" ? { kind: "conversation" } : readMainViewFromHistoryState();
   return {
     currentModelKey: "",
     currentModelDisplay: "",
     currentThinkingLevel: "off",
-    currentSessionId: readActiveSessionIdFromUrl(),
+    currentSessionId: mainView.kind === "overview" ? "" : readActiveSessionIdFromUrl(),
+    mainView,
     currentCwd: "",
     currentSessionTitle: "New session",
     statusTitleEditing: false,

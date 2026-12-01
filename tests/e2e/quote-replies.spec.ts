@@ -343,6 +343,29 @@ for (const action of ["Confirm question", "Remove quote"] as const) {
   }
 }
 
+for (const destination of ["overview", "new session", "failed open"] as const) test(`pending quote removal cannot cross ${destination} ownership teardown`, async ({ page }) => {
+  const destinationDraft = [{ id: 7, quote: "Resumed older session.", question: "Keep destination", sourceMessageId: "destination-entry", startOffset: 0, endOffset: 22 }];
+  await page.addInitScript(draft => localStorage.setItem("pi-web-session-drafts-v1", JSON.stringify({ version: 1, sessions: { "mock-older": { text: "", attachments: [], quoteReplies: draft } } })), destinationDraft);
+  await page.emulateMedia({ reducedMotion: "no-preference" }); await page.goto("/"); await page.waitForLoadState("networkidle");
+  await selectAssistantExcerpt(page, "Image attachment support"); await page.getByRole("button", { name: "Reply", exact: true }).click();
+  await page.getByRole("textbox", { name: "Question for quote 1" }).fill("Preserve navigation source");
+  await expect(page.locator("html")).not.toHaveClass(/quoteReplyTransition/); await deferQuoteTransition(page);
+  await page.getByRole("button", { name: "Remove quote", exact: true }).first().click(); await expect(page.locator("html")).toHaveClass(/quoteReplyTransition/);
+  if (destination === "overview") {
+    await page.getByRole("button", { name: /^Session overview — / }).click(); await expect(page.locator(".sessionLaneDrawer")).toBeVisible(); await expect(page.locator("#messages")).toBeHidden();
+  } else if (destination === "new session") {
+    await page.locator("#newSessionHeaderButton").evaluate((button: HTMLButtonElement) => button.click()); await expect(page).toHaveURL(url => Boolean(url.searchParams.get("sessionId")) && url.searchParams.get("sessionId") !== "mock-current");
+  } else {
+    await page.route("**/api/sessions/open", route => route.fulfill({ status: 503, body: "controlled quote navigation failure" }));
+    await page.locator("#sessionButton").click(); await page.locator(".sessionItem").filter({ hasText: "Older mock session" }).locator(".sessionItemNavBtn").evaluate((button: HTMLButtonElement) => button.click());
+    await expect(page.locator("#messages")).toContainText("controlled quote navigation failure"); await expect(page.locator("#statusTitle")).toHaveText("Current mock session");
+  }
+  await page.evaluate(() => document.dispatchEvent(new Event("release-quote-transition"))); await expect(page.locator("html")).not.toHaveClass(/quoteReplyTransition/);
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("pi-web-session-drafts-v1") || "{}").sessions?.["mock-current"]?.quoteReplies?.[0]?.question)).toBe("Preserve navigation source");
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("pi-web-session-drafts-v1") || "{}").sessions?.["mock-older"]?.quoteReplies)).toEqual(destinationDraft);
+  await expect(page.locator("html")).toHaveAttribute("data-quote-transition-rejections", "0");
+});
+
 for (const action of ["Reply", "Confirm question", "Remove quote"] as const) {
   test(`preserves deferred ${action} during same-session transcript refresh`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "no-preference" });

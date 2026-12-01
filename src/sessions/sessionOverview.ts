@@ -1,7 +1,7 @@
 import type { SessionLaneEntry, SessionLaneId, SessionMarkerColorId } from "../app/types.js";
 import { sessionLaneIcon, sessionLaneMeta } from "./lanes.js";
 import { renderSessionActivity, type SessionActivityIndicator } from "./sessionActivity.js";
-import { createOverviewRestoration, readOverviewPreferences, writeOverviewPreferences } from "./overviewPreferences.js";
+import { readOverviewPreferences, writeOverviewPreferences } from "./overviewPreferences.js";
 import { animateReorderLayout, prefersReducedReorderMotion } from "../components/reorderMotion.js";
 
 const laneOrder: SessionLaneId[] = ["pinned", "parked", "bookmarks"];
@@ -11,13 +11,13 @@ export interface OverviewItem {
   indicator: SessionActivityIndicator;
 }
 export interface OverviewSnapshot {
-  entries: SessionLaneEntry[]; items: OverviewItem[]; currentId: string; writable: boolean;
+  entries: SessionLaneEntry[]; items: OverviewItem[]; returnSessionId: string; writable: boolean; layoutReady: boolean;
   buckets: { id: SessionMarkerColorId; label: string }[];
 }
 interface OverviewActions {
   snapshot(): OverviewSnapshot;
-  loadMetadata(): void;
-  coverageChanged(): void;
+  loadMetadata(): Promise<void>;
+  close(): void;
   openSession(id: string, cwd?: string): void;
   openRecents(): void;
   switchLane(lane: SessionLaneId): void;
@@ -25,22 +25,22 @@ interface OverviewActions {
   inspect(element: HTMLElement, id: string): void;
   reorder(entries: SessionLaneEntry[], movedId: string): void;
 }
-export function matchesOverviewItem(item: OverviewItem, currentId: string, filter: { search: string; showRead: boolean; bucket?: SessionMarkerColorId }) {
+export function matchesOverviewItem(item: OverviewItem, filter: { search: string; showRead: boolean; bucket?: SessionMarkerColorId; returnSessionId?: string }) {
   return (!filter.bucket || item.marker === filter.bucket)
     && `${item.title} ${item.firstMessage || ""} ${item.note || ""}`.toLowerCase().includes(filter.search.trim().toLowerCase())
-    && (filter.showRead || item.id === currentId || item.unread || item.indicator.kind !== "none");
+    && (filter.showRead || item.id === filter.returnSessionId || item.unread || item.indicator.kind !== "none");
 }
 
-/** One owner for the modal's DOM, local preferences and interaction lifetime. */
-export function createSessionOverview(actions: OverviewActions, deepLink: boolean) {
+/** Presentation lifetime only; navigation/history owns which main view is active. */
+export function createSessionOverview(actions: OverviewActions) {
   const saved = readOverviewPreferences();
-  const restoration = createOverviewRestoration(saved?.open === true && !deepLink);
   let lane: SessionLaneId | "all" = saved?.lane || "all";
   let layout = saved?.layout || "cards";
   let search = saved?.search || "";
   let showRead = saved?.showRead || false;
   let bucket = saved?.bucket;
   let scrollTop = saved?.scrollTop || 0;
+  let restoringScroll: { top: number; revealReturn: boolean } | undefined;
   let root: HTMLElement | undefined;
   let body: HTMLElement | undefined;
   let returnFocus: HTMLElement | undefined;
@@ -51,10 +51,10 @@ export function createSessionOverview(actions: OverviewActions, deepLink: boolea
   const structureKey = (value: OverviewSnapshot) => value.entries.map(entry => `${entry.sessionId}:${entry.lane}`).join("|");
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let savedKey = "";
-  function save(open = Boolean(root)) {
+  function save() {
     if (saveTimer !== undefined) clearTimeout(saveTimer);
     saveTimer = undefined;
-    const preferences = { open, lane, layout, search, showRead, bucket, scrollTop };
+    const preferences = { lane, layout, search, showRead, bucket, scrollTop: restoringScroll?.top ?? scrollTop };
     const key = JSON.stringify(preferences);
     if (key === savedKey) return;
     writeOverviewPreferences(preferences);
@@ -70,21 +70,21 @@ export function createSessionOverview(actions: OverviewActions, deepLink: boolea
     }, 100);
     saveTimer = timer;
   }
-  function changeView() { patch(); save(); }
+  function changeView() { restoringScroll = undefined; patch(); save(); }
   const button = (label: string, action: () => void) => {
     const node = document.createElement("button"); node.type = "button"; node.textContent = label; node.setAttribute("aria-label", label); node.addEventListener("click", () => action()); return node;
   };
-  function close() {
-    restoration.cancel();
-    if (!root) { save(false); return; }
-    scrollTop = body?.scrollTop || 0;
+  function hide() {
+    if (!root) return;
+    scrollTop = restoringScroll?.top ?? body?.scrollTop ?? 0;
+    restoringScroll = undefined;
     cleanup?.(); cleanup = undefined; root = body = undefined;
-    save(false);
+    save();
     if (!document.querySelector(".sessionInspectorBackdrop,.sessionNoteEditorBackdrop")) (returnFocus?.isConnected ? returnFocus : document.querySelector<HTMLElement>(".sessionOverviewButton"))?.focus({ preventScroll: true });
     returnFocus = undefined;
-    actions.coverageChanged();
   }
-  function select(action: () => void) { close(); action(); }
+  function close() { actions.close(); }
+  function select(action: () => void) { action(); }
   function buildHeader(drawer: HTMLElement) {
     const header = document.createElement("header");
     const title = document.createElement("h2"); title.textContent = "Sessions";
@@ -147,6 +147,20 @@ export function createSessionOverview(actions: OverviewActions, deepLink: boolea
     const itemsById = new Map(snapshot.items.map(item => [item.id, item]));
     for (const card of drawer.querySelectorAll<HTMLElement>(".sessionLaneDrawerCard")) renderCard(card, itemsById.get(card.dataset.sessionId!));
     renderSections(drawer);
+    if (restoringScroll !== undefined && snapshot.layoutReady && body) {
+      body.scrollTop = restoringScroll.top;
+      if (restoringScroll.revealReturn) {
+        const target = body.querySelector<HTMLElement>(".return-target");
+        if (target && !target.hidden && !target.closest<HTMLElement>(".sessionLaneDrawerSection")?.hidden) {
+          const bounds = body.getBoundingClientRect(), rect = target.getBoundingClientRect();
+          if (rect.top < bounds.top) body.scrollTop += rect.top - bounds.top;
+          else if (rect.bottom > bounds.bottom) body.scrollTop += Math.min(rect.top - bounds.top, rect.bottom - bounds.bottom);
+        }
+      }
+      scrollTop = body.scrollTop;
+      restoringScroll = undefined;
+      save();
+    }
   }
   function renderControls(drawer: HTMLElement) {
     drawer.dataset.layout = layout; root!.dataset.layout = layout; drawer.dataset.singleLane = String(lane !== "all");
@@ -173,7 +187,9 @@ export function createSessionOverview(actions: OverviewActions, deepLink: boolea
   }
   function renderCard(card: HTMLElement, item: OverviewItem | undefined) {
       if (!item) { card.hidden = true; return; }
-      card.hidden = !matchesOverviewItem(item, snapshot.currentId, { search, showRead, bucket }); card.classList.toggle("current", item.id === snapshot.currentId);
+      const isReturnTarget = item.id === snapshot.returnSessionId;
+      card.hidden = !matchesOverviewItem(item, { search, showRead, bucket, returnSessionId: snapshot.returnSessionId });
+      card.classList.toggle("return-target", isReturnTarget);
       for (const name of [...card.classList]) if (name.startsWith("marker-")) card.classList.remove(name);
       card.classList.toggle("marked", Boolean(item.marker)); if (item.marker) card.classList.add(`marker-${item.marker}`);
       card.querySelector<HTMLElement>(".sessionLaneDrawerItemTitle")!.textContent = item.title;
@@ -182,7 +198,8 @@ export function createSessionOverview(actions: OverviewActions, deepLink: boolea
       card.querySelector<HTMLElement>(".sessionLaneDrawerItemMeta")!.textContent = [item.age, item.stale ? "stale" : "", snapshot.buckets.find(value => value.id === item.marker)?.label].filter(Boolean).join(" · ");
       const status = card.querySelector<HTMLElement>(".sessionLaneDrawerStatus")!; status.textContent = item.indicator.kind === "running" ? "Running" : item.indicator.kind === "waiting" ? "Waiting" : item.unread ? "Unread" : "Read";
       const waiting = item.indicator.kind === "waiting" ? item.indicator.waiting : undefined; status.title = waiting ? `Waiting on ${waiting.count} spawned session${waiting.count === 1 ? "" : "s"}: ${waiting.names.join(", ")}` : ""; status.setAttribute("aria-label", status.title || status.textContent);
-      const opener = card.querySelector<HTMLButtonElement>(".sessionLaneDrawerItem")!; opener.title = [item.title, item.marker ? `${snapshot.buckets.find(value => value.id === item.marker)?.label || item.marker} marker` : "", item.unread ? "Unread activity" : ""].filter(Boolean).join(" · ");
+      const opener = card.querySelector<HTMLButtonElement>(".sessionLaneDrawerItem")!; opener.title = [item.title, isReturnTarget ? "The session you will return to" : "", item.marker ? `${snapshot.buckets.find(value => value.id === item.marker)?.label || item.marker} marker` : "", item.unread ? "Unread activity" : ""].filter(Boolean).join(" · ");
+      if (isReturnTarget) opener.setAttribute("aria-description", "The session you will return to"); else opener.removeAttribute("aria-description");
       renderSessionActivity(card, item.indicator);
       const handle = card.querySelector<HTMLButtonElement>(".sessionLaneDragHandle")!;
       const reasons = [!snapshot.writable ? "Session preferences must be ready" : "", bucket ? "Show all buckets" : "", search.trim() ? "Clear search" : "", !showRead ? "Enable Show read" : ""].filter(Boolean);
@@ -201,27 +218,29 @@ export function createSessionOverview(actions: OverviewActions, deepLink: boolea
     }
     drawer.querySelector(".sessionLaneDrawerSummary")!.textContent = `${total} sessions`;
   }
-  function rebuild(fresh: boolean, restoring = false) {
-    const previousScroll = body?.scrollTop ?? scrollTop; const active = document.activeElement as HTMLElement | null;
+  function rebuild(restoring = false) {
+    const previousScroll = restoringScroll?.top ?? body?.scrollTop ?? scrollTop; const active = document.activeElement as HTMLElement | null;
     const focusedSearch = active?.matches('input[type="search"]') && root?.contains(active);
     cleanup?.(); snapshot = actions.snapshot(); structure = structureKey(snapshot);
     const backdrop = document.createElement("div"); backdrop.className = "sessionLaneDrawerBackdrop"; backdrop.dataset.layout = layout;
-    const drawer = document.createElement("section"); drawer.className = "sessionLaneDrawer"; drawer.tabIndex = -1; drawer.setAttribute("role", "dialog"); drawer.setAttribute("aria-modal", "true"); drawer.setAttribute("aria-label", "Session overview");
+    const drawer = document.createElement("section"); drawer.className = "sessionLaneDrawer"; drawer.tabIndex = -1; drawer.setAttribute("role", "region"); drawer.setAttribute("aria-label", "Session overview");
     buildHeader(drawer); buildTabs(drawer); buildControls(drawer);
     const container = document.createElement("div"); container.className = "sessionLaneDrawerBody";
-    for (const id of laneOrder) container.append(buildLaneSection(id, drawer, backdrop, container)); drawer.append(container); backdrop.append(drawer); document.body.append(backdrop); root = backdrop; body = container;
+    for (const id of laneOrder) container.append(buildLaneSection(id, drawer, backdrop, container)); drawer.append(container); backdrop.append(drawer); document.querySelector("main.app")!.append(backdrop); root = backdrop; body = container;
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || document.querySelector(".sessionInspectorBackdrop,.sessionNoteEditorBackdrop")) return;
       if (event.key === "Escape") { event.preventDefault(); const details = drawer.querySelector<HTMLDetailsElement>("details[open]"); if (details) { details.open = false; details.querySelector("summary")?.focus(); } else close(); return; }
-      if (event.key !== "Tab") return;
-      const nodes = [...drawer.querySelectorAll<HTMLElement>('button:not(:disabled),input,summary')].filter(node => node.getClientRects().length); const first = nodes[0], last = nodes[nodes.length - 1];
-      if (!drawer.contains(document.activeElement)) { event.preventDefault(); (event.shiftKey ? last : first)?.focus(); }
-      else if (event.shiftKey && (document.activeElement === first || document.activeElement === drawer)) { event.preventDefault(); last?.focus(); } else if (!event.shiftKey && (document.activeElement === last || document.activeElement === drawer)) { event.preventDefault(); first?.focus(); }
     };
     window.addEventListener("keydown", onKey);
     backdrop.addEventListener("click", event => { if (event.target === backdrop) close(); });
     const ownsBody = () => root === backdrop && body === container && container.isConnected;
-    const onScroll = () => { if (!ownsBody()) return; scrollTop = container.scrollTop; scheduleScrollSave(); };
+    const onScroll = () => { if (!ownsBody() || restoringScroll !== undefined) return; scrollTop = container.scrollTop; scheduleScrollSave(); };
+    const cancelScrollRestore = () => { restoringScroll = undefined; };
+    const onScrollKey = (event: KeyboardEvent) => { if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) cancelScrollRestore(); };
+    container.addEventListener("keydown", onScrollKey);
+    container.addEventListener("pointerdown", cancelScrollRestore, { passive: true });
+    container.addEventListener("wheel", cancelScrollRestore, { passive: true });
+    container.addEventListener("touchstart", cancelScrollRestore, { passive: true });
     container.addEventListener("scroll", onScroll, { passive: true });
     const onPageHide = () => { if (!ownsBody()) return; scrollTop = container.scrollTop; save(); };
     window.addEventListener("pagehide", onPageHide);
@@ -230,23 +249,27 @@ export function createSessionOverview(actions: OverviewActions, deepLink: boolea
       saveTimer = undefined;
       cancelReorder?.(); cancelReorder = undefined;
       container.removeEventListener("scroll", onScroll);
+      container.removeEventListener("keydown", onScrollKey);
+      container.removeEventListener("pointerdown", cancelScrollRestore);
+      container.removeEventListener("wheel", cancelScrollRestore);
+      container.removeEventListener("touchstart", cancelScrollRestore);
       window.removeEventListener("keydown", onKey); window.removeEventListener("pagehide", onPageHide); backdrop.remove();
     };
-    patch(snapshot); container.scrollTop = previousScroll;
-    if (fresh && !restoring) {
-      const selected = container.querySelector<HTMLElement>(".current"); if (selected && !selected.hidden && !selected.closest<HTMLElement>(".sessionLaneDrawerSection")?.hidden) { const bounds = container.getBoundingClientRect(), rect = selected.getBoundingClientRect(); if (rect.top < bounds.top) container.scrollTop += rect.top - bounds.top; else if (rect.bottom > bounds.bottom) container.scrollTop += Math.min(rect.top - bounds.top, rect.bottom - bounds.bottom); }
-    }
+    const hadPendingPosition = restoringScroll !== undefined;
+    patch(snapshot);
+    if (!hadPendingPosition || restoringScroll !== undefined) container.scrollTop = previousScroll;
     scrollTop = container.scrollTop; save(); backdrop.classList.add("open");
     if (focusedSearch) drawer.querySelector<HTMLInputElement>('input[type="search"]')?.focus({ preventScroll: true }); else if (!restoring && !document.querySelector(".sessionInspectorBackdrop,.sessionNoteEditorBackdrop")) drawer.focus({ preventScroll: true });
   }
   function open(restoring = false) {
-    if (!restoring) restoration.cancel();
     const fresh = !root;
+    if (fresh) restoringScroll = { top: scrollTop, revealReturn: scrollTop === 0 && !saved && !savedKey };
     if (fresh && !restoring) returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-    rebuild(fresh, restoring);
-    // Explicit and restored opens acquire the same existing session metadata.
-    // Completion only patches canonical snapshots; it never owns open intent.
-    if (fresh) actions.loadMetadata();
+    // Start the existing list job before measuring the first empty render.
+    const metadata = fresh ? actions.loadMetadata() : undefined;
+    rebuild(restoring);
+    // Success and failure settle presentation only, never navigation/read intent.
+    if (metadata) void metadata.then(() => patch(), () => patch());
   }
   function attachReorder(card: HTMLElement, dragHandle: HTMLButtonElement, entry: SessionLaneEntry, drawer: HTMLElement, backdrop: HTMLElement, container: HTMLElement, suppressOpen: () => void) {
     const lane = entry.lane;
@@ -360,8 +383,13 @@ export function createSessionOverview(actions: OverviewActions, deepLink: boolea
         });
   }
   return {
-    open, close, patch,
-    get covering() { return Boolean(root) || restoration.pending; },
-    settle(ready: boolean) { restoration.settle(ready, () => open(true)); },
+    open, hide, patch,
+    showError(message: string) {
+      const drawer = root?.querySelector(".sessionLaneDrawer");
+      if (!drawer) return;
+      let alert = drawer.querySelector<HTMLElement>(".overviewNavigationError");
+      if (!alert) { alert = document.createElement("p"); alert.className = "overviewNavigationError"; alert.setAttribute("role", "alert"); drawer.prepend(alert); }
+      alert.textContent = message;
+    },
   };
 }

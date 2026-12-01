@@ -8,14 +8,15 @@ test.beforeEach(async ({ page }) => {
   await seedSessionUiState(page, { lanes: [{ sessionId: "mock-current", lane: "pinned", since: now }], sessionNotes: [{ sessionId: "mock-current", note: "A note must remain hidden in List", updatedAt: now }], sessionMarkers: [{ sessionId: "mock-current", color: "purple", updatedAt: now }] });
   await page.goto("/"); await openAllLaneOverview(page);
 });
-test("current Cards border stays independent of running pseudo-element animations and focus", async ({ page }) => {
+test("display return Cards reuse familiar inset highlight independently of running focus animations", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.getByRole("button", { name: "Cards", exact: true }).click();
   const card = page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"]');
   const border = () => card.evaluate(el => { const style = getComputedStyle(el), rect = el.getBoundingClientRect(); return { shadow: style.boxShadow, border: style.borderColor, width: rect.width, height: rect.height }; });
-  const before = await border(); expect(before.shadow).not.toBe("none");
+  const idle = await border(); expect(idle.shadow).not.toBe("none"); await expect(card).not.toHaveClass(/\bcurrent\b/); await expect(card).toHaveClass(/return-target/);
   await page.request.post("/api/mock/event", { data: { type: "session_runtime_changed", sessionId: "mock-current", runtime: { loaded: true, isRunning: true, isStreaming: true, isRetrying: false, isCompacting: false, pendingMessageCount: 0 } } });
   await expect(card).toHaveClass(/running/);
+  const before = await border(); expect(before.width).toBe(idle.width); expect(before.height).toBe(idle.height);
   for (const animation of ["fireworks", "pulse", "glow"]) {
     await page.locator("html").evaluate((el, value) => { el.dataset.loadingAnimation = value; }, animation);
     await card.locator(".sessionLaneDrawerItem").focus(); expect(await border()).toEqual(before);
@@ -34,6 +35,6 @@ test("lifted List card keeps row geometry hidden metadata and right-edge waiting
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down(); await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 25, { steps: 5 });
   await expect(card).toHaveClass(/dragging/); await expect(card.locator("xpath=..")).toHaveClass(/sessionLaneDrawerBackdrop/);
   const lifted = await metrics(); expect(lifted.first).toBe("none"); expect(lifted.note).toBe("none"); expect(lifted.height).toBe(original.height); expect(lifted.color).toBe(original.color); expect(lifted.background).toBe(original.background); expect(lifted.ribbonWidth).toBe(original.ribbonWidth); expect(lifted.ribbonRight).toBe(original.ribbonRight); expect(lifted.statusRight).toBe(original.statusRight);
-  await page.evaluate(() => window.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 1 }))); await page.mouse.up();
+  await page.evaluate(() => window.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 1 }))); await page.mouse.up(); await page.mouse.move(0, 0);
   await expect(card).not.toHaveClass(/dragging|reorder-pressed/); await expect(page.locator(".sessionLaneDrawerDropSlot")).toHaveCount(0); expect(await metrics()).toEqual(original);
 });

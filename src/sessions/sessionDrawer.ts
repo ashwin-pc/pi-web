@@ -1,15 +1,14 @@
 import type { ApiClient } from "../app/api.js";
 import { createSessionOverview } from "./sessionOverview.js";
-import { createAutomaticReadOwner, type AutomaticReadRequest } from "./automaticRead.js";
 import { renderSessionActivity } from "./sessionActivity.js";
 import type { AppElements } from "../app/elements.js";
 import { iconElement, setIcon, type IconName } from "../app/icons.js";
 import { blurActiveEditableOnMobile } from "../app/focus.js";
 import type { RightPanelHandle, RightPanelManager } from "../layout/rightPanel.js";
 import { panelOverlayModeQuery, sessionDrawerAutoCloseQuery } from "../layout/responsive.js";
-import type { AppState, SessionInfo, SessionLaneEntry, SessionLaneId, SessionMarkerColorId, SessionUiState } from "../app/types.js";
+import type { AppState, MainView, SessionInfo, SessionLaneEntry, SessionLaneId, SessionMarkerColorId, SessionUiState } from "../app/types.js";
 import { sessionRuntime, type SessionStateController } from "../app/sessionState.js";
-import { defaultSessionUiState, normalizeSessionUiState, orderedSessionMarkerColors, persistCollapsedSessionFolders, persistExpandedWorkerBranches, sessionFolderPreviewLimit, sessionMarkerColors, sessionUiStateFromResponse, sessionUiMutationWarning, sessionUiUnavailableWarning, writeActiveSessionIdToUrl } from "../app/types.js";
+import { defaultSessionUiState, normalizeSessionUiState, orderedSessionMarkerColors, persistCollapsedSessionFolders, persistExpandedWorkerBranches, sessionFolderPreviewLimit, sessionMarkerColors, sessionUiStateFromResponse, sessionUiMutationWarning, sessionUiUnavailableWarning, writeActiveSessionIdToUrl, writeOverviewToHistory, readSessionCitationFromUrl, writeSessionCitationToUrl } from "../app/types.js";
 import { SessionUiCoordinator, type UiIntent } from "./sessionUiSync.js";
 import { activeWorkersFrom, runningChildIdsOf, sessionIndicatorKind, waitingInfoFrom, type ActiveWorker, type WaitingInfo } from "./lineage.js";
 import { buildSpawnWorkerForest, deriveWorkerBranchView, type WorkerBranchView } from "./workerBranches.js";
@@ -49,11 +48,12 @@ export type SessionsController = {
   canEditUiState: () => boolean;
   saveBucketPreference: (patch: Pick<Partial<SessionUiState>, "bucketLabels" | "bucketOrder">, order?: UiIntent) => Promise<boolean>;
   markSessionRead: (sessionId: string) => Promise<void>;
-  beginAutomaticRead: (sessionId?: string) => AutomaticReadRequest;
+  showOverview: (returnSessionId?: string, historyMode?: "push" | "replace" | "none") => void;
+  navigationGeneration: () => number;
   waitingInfoFor: (sessionId: string) => WaitingInfo | undefined;
   activeWorkersFor: (sessionId: string) => ActiveWorker[];
-  openSessionTab: (sessionId: string, cwd: string) => Promise<"opened" | "missing" | "failed">;
-  openSessionById: (sessionId: string) => Promise<void>;
+  openSessionTab: (sessionId: string, cwd: string, historyMode?: "push" | "none") => Promise<"opened" | "missing" | "failed">;
+  openSessionById: (sessionId: string, historyMode?: "push" | "none") => Promise<void>;
 };
 
 function formatRelativeTime(value: string) {
@@ -178,8 +178,9 @@ export function createSessions(options: {
   refreshModels: () => Promise<void>;
   refreshMessages: () => Promise<void>;
   refreshState: () => Promise<void>;
-  refreshSessionTitle: () => Promise<void>;
+  hydrateConversation: (ownsNavigation: () => boolean) => Promise<boolean>;
   checkpointTranscript: () => { restore: () => void };
+  presentOverview: (returnSessionId: string) => void;
   clearMessages: () => void;
   addMessage: (role: "system", text: string, extraClass?: string) => void;
   hasSessionDraft: (sessionId: string) => boolean;
@@ -198,7 +199,6 @@ export function createSessions(options: {
     refreshModels,
     refreshMessages,
     refreshState,
-    refreshSessionTitle,
     clearMessages,
     addMessage,
   } = options;
@@ -249,12 +249,15 @@ export function createSessions(options: {
   let lastReplayedGeneration = -1;
   // Every open is a navigation intent, including refreshes of the active tab.
   let sessionOpenGeneration = 0;
+  const startupNavigation = sessionOpenGeneration;
   // One stable rollback source per navigation transaction, never the blank
   // optimistic transcript of an earlier pending click.
   let pendingOpen: {
     sessionId: string;
     lane: SessionLaneId;
-    checkpoint: ReturnType<typeof options.checkpointTranscript>;
+    checkpoint: ReturnType<typeof options.checkpointTranscript> | undefined;
+    mainView: MainView;
+    citation: ReturnType<typeof readSessionCitationFromUrl>;
     targetId: string;
   } | undefined;
   let sessionBarGestureInFlight = false;
@@ -347,7 +350,7 @@ export function createSessions(options: {
     bucketColors: () => bucketColors().map((color) => ({ id: color.id, label: markerColorLabel(color.id) })),
     editNote: editSessionNote,
     removeFromLanes,
-    openSession: (sessionId) => { overview.close(); void openSessionById(sessionId); },
+    openSession: (sessionId) => { void openSessionById(sessionId); },
     setUnread: (sessionId, unread) => { (unread ? markSessionUnread(sessionId) : markSessionRead(sessionId)).catch((error) => addMessage("system", error instanceof Error ? error.message : String(error), "error")); },
   });
 
@@ -364,8 +367,8 @@ export function createSessions(options: {
   function beginTranscriptLoading() {
     // New/clear and other external transcript navigation supersede tab opens.
     ++sessionOpenGeneration;
-    automaticReads.invalidate();
     pendingOpen = undefined;
+    overview.hide();
     markTranscriptLoading();
   }
 
@@ -377,7 +380,7 @@ export function createSessions(options: {
 
   function updateEmptyCwdChooser() {
     elements.emptyCwdPathEl.textContent = state.currentCwd;
-    elements.emptyCwdChooserEl.hidden = transcriptLoading || elements.messagesEl.children.length > 0 || sessionRuntime(state).isStreaming;
+    elements.emptyCwdChooserEl.hidden = state.mainView.kind === "overview" || transcriptLoading || elements.messagesEl.children.length > 0 || sessionRuntime(state).isStreaming;
   }
 
   function finishTranscriptLoading() {
@@ -395,7 +398,6 @@ export function createSessions(options: {
     }
     transcriptLoading = false;
     updateEmptyCwdChooser();
-    scheduleConversationRead();
   }
 
   let animationBlob: Promise<Blob> | undefined;
@@ -414,7 +416,6 @@ export function createSessions(options: {
     if (generation !== transcriptLoadGeneration) return;
     transcriptLoading = false;
     updateEmptyCwdChooser();
-    scheduleConversationRead();
     const animation = elements.emptyCwdChooserEl.querySelector<HTMLImageElement>("#identityNewSessionAnimation");
     if (!animation) return;
     const canonicalUrl = animation.dataset.canonicalUrl || animation.src.split("?")[0];
@@ -451,23 +452,37 @@ export function createSessions(options: {
   }
 
   async function selectSessionCwd(cwd: string) {
-    const res = await fetch("/api/session/cwd", {
-      method: "POST",
-      headers: api.headers(),
-      body: JSON.stringify({ cwd, sessionId: state.currentSessionId }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || data.ok === false) throw new Error(data.error || await res.text());
-    const nextState = data.state && typeof data.state === "object" ? data.state : data;
-    rememberSessionCwd(cwd);
-    if (nextState.sessionId) writeActiveSessionIdToUrl(nextState.sessionId);
-    sessionState.applySnapshot(nextState, { activate: true });
-    if (nextState.thinkingLevels) updateThinkingOptions(nextState.thinkingLevels);
-    const warning = sessionUiMutationWarning(data);
-    if (warning) options.onUiStateUnavailable?.(warning);
-    await refreshModels();
-    await refreshMessages();
-    refreshSessionTitle();
+    const originView = state.mainView;
+    let sessionId = state.currentSessionId;
+    if (originView.kind !== "conversation" || !sessionId) return;
+    const generation = ++sessionOpenGeneration;
+    pendingOpen = undefined;
+    const ownsNavigation = () => generation === sessionOpenGeneration && state.mainView === originView && state.currentSessionId === sessionId;
+    try {
+      const res = await fetch("/api/session/cwd", {
+        method: "POST",
+        headers: api.headers(),
+        body: JSON.stringify({ cwd, sessionId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!ownsNavigation()) return;
+      if (!res.ok || data.ok === false) throw new Error(data.error || "Working directory could not be changed.");
+      const nextState = data.state && typeof data.state === "object" ? data.state : data;
+      if (typeof nextState.sessionId !== "string" || !nextState.sessionId.trim()) throw new Error("Unable to open the selected working directory.");
+      rememberSessionCwd(cwd);
+      writeActiveSessionIdToUrl(nextState.sessionId);
+      sessionId = nextState.sessionId;
+      sessionState.applySnapshot(nextState, { activate: true });
+      if (nextState.thinkingLevels) updateThinkingOptions(nextState.thinkingLevels);
+      const warning = sessionUiMutationWarning(data);
+      if (warning) options.onUiStateUnavailable?.(warning);
+      await refreshModels();
+      if (!ownsNavigation()) return;
+      await refreshMessages();
+      // The canonical CWD response already supplies the new session title.
+    } catch (error) {
+      if (ownsNavigation()) throw error;
+    }
   }
 
   function openFolderPicker(startPath: string) {
@@ -504,7 +519,9 @@ export function createSessions(options: {
   );
 
   async function startOrReuseSession(cwd: string | undefined, targetCwd: string, previousSessionId: string) {
-    const wasDrawerOpen = !elements.sessionDrawer.hidden;
+    const generation = ++sessionOpenGeneration;
+    const ownsNavigation = () => generation === sessionOpenGeneration;
+    try {
     const pinNewSessions = state.settings.defaults.pinNewSessions === true;
     let reusable: ReturnType<typeof reusableEmptySession>;
     if (pinNewSessions) {
@@ -514,6 +531,7 @@ export function createSessions(options: {
       // Finish an existing bootstrap scan so cold pinned tabs are discoverable,
       // but never start or force another corpus request on this path.
       if (sessionRefreshPromise) await sessionRefreshPromise;
+      if (!ownsNavigation()) return;
       reusable = reusableEmptySession(state, targetCwd, options.hasSessionDraft);
       if (!reusable) {
         // Cold listings deliberately omit counts. Read candidate snapshots without
@@ -530,12 +548,15 @@ export function createSessions(options: {
         ];
         for (const candidate of Array.from(new Map(candidates.map((item) => [item.id, item])).values())) {
           const res = await fetch(`/api/state?sessionId=${encodeURIComponent(candidate.id)}&includeSessionUiState=false`, { headers });
+          if (!ownsNavigation()) { await res.arrayBuffer(); return; }
           if (res.status === 404) {
             discardMissingSession(candidate.id);
             continue; // A stale pin may point at a deleted session.
           }
           if (!res.ok) throw new Error(await res.text());
-          sessionState.applySnapshot(await res.json());
+          const data = await res.json();
+          if (!ownsNavigation()) return;
+          sessionState.applySnapshot(data);
           reusable = reusableEmptySession(state, targetCwd, options.hasSessionDraft);
           if (reusable) break;
         }
@@ -546,23 +567,36 @@ export function createSessions(options: {
       // already-active candidate, which removes transient local-only output.
       // A cached pin can disappear or gain a message between discovery and open.
       const openedId = reusable.id;
-      const result = await openSessionTab(openedId, targetCwd);
+      const result = await openSessionTab(openedId, targetCwd, "push", generation);
+      if (!ownsNavigation()) return;
       if (result === "failed") return; // Never create a duplicate after a network/server failure.
       reusable = reusableEmptySession(state, targetCwd, options.hasSessionDraft);
       if (result === "opened" && reusable?.id === openedId) break;
     }
     if (!reusable) {
+      if (!ownsNavigation()) return;
+      pendingOpen = undefined;
       const res = await fetch("/api/sessions/new", {
         method: "POST",
         headers: api.headers(),
         body: JSON.stringify({ ...(cwd ? { cwd } : {}), sessionId: previousSessionId }),
       });
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) {
+        const error = await res.text();
+        if (generation !== sessionOpenGeneration) return;
+        throw new Error(error);
+      }
       const data = await res.json();
-      if (data.sessionId) writeActiveSessionIdToUrl(data.sessionId);
+      if (generation !== sessionOpenGeneration) return;
+      if (typeof data.sessionId !== "string" || !data.sessionId.trim()) throw new Error("Unable to open new session");
+      const closeRecentsOverlay = !elements.sessionDrawer.hidden && shouldCloseDrawerAfterSessionSwitch();
+      writeActiveSessionIdToUrl(data.sessionId, "push", closeRecentsOverlay);
       rememberSessionCwd(cwd || data.cwd || state.currentCwd);
-      beginTranscriptLoading();
+      overview.hide();
+      sessionState.activate(data.sessionId);
+      if (closeRecentsOverlay) setSessionDrawerOpen(false);
       clearMessages();
+      markTranscriptLoading();
       sessionState.applySnapshot(data, { activate: true });
       const warning = sessionUiMutationWarning(data);
       if (warning) options.onUiStateUnavailable?.(warning);
@@ -571,20 +605,23 @@ export function createSessions(options: {
         else if (!uiSync.unavailable) pendingAutoPins.set(data.sessionId, data.cwd || targetCwd);
       }
       await refreshState();
+      if (!ownsNavigation()) return;
       finishTranscriptLoading();
     }
-    if (shouldCloseDrawerAfterSessionSwitch()) {
-      setSessionDrawerOpen(false);
-    } else if (wasDrawerOpen) {
-      await setSessionDrawerOpen(true);
-      scrollCurrentSessionIntoView();
+    if (ownsNavigation() && !elements.sessionDrawer.hidden) {
+      await refreshSessions(true);
+      if (ownsNavigation() && !elements.sessionDrawer.hidden) scrollCurrentSessionIntoView();
+    }
+    } catch (error) {
+      if (!ownsNavigation()) return;
+      if (state.mainView.kind === "overview") overview.showError(error instanceof Error ? error.message : String(error));
+      else throw error;
     }
   }
 
   function applySessionDrawerOpen(open: boolean) {
     persistSessionDrawerOpen(open);
     document.body.classList.toggle("sessionDrawerOpen", open);
-    scheduleConversationRead();
     if (!open) {
       closeOpenSessionActionsMenu();
       closeOpenSessionColorFilterMenu();
@@ -649,11 +686,11 @@ export function createSessions(options: {
         syncPinnedProjection();
         if (uiSync.ready) persistSessionUiState({ lanes: state.lanes });
       }
+      lastListFetchedAt = Date.now();
       scheduleSessionListRender();
       renderSessionBar();
       updateSessionButtonUnread();
       options.onDerivedSessionStateChanged?.();
-      lastListFetchedAt = Date.now();
     })().finally(() => { sessionRefreshPromise = undefined; });
     return sessionRefreshPromise;
   }
@@ -666,8 +703,8 @@ export function createSessions(options: {
     sessionState.applySnapshot(data, { activate: Boolean(responseSessionId && responseSessionId === state.currentSessionId) });
     if (responseSessionId && responseSessionId !== state.currentSessionId) return false;
     if (data.thinkingLevels) updateThinkingOptions(data.thinkingLevels);
-    await Promise.all([refreshModels(), refreshMessages()]);
-    return ownsOpen() && (!responseSessionId || responseSessionId === state.currentSessionId);
+    const hydrated = await options.hydrateConversation(ownsOpen);
+    return hydrated && ownsOpen() && (!responseSessionId || responseSessionId === state.currentSessionId);
   }
 
   function markCachedCurrentSession(sessionId: string, cwd: string) {
@@ -763,9 +800,12 @@ export function createSessions(options: {
     if (!restoredPersistedLaneFocus) {
       restoredPersistedLaneFocus = true;
       // An explicit startup link takes priority over remembered lane focus.
-      if (!initialSessionDeepLink && !overview.covering) {
-        window.setTimeout(() => { void switchFocusedLane(focusedLane); }, 0);
-      } else if (initialSessionDeepLink) {
+      if (!initialSessionDeepLink && state.mainView.kind === "conversation" && sessionOpenGeneration === startupNavigation) {
+        const sourceSessionId = state.currentSessionId;
+        window.setTimeout(() => {
+          if (sessionOpenGeneration === startupNavigation && state.mainView.kind === "conversation" && state.currentSessionId === sourceSessionId) void switchFocusedLane(focusedLane);
+        }, 0);
+      } else if (initialSessionDeepLink && sessionOpenGeneration === startupNavigation) {
         const initialLane = laneOf(initialSessionDeepLink);
         if (initialLane) {
           focusedLane = initialLane;
@@ -810,19 +850,15 @@ export function createSessions(options: {
   }
 
   function startUiStateAfterAuth(): Promise<boolean> {
-    // The authorized /api/state path alone starts the existing coordinator.
-    // A new chat may finish while its first GET is pending: drain only after
-    // that same initialization settles, without holding up chat setup.
+    // Any successful authenticated bootstrap starts the existing coordinator.
     uiStateInitialization ??= uiSync.start(legacyBootSeed).then(() => {
       const ready = uiSync.ready;
       for (const [sessionId, cwd] of pendingAutoPins) {
         pendingAutoPins.delete(sessionId);
         if (ready && uiSync.ready && state.sessionsById[sessionId] && !laneEntry(sessionId)) moveToLane(sessionId, "pinned", { cwd });
       }
-      overview.settle(ready);
-      scheduleConversationRead();
       return uiSync.ready;
-    }, error => { overview.settle(false); throw error; });
+    }).finally(() => overview.patch());
     return uiStateInitialization.then(() => uiSync.ready);
   }
 
@@ -941,35 +977,15 @@ export function createSessions(options: {
     renderSessionColorFilterButton();
   }
 
-  function conversationIsVisible() {
-    const recentsOpen = sessionPanelHandle ? sessionPanelHandle.isOpen() : !elements.sessionDrawer.hidden;
-    return !document.hidden && !overview.covering && !pendingOpen && !transcriptLoading
-      && !(recentsOpen && recentsOverlayMode.matches);
-  }
-
-  const automaticReads = createAutomaticReadOwner({
-    currentId: () => state.currentSessionId,
-    generation: () => sessionOpenGeneration,
-    visible: () => uiSync.ready && conversationIsVisible(),
-    write: async id => { await uiSync.setUnread(id, false); },
-  });
-  function reportReadError(error: unknown) { addMessage("system", error instanceof Error ? error.message : String(error), "error"); }
-  function scheduleConversationRead() {
-    // Coverage/loading signals only retry an existing genuine read request.
-    queueMicrotask(() => { void automaticReads.flush().catch(reportReadError); });
-  }
-
   async function markSessionRead(sessionId: string) {
     const id = sessionId.trim();
     if (!id) return;
-    automaticReads.invalidate(id);
     await uiSync.setUnread(id, false);
   }
 
   async function markSessionUnread(sessionId = state.currentSessionId) {
     const id = sessionId.trim();
     if (!id) return;
-    automaticReads.invalidate(id);
     await uiSync.setUnread(id, true);
   }
 
@@ -1421,14 +1437,17 @@ export function createSessions(options: {
     renderSessionBar();
   }
 
-  async function openSessionTab(sessionId: string, cwd: string): Promise<"opened" | "missing" | "failed"> {
-    const openGeneration = ++sessionOpenGeneration;
-    automaticReads.invalidate();
+  async function openSessionTab(sessionId: string, cwd: string, historyMode: "push" | "none" = "push", navigation?: number): Promise<"opened" | "missing" | "failed"> {
+    const openGeneration = navigation ?? ++sessionOpenGeneration;
+    if (openGeneration !== sessionOpenGeneration) return "failed";
     if (pendingOpen && pendingOpen.targetId !== state.currentSessionId) pendingOpen = undefined;
+    const fromOverview = state.mainView.kind === "overview";
     const transaction = pendingOpen ?? {
       sessionId: state.currentSessionId,
       lane: focusedLane,
-      checkpoint: options.checkpointTranscript(),
+      checkpoint: !fromOverview && state.initialSyncComplete && !transcriptLoading ? options.checkpointTranscript() : undefined,
+      mainView: state.mainView,
+      citation: readSessionCitationFromUrl(),
       targetId: sessionId,
     };
     pendingOpen = transaction;
@@ -1437,10 +1456,16 @@ export function createSessions(options: {
     let missing = false;
     const ownsOpen = () => openGeneration === sessionOpenGeneration && pendingOpen === transaction && state.currentSessionId === sessionId;
     if (targetLane) focusedLane = targetLane;
+    // A genuine open leaves overview synchronously, before optimistic activation.
+    // Record loading intent once. Success never rewrites a later panel/artifact entry.
+    overview.hide();
+    const closeRecentsOverlay = historyMode !== "none" && !elements.sessionDrawer.hidden && shouldCloseDrawerAfterSessionSwitch();
+    if (historyMode !== "none") writeActiveSessionIdToUrl(sessionId, "push", closeRecentsOverlay);
     sessionState.activate(sessionId);
-    markTranscriptLoading();
-    const readRequest = automaticReads.begin(sessionId);
+    if (closeRecentsOverlay) setSessionDrawerOpen(false);
     clearMessages();
+    markTranscriptLoading();
+    renderSessionList(cachedSessions);
     renderSessionBar();
     try {
       const openRes = await fetch("/api/sessions/open", {
@@ -1452,44 +1477,58 @@ export function createSessions(options: {
         missing = openRes.status === 404;
         throw new Error(await openRes.text());
       }
-      if (!ownsOpen()) return "failed";
+      if (!ownsOpen()) { await openRes.arrayBuffer(); return "failed"; }
       const applied = await applyOpenedSession(openRes, ownsOpen);
-      if (openGeneration !== sessionOpenGeneration || state.currentSessionId !== sessionId) return "failed";
+      // A successful open is also an auth gate for the existing UI-state coordinator.
+      await startUiStateAfterAuth();
+      if (!ownsOpen()) return "failed";
       if (!applied) throw new Error("Unable to load session");
-      writeActiveSessionIdToUrl(sessionId);
       rememberSessionCwd(cwd);
       markCachedCurrentSession(sessionId, cwd);
       if (targetLane) { focusedSessionByLane[targetLane] = sessionId; saveLaneFocus(); }
-      pendingOpen = undefined; // Release retained DOM/controller state after hydration.
-      void readRequest.complete(sessionId).catch(reportReadError);
+      pendingOpen = undefined;
+      void markSessionRead(sessionId).catch(error => addMessage("system", String(error), "error"));
       options.onDerivedSessionStateChanged?.();
       return "opened";
     } catch (error) {
       if (!ownsOpen()) return "failed";
-      readRequest.cancel();
-      // Any earlier pending open may already have acquired the viewer lease,
-      // even when this latest request failed before acceptance. A fresh sequence
-      // restores the stable lease and fences out older requests still in flight.
-      if (transaction.sessionId) {
-        try { await fetch(`/api/state?sessionId=${encodeURIComponent(transaction.sessionId)}`, { headers: api.headers() }); } catch { /* Offline rollback still preserves local history. */ }
-        if (!ownsOpen()) return "failed";
-      }
-      sessionState.activate(transaction.sessionId);
       focusedLane = transaction.lane;
-      transaction.checkpoint.restore();
       pendingOpen = undefined;
-      finishTranscriptLoading();
+      if (transaction.mainView.kind === "overview") {
+        showOverview(transaction.mainView.returnSessionId, "replace");
+        overview.showError(missing ? "Session is no longer available. Choose another session or retry." : String(error));
+      } else {
+        // A ready origin keeps its existing local rollback/lease behavior.
+        if (transaction.sessionId && transaction.checkpoint) {
+          try {
+            const response = await fetch(`/api/state?sessionId=${encodeURIComponent(transaction.sessionId)}`, { headers: api.headers() });
+            await response.arrayBuffer();
+          } catch { /* Offline rollback stays local. */ }
+          if (openGeneration !== sessionOpenGeneration) return "failed";
+        }
+        if (transaction.citation?.entryId && transaction.citation.sessionId === transaction.sessionId) writeSessionCitationToUrl(transaction.citation, "replace");
+        else writeActiveSessionIdToUrl(transaction.sessionId, "replace");
+        sessionState.activate(transaction.sessionId);
+        if (transaction.checkpoint) transaction.checkpoint.restore();
+        else if (transaction.sessionId) {
+          // Never call a loading placeholder a ready checkpoint. Hydrate this
+          // explicit origin under the current generation, not a default SDK.
+          clearMessages();
+          markTranscriptLoading();
+          try { await refreshState(); } catch (recoveryError) {
+            if (openGeneration === sessionOpenGeneration) addMessage("system", String(recoveryError), "error");
+          }
+          if (openGeneration !== sessionOpenGeneration) return "failed";
+        }
+        finishTranscriptLoading();
+        if (!missing) addMessage("system", error instanceof Error ? error.message : String(error), "error");
+      }
       renderSessionBar();
       if (missing) discardMissingSession(sessionId);
-      else addMessage("system", error instanceof Error ? error.message : String(error), "error");
       options.onDerivedSessionStateChanged?.();
       return missing ? "missing" : "failed";
     } finally {
-      // External activation can bypass beginTranscriptLoading. Do not retain
-      // its obsolete checkpoint, or release one owned by a newer tab click.
-      if (openGeneration !== sessionOpenGeneration || state.currentSessionId !== sessionId) readRequest.cancel();
       if (openGeneration === sessionOpenGeneration && pendingOpen === transaction && state.currentSessionId !== sessionId) pendingOpen = undefined;
-      if (openGeneration === sessionOpenGeneration && !pendingOpen) scheduleConversationRead();
     }
   }
 
@@ -1498,10 +1537,10 @@ export function createSessions(options: {
    * (falling back to the current one) and switch in place. This is what session
    * links elsewhere in the UI use, so they never need a full page reload.
    */
-  async function openSessionById(sessionId: string) {
+  async function openSessionById(sessionId: string, historyMode: "push" | "none" = "push") {
     if (!sessionId) return;
     const cached = cachedSessions.find((item) => item.id === sessionId);
-    await openSessionTab(sessionId, cached?.cwd || laneEntry(sessionId)?.cwd || state.currentCwd || "");
+    await openSessionTab(sessionId, cached?.cwd || laneEntry(sessionId)?.cwd || state.currentCwd || "", historyMode);
   }
 
   async function switchFocusedLane(lane: SessionLaneId) {
@@ -1860,18 +1899,22 @@ export function createSessions(options: {
     });
   }
 
+  function returnTargetSessionId() {
+    if (state.mainView.kind !== "overview") return "";
+    const id = state.mainView.returnSessionId;
+    return cachedSessions.some(session => session.id === id) ? id : "";
+  }
+
   const overview = createSessionOverview({
-    loadMetadata: () => {
-      if (cachedSessions.length === 0) void refreshSessions().catch(() => undefined);
-    },
-    coverageChanged: scheduleConversationRead,
+    loadMetadata: () => refreshSessions(),
+    close: () => { void leaveOverview(); },
     snapshot: () => {
       const sessionsById = new Map(cachedSessions.map(item => [item.id, item]));
       const unreadIds = new Set(state.sessionUnreadStates.map(item => item.sessionId));
       const notesById = new Map(state.sessionNotes.map(item => [item.sessionId, item.note]));
       const markersById = new Map(state.sessionMarkers.map(item => [item.sessionId, item.color]));
       return {
-      entries: state.lanes, currentId: state.currentSessionId, writable: uiSync.ready,
+      entries: state.lanes, returnSessionId: returnTargetSessionId(), writable: uiSync.ready, layoutReady: (uiSync.ready || uiSync.unavailable) && (lastListFetchedAt > 0 || !sessionRefreshPromise),
       buckets: bucketColors().map(color => ({ id: color.id, label: markerColorLabel(color.id) })),
       items: state.lanes.map(entry => {
         const live = sessionsById.get(entry.sessionId);
@@ -1905,9 +1948,40 @@ export function createSessions(options: {
         before: nextLanes[index + 1]?.sessionId, after: nextLanes[index - 1]?.sessionId } : undefined);
       if (moved?.lane === "parked" && previous?.lane !== "parked" && !noteForSession(movedId)) requestAnimationFrame(() => promptForParkedNote(movedId));
     },
-  }, Boolean(initialSessionDeepLink));
+  });
+  function showOverview(returnSessionId = state.currentSessionId, historyMode: "push" | "replace" | "none" = "push") {
+    ++sessionOpenGeneration;
+    pendingOpen = undefined;
+    if (historyMode !== "none") writeOverviewToHistory(returnSessionId, historyMode);
+    options.presentOverview(returnSessionId);
+    clearMessages();
+    transcriptLoading = false;
+    updateEmptyCwdChooser();
+    overview.open(historyMode === "none");
+    renderSessionList(cachedSessions);
+    renderSessionBar();
+  }
+  async function leaveOverview() {
+    if (state.mainView.kind !== "overview") return;
+    const returnId = state.mainView.returnSessionId;
+    const generation = sessionOpenGeneration;
+    try {
+      await refreshSessions(true);
+      const existing = new Set(cachedSessions.map(item => item.id));
+      const lane = sessionsInLane(focusedLane).filter(entry => existing.has(entry.sessionId));
+      const targetId = existing.has(returnId) ? returnId
+        : lane.find(entry => entry.sessionId === focusedSessionByLane[focusedLane])?.sessionId
+          || lane[0]?.sessionId
+          || [...cachedSessions].sort((a, b) => String(b.modified || "").localeCompare(String(a.modified || "")) || a.id.localeCompare(b.id))[0]?.id;
+      if (generation !== sessionOpenGeneration || state.mainView.kind !== "overview" || state.mainView.returnSessionId !== returnId) return;
+      if (targetId) await openSessionById(targetId);
+      else await startNewSession();
+    } catch (error) {
+      if (generation === sessionOpenGeneration && state.mainView.kind === "overview") overview.showError(error instanceof Error ? error.message : String(error));
+    }
+  }
   function openLaneDrawer() {
-    overview.open();
+    if (state.mainView.kind !== "overview") showOverview();
   }
 
   function renderSessionBar() {
@@ -1921,11 +1995,15 @@ export function createSessions(options: {
     updateSessionButtonUnread();
 
     const currentId = state.currentSessionId;
-    const currentIsInFocusedLane = Boolean(currentId && laneEntries.some((entry) => entry.id === currentId));
-    const renderedIds = [...laneEntries.map((entry) => entry.id), ...(currentId && !currentIsInFocusedLane ? [currentId] : [])];
+    const returnSessionId = returnTargetSessionId();
+    const displayId = currentId || returnSessionId;
+    const displayIsInFocusedLane = Boolean(displayId && laneEntries.some((entry) => entry.id === displayId));
+    const renderedIds = [...laneEntries.map((entry) => entry.id), ...(displayId && !displayIsInFocusedLane ? [displayId] : [])];
     const barRenderKey = JSON.stringify({
+      mainView: state.mainView.kind,
       focusedLane,
       currentId,
+      returnSessionId,
       laneEntries,
       tabs: renderedIds.map((sessionId) => {
         const live = cachedSessions.find((session) => session.id === sessionId);
@@ -1951,7 +2029,7 @@ export function createSessions(options: {
     }
     lastSessionBarRenderKey = barRenderKey;
 
-    if (laneEntries.length === 0 && !currentId) {
+    if (laneEntries.length === 0 && !displayId && state.mainView.kind !== "overview") {
       bar.hidden = true;
       document.body.classList.remove("hasPinnedSessions");
       updateCurrentSessionPinButton();
@@ -1985,11 +2063,12 @@ export function createSessions(options: {
     let activeTab: HTMLElement | undefined;
     const appendTab = (sessionId: string, label: string, cwd: string, options: { laned: boolean; running?: boolean; unread?: boolean }) => {
       const isActive = currentId === sessionId;
+      const isReturnTarget = returnSessionId === sessionId;
       const indicator = sessionIndicator(sessionId, { running: options.running, unread: options.unread });
       const unread = indicator.kind === "unread";
       const markerColor = colorForMarker(markerForSession(sessionId)?.color);
       const tab = document.createElement("div");
-      tab.className = `sessionBarTab${focusedLane !== "pinned" ? " away" : ""}${isActive ? " active" : ""}${unread ? " unread" : ""}${options.running ? " running" : ""}${options.laned ? ` laned${focusedLane === "pinned" ? " pinned" : ""}` : " temporary"}${markerColor ? ` marked marker-${markerColor.id}` : ""}`;
+      tab.className = `sessionBarTab${focusedLane !== "pinned" ? " away" : ""}${isActive ? " active" : ""}${isReturnTarget ? " return-target" : ""}${unread ? " unread" : ""}${options.running ? " running" : ""}${options.laned ? ` laned${focusedLane === "pinned" ? " pinned" : ""}` : " temporary"}${markerColor ? ` marked marker-${markerColor.id}` : ""}`;
       tab.dataset.sessionId = sessionId;
       // Give the reorder gesture a clear head start; a stationary hold still
       // opens the Inspector, while hold-and-move reliably becomes a drag.
@@ -2002,8 +2081,9 @@ export function createSessions(options: {
       open.type = "button";
       open.className = "sessionBarTabOpen";
       if (isActive) open.setAttribute("aria-current", "page");
+      if (isReturnTarget) open.setAttribute("aria-description", "The session you will return to");
       const sessionNote = noteForSession(sessionId);
-      open.title = [label, sessionNote ? `Note: ${sessionNote}` : "", markerColor ? `${markerColor.label} marker` : "", unread ? "Unread activity" : ""].filter(Boolean).join(" · ");
+      open.title = [label, isReturnTarget ? "The session you will return to" : "", sessionNote ? `Note: ${sessionNote}` : "", markerColor ? `${markerColor.label} marker` : "", unread ? "Unread activity" : ""].filter(Boolean).join(" · ");
 
       const labelEl = document.createElement("span");
       labelEl.className = "sessionBarTabLabel";
@@ -2057,6 +2137,7 @@ export function createSessions(options: {
         pin.title = "Pin tab";
         pin.setAttribute("aria-label", `Pin ${label}`);
         setIcon(pin, "pin");
+        pin.disabled = !isActive;
         pin.addEventListener("click", toggleCurrentSessionPin);
         tab.append(pin);
       }
@@ -2074,17 +2155,17 @@ export function createSessions(options: {
       );
     }
 
-    if (currentId && !currentIsInFocusedLane) {
-      const live = cachedSessions.find((s) => s.id === currentId);
+    if (displayId && !displayIsInFocusedLane) {
+      const live = cachedSessions.find((s) => s.id === displayId);
       if (laneEntries.length > 0) {
         const separator = document.createElement("div");
         separator.className = "sessionBarSeparator";
         separator.setAttribute("aria-hidden", "true");
         bar.append(separator);
       }
-      appendTab(currentId, live ? sessionTitle(live) : titleForSessionId(currentId), live?.cwd || state.currentCwd, {
+      appendTab(displayId, live ? sessionTitle(live) : titleForSessionId(displayId), live?.cwd || state.currentCwd, {
         laned: false,
-        running: (state.sessionsById[currentId]?.runtime ?? live?.runtime)?.isRunning ?? sessionRuntime(state).isRunning,
+        running: (state.sessionsById[displayId]?.runtime ?? live?.runtime)?.isRunning ?? sessionRuntime(state, displayId).isRunning,
         unread: live?.unread,
       });
     }
@@ -2102,7 +2183,7 @@ export function createSessions(options: {
   }
 
   async function deleteSession(item: SessionInfo, cwd: string) {
-    if (item.isCurrent) throw new Error("Switch to another session before deleting the current session.");
+    if (item.id === state.currentSessionId) throw new Error("Switch to another session before deleting the current session.");
     if (item.runtime?.isRunning) throw new Error("Wait for the session to finish before deleting it.");
 
     const title = sessionTitle(item);
@@ -2132,7 +2213,7 @@ export function createSessions(options: {
   }
 
   function getSessionActions(item: SessionInfo, cwd: string): SessionAction[] {
-    const deleteDisabledReason = item.isCurrent
+    const deleteDisabledReason = item.id === state.currentSessionId
       ? "Switch to another session before deleting the current session"
       : item.runtime?.isRunning
         ? "Wait for the session to finish before deleting it"
@@ -2587,11 +2668,11 @@ export function createSessions(options: {
     const waiting = workerCount === 0 && indicator.kind === "waiting" ? indicator.waiting : undefined;
     const workerDepth = options.workerDepth || 0;
     const row = document.createElement("div");
-    row.className = `sessionItem${item.isCurrent ? " current" : ""}${unread ? " unread" : ""}${pinned ? " pinned" : ""}${markerColor ? ` marked marker-${markerColor.id}` : ""}${workerDepth > 0 ? " sessionItemWorker" : ""}${options.branch?.contextOnly ? " sessionItemContext" : ""}`;
+    row.className = `sessionItem${item.id === state.currentSessionId ? " current" : ""}${unread ? " unread" : ""}${pinned ? " pinned" : ""}${markerColor ? ` marked marker-${markerColor.id}` : ""}${workerDepth > 0 ? " sessionItemWorker" : ""}${options.branch?.contextOnly ? " sessionItemContext" : ""}`;
     row.dataset.sessionId = item.id;
     row.dataset.workerDepth = String(workerDepth);
     if (workerDepth > 0) row.style.setProperty("--session-worker-indent", `${workerDepth * 16}px`);
-    if (item.isCurrent) row.setAttribute("aria-current", "page");
+    if (item.id === state.currentSessionId) row.setAttribute("aria-current", "page");
 
     const markerButton = document.createElement("button");
     markerButton.type = "button";
@@ -2706,8 +2787,7 @@ export function createSessions(options: {
     }
     navBtn.addEventListener("click", async () => {
       const result = await openSessionTab(item.id, item.cwd || cwd);
-      if (result === "opened" && shouldCloseDrawerAfterSessionSwitch()) setSessionDrawerOpen(false);
-      else if (result === "failed" && !elements.sessionDrawer.hidden) void refreshSessions().catch(() => undefined);
+      if (result === "failed" && !elements.sessionDrawer.hidden) void refreshSessions().catch(() => undefined);
     });
 
     const actionsBtn = document.createElement("button");
@@ -2741,8 +2821,6 @@ export function createSessions(options: {
   }
 
   function init() {
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) scheduleConversationRead(); });
-    recentsOverlayMode.addEventListener("change", scheduleConversationRead);
     document.addEventListener("pi-web-bucket-labels-changed", () => {
       renderSessionList(cachedSessions);
       renderSessionBar();
@@ -2870,7 +2948,8 @@ export function createSessions(options: {
     canEditUiState: () => uiSync.ready,
     saveBucketPreference: (patch, order) => persistSessionUiState(patch, order),
     markSessionRead,
-    beginAutomaticRead: automaticReads.begin,
+    showOverview,
+    navigationGeneration: () => sessionOpenGeneration,
     waitingInfoFor,
     activeWorkersFor,
     openSessionTab,

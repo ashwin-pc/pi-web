@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 /** Legacy lane-board scenarios now enter the one canonical overview. */
 export async function openAllLaneOverview(page: Page) {
-  const overview = page.getByRole("dialog", { name: "Session overview", exact: true });
+  const overview = page.getByRole("region", { name: "Session overview", exact: true });
   if (!await overview.isVisible()) await page.getByRole("button", { name: /^Session overview — / }).click();
   await expect(overview).toBeVisible();
   await page.getByRole("tab", { name: "All lanes", exact: true }).click();
