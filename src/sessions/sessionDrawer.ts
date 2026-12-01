@@ -10,7 +10,7 @@ import { defaultSessionUiState, normalizeSessionUiState, orderedSessionMarkerCol
 import { SessionUiCoordinator, type UiIntent } from "./sessionUiSync.js";
 import { activeWorkersFrom, runningChildIdsOf, sessionIndicatorKind, waitingInfoFrom, type ActiveWorker, type WaitingInfo } from "./lineage.js";
 import { buildSpawnWorkerForest, deriveWorkerBranchView, type WorkerBranchView } from "./workerBranches.js";
-import { buildSessionInspector } from "./sessionInspector.js";
+import { buildSessionInspector, consumeTouchHoldClick } from "./sessionInspector.js";
 import { sessionLaneIcon, sessionLaneMeta } from "./lanes.js";
 import { emptySessionCandidates, queueNewSession, reusableEmptySession } from "./newSession.js";
 import { animateReorderLayout, edgeScrollVelocity, insertionIndex, prefersReducedReorderMotion } from "../components/reorderMotion.js";
@@ -1780,6 +1780,7 @@ export function createSessions(options: {
           settle(true);
         } else if (longPressReady) {
           suppressTabClickUntil = performance.now() + 400;
+          consumeTouchHoldClick();
           sessionInspector.openAt(tab, tab.dataset.sessionId!, "tab");
           finishPress();
         } else {
