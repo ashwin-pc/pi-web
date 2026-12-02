@@ -79,7 +79,7 @@ test("note dialog contains Tab/ShiftTab and Escape/Cancel restore parent focus",
     await page.keyboard.press("Tab"); await expect(input).toBeFocused();
     if (dismiss === "Escape") await page.keyboard.press("Escape"); else await page.locator(".sessionNoteEditor").getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(page.locator(".sessionNoteEditor")).toHaveCount(0); await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
-    await expect(page.getByRole("tab", { name: "All lanes", exact: true })).toBeFocused();
+    await expect(page.getByRole("tab", { name: "Pinned", exact: true })).toBeFocused();
   }
 });
 test("metadata Cards horizontal and cross-row reorder persists all entries", async ({ page, isMobile }) => {

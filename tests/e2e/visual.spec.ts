@@ -801,8 +801,15 @@ test.describe("visual regression", () => {
     await openAllLaneOverview(page);
     await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
     await expect(page.locator('.sessionLaneDrawerSection[data-lane="pinned"] .sessionLaneDrawerCard')).toHaveCount(2);
+    await expect(page.locator('.sessionLaneDrawerSection[data-lane="parked"]')).toBeHidden();
+    await page.getByRole("tab", { name: "Parked", exact: true }).click();
+    await expect(page.locator('.sessionLaneDrawerSection[data-lane="parked"]')).toBeVisible();
     await expect(page.locator('.sessionLaneDrawerSection[data-lane="parked"]')).toContainText("Resume after the next release");
+    await page.getByRole("tab", { name: "Bookmarks", exact: true }).click();
+    await expect(page.locator('.sessionLaneDrawerSection[data-lane="bookmarks"]')).toBeVisible();
     await expect(page.locator('.sessionLaneDrawerSection[data-lane="bookmarks"]')).toContainText("Reference implementation");
+    await page.getByRole("tab", { name: "Pinned", exact: true }).click();
+    await expect(page.locator('.sessionLaneDrawerSection[data-lane="bookmarks"]')).toBeHidden();
 
     await expect(page).toHaveScreenshot(`session-lanes-${testInfo.project.name}.png`, {
       fullPage: true,

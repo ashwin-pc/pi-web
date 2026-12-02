@@ -137,6 +137,8 @@ test.describe("keyboard shortcuts", () => {
     ] });
     await page.goto("/");
     await openAllLaneOverview(page);
+    await page.getByRole("tab", { name: "Bookmarks", exact: true }).click();
+    await expect(page.locator("#statusTitle")).toBeHidden();
     await page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"] .sessionLaneDrawerItem').click();
 
     await page.keyboard.press("Control+Shift+ArrowRight");

@@ -1276,7 +1276,7 @@ body[data-main-view="overview"] :is(#messages,#emptyCwdChooser,#pendingMessages,
 .sessionOverviewTabs { display:flex;gap:4px;overflow-x:auto;padding:4px 12px;flex:0 0 auto }
 .sessionOverviewTabs button { flex-shrink:0;padding:7px 12px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--muted) }
 .sessionOverviewTabs [aria-selected="true"] { color:var(--text);background:var(--panel);border-color:var(--border) }
-.sessionLaneDrawerControls { display:flex;gap:6px;align-items:center;padding:8px 12px;flex:0 0 auto }
+.sessionLaneDrawerControls { display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 12px;flex:0 0 auto }
 .sessionLaneDrawerControls input { min-width:0;flex:1;height:36px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--panel);color:var(--text) }
 .sessionLaneDrawerControls button,.sessionOverviewBuckets summary { box-sizing:border-box;padding:7px;border:1px solid var(--border);border-radius:6px;background:var(--panel);color:var(--muted);font:inherit;white-space:nowrap;cursor:pointer }
 .sessionLaneDrawerControls [aria-pressed="true"] { color:var(--accent);border-color:var(--accent) }
@@ -1333,7 +1333,7 @@ body[data-main-view="overview"] :is(#messages,#emptyCwdChooser,#pendingMessages,
 }
 
 /* Lane drawer interaction fixes */
-.sessionLaneDrawerCard { touch-action:pan-y;transition:transform .12s ease,opacity .12s ease,background .12s ease }
+.sessionLaneDrawerCard { touch-action:pan-y pinch-zoom;transition:transform .12s ease,opacity .12s ease,background .12s ease }
 .sessionLaneDrawerCard.reorder-pressed .sessionLaneDragHandle { color:var(--accent,#d8a657);cursor:grabbing }
 .sessionLaneDrawerCard.dragging { z-index:10;opacity:.88;border:1px solid var(--accent,#d8a657);border-radius:9px;background:var(--overview-card-background,var(--panel,#111));box-shadow:0 8px 24px rgba(0,0,0,.35);touch-action:none;pointer-events:none;will-change:transform;transition:none }
 .sessionLaneDrawerCard.dragging .sessionLaneDragHandle { color:var(--accent,#d8a657);cursor:grabbing }
@@ -1344,14 +1344,34 @@ body[data-main-view="overview"] :is(#messages,#emptyCwdChooser,#pendingMessages,
 .sessionLaneDrawerBackdrop~.sessionActionsMenu { z-index:1301 }
 
 .sessionLaneDrawerActions { position:absolute;right:4px;border:0;border-radius:6px;background:transparent;color:var(--muted) }
-.sessionLaneDragHandle { position:absolute;left:4px;border:0;border-radius:6px;background:transparent;color:var(--muted);cursor:grab;touch-action:none }
+.sessionLaneDragHandle { position:absolute;left:4px;border:0;border-radius:6px;background:transparent;color:var(--muted);cursor:grab;touch-action:pan-y pinch-zoom }
 .sessionLaneDragHandle:disabled{opacity:.3;cursor:not-allowed}
 .sessionLaneDrawerEmpty { color:var(--muted);font-size:12px;padding:9px }
 :is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard:not(.marked):not(.current):not(.return-target):not(.running):not(.unread) { color:var(--muted) }
 @media(prefers-reduced-motion:reduce) { :is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard>.auroraRibbon { animation:none } }
 
 /* Cards are passive minimal transcripts at one uniform scale, never tiny source fonts. */
-.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerSection { grid-template-columns:repeat(auto-fill,minmax(min(100%,180px),1fr)); }
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerSection { grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--overview-card-width,280px)),var(--overview-card-width,280px))); }
+.sessionOverviewSize { display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px }
+.sessionOverviewSize input { width:110px;min-width:0;flex:none;padding:0;accent-color:var(--accent) }
+@media(max-width:600px) { .sessionLaneDrawerControls>input[type="search"] { flex-basis:100% }.sessionOverviewSize { margin-left:auto } }
+.sessionOverviewSize[hidden] { display:none }
+.sessionOverviewWindowActions { display:flex;gap:6px;padding:0 12px 8px }
+.sessionOverviewWindowActions button { font:inherit;font-size:11px }
+.sessionInspectorLanes { flex-wrap:wrap }
+html.overviewFocusTransition, html.overviewFocusTransition * { view-transition-name:none !important }
+html.overviewFocusTransition::view-transition { pointer-events:none }
+html.overviewFocusTransition::view-transition-group(overview-conversation),
+html.overviewFocusTransition::view-transition-group(overview-panel) { animation:none;overflow:clip;z-index:1 }
+html.overviewFocusTransition::view-transition-old(overview-conversation),
+html.overviewFocusTransition::view-transition-old(overview-panel) { animation-duration:230ms;animation-timing-function:cubic-bezier(.2,.75,.25,1);animation-fill-mode:both;mix-blend-mode:normal;transform-origin:var(--overview-outgoing-origin,50% 50%) }
+html[data-overview-direction="session"]::view-transition-old(overview-panel) { animation-name:overview-focus-out }
+html[data-overview-direction="overview"]::view-transition-old(overview-conversation) { animation-name:overview-focus-back-out }
+@keyframes overview-focus-out { to { opacity:0;transform:scale(1.045) } }
+@keyframes overview-focus-back-out { to { opacity:0;transform:scale(.955) } }
+@media(prefers-reduced-motion:reduce) {
+ html.overviewFocusTransition::view-transition-group(*),html.overviewFocusTransition::view-transition-old(*),html.overviewFocusTransition::view-transition-new(*) { animation:none !important }
+}
 .sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerCard { aspect-ratio:2/3; }
 .sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerItem { height:100%!important;display:flex;flex-direction:column;padding:10px;overflow:hidden; }
 .sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerItemCopy { flex:none;width:100%;padding:0 20px;box-sizing:border-box; }

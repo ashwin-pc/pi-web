@@ -38,11 +38,41 @@ for (const width of [320, 390, 768]) test(`Cards preserve canonical fonts at uni
   await page.screenshot({ path: `.pi/web/artifacts/pr2/cards-${width}.png`, animations: "disabled" });
 });
 
+test("authorized warming after reset makes the shared builtin ready without preview activation", async ({ page }) => {
+  await seed(page);
+  const preview = async () => (await (await page.request.get("/api/sessions/response-previews?id=mock-older")).json()).previews["mock-older"];
+  // Deliberately do not assert initial coldness for this globally reused ID.
+  // Deterministically expose the old fixture's invalid premise: reset does not
+  // prevent another authorized reader from warming a globally reused identity.
+  expect((await page.request.get("/api/state?sessionId=mock-older")).ok()).toBe(true);
+  expect(await preview()).toMatchObject({ status: "ready", text: "Resumed older session." });
+  const before = (await (await page.request.get("/api/mock/live-sessions")).json()).liveSessions;
+  const activations: string[] = []; page.on("request", request => { if (/\/api\/(state|messages)(?:\?|$)|\/api\/sessions\/open$|\/api\/session-ui-state\/read$/.test(request.url())) activations.push(request.url()); });
+  await page.goto("/"); await expect(page.locator('.sessionLaneDrawerCard[data-session-id="mock-older"] .sessionLaneDrawerPreview')).toContainText("Resumed older session.");
+  expect(activations).toEqual([]);
+  const after = (await (await page.request.get("/api/mock/live-sessions")).json()).liveSessions;
+  expect(after.map((entry: { sessionId: string }) => entry.sessionId).sort()).toEqual(before.map((entry: { sessionId: string }) => entry.sessionId).sort());
+  expect(after.find((entry: {sessionId:string}) => entry.sessionId === "mock-older").viewerLeases).toBe(0);
+});
+
 test("intentionally unavailable cold card retains portrait geometry and readable metadata", async ({ page }) => {
-  await page.setViewportSize({ width: 320, height: 844 }); await seed(page); await page.goto("/");
-  const card = page.locator('.sessionLaneDrawerCard[data-session-id="mock-older"]');
+  await page.setViewportSize({ width: 320, height: 844 }); await seed(page);
+  // Builtin mock-older is deliberately warmed elsewhere in this shared server.
+  // An unavailable fixture owns a never-loaded identity, not global reset timing.
+  const id = `cold-unavailable-${crypto.randomUUID()}`;
+  await seedSessionUiState(page, { lanes: [{ sessionId: id, lane: "pinned", since: new Date().toISOString() }] });
+  const runtimeIds = async () => (await (await page.request.get("/api/mock/live-sessions")).json()).liveSessions.map((entry: { sessionId: string }) => entry.sessionId).sort();
+  const before = await runtimeIds(); expect(before).not.toContain(id);
+  const coldSeed = async () => (await (await page.request.get(`/api/sessions/response-previews?id=${id}`)).json()).previews[id];
+  expect(await coldSeed()).toMatchObject({ status: "unavailable" });
+  const activations: string[] = [];
+  page.on("request", request => { if (/\/api\/(state|messages)(?:\?|$)|\/api\/sessions\/open$|\/api\/session-ui-state\/read$/.test(request.url())) activations.push(request.url()); });
+  await page.goto("/");
+  const card = page.locator(`.sessionLaneDrawerCard[data-session-id="${id}"]`);
   await expect(card.locator(".sessionLaneDrawerPreview")).toHaveText("Preview unavailable");
-  await expect(card.locator(".sessionLaneDrawerItemTitle")).toHaveText("Older mock session");
+  await expect(card.locator(".sessionLaneDrawerItemTitle")).toHaveText("Session");
+  expect(await coldSeed()).toMatchObject({ status: "unavailable" });
+  expect(await runtimeIds()).toEqual(before); expect(activations).toEqual([]);
   await expect(card.locator(".sessionLaneDrawerItemTitle")).toHaveCSS("font-size", "13px");
   const rect = await card.boundingBox(); expect(rect).not.toBeNull(); expect(rect!.width / rect!.height).toBeCloseTo(2 / 3, 1);
 });

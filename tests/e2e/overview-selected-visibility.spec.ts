@@ -20,7 +20,7 @@ for (const mode of ["Cards", "List"]) test(`${mode}: inactive return target bypa
   const search = page.getByRole("searchbox", { name: "Search lanes" });
   await search.fill("does not match any session"); await expect(previous).toBeHidden(); await search.fill(""); await expect(previous).toBeVisible();
   await page.getByRole("tab", { name: "Parked", exact: true }).click(); await expect(previous).toBeHidden();
-  await page.getByRole("tab", { name: "All lanes", exact: true }).click(); await expect(previous).toBeVisible();
+  await page.getByRole("tab", { name: "Pinned", exact: true }).click(); await expect(previous).toBeVisible();
   await page.request.post("/api/session-ui-state/unread", { data: { sessionId: "mock-older" } });
   await read.click(); await expect(previous).toBeVisible(); await expect(older).toBeVisible();
   await expect(older.locator(".sessionLaneDrawerStatus")).toHaveText("Unread");
