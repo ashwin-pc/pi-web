@@ -1,9 +1,10 @@
 type WheelBurst = { mode: "app" | "native"; expires: number; distance: number; fired: boolean; direction?: "in" | "out" };
-type TouchSequence = { mode: "pending" | "app" | "native"; fired: boolean };
-const surfaces = new Map<HTMLElement, number>();
+type TouchSequence = { mode: "pending" | "app" | "native"; fired: boolean; eligible: boolean; initial?: number; direction?: "in" | "out" };
+const surfaces = new Map<AbortController, { surface: HTMLElement; direction: "in" | "out" }>();
 let shared: AbortController | undefined;
 let touchSequence: TouchSequence | undefined;
 let touchGestureOwner: AbortController | undefined;
+let touchTail: { controller: AbortController; sequence: TouchSequence; targets: WeakMap<EventTarget, AbortController> } | undefined;
 let wheelBurst: WheelBurst | undefined;
 let physicalControl = false;
 let observed = new WeakSet<Event>();
@@ -12,24 +13,73 @@ const quietMs = 250;
 const baselineScale = () => Math.abs((globalThis.visualViewport?.scale ?? 1) - 1) <= .01;
 const excluded = (target: EventTarget | null) => target instanceof Element && Boolean(target.closest("img, video, canvas, iframe, input, textarea, [contenteditable], .filePreview, .imagePreview, .attachment, a, .sessionInspector, .sessionActionsMenu, .sessionOverviewBuckets, button:not(.sessionLaneDrawerItem)"));
 const within = (surface: HTMLElement, target: EventTarget | null) => target === surface || typeof Node !== "undefined" && target instanceof Node && surface.contains(target);
-function freshTouchSequence() { touchSequence = undefined; touchGestureOwner = undefined; }
-function nativeTouchSequence() { touchSequence = { mode: "native", fired: false }; touchGestureOwner = undefined; }
+const distance = (touches: TouchList) => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
+function releaseTouchTail() { touchTail?.controller.abort(); touchTail = undefined; }
+function freshTouchSequence() { releaseTouchTail(); touchSequence = undefined; touchGestureOwner = undefined; }
+function nativeTouchSequence() { releaseTouchTail(); touchSequence = { mode: "native", fired: false, eligible: false }; touchGestureOwner = undefined; }
+function endTouchContact(event: TouchEvent) {
+  if (event.touches.length === 0) freshTouchSequence();
+  else if (touchSequence?.mode === "app") touchSequence.eligible = false;
+  else if (touchSequence?.mode === "pending") nativeTouchSequence();
+}
+function retainTouchTail(event: TouchEvent) {
+  const sequence = touchSequence;
+  if (sequence?.mode !== "app") return;
+  if (touchTail?.sequence !== sequence) {
+    releaseTouchTail();
+    touchTail = { controller: new AbortController(), sequence, targets: new WeakMap() };
+  }
+  const tail = touchTail;
+  // Active contact targets may detach during navigation. Each prevent-only sink
+  // retires as soon as its last contact ends; replacements never restore action
+  // eligibility, and cannot accumulate references to ended targets.
+  for (const target of new Set(Array.from(event.touches, touch => touch.target))) {
+    if (tail.targets.has(target)) continue;
+    const owner = new AbortController(); const signal = owner.signal;
+    tail.targets.set(target, owner);
+    tail.controller.signal.addEventListener("abort", () => owner.abort(), { once: true, signal });
+    target.addEventListener("touchmove", event => { if (touchSequence === sequence) observeTouchMove(event as TouchEvent); }, { capture: true, passive: false, signal });
+    target.addEventListener("touchend", event => {
+      const contactEnd = event as TouchEvent;
+      if (touchSequence === sequence) endTouchContact(contactEnd);
+      if (!Array.from(contactEnd.touches).some(touch => touch.target === target)) { owner.abort(); tail.targets.delete(target); }
+    }, { capture: true, signal });
+    target.addEventListener("touchcancel", event => { if (touchSequence !== sequence) return; if ((event as TouchEvent).touches.length === 0) freshTouchSequence(); else nativeTouchSequence(); }, { capture: true, signal });
+  }
+}
 function observeTouchStart(event: TouchEvent) {
   if (observed.has(event)) return;
   observed.add(event);
   if (event.touches.length === event.changedTouches?.length) freshTouchSequence();
-  touchSequence ??= { mode: "pending", fired: false };
+  touchSequence ??= { mode: "pending", fired: false, eligible: true };
   if (touchSequence.mode === "native") return;
   if (!event.cancelable || !baselineScale() || event.defaultPrevented) { nativeTouchSequence(); return; }
-  if (touchSequence.mode === "app") { event.preventDefault(); return; }
+  if (touchSequence.mode === "app") { touchSequence.eligible = false; retainTouchTail(event); event.preventDefault(); return; }
   const contacts = Array.from(event.touches);
-  if (contacts.length > 2 || excluded(event.target) || contacts.some(touch => excluded(touch.target)) || ![...surfaces.keys()].some(surface => contacts.every(touch => within(surface, touch.target)))) nativeTouchSequence();
+  const candidate = [...surfaces].find(([, entry]) => contacts.every(touch => within(entry.surface, touch.target)));
+  if (contacts.length > 2 || excluded(event.target) || contacts.some(touch => excluded(touch.target)) || !candidate) { nativeTouchSequence(); return; }
+  if (contacts.length === 2) {
+    touchSequence.initial = distance(event.touches); touchSequence.direction = candidate[1].direction;
+    touchGestureOwner = candidate[0];
+  }
+  // Start remains pending: FIRST move decides ownership before browser default.
+  // No unprevented movement prefix is allowed before a later app admission.
 }
 function observeTouchMove(event: TouchEvent) {
   if (observed.has(event)) return;
   observed.add(event);
-  if (touchSequence?.mode !== "app") { if (touchSequence?.mode === "pending") nativeTouchSequence(); return; }
+  if (!touchSequence || touchSequence.mode === "native") return;
   if (!event.cancelable || !baselineScale()) { nativeTouchSequence(); return; }
+  if (touchSequence.mode === "pending") {
+    const initial = touchSequence.initial;
+    if (!touchSequence.eligible || event.defaultPrevented || !touchGestureOwner || initial === undefined || event.touches.length !== 2) { nativeTouchSequence(); return; }
+    const delta = (touchSequence.direction === "in" ? -1 : 1) * (distance(event.touches) - initial);
+    // Opposite, stationary or subpixel-ambiguous first movement is native for
+    // the WHOLE sequence. Only clear matching intent preempts native default.
+    if (delta <= 1) { nativeTouchSequence(); return; }
+    touchSequence.mode = "app";
+    retainTouchTail(event);
+  }
   event.preventDefault();
 }
 function observeWheel(event: WheelEvent) {
@@ -38,8 +88,9 @@ function observeWheel(event: WheelEvent) {
   const now = performance.now();
   if (!wheelBurst || now >= wheelBurst.expires) {
     const signature = event.ctrlKey && event.deltaMode === 0 && Number.isFinite(event.deltaY) && !Number.isInteger(event.deltaY) && Math.abs(event.deltaY) <= 12 && event.deltaX === 0;
-    const inside = [...surfaces.keys()].some(surface => within(surface, event.target));
-    wheelBurst = { mode: !physicalControl && signature && inside && baselineScale() && event.cancelable && !event.defaultPrevented && !excluded(event.target) ? "app" : "native", expires: now + quietMs, distance: 0, fired: false };
+    const entry = [...surfaces.values()].find(entry => within(entry.surface, event.target));
+    const matchingDirection = entry && event.deltaY * (entry.direction === "in" ? 1 : -1) > 0;
+    wheelBurst = { mode: !physicalControl && signature && matchingDirection && baselineScale() && event.cancelable && !event.defaultPrevented && !excluded(event.target) ? "app" : "native", expires: now + quietMs, distance: 0, fired: false };
   }
   // Observe ALL wheel events at the document boundary, including outside/media
   // and ordinary scrolling. Native admission can never upgrade before quiet.
@@ -57,35 +108,30 @@ function installSharedObservers() {
   document.addEventListener("pointerdown", event => { if (event.pointerType === "touch" && event.isPrimary) freshTouchSequence(); }, { capture: true, signal });
   document.addEventListener("touchstart", observeTouchStart, { capture: true, passive: false, signal });
   document.addEventListener("touchmove", observeTouchMove, { capture: true, passive: false, signal });
-  document.addEventListener("touchend", event => { if (event.touches.length === 0) freshTouchSequence(); }, { capture: true, signal });
+  document.addEventListener("touchend", endTouchContact, { capture: true, signal });
   document.addEventListener("touchcancel", event => { if (event.touches.length === 0) freshTouchSequence(); else nativeTouchSequence(); }, { capture: true, signal });
   document.addEventListener("wheel", observeWheel, { capture: true, passive: false, signal });
 }
 
-/** Original baseline app-pinch surfaces: ownership precedes native zoom, not its
- * threshold. Media/inputs and zoomed/unclaimable sequences stay native. Wheel has
+/** Original baseline app-pinch surfaces: FIRST matching movement preempts native
+ * default, independently of the later action threshold. Opposite movement,
+ * media/inputs and zoomed/unclaimable sequences stay native. Wheel has
  * no reliable device ID; observed physical Control is native, but a key pressed
  * outside the page is unobservable. visualViewport.scale is pinch scale, not
  * desktop browser-menu zoom. Browser menu/key zoom remains available. */
 export function installOverviewGesture(surface: HTMLElement, action: () => void, direction: "in" | "out" = "in") {
   const controller = new AbortController(); const signal = controller.signal;
-  surfaces.set(surface, (surfaces.get(surface) ?? 0) + 1); installSharedObservers();
-  let initial = 0;
-  const distance = (touches: TouchList) => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
+  surfaces.set(controller, { surface, direction }); installSharedObservers();
   surface.addEventListener("touchstart", event => {
     observeTouchStart(event);
-    initial = 0;
-    if (touchSequence?.mode === "pending" && event.defaultPrevented) { nativeTouchSequence(); return; }
-    if (touchSequence?.mode !== "pending" || event.touches.length !== 2 || !Array.from(event.touches).every(touch => within(surface, touch.target))) return;
-    initial = distance(event.touches);
-    touchSequence.mode = "app"; touchGestureOwner = controller;
-    event.preventDefault();
+    if (touchSequence?.mode === "pending" && event.defaultPrevented) nativeTouchSequence();
   }, { passive: false, signal });
   surface.addEventListener("touchmove", event => {
     observeTouchMove(event);
-    if (!initial || event.touches.length !== 2 || touchSequence?.mode !== "app" || touchGestureOwner !== controller) { initial = 0; return; }
+    const initial = touchSequence?.initial;
+    if (initial === undefined || event.touches.length !== 2 || touchSequence?.mode !== "app" || touchGestureOwner !== controller) return;
     const delta = (direction === "in" ? -1 : 1) * (distance(event.touches) - initial);
-    if (!touchSequence.fired && delta >= Math.max(24, initial * .2)) { touchSequence.fired = true; action(); }
+    if (touchSequence.eligible && !touchSequence.fired && delta >= Math.max(24, initial * .2)) { touchSequence.fired = true; action(); }
   }, { passive: false, signal });
   surface.addEventListener("wheel", event => {
     observeWheel(event);
@@ -102,9 +148,8 @@ export function installOverviewGesture(surface: HTMLElement, action: () => void,
   return () => {
     if (signal.aborted) return;
     controller.abort();
-    const remaining = (surfaces.get(surface) ?? 1) - 1;
-    if (remaining) surfaces.set(surface, remaining); else surfaces.delete(surface);
-    if (touchGestureOwner === controller) touchGestureOwner = undefined;
+    surfaces.delete(controller);
+    if (touchGestureOwner === controller) { if (touchSequence?.mode === "pending") nativeTouchSequence(); else touchGestureOwner = undefined; }
     // Admission/fired latches survive surface handoff; messages stay installed.
     // Only final disposal clears shared state and releases all document hooks.
     if (surfaces.size === 0) { shared?.abort(); shared = undefined; freshTouchSequence(); wheelBurst = undefined; physicalControl = false; observed = new WeakSet(); foldedWheel = new WeakSet(); }

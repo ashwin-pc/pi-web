@@ -12,7 +12,7 @@ async function wheel(page:Page,cdp:CDPSession,selector:string,delta:number,count
 test.beforeEach(async({page})=>{
  await page.request.post("/api/mock/reset");await seedSessionUiState(page,{lanes:["mock-current","mock-older"].map(sessionId=>({sessionId,lane:"pinned",since:"2026-01-01T00:00:00.000Z"}))});
  await page.goto("/?sessionId=mock-current");await expect(page.locator("#connectionStatus")).toBeHidden();await page.waitForLoadState("networkidle");
- await page.evaluate(()=>{const samples:{kind:string;prevented:boolean;scale:number;deltaY?:number}[]=[];(window as unknown as {gestureSamples:typeof samples}).gestureSamples=samples;for(const kind of ["touchmove","wheel"])document.addEventListener(kind,event=>samples.push({kind,prevented:event.defaultPrevented,scale:visualViewport!.scale,deltaY:(event as WheelEvent).deltaY}));});
+ await page.evaluate(()=>{const samples:{kind:string;prevented:boolean;scale:number;deltaY?:number;cancelable:boolean;target?:string}[]=[];(window as unknown as {gestureSamples:typeof samples}).gestureSamples=samples;for(const kind of ["touchmove","wheel"])document.addEventListener(kind,event=>samples.push({kind,prevented:event.defaultPrevented,scale:visualViewport!.scale,deltaY:(event as WheelEvent).deltaY,cancelable:event.cancelable,target:(event.target as Element)?.className}));});
 });
 test("original baseline bidirectional app pinch owns first movement and never starts native zoom",async({page,context})=>{
  const cdp=await context.newCDPSession(page);await cdp.send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:2});const before=await metrics(page);
@@ -27,6 +27,29 @@ for(const overview of [false,true])test(`already zoomed ${overview?"overview":"t
  await expect.poll(async()=>(await metrics(page)).scale).toBeCloseTo(1,2);
  await expect(page.locator(".sessionLaneDrawer")).toHaveCount(overview?1:0);
  const samples=await page.evaluate(()=>(window as unknown as {gestureSamples:{prevented:boolean}[]}).gestureSamples);expect(samples.length).toBeGreaterThan(0);expect(samples.every(sample=>!sample.prevented)).toBe(true);await cdp.detach();
+});
+for(const count of [1,3])test(`real 2→${count}→2 contact replacement cannot satisfy the old threshold; next gesture works`,async({page,context})=>{
+ const cdp=await context.newCDPSession(page);await cdp.send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:3});const before=await metrics(page);const box=(await page.locator("#messages").boundingBox())!;const x=box.x+box.width/2,y=box.y+100;
+ const pair=(spread:number,first=1)=>[{x:x-spread/2,y,id:first},{x:x+spread/2,y,id:2}];
+ await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:pair(100)});await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:pair(98)});await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
+ if(count===1){await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[pair(98)[1]]});await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:pair(40,3)});}else {await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[...pair(98),{x:x+100,y,id:3}]});await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:pair(40)});}
+ await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:pair(39,count===1?3:1)});await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);expect(await metrics(page)).toEqual(before);
+ await pinch(page,cdp,"#messages",140,50);await expect(page.locator(".sessionLaneDrawer")).toBeVisible();expect(await metrics(page)).toEqual(before);await cdp.detach();
+});
+test("native opposite-first touch never late-adopts after reversal and unzoom",async({page,context})=>{
+ const cdp=await context.newCDPSession(page);await cdp.send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:2});
+ const box=(await page.locator("#messages").boundingBox())!;const x=box.x+box.width/2,y=box.y+100;const points=(spread:number)=>[{x:x-spread/2,y,id:1},{x:x+spread/2,y,id:2}];
+ await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:points(140)});for(const spread of [160,180]){await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:points(spread)});await page.waitForTimeout(20);}await expect.poll(async()=>(await metrics(page)).scale).toBeGreaterThan(1);
+ for(let step=1;step<=6;step++){await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:points(180-130*step/6)});await page.waitForTimeout(20);}await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+ await expect.poll(async()=>(await metrics(page)).scale).toBeCloseTo(1,2);await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);const samples=await page.evaluate(()=>(window as unknown as {gestureSamples:{prevented:boolean}[]}).gestureSamples);expect(samples.every(sample=>!sample.prevented)).toBe(true);await cdp.detach();
+});
+test("opposite-first fractional wheel stays native through matching-direction reversal",async({page,context})=>{
+ const cdp=await context.newCDPSession(page);await wheel(page,cdp,"#messages",-2.5,8);await wheel(page,cdp,"#messages",2.5,40);await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
+ // Raw CDP mouseWheel delivers DOM wheel but does not synthesize compositor
+ // pinch zoom. Use a genuine mouse-source pinch gesture to verify native zoom.
+ await page.waitForTimeout(260);const box=(await page.locator("#messages").boundingBox())!;
+ await cdp.send("Input.synthesizePinchGesture",{x:box.x+box.width/2,y:box.y+100,scaleFactor:1.4,relativeSpeed:100,gestureSourceType:"mouse"});await expect.poll(async()=>(await metrics(page)).scale).toBeGreaterThan(1);await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
+ const samples=await page.evaluate(()=>(window as unknown as {gestureSamples:{prevented:boolean}[]}).gestureSamples);expect(samples.length).toBeGreaterThan(1);expect(samples.every(sample=>!sample.prevented)).toBe(true);await cdp.detach();
 });
 test("real fractional wheel is owned from first event through one-action surface handoff",async({page,context})=>{
  const cdp=await context.newCDPSession(page);const before=await metrics(page);

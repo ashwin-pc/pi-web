@@ -3,10 +3,10 @@ import { installOverviewGesture } from "../src/sessions/overviewGesture.js";
 class Surface extends EventTarget { excluded=false; closest(){return this.excluded?this:null;} }
 const cleanups:(()=>void)[]=[];
 function setup(){
- const document=new EventTarget();vi.stubGlobal("document",document);vi.stubGlobal("Element",Surface);
+ const document=new EventTarget(),window=new EventTarget();vi.stubGlobal("document",document);vi.stubGlobal("Element",Surface);vi.stubGlobal("addEventListener",window.addEventListener.bind(window));
  const viewport={scale:1};vi.stubGlobal("visualViewport",viewport);let now=0;vi.spyOn(performance,"now").mockImplementation(()=>now);
  const install=(direction:"in"|"out"="in")=>{const surface=new Surface(),action=vi.fn();const cleanup=installOverviewGesture(surface as unknown as HTMLElement,action,direction);cleanups.push(cleanup);return{surface,action,cleanup};};
- return{document,viewport,install,quiet:()=>{now+=251;}};
+ return{document,window,viewport,install,quiet:()=>{now+=251;}};
 }
 function touch(target:EventTarget,kind:string,gap:number,options:{contact?:EventTarget;count?:number;fresh?:boolean;cancelable?:boolean;prevented?:boolean}={}){
  const event=new Event(kind,{cancelable:options.cancelable??true});const touches=Array.from({length:options.count??2},(_,i)=>({clientX:100+i*gap,clientY:100,target:options.contact??target,identifier:i+1}));
@@ -18,8 +18,11 @@ function wheel(target:EventTarget,deltaY:number,options:{mode?:number;cancelable
 function inward(surface:Surface,fresh=false){touch(surface,"touchstart",140,{fresh});touch(surface,"touchmove",50);}
 afterEach(()=>{cleanups.splice(0).forEach(cleanup=>cleanup());vi.restoreAllMocks();vi.unstubAllGlobals();});
 describe("overview early sequence ownership",()=>{
- it("claims baseline touch from start, including opposite/subthreshold moves, then acts once",()=>{
-  const{install}=setup();const{surface,action}=install();expect(touch(surface,"touchstart",100)).toBe(true);expect(touch(surface,"touchmove",150)).toBe(true);expect(touch(surface,"touchmove",90)).toBe(true);expect(action).not.toHaveBeenCalled();expect(touch(surface,"touchmove",60)).toBe(true);touch(surface,"touchmove",30);expect(action).toHaveBeenCalledTimes(1);
+ it("keeps start pending and preempts native on FIRST matching move, before action threshold",()=>{
+  const{install}=setup();const{surface,action}=install();expect(touch(surface,"touchstart",100)).toBe(false);expect(touch(surface,"touchmove",90)).toBe(true);expect(action).not.toHaveBeenCalled();expect(touch(surface,"touchmove",60)).toBe(true);touch(surface,"touchmove",30);expect(action).toHaveBeenCalledTimes(1);
+ });
+ it("opposite or ambiguous first movement stays native through reversal for the whole sequence",()=>{
+  const{install}=setup();const{surface,action}=install();for(const firstGap of [150,100,99.5]){touch(surface,"touchstart",100,{fresh:true});expect(touch(surface,"touchmove",firstGap)).toBe(false);expect(touch(surface,"touchmove",40)).toBe(false);expect(action).not.toHaveBeenCalled();}
  });
  it("retains fired ownership across surface handoff until a fresh native sequence",()=>{
   const{install}=setup();const owner=install(),bystander=install();inward(owner.surface);bystander.cleanup();const next=install();inward(next.surface);expect(next.action).not.toHaveBeenCalled();owner.cleanup();inward(next.surface);expect(next.action).not.toHaveBeenCalled();inward(next.surface,true);expect(next.action).toHaveBeenCalledTimes(1);
@@ -29,6 +32,24 @@ describe("overview early sequence ownership",()=>{
  });
  it("duplicate installation disposal is not mistaken for final surface disposal",()=>{
   const{install}=setup();const first=install();const action=vi.fn();const cleanup=installOverviewGesture(first.surface as unknown as HTMLElement,action);cleanups.push(cleanup);first.cleanup();for(let i=0;i<32;i++)wheel(first.surface,2.5);expect(action).toHaveBeenCalledTimes(1);
+ });
+ it("prevent-only active contact tail survives presentation disposal and releases at terminal end",()=>{
+  const{install}=setup();const old=install("out"),keeper=install();touch(old.surface,"touchstart",50);expect(touch(old.surface,"touchmove",60)).toBe(true);touch(old.surface,"touchmove",90);expect(old.action).toHaveBeenCalledTimes(1);old.cleanup();expect(touch(old.surface,"touchmove",150)).toBe(true);expect(old.action).toHaveBeenCalledTimes(1);touch(old.surface,"touchend",0,{count:0});expect(touch(old.surface,"touchmove",160)).toBe(false);inward(keeper.surface,true);expect(keeper.action).toHaveBeenCalledTimes(1);
+ });
+ it("active tail releases on cancel, fresh input, blur and final disposal without late action",()=>{
+  const{window,install}=setup();const old=install("out"),keeper=install();touch(old.surface,"touchstart",50);touch(old.surface,"touchmove",60);old.cleanup();touch(old.surface,"touchcancel",0,{count:1});expect(touch(old.surface,"touchmove",90)).toBe(false);expect(old.action).not.toHaveBeenCalled();
+  touch(keeper.surface,"touchstart",140,{fresh:true});touch(keeper.surface,"touchmove",130);window.dispatchEvent(new Event("blur"));expect(touch(keeper.surface,"touchmove",50)).toBe(false);expect(keeper.action).not.toHaveBeenCalled();
+  touch(keeper.surface,"touchstart",140,{fresh:true});touch(keeper.surface,"touchmove",130);keeper.cleanup();expect(touch(keeper.surface,"touchmove",50)).toBe(false);
+ });
+ for(const count of [1,3])it(`contact membership 2→${count}→2 invalidates unfired action without re-admission`,()=>{
+  const{install}=setup();const{surface,action}=install();touch(surface,"touchstart",100);touch(surface,"touchmove",98);expect(action).not.toHaveBeenCalled();
+  if(count===1)touch(surface,"touchend",0,{count:1});else touch(surface,"touchstart",40,{count:3});
+  if(count===1)touch(surface,"touchstart",40);else touch(surface,"touchend",40,{count:2});
+  expect(touch(surface,"touchmove",39)).toBe(true);expect(action).not.toHaveBeenCalled();inward(surface,true);expect(action).toHaveBeenCalledTimes(1);
+ });
+ it("ended detached targets retire their sink while replacement contacts cannot restore action",()=>{
+  const{install}=setup();const old=install("out"),keeper=install();touch(old.surface,"touchstart",50);touch(old.surface,"touchmove",60);old.cleanup();touch(old.surface,"touchend",0,{count:1,contact:keeper.surface});expect(touch(old.surface,"touchmove",100)).toBe(false);
+  touch(keeper.surface,"touchstart",40);expect(touch(keeper.surface,"touchmove",39)).toBe(true);expect(keeper.action).not.toHaveBeenCalled();touch(keeper.surface,"touchend",0,{count:0});inward(keeper.surface,true);expect(keeper.action).toHaveBeenCalledTimes(1);
  });
  it("fresh all-new contacts release a detached claim with reused identifiers",()=>{
   const{install}=setup();const old=install(),next=install();inward(old.surface);inward(next.surface,true);expect(next.action).toHaveBeenCalledTimes(1);
@@ -56,7 +77,7 @@ describe("overview early sequence ownership",()=>{
  });
  it("native integer/line/outside/default-prevented first events cannot upgrade mid-burst",()=>{
   const{document,install,quiet}=setup();const{surface,action}=install();
-  for(const first of [()=>wheel(surface,90),()=>wheel(surface,2.5,{mode:1}),()=>wheel(document,2.5),()=>wheel(surface,2.5,{prevented:true})]){quiet();first();for(let i=0;i<40;i++)expect(wheel(surface,2.5)).toBe(false);expect(action).not.toHaveBeenCalled();}
+  for(const first of [()=>wheel(surface,90),()=>wheel(surface,-2.5),()=>wheel(surface,2.5,{mode:1}),()=>wheel(document,2.5),()=>wheel(surface,2.5,{prevented:true})]){quiet();first();for(let i=0;i<40;i++)expect(wheel(surface,2.5)).toBe(false);expect(action).not.toHaveBeenCalled();}
  });
  it("all outside wheel events extend the shared quiet clock",()=>{
   const{document,install,quiet}=setup();const{surface,action}=install();wheel(document,90);for(let i=0;i<40;i++){wheel(document,2.5);wheel(surface,2.5);}expect(action).not.toHaveBeenCalled();quiet();for(let i=0;i<32;i++)wheel(surface,2.5);expect(action).toHaveBeenCalledTimes(1);
@@ -65,6 +86,6 @@ describe("overview early sequence ownership",()=>{
   const{viewport,install,quiet}=setup();const{surface,action}=install();viewport.scale=2;expect(wheel(surface,2.5)).toBe(false);viewport.scale=1;for(let i=0;i<40;i++)expect(wheel(surface,2.5)).toBe(false);expect(action).not.toHaveBeenCalled();quiet();expect(wheel(surface,2.5)).toBe(true);wheel(surface,2.5,{cancelable:false});for(let i=0;i<40;i++)expect(wheel(surface,2.5)).toBe(false);expect(action).not.toHaveBeenCalled();quiet();wheel(surface,2.5);viewport.scale=1.2;wheel(surface,2.5);viewport.scale=1;for(let i=0;i<40;i++)expect(wheel(surface,2.5)).toBe(false);expect(action).not.toHaveBeenCalled();
  });
  it("reversal resets progress without releasing app ownership",()=>{
-  const{install}=setup();const{surface,action}=install();for(let i=0;i<32;i++){expect(wheel(surface,-2.5)).toBe(true);expect(wheel(surface,2.5)).toBe(true);}expect(action).not.toHaveBeenCalled();wheel(surface,-2.5);for(let i=0;i<32;i++)wheel(surface,2.5);expect(action).toHaveBeenCalledTimes(1);
+  const{install}=setup();const{surface,action}=install();expect(wheel(surface,2.5)).toBe(true);for(let i=0;i<32;i++){expect(wheel(surface,-2.5)).toBe(true);expect(wheel(surface,2.5)).toBe(true);}expect(action).not.toHaveBeenCalled();wheel(surface,-2.5);for(let i=0;i<32;i++)wheel(surface,2.5);expect(action).toHaveBeenCalledTimes(1);
  });
 });

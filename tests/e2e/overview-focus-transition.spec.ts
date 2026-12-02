@@ -100,13 +100,13 @@ test("selection transition is ready and finished while session response is held;
   } finally { release(); await page.unrouteAll({ behavior: "wait" }); }
 });
 
-test("baseline outward message pinch is app-owned from start; ordinary Ctrl-wheel remains native", async ({ page,context }) => {
+test("baseline outward message pinch zooms natively; ordinary Ctrl-wheel remains native", async ({ page,context }) => {
   await page.locator("#messages").evaluate(node=>{const events: {type:string;prevented:boolean;count:number}[]=[];(window as unknown as {nativeZoomEvents:typeof events}).nativeZoomEvents=events;for(const type of ["touchstart","touchmove"])document.addEventListener(type,event=>events.push({type,prevented:event.defaultPrevented,count:(event as TouchEvent).touches.length}));});
   const wheel=await page.locator("#messages").evaluate(node=>[90,-90,-2.5].map(deltaY=>{const event=new WheelEvent("wheel",{ctrlKey:true,deltaY,bubbles:true,cancelable:true});node.dispatchEvent(event);return event.defaultPrevented;}));expect(wheel).toEqual([false,false,false]);
   const cdp=await context.newCDPSession(page);await cdp.send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:2});
   const box=(await page.locator("#messages").boundingBox())!;const x=box.x+box.width/2,y=box.y+Math.min(100,box.height/2);const points=(spread:number)=>[{x:x-spread/2,y,id:1},{x:x+spread/2,y,id:2}];
   await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:points(60)});for(let step=1;step<=6;step++)await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:points(60+step*15)});await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
-  await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);const events=await page.evaluate(()=>(window as unknown as {nativeZoomEvents:{type:string;prevented:boolean}[]}).nativeZoomEvents);expect(events.some(event=>event.type==="touchmove")).toBe(true);expect(events.filter(event=>(event as {count?:number}).count===2).every(event=>event.prevented)).toBe(true);expect(await page.evaluate(()=>visualViewport!.scale)).toBeCloseTo(1,2);await cdp.detach();
+  await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);const events=await page.evaluate(()=>(window as unknown as {nativeZoomEvents:{type:string;prevented:boolean}[]}).nativeZoomEvents);expect(events.some(event=>event.type==="touchmove")).toBe(true);expect(events.every(event=>!event.prevented)).toBe(true);await expect.poll(()=>page.evaluate(()=>visualViewport!.scale)).toBeGreaterThan(1);await cdp.detach();
 });
 
 test("pinch directions share the wrapper once, modal Escape is scoped, unsupported and reduced motion are instant", async ({ page }) => {
