@@ -857,7 +857,9 @@ test.describe("session quick bar", () => {
     expect(handleBox).not.toBeNull(); expect(destinationBox).not.toBeNull();
     const pointer = { pointerId: 29, pointerType: "touch", isPrimary: true, button: 0 };
     await handle.dispatchEvent("pointerdown", { ...pointer, clientX: handleBox!.x + 5, clientY: handleBox!.y + 5 });
-    await page.waitForTimeout(350);
+    // Wait for the browser-owned hold state, not a Node-side sleep that can
+    // overtake a throttled renderer timer on a loaded CI worker.
+    await expect(handle.locator("..")).toHaveClass(/reorder-ready/);
     await page.locator("body").dispatchEvent("pointermove", { ...pointer, clientX: destinationBox!.x + 20, clientY: destinationBox!.y + destinationBox!.height / 2 });
     await expect(destination.locator(".sessionLaneDrawerDropSlot")).toHaveCount(1);
     await page.locator("body").dispatchEvent("pointerup", { ...pointer, clientX: destinationBox!.x + 20, clientY: destinationBox!.y + destinationBox!.height / 2 });

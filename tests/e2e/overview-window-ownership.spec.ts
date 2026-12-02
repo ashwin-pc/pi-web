@@ -24,6 +24,35 @@ test("keyboard reorder retains its handle; cancellation cannot swallow fresh key
  await expect(card).not.toHaveClass(/dragging|reorder-pressed/);
  await card.locator(".sessionLaneDrawerItem").focus();await page.keyboard.press("Enter");await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
 });
+for(const second of ["same card","other card","background"] as const)test(`second touch on ${second} cancels Inspector hold without orphaning its timer; primary hold still works`,async({page})=>{
+ await page.goto("/");await openAllLaneOverview(page);
+ await page.clock.install({time:new Date("2030-01-01T00:00:00Z")});await page.clock.pauseAt(new Date("2030-01-01T00:00:01Z"));
+ const item=page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"] .sessionLaneDrawerItem');const pointer={pointerType:"touch",isPrimary:true,button:0,clientX:100,clientY:300};
+ await item.dispatchEvent("pointerdown",{...pointer,pointerId:81});await page.clock.runFor(100);
+ const next=second==="same card"?item:second==="other card"?page.locator('.sessionLaneDrawerCard[data-session-id="mock-older"] .sessionLaneDrawerItem'):page.locator("main.app");
+ await next.dispatchEvent("pointerdown",{...pointer,pointerId:82,isPrimary:false});await page.clock.runFor(400);
+ await expect(page.locator(".sessionInspectorBackdrop")).toHaveCount(0);
+ await item.dispatchEvent("pointerdown",{...pointer,pointerId:83});await page.clock.runFor(280);await expect(page.locator(".sessionInspectorBackdrop")).toHaveCount(1);
+});
+for(const armed of [false,true])test(`background contact cancels ${armed?"armed release-only":"pending"} temporary-tab hold and next primary hold works`,async({page})=>{
+ await seedSessionUiState(page,{lanes:[]});await page.goto("/");const tab=page.locator('.sessionBarTab.temporary[data-session-id="mock-current"]');await expect(tab).toBeVisible();
+ await page.clock.install({time:new Date("2030-01-01T00:00:00Z")});await page.clock.pauseAt(new Date("2030-01-01T00:00:01Z"));
+ const pointer={pointerType:"touch",isPrimary:true,button:0,clientX:100,clientY:300};
+ await tab.dispatchEvent("pointerdown",{...pointer,pointerId:91});await page.clock.runFor(armed?650:100);await expect(page.locator(".sessionInspectorBackdrop")).toHaveCount(0);
+ await page.locator("main.app").dispatchEvent("pointerdown",{...pointer,pointerId:92,isPrimary:false});await page.clock.runFor(700);await tab.dispatchEvent("pointerup",{...pointer,pointerId:91});await expect(page.locator(".sessionInspectorBackdrop")).toHaveCount(0);
+ await tab.dispatchEvent("pointerdown",{...pointer,pointerId:93});await page.clock.runFor(650);await tab.dispatchEvent("pointerup",{...pointer,pointerId:93});await expect(page.locator(".sessionInspectorBackdrop")).toHaveCount(1);
+});
+test("touch movement before hold cancels; observable browser readiness permits cross-window lift",async({page})=>{
+ await page.goto("/");await openAllLaneOverview(page);
+ await page.clock.install({time:new Date("2030-01-01T00:00:00Z")});await page.clock.pauseAt(new Date("2030-01-01T00:00:01Z"));
+ const card=page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"]');const handle=card.locator(".sessionLaneDragHandle");const source=(await handle.boundingBox())!;const target=(await page.getByRole("tab",{name:"Bookmarks",exact:true}).boundingBox())!;
+ const down={pointerId:71,pointerType:"touch",isPrimary:true,button:0,clientX:source.x+5,clientY:source.y+5};const move={...down,clientX:target.x+target.width/2,clientY:target.y+target.height/2};
+ await handle.dispatchEvent("pointerdown",down);await page.clock.runFor(279);await expect(card).not.toHaveClass(/reorder-ready/);await page.locator("body").dispatchEvent("pointermove",move);
+ await expect(card).not.toHaveClass(/reorder-pressed|reorder-ready|dragging/);await expect(page.locator(".sessionLaneDrawerDropSlot")).toHaveCount(0);
+ await handle.dispatchEvent("pointerdown",{...down,pointerId:72});await page.clock.runFor(280);await expect(card).toHaveClass(/reorder-ready/);await page.locator("body").dispatchEvent("pointermove",{...move,pointerId:72});await page.clock.runFor(32);
+ await expect(page.locator('.sessionLaneDrawerSection[data-lane="bookmarks"] .sessionLaneDrawerDropSlot')).toHaveCount(1);
+ await page.evaluate(()=>window.dispatchEvent(new PointerEvent("pointercancel",{pointerId:72})));await expect(card).not.toHaveClass(/dragging/);
+});
 for (const input of ["mouse", "touch"] as const) test(`native ${input} same-slot drop cannot dismiss overview or read; next input works`, async ({page,context})=>{
  await page.goto("/");await openAllLaneOverview(page);
  await page.request.post("/api/session-ui-state/unread",{data:{sessionId:"mock-current"}});

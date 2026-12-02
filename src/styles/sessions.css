@@ -1333,7 +1333,7 @@ body[data-main-view="overview"] :is(#messages,#emptyCwdChooser,#pendingMessages,
 }
 
 /* Lane drawer interaction fixes */
-.sessionLaneDrawerCard { touch-action:pan-y;transition:transform .12s ease,opacity .12s ease,background .12s ease }
+.sessionLaneDrawerCard { touch-action:pan-y pinch-zoom;transition:transform .12s ease,opacity .12s ease,background .12s ease }
 .sessionLaneDrawerCard.reorder-pressed .sessionLaneDragHandle { color:var(--accent,#d8a657);cursor:grabbing }
 .sessionLaneDrawerCard.dragging { z-index:10;opacity:.88;border:1px solid var(--accent,#d8a657);border-radius:9px;background:var(--overview-card-background,var(--panel,#111));box-shadow:0 8px 24px rgba(0,0,0,.35);touch-action:none;pointer-events:none;will-change:transform;transition:none }
 .sessionLaneDrawerCard.dragging .sessionLaneDragHandle { color:var(--accent,#d8a657);cursor:grabbing }
@@ -1344,7 +1344,7 @@ body[data-main-view="overview"] :is(#messages,#emptyCwdChooser,#pendingMessages,
 .sessionLaneDrawerBackdrop~.sessionActionsMenu { z-index:1301 }
 
 .sessionLaneDrawerActions { position:absolute;right:4px;border:0;border-radius:6px;background:transparent;color:var(--muted) }
-.sessionLaneDragHandle { position:absolute;left:4px;border:0;border-radius:6px;background:transparent;color:var(--muted);cursor:grab;touch-action:pan-y }
+.sessionLaneDragHandle { position:absolute;left:4px;border:0;border-radius:6px;background:transparent;color:var(--muted);cursor:grab;touch-action:pan-y pinch-zoom }
 .sessionLaneDragHandle:disabled{opacity:.3;cursor:not-allowed}
 .sessionLaneDrawerEmpty { color:var(--muted);font-size:12px;padding:9px }
 :is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard:not(.marked):not(.current):not(.return-target):not(.running):not(.unread) { color:var(--muted) }

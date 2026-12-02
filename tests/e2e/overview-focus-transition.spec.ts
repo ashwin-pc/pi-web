@@ -100,13 +100,13 @@ test("selection transition is ready and finished while session response is held;
   } finally { release(); await page.unrouteAll({ behavior: "wait" }); }
 });
 
-test("native outward message pinch and ordinary Ctrl-wheel remain unprevented", async ({ page,context }) => {
-  await page.locator("#messages").evaluate(node=>{node.replaceChildren();const events: {type:string;prevented:boolean}[]=[];(window as unknown as {nativeZoomEvents:typeof events}).nativeZoomEvents=events;for(const type of ["touchstart","touchmove"])document.addEventListener(type,event=>events.push({type,prevented:event.defaultPrevented}));});
+test("baseline outward message pinch is app-owned from start; ordinary Ctrl-wheel remains native", async ({ page,context }) => {
+  await page.locator("#messages").evaluate(node=>{const events: {type:string;prevented:boolean;count:number}[]=[];(window as unknown as {nativeZoomEvents:typeof events}).nativeZoomEvents=events;for(const type of ["touchstart","touchmove"])document.addEventListener(type,event=>events.push({type,prevented:event.defaultPrevented,count:(event as TouchEvent).touches.length}));});
   const wheel=await page.locator("#messages").evaluate(node=>[90,-90,-2.5].map(deltaY=>{const event=new WheelEvent("wheel",{ctrlKey:true,deltaY,bubbles:true,cancelable:true});node.dispatchEvent(event);return event.defaultPrevented;}));expect(wheel).toEqual([false,false,false]);
   const cdp=await context.newCDPSession(page);await cdp.send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:2});
   const box=(await page.locator("#messages").boundingBox())!;const x=box.x+box.width/2,y=box.y+Math.min(100,box.height/2);const points=(spread:number)=>[{x:x-spread/2,y,id:1},{x:x+spread/2,y,id:2}];
   await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:points(60)});for(let step=1;step<=6;step++)await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:points(60+step*15)});await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
-  await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);const events=await page.evaluate(()=>(window as unknown as {nativeZoomEvents:{type:string;prevented:boolean}[]}).nativeZoomEvents);expect(events.some(event=>event.type==="touchmove")).toBe(true);expect(events.every(event=>!event.prevented)).toBe(true);await cdp.detach();
+  await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);const events=await page.evaluate(()=>(window as unknown as {nativeZoomEvents:{type:string;prevented:boolean}[]}).nativeZoomEvents);expect(events.some(event=>event.type==="touchmove")).toBe(true);expect(events.filter(event=>(event as {count?:number}).count===2).every(event=>event.prevented)).toBe(true);expect(await page.evaluate(()=>visualViewport!.scale)).toBeCloseTo(1,2);await cdp.detach();
 });
 
 test("pinch directions share the wrapper once, modal Escape is scoped, unsupported and reduced motion are instant", async ({ page }) => {
@@ -163,7 +163,9 @@ test("immediate real reverse touch pinch interrupts snapshots, without replaying
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 });
   const pinch = async (selector: string, from: number, to: number) => {
-    const box = (await page.locator(selector).boundingBox())!;
+    const target = selector === ".sessionLaneDrawerBody" ? page.locator(".sessionLaneDrawerCard:visible .sessionLaneDrawerItem").first() : page.locator(selector);
+    await expect(target).toBeVisible();
+    const box = (await target.boundingBox())!;
     const x = box.x + box.width / 2, y = box.y + Math.min(100, box.height / 2);
     const points = (spread: number) => [{ x: x - spread / 2, y, id: 1 }, { x: x + spread / 2, y, id: 2 }];
     await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: points(from) });
@@ -259,7 +261,11 @@ for (const variant of ["native", "unsupported", "reduced"]) test(`${variant}: te
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 });
   const pinch = async (selector: string, from: number, to: number) => {
-    const box = (await page.locator(selector).boundingBox())!;
+    // Target admitted content, not a lane-heading/control at an arbitrary body
+    // coordinate; controls intentionally retain native gesture ownership.
+    const target = selector === ".sessionLaneDrawerBody" ? page.locator(".sessionLaneDrawerCard:visible .sessionLaneDrawerItem").first() : page.locator(selector);
+    await expect(target).toBeVisible();
+    const box = (await target.boundingBox())!;
     const x = box.x + box.width / 2, y = box.y + Math.min(100, box.height / 2);
     const points = (spread: number) => [{ x: x - spread / 2, y, id: 1 }, { x: x + spread / 2, y, id: 2 }];
     await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: points(from) });
@@ -269,6 +275,7 @@ for (const variant of ["native", "unsupported", "reduced"]) test(`${variant}: te
   for (let round = 0; round < 10; round++) {
     await pinch("#messages", 140, 50); await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
     await pinch(".sessionLaneDrawerBody", 50, 150); await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
+    await expect(page.locator(".sessionInspectorBackdrop")).toHaveCount(0);
   }
   if (variant === "native") await settled(page, 20);
   expect(await records(page)).toHaveLength(variant === "native" ? 20 : 0);

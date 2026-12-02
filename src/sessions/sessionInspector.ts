@@ -27,7 +27,15 @@ type InspectorOptions = {
 export function buildSessionInspector(options: InspectorOptions) {
   let backdrop: HTMLDivElement | undefined;
   let suppressClickUntil = 0;
-  const close = () => { backdrop?.remove(); backdrop = undefined; };
+  let cancelActivePress: (() => void) | undefined;
+  const close = () => { cancelActivePress?.(); backdrop?.remove(); backdrop = undefined; };
+  // One pending/armed Inspector hold for this controller, across attachments.
+  // A new contact anywhere cancels the old eligibility before local admission.
+  document.addEventListener("pointerdown", () => cancelActivePress?.(), true);
+  document.addEventListener("touchstart", event => { if (event.touches.length > 1) cancelActivePress?.(); }, { capture: true, passive: true });
+  document.addEventListener("pointercancel", () => cancelActivePress?.(), true);
+  document.addEventListener("pointerup", () => cancelActivePress?.());
+  window.addEventListener("blur", () => cancelActivePress?.());
 
   const show = (clientX: number, clientY: number, item: SessionInspectorItem, context: SessionInspectorInvocationContext) => {
     close();
@@ -79,11 +87,18 @@ export function buildSessionInspector(options: InspectorOptions) {
   document.addEventListener("keydown", (event) => { if (event.key === "Escape" && backdrop?.isConnected && !event.defaultPrevented) { event.preventDefault(); close(); } });
   const attach = (element: HTMLElement, sessionId: string, context: SessionInspectorInvocationContext, holdDelayMs = 280, touchHoldOwner: "inspector" | "external" = "inspector") => {
     let timer: number | undefined; let startX = 0; let startY = 0; let touchHoldReady = false;
-    const cancel = () => { if (timer !== undefined) window.clearTimeout(timer); timer = undefined; touchHoldReady = false; element.classList.remove("sessionInspectorPressing"); };
+    const cancel = () => { if (timer !== undefined) window.clearTimeout(timer); timer = undefined; touchHoldReady = false; element.classList.remove("sessionInspectorPressing"); if (cancelActivePress === cancel) cancelActivePress = undefined; };
     element.addEventListener("pointerdown", (event) => {
+      // A second contact belongs to pinch, never a second Inspector hold. Clear
+      // the prior timer before admitting another press so it cannot outlive the
+      // card's navigation/detachment as an orphaned timeout.
+      cancel();
+      if (event.pointerType === "touch" && !event.isPrimary) return;
       if (event.button !== 0 || (context === "tab" && event.pointerType !== "mouse" && touchHoldOwner === "external") || (event.target as Element | null)?.closest(".sessionLaneDragHandle,.sessionLaneDrawerActions,.sessionBarTabAction")) return;
       startX = event.clientX; startY = event.clientY; element.classList.add("sessionInspectorPressing");
+      cancelActivePress = cancel;
       timer = window.setTimeout(() => {
+        if (!element.isConnected) { cancel(); return; }
         timer = undefined; element.classList.remove("sessionInspectorPressing"); suppressClickUntil = performance.now() + 350;
         if (context === "tab" && event.pointerType !== "mouse") touchHoldReady = true;
         else { element.dispatchEvent(new CustomEvent("session-inspector-open", { bubbles: true })); show(startX, startY, options.item(sessionId), context); }
