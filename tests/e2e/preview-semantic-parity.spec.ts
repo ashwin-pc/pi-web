@@ -64,7 +64,7 @@ for (const fixture of fixtures) test(`canonical saved minimal session versus pas
   if (fixture.name === "orchestrator") await page.screenshot({ animations: "disabled", path: `.pi/web/artifacts/orchestrator-parity-${test.info().project.name}.png` });
 });
 test("live report uses the same stateless report renderer before/after completion and next-message boundary", async ({ page }) => {
-  const bundle = await build({ stdin: { contents: 'export { renderTranscriptPreview } from "./src/sessions/transcriptPreview.ts"; export { renderCustomMessageReport } from "./src/messages/customMessageReports.ts"; export { renderStandaloneMarkdown } from "./src/markdown/render.ts"; export { applyPreviewEvent } from "./server/shared/responsePreview.ts";', resolveDir: process.cwd() }, bundle: true, write: false, format: "esm", platform: "browser", external: ["mermaid", "katex"] });
+  const bundle = await build({ stdin: { contents: 'export { renderTranscriptPreview } from "./src/sessions/transcriptPreview.ts"; export { renderCustomMessageReport } from "./src/messages/customMessageReports.ts"; export { renderStandaloneMarkdown } from "./src/markdown/render.ts"; export { applyPreviewEvent } from "./server/shared/previewFold.ts";', resolveDir: process.cwd() }, bundle: true, write: false, format: "esm", platform: "browser", external: ["mermaid", "katex"] });
   await page.route("**/__semantic-harness.js", route => route.fulfill({ contentType: "text/javascript", body: bundle.outputFiles[0].text })); await page.goto("/");
   const result = await page.evaluate(async report => {
     const url = "/__semantic-harness.js"; const api = await import(url);

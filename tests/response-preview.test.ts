@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { savedResponsePreview, PREVIEW_SCAN_BYTES } from "../server/session/responsePreview.js";
-import { assistantPreview, applyPreviewEvent, PREVIEW_TEXT_LIMIT, PREVIEW_PART_LIMIT, PREVIEW_MESSAGE_PART_LIMIT, PREVIEW_PAYLOAD_BYTES } from "../server/shared/responsePreview.js";
+import { assistantPreview, PREVIEW_TEXT_LIMIT, PREVIEW_PART_LIMIT, PREVIEW_MESSAGE_PART_LIMIT, PREVIEW_PAYLOAD_BYTES } from "../server/shared/responsePreview.js";
+import { applyPreviewEvent } from "../server/shared/previewFold.js";
 
 const roots: string[] = [];
 afterEach(async () => { vi.useRealTimers(); await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });

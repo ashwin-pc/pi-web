@@ -7,7 +7,8 @@ import { publicRuntimePresentation } from "../server/shared/publicPresentation.j
 const dirs: string[] = [];
 afterEach(async () => { await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true }))); });
 async function cold(messages: unknown[]) { const dir = await mkdtemp(join(tmpdir(), "semantic-context-")); dirs.push(dir); const file = join(dir, "session.jsonl"); await writeFile(file, messages.map((message, index) => JSON.stringify({ type: "message", id: `entry-${index}`, parentId: index ? `entry-${index - 1}` : null, message })).join("\n")); return savedResponsePreview(file); }
-import { assistantPreview, applyPreviewEvent } from "../server/shared/responsePreview.js";
+import { assistantPreview } from "../server/shared/responsePreview.js";
+import { applyPreviewEvent } from "../server/shared/previewFold.js";
 import { messagePresentation, presentationMessage, transcriptRuntimeState } from "../server/shared/transcriptPresentation.js";
 import { publicPresentation } from "../server/shared/publicPresentation.js";
 import { retryPresentation, retryFailureInfo, terminalFailurePresentation, incompleteResponsePresentation } from "../server/shared/runtimePresentation.js";

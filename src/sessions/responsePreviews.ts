@@ -1,4 +1,5 @@
-import { applyPreviewEvent, PREVIEW_BATCH_LIMIT, type ResponsePreview } from "../../server/shared/responsePreview.js";
+import { PREVIEW_BATCH_LIMIT, type ResponsePreview } from "../../server/shared/responsePreview.js";
+import { applyPreviewEvent, isToolArgumentEvent } from "../../server/shared/previewFold.js";
 import type { PreviewSeeds } from "../../server/session/responsePreview.js";
 
 type Wire = { seq: number; type: string; sessionId?: string; event?: any; message?: any; entryId?: string; kind?: string };
@@ -98,6 +99,8 @@ export class ResponsePreviews {
     }
     const member = wire.sessionId ? this.members.get(wire.sessionId) : undefined;
     if (!member || !["agent_event", "committed_message", "state_changed", "session_deleted", "session_shutdown"].includes(wire.type)) return;
+    // Observe the canonical sequence above, but never retain private argument fragments.
+    if (wire.type === "agent_event" && wire.event && isToolArgumentEvent(wire.event)) return;
     if (member.dirty || member.inFlight) {
       // Short-lived existing authorized wire only. Never truncated, logged or painted.
       const bytes = frame !== undefined
@@ -149,7 +152,7 @@ export class ResponsePreviews {
     if (["compaction_end", "agent_settled"].includes(event.type)) { this.invalidate(id); return; }
     if (event.type === "message_update") {
       const delta = event.assistantMessageEvent;
-      if (delta?.type?.endsWith("_delta")) {
+      if (delta?.type === "text_delta" || delta?.type === "thinking_delta") {
         const value = this.values.get(id);
         const type = delta.type === "thinking_delta" ? "thinking" : "text";
         const part = value?.status === "ready" ? value.messages?.at(-1)?.parts?.find(part => part.type === type && part.index === (delta.contentIndex ?? 0)) : undefined;

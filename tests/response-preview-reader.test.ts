@@ -6,7 +6,7 @@ import { ResponsePreviewReader, type PreviewSequence } from "../server/session/r
 import { RealtimeHub } from "../server/realtime.js";
 import type { PiWebSession } from "../server/types.js";
 import { ResponsePreviews } from "../src/sessions/responsePreviews.js";
-import { applyPreviewEvent } from "../server/shared/responsePreview.js";
+import { applyPreviewEvent } from "../server/shared/previewFold.js";
 
 function loaded(prefix = "prefix ") {
   const messages = [{ role: "user", content: "hello" }];

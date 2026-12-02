@@ -1,7 +1,8 @@
 import { open } from "node:fs/promises";
 import { buildSessionProjection, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import { messageEntryRefs } from "./projection.js";
-import { PREVIEW_BATCH_LIMIT, PREVIEW_PAYLOAD_BYTES, selectPreviewSource, selectedAssistantPreview, type ResponsePreview } from "../shared/responsePreview.js";
+import { PREVIEW_BATCH_LIMIT, PREVIEW_PAYLOAD_BYTES, selectedAssistantPreview, type ResponsePreview } from "../shared/responsePreview.js";
+import { selectPreviewSource } from "../shared/previewSource.js";
 import { isSessionReferenceId } from "../shared/sessionReference.js";
 import { messagePresentation, presentationMessage, visibleTranscriptMessage, type TranscriptRuntimeContext } from "../shared/transcriptPresentation.js";
 import { publicMetadataId } from "../shared/publicPresentation.js";

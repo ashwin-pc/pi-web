@@ -1,4 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { mapPiEvent } from "../server/session/piEventMap.js";
+import { applyPreviewEvent } from "../server/shared/previewFold.js";
 import { ResponsePreviews } from "../src/sessions/responsePreviews.js";
 import { assistantPreview, type ResponsePreview } from "../server/shared/responsePreview.js";
 import type { PreviewSeeds } from "../server/session/responsePreview.js";
@@ -108,4 +110,32 @@ it("hidden/List and stale aborted hydration retain neither values nor timers", a
   const load = vi.fn((_ids, current: AbortSignal) => { signal = current; return held.promise; }); const changed = vi.fn(); const store = new ResponsePreviews(changed, load);
   store.hello(0); store.visible([]); expect(load).not.toHaveBeenCalled(); store.visible(["a"]); store.visible([]); expect(signal.aborted).toBe(true);
   held.resolve(seed({ a: active("late") })); await flush(); store.wire(delta(1, "a", "hidden")); await vi.advanceTimersByTimeAsync(200); expect(store.values.size).toBe(0); expect(vi.getTimerCount()).toBe(0); store.close();
+});
+
+for (const pending of [false, true]) it(`ignores native tool argument streams before buffering (pending=${pending})`, async () => {
+  vi.useFakeTimers();
+  const held = gate<PreviewSeeds>(); const initial = active("retained");
+  const load = vi.fn().mockReturnValueOnce(held.promise).mockResolvedValue(seed({ a: initial }, 100));
+  const refresh = vi.fn(); const store = new ResponsePreviews(refresh, load);
+  store.hello(0); store.visible(["a"]);
+  if (!pending) { held.resolve(seed({ a: initial })); await flush(); }
+  const before = store.values.get("a"); const paints = refresh.mock.calls.length;
+  for (let seq = 1; seq <= 100; seq++) {
+    const toolCall = { type: "toolCall" as const, id: "call", name: "read", arguments: { secret: "PRIVATE_ARGUMENT" } };
+    const partial = { role: "assistant" as const, content: [toolCall], api: "openai-completions" as const, provider: "openai", model: "test", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "toolUse" as const, timestamp: 1 };
+    const assistantMessageEvent = seq === 1
+      ? { type: "toolcall_start" as const, contentIndex: 1, partial }
+      : seq === 100 ? { type: "toolcall_end" as const, contentIndex: 1, toolCall, partial }
+        : { type: "toolcall_delta" as const, contentIndex: 1, delta: "PRIVATE_ARGUMENT", partial };
+    const mapped = mapPiEvent({ type: "message_update", message: partial, assistantMessageEvent });
+    expect(mapped.kind).toBe("event");
+    if (mapped.kind !== "event") throw new Error("Expected native event mapping");
+    expect(applyPreviewEvent(initial, mapped.event)).toBe(initial);
+    store.wire({ seq, sessionId: "a", type: "agent_event", event: mapped.event });
+  }
+  expect(store.values.get("a")).toBe(before); expect(refresh).toHaveBeenCalledTimes(paints);
+  if (pending) { held.resolve(seed({ a: initial })); await flush(); }
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(load).toHaveBeenCalledOnce(); expect(store.values.get("a")).toMatchObject({ text: "retained" });
+  expect(JSON.stringify([...store.values])).not.toContain("PRIVATE_ARGUMENT"); store.close();
 });
