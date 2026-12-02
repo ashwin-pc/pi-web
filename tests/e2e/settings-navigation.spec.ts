@@ -157,11 +157,15 @@ test("bucket owners survive delayed rename acknowledgements and reconcile remote
     await expect(handle).toHaveAttribute("aria-pressed", "true");
   } finally { release(); }
   await expect(page.locator("#settingsStatus")).toContainText("Bucket names saved");
+  await expect(page.locator("#settingsNavBuckets .settingsNavSummary")).toHaveText("1 custom");
+  await expect(page.locator('#settingDefaultBucketColorSelect option[value="cyan"]')).toHaveText("Builds");
   await expect(handle).toBeFocused(); await expect(handle).toHaveAttribute("aria-pressed", "true");
   expect(await handle.evaluate((element, original) => element === original, originalHandle)).toBe(true);
   for (let index = 0; index < 6; index++) await page.keyboard.press("ArrowUp");
   await page.keyboard.press("Space"); await expect(page.locator("#settingsStatus")).toContainText("Bucket order saved");
   await expect(handle).toBeFocused(); await expect(page.locator(".settingsBucketNameDefault").first()).toHaveText("Cyan");
+  await expect(page.locator("#settingsNavBuckets .settingsNavSummary")).toHaveText("1 custom · Custom order");
+  await expect(page.locator("#settingDefaultBucketColorSelect option").nth(1)).toHaveText("Builds");
   await expect.poll(async () => (await (await page.request.get("/api/session-ui-state")).json()).sessionUiState.bucketOrder)
     .toEqual(["cyan", "blue", "purple", "yellow", "red", "green", "orange", "pink"]);
 
@@ -235,6 +239,8 @@ test("default-name commit normalizes the editor before a late acknowledgement", 
     await expect(cyan).toHaveValue("");
   } finally { release(); }
   await expect(page.locator("#settingsStatus")).toContainText("Bucket names saved");
+  await expect(page.locator("#settingsNavBuckets .settingsNavSummary")).toHaveText("Names and display order");
+  await expect(page.locator('#settingDefaultBucketColorSelect option[value="cyan"]')).toHaveText("Cyan");
   await expect(cyan).toBeFocused();
   expect(await cyan.evaluate((element, old) => element === old, original)).toBe(true);
   await seedSessionUiState(page, { bucketLabels: { cyan: "After default" } });

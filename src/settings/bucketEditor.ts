@@ -11,6 +11,7 @@ export function createBucketEditor(options: {
   container: HTMLElement;
   scrollFallback: HTMLElement;
   getSnapshot: () => BucketSnapshot;
+  /** Settles after the owner refreshes the complete canonical view, including chrome, on success or failure. */
   savePreference: (patch: BucketPatch, order?: UiIntent) => Promise<boolean>;
   setStatus: (message: string, isError?: boolean) => void;
 }) {
@@ -58,8 +59,6 @@ export function createBucketEditor(options: {
       kind: "order", field: "bucketOrder", id: movedColor, before: next[index + 1], after: next[index - 1],
     });
     const [saved] = await Promise.all([savedPromise, new Promise<void>(resolve => window.setTimeout(resolve, delayMs))]);
-    // Failure restores canonical state, not an obsolete pre-gesture snapshot.
-    render();
     setStatus(saved ? "Bucket order saved" : "Bucket order was not saved. Reload before retrying.", !saved);
   }
 
@@ -93,11 +92,9 @@ export function createBucketEditor(options: {
       try {
         const saved = await savePreference({ bucketLabels });
         if (!saved) throw new Error("Bucket names were not saved. Reload before retrying.");
-        render();
         setStatus("Bucket names saved");
       } catch (error) {
         setStatus(error instanceof Error ? error.message : String(error), true);
-        render();
       }
     });
 
