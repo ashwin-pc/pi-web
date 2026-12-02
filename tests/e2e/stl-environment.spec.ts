@@ -4,7 +4,9 @@ import { stlContribution } from '../../examples/pi-web-extensions/3d-modeling/st
 test('original Y-up ground and grid disappear from the bottom without changing source triangles', async ({ page }, info) => {
   test.skip(info.project.name !== 'desktop');
   let html = (await stlContribution(() => '').render({ context: { name: 'tetrahedron.stl', path: '/api/artifacts/tetrahedron.stl' } })).html;
-  html=html.replace('<script>',`<script>window.sceneMatrices=[];window.scenePan=[0,0];const originalPan=WebGL2RenderingContext.prototype.uniform2fv;WebGL2RenderingContext.prototype.uniform2fv=function(location,value){window.scenePan=Array.from(value);return originalPan.call(this,location,value);};const originalMatrix=WebGL2RenderingContext.prototype.uniformMatrix3fv;WebGL2RenderingContext.prototype.uniformMatrix3fv=function(location,transpose,value){window.sceneMatrices.push(Array.from(value));return originalMatrix.call(this,location,transpose,value);};`);
+  // Capture the source-mesh camera by uniform name AND program, not upload order:
+  // the environment also has an `r`, while per-part `partRotation` is not a camera.
+  html=html.replace('<script>',`<script>window.sceneMatrices=[];window.scenePan=[0,0];const uniformNames=new WeakMap();let meshProgram;const originalLocation=WebGL2RenderingContext.prototype.getUniformLocation;WebGL2RenderingContext.prototype.getUniformLocation=function(program,name){const location=originalLocation.call(this,program,name);if(location){uniformNames.set(location,{program,name});if(name==='partRotation')meshProgram=program;}return location;};const originalPan=WebGL2RenderingContext.prototype.uniform2fv;WebGL2RenderingContext.prototype.uniform2fv=function(location,value){const uniform=uniformNames.get(location);if(uniform?.name==='pan'&&uniform.program===meshProgram)window.scenePan=Array.from(value);return originalPan.call(this,location,value);};const originalMatrix=WebGL2RenderingContext.prototype.uniformMatrix3fv;WebGL2RenderingContext.prototype.uniformMatrix3fv=function(location,transpose,value){const uniform=uniformNames.get(location);if(uniform?.name==='r'&&uniform.program===meshProgram&&this.getParameter(this.CURRENT_PROGRAM)===meshProgram)window.sceneMatrices.push(Array.from(value));return originalMatrix.call(this,location,transpose,value);};`);
   await page.setViewportSize({ width: 900, height: 700 });
   await page.setContent('<iframe style="border:0;width:880px;height:680px" sandbox="allow-scripts"></iframe>');
   await page.locator('iframe').evaluate((el: HTMLIFrameElement, html) => { el.srcdoc = html; }, html);
@@ -43,11 +45,11 @@ test('original Y-up ground and grid disappear from the bottom without changing s
     }
     await frame.locator('#view-menu summary').click();await frame.locator('[data-view="front"]').click();
     const landmark=axis==='z'?[-.5,-.5,-.5]:[-.5,-.5,.5];
-    const projectedY=()=>canvas.evaluate((_el,v:number[])=>{const r=(window as any).sceneMatrices.at(-3);return -(r[1]*v[0]+r[4]*v[1]+r[7]*v[2]);},landmark);
+    const projectedY=()=>canvas.evaluate((_el,v:number[])=>{const r=(window as any).sceneMatrices.at(-1);return -(r[1]*v[0]+r[4]*v[1]+r[7]*v[2]);},landmark);
     const box=await canvas.boundingBox();if(!box)throw Error('canvas missing');
     const x=box.x+box.width*.5,y=box.y+box.height*.5;
     await canvas.screenshot({path:`.pi/web/artifacts/stl-${axis}-up-drag-before.png`});
-    const projected=()=>canvas.evaluate((_el,v:number[])=>{const r=(window as any).sceneMatrices.at(-3),p=(window as any).scenePan;return [(r[0]*v[0]+r[3]*v[1]+r[6]*v[2]) + p[0],-(r[1]*v[0]+r[4]*v[1]+r[7]*v[2])-p[1]];},landmark);
+    const projected=()=>canvas.evaluate((_el,v:number[])=>{const r=(window as any).sceneMatrices.at(-1),p=(window as any).scenePan;return [(r[0]*v[0]+r[3]*v[1]+r[6]*v[2]) + p[0],-(r[1]*v[0]+r[4]*v[1]+r[7]*v[2])-p[1]];},landmark);
     const drag=async(dx:number,dy:number,button:'left'|'right'='left',shift=false)=>{await page.mouse.move(x,y);if(shift)await page.keyboard.down('Shift');await page.mouse.down({button});await page.mouse.move(x+dx,y+dy,{steps:5});await page.mouse.up({button});if(shift)await page.keyboard.up('Shift');await canvas.screenshot();};
     const start=await projected();await drag(30,0);const right=await projected();expect(right[0],`${axis} actual source landmark follows right mouse orbit`).toBeGreaterThan(start[0]);await drag(-30,0);
     await drag(0,30);const mouseDown=await projected();expect(mouseDown[1],`${axis} actual source landmark follows down mouse orbit`).toBeGreaterThan(start[1]);await drag(0,-30);

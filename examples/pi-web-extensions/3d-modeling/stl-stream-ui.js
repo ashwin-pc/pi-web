@@ -12,10 +12,16 @@ function createStlStreamUI(port, size) {
     load = overlay.querySelector(".stl-load"),
     stop = overlay.querySelector(".stl-stop");
   meta.textContent = `${(size / 1048576).toFixed(1)} MiB · exact source geometry`;
-  warning.hidden = size <= 20 * 1024 * 1024;
+  warning.hidden = size <= 20 * 1024 * 1024 && !isAssemblyPreview;
+  if (isAssemblyPreview) {
+    meta.textContent = "Assembly manifest · up to 128 MiB of listed STL resources";
+    warning.textContent = "Loading validates and packages all listed parts. GPU memory may be several times their source size. Large assemblies can slow down or crash this tab.";
+  }
   stop.onclick = () => port.postMessage({ type: "release" });
   let received = 0, started;
   return {
+    setSize(value) { size = value; },
+    error(message) { title.textContent = "Could not load preview"; status.textContent = message; progress.hidden = true; stop.textContent = "Close"; },
     start(ready) {
       const begin = () => {
         started = performance.now();

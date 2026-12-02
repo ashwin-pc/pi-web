@@ -6,6 +6,10 @@ function initializeStlRenderer(sourceEvent, streamUI) {
     ended = false;
   const buffers = [],
     edgeBuffers = [];
+  const assembly = sourceEvent.data.assembly === true;
+  let assemblyMotions;
+  const identityPart = { rotation: [1,0,0,0,1,0,0,0,1], assembled: {translation:[0,0,0]}, explode:[0,0,0], rgb:[.68,.68,.68] };
+  let currentPart = identityPart, progress = 0, playing = false, direction = 1, animationFrame = 0, previousFrame = 0;
   const edgeToggle = document.querySelector("#outlines"),
     edgeStatus = document.querySelector("#edge-status");
   let edgePort,
@@ -35,6 +39,7 @@ function initializeStlRenderer(sourceEvent, streamUI) {
     clearEdges();
     port?.postMessage({ type: "derive-cancel" });
     status.textContent = e.message || String(e);
+    streamUI.error?.(status.textContent);
     document.querySelector("#waiting").hidden = true;
     for (const entry of buffers) gl.deleteBuffer(entry.buffer);
     buffers.length = 0;
@@ -67,17 +72,18 @@ function initializeStlRenderer(sourceEvent, streamUI) {
         gl.VERTEX_SHADER,
         `#version 300 es
 in vec3 p, n;
-uniform mat3 r;
-uniform vec3 center;
+uniform mat3 r, partRotation;
+uniform vec3 center, partTranslation, explosion;
+uniform float progress;
 uniform float scale, aspect;
 uniform vec2 pan;
 out vec3 normal;
 
 void main() {
-  vec3 q = r * (p - center) * scale;
+  vec3 q = r * (partRotation * p + partTranslation + progress * explosion - center) * scale;
   // Camera +Z points toward the eye; WebGL LESS requires nearer = smaller.
   gl_Position = vec4(q.x / aspect + pan.x, q.y + pan.y, -q.z * .45, 1);
-  normal = r * n;
+  normal = r * partRotation * n;
 }`,
       ),
     );
@@ -90,6 +96,7 @@ precision mediump float;
 in vec3 normal;
 uniform bool line;
 uniform float alpha;
+uniform vec3 partColor;
 out vec4 color;
 
 void main() {
@@ -100,7 +107,7 @@ void main() {
   float normalLengthSquared = dot(normal, normal);
   vec3 unitNormal = normalLengthSquared > 0.0 ? normal * inversesqrt(normalLengthSquared) : vec3(0.0);
   float d = abs(dot(unitNormal, normalize(vec3(.35, .55, .8))));
-  vec3 base = vec3(.68);
+  vec3 base = partColor;
   color = vec4(base * (.58 + .42 * d), alpha);
 }`,
       ),
@@ -126,7 +133,7 @@ void main() {
   const p = gl.getAttribLocation(program, "p"),
     n = gl.getAttribLocation(program, "n");
   const uniforms = Object.fromEntries(
-    ["r", "center", "scale", "aspect", "pan", "line", "alpha"].map((k) => [
+    ["r", "center", "scale", "aspect", "pan", "line", "alpha", "partRotation", "partTranslation", "explosion", "progress", "partColor"].map((k) => [
       k,
       gl.getUniformLocation(program, k),
     ]),
@@ -156,7 +163,7 @@ void main() {
       throw Error(
         "GPU memory allocation failed; close the model or use a larger-memory device.",
       );
-    buffers.push({ buffer, count: used / 6 });
+    buffers.push({ buffer, count: used / 6, part: currentPart });
     used = 0;
     uploadMs += performance.now() - uploadStart;
   };
@@ -194,12 +201,21 @@ void main() {
       nz /= normalLength;
     }
     // Zero-area triangles remain present with a zero normal.
+    if (assembly) {
+      for (const point of [assemblyPoint(currentPart, ax, ay, az), assemblyPoint(currentPart, bx, by, bz), assemblyPoint(currentPart, cx, cy, cz)]) {
+        for (let k = 0; k < 3; k++) {
+          bounds[k] = Math.min(bounds[k], point[k] + currentPart.motionBounds.min[k]);
+          bounds[k+3] = Math.max(bounds[k+3], point[k] + currentPart.motionBounds.max[k]);
+        }
+      }
+    } else {
     bounds[0] = Math.min(bounds[0], ax, bx, cx);
     bounds[1] = Math.min(bounds[1], ay, by, cy);
     bounds[2] = Math.min(bounds[2], az, bz, cz);
     bounds[3] = Math.max(bounds[3], ax, bx, cx);
     bounds[4] = Math.max(bounds[4], ay, by, cy);
     bounds[5] = Math.max(bounds[5], az, bz, cz);
+    }
     batch[used++] = ax;
     batch[used++] = ay;
     batch[used++] = az;
@@ -373,6 +389,11 @@ void main(){color=vec4(ink.rgb,ink.a*fade);}`,
     gl.polygonOffset(1, 1);
     const meshPass = () => {
       for (const entry of buffers) {
+        gl.uniformMatrix3fv(uniforms.partRotation, false, entry.part.rotation);
+        gl.uniform3fv(uniforms.partTranslation, entry.part.assembled.translation);
+        gl.uniform3fv(uniforms.explosion, assembly ? assemblyOffset(entry.part.motionBounds.motion, progress) : entry.part.explode);
+        gl.uniform3fv(uniforms.partColor, entry.part.rgb);
+        gl.uniform1f(uniforms.progress, assembly ? 1 : progress);
         gl.bindBuffer(gl.ARRAY_BUFFER, entry.buffer);
         gl.vertexAttribPointer(p, 3, gl.FLOAT, false, 24, 0);
         gl.vertexAttribPointer(n, 3, gl.FLOAT, false, 24, 12);
@@ -417,8 +438,32 @@ void main(){color=vec4(ink.rgb,ink.a*fade);}`,
     onOpen(sourcePort, sourceSize) {
       port = sourcePort;
       size = sourceSize;
-      sourceDecoder = createStlDecoder({
+      sourceDecoder = (assembly ? createAssemblyDecoder : createStlDecoder)({
         size,
+        onPart(part) {
+          upload();
+          currentPart = { ...part, motionBounds: assemblyMotions.get(part.id), rotation: assemblyRotation(part.assembled.rotation), rgb: [1,3,5].map((i) => parseInt(part.color.slice(i,i+2),16)/255) };
+        },
+        onManifest(manifest) {
+          assemblyMotions = compileAssemblyMotion(manifest);
+          document.querySelector("#up-axis").value = manifest.upAxis;
+          const list = document.createElement("ul");
+          const appendBranch = (container, parent) => {
+            for (const group of manifest.groups || []) if (group.parent === parent) {
+              const item = document.createElement("li"), details = document.createElement("details"), summary = document.createElement("summary"), children = document.createElement("ul");
+              details.open = true; summary.textContent = `${group.name || group.id} · ${group.interval[0]}–${group.interval[1]}`;
+              appendBranch(children, group.id); details.append(summary, children); item.append(details); container.append(item);
+            }
+            for (const part of manifest.parts) if (part.group === parent) {
+              const item = document.createElement("li"); item.textContent = part.name; item.style.color = part.color; container.append(item);
+            }
+          };
+          appendBranch(list, undefined);
+          const information = document.querySelector(".information");
+          const note = document.createElement("p");
+          note.textContent = `Assembly units: ${manifest.units}. Bounds show the full motion envelope. Explosions are cumulative world-axis translations; group and part intervals stage the motion. Feature outlines are unavailable for assemblies.`;
+          information.prepend(note, list);
+        },
         onTriangle: triangle,
         onProgress(count, bytes) {
           status.textContent = `${count.toLocaleString()} triangles decoded · ${((bytes / size) * 100).toFixed(0)}% received`;
@@ -450,6 +495,7 @@ void main(){color=vec4(ink.rgb,ink.a*fade);}`,
       upload();
       batch = null;
       ended = true;
+      if (assembly) for (const control of document.querySelectorAll(".assembly-controls input, .assembly-controls button")) control.disabled = false;
       const dimensions = [0, 1, 2]
         .map((k) => (bounds[k + 3] - bounds[k]).toFixed(2))
         .join(" × ");
@@ -521,6 +567,32 @@ void main(){color=vec4(ink.rgb,ink.a*fade);}`,
     });
   });
 
+  if (assembly) {
+    edgeToggle.disabled = true;
+    edgeToggle.closest("label").hidden = true;
+    edgeStatus.textContent = "Feature outlines are unavailable for assemblies.";
+    const slider = document.querySelector("#assembly-progress"), play = document.querySelector("#assembly-play");
+    const sync = () => { slider.value = String(progress); document.querySelector("#assembly-percent").textContent = `${Math.round(progress*100)}%`; play.textContent = playing ? "Pause" : "Play"; document.querySelector("#assembly-reverse").title = direction > 0 ? "Reverse direction (currently exploding)" : "Reverse direction (currently assembling)"; render(); };
+    const stop = () => { playing = false; cancelAnimationFrame(animationFrame); previousFrame = 0; };
+    const tick = (now) => {
+      if (!playing || failed || disposed) { stop(); return; }
+      if (previousFrame) progress = Math.max(0, Math.min(1, progress + direction * Math.min(now-previousFrame,100)/2500));
+      previousFrame = now;
+      if (progress === (direction > 0 ? 1 : 0)) stop();
+      sync(); if (playing) animationFrame = requestAnimationFrame(tick);
+    };
+    slider.oninput = () => { stop(); progress = Number(slider.value); sync(); };
+    play.onclick = () => {
+      if (!ended) return;
+      if (playing) stop(); else { if (progress === (direction > 0 ? 1 : 0)) direction *= -1; playing = true; animationFrame = requestAnimationFrame(tick); }
+      sync();
+    };
+    document.querySelector("#assembly-reverse").onclick = () => { direction *= -1; sync(); };
+    document.querySelector("#assembly-reset").onclick = () => { stop(); progress = 0; sync(); };
+    document.querySelector("#assembly-end").onclick = () => { stop(); progress = 1; sync(); };
+    window.addEventListener("pagehide", stop);
+    // No autoplay, including for reduced-motion users. Explicit playback only.
+  }
   edgeToggle.onchange = () => {
     if (!ended) {
       edgeToggle.checked = false;
@@ -614,7 +686,7 @@ window.addEventListener("message", (event) => {
   sourcePort.postMessage({ type: "connected" });
   const ui = createStlStreamUI(sourcePort, event.data.size);
   ui.start(() => {
-    try { initializeStlRenderer(event, ui); }
+    try { if (isAssemblyPreview) loadAssemblySource(event, ui); else initializeStlRenderer(event, ui); }
     catch (error) { sourcePort.postMessage({ type: "error", error: error.message || String(error) }); }
   });
 });

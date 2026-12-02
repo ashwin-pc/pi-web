@@ -4,18 +4,19 @@ import { readFile } from "node:fs/promises";
 import { stlEnvironment, stlFloorFactor, stlViewingBounds, stlViewingRotation } from "../examples/pi-web-extensions/3d-modeling/stl-environment.js";
 import { stlContribution } from "../examples/pi-web-extensions/3d-modeling/stl.js";
 
-async function harness(size: number, gpuError = 0, legacy = false, waitForIntent = false) {
-  const result = await stlContribution(() => { throw Error("must not access file before consent"); }).render({ context: { name: "<mesh>.stl", path: "/api/artifacts/not-read.stl" } });
+async function harness(size: number, gpuError = 0, legacy = false, waitForIntent = false, assembly = false) {
+  const result = await stlContribution(() => { throw Error("must not access file before consent"); }, assembly).render({ context: { name: "<mesh>.stl", path: "/api/artifacts/not-read.stl" } });
   expect(result).toHaveProperty("artifactBytes", true);
   const html = result.html;
   expect(html).toContain("&lt;mesh&gt;");
   expect(Buffer.byteLength(html)).toBeLessThan(1_000_000);
   const messages: any[] = [], uploads: Float32Array[] = [], drawn: number[] = [], deleted: number[] = [], portEvents: string[] = [];
   const values: Record<string, any> = {}, events: Record<string, any> = {}, canvasEvents: Record<string, any> = {}, controls = new Map<string, any>();
-  const listeners: ((event: any) => void)[] = []; let frame: (() => void) | undefined, bufferId = 0;
+  const listeners: ((event: any) => void)[] = []; const frames = new Map<number, (now: number) => void>(); let frameId = 0, bufferId = 0;
   const gl = new Proxy({ getShaderParameter: () => true, getProgramParameter: () => true, getError: () => gpuError, isContextLost: () => false, NO_ERROR: 0,
     getUniformLocation: (_: any, name: string) => name, getUniform: (_: any, name: string) => values[name],
     uniformMatrix3fv: (name: string, _: boolean, value: Float32Array) => {values[name]=[...value];if(name==="r")(values.rCalls??=[]).push([...value]);}, uniform3f: (name: string,...value:number[])=>{values[name]=value;},
+    uniform3fv: (name: string, value: number[]) => {values[name] = [...value];},
     uniform2fv: (name: string, value: number[]) => {values[name] = [...value];}, uniform1f: (name: string, value: number) => {values[name] = value;},
     createBuffer: () => ++bufferId, deleteBuffer: (id: number) => deleted.push(id),
     getExtension: (name: string) => name === "WEBGL_lose_context" ? { loseContext: () => canvasEvents.webglcontextlost?.({ preventDefault() {} }) } : null,
@@ -28,15 +29,15 @@ async function harness(size: number, gpuError = 0, legacy = false, waitForIntent
   const uiElements: any[] = [];
   const element = () => {
     const children = new Map();
-    const result: any = { hidden: false, textContent: "", setAttribute() {}, remove() {}, querySelector(s: string) { if (!children.has(s)) children.set(s, element()); return children.get(s); } };
+    const result: any = { hidden: false, textContent: "", style: {}, append() {}, setAttribute() {}, remove() {}, querySelector(s: string) { if (!children.has(s)) children.set(s, element()); return children.get(s); } };
     uiElements.push(result); return result;
   };
-  vm.runInNewContext(html.match(/<script>([\s\S]*)<\/script>/)![1], { requestAnimationFrame: (fn: () => void) => {frame = fn;}, document: { createElement: element, body: { append() {} }, addEventListener() {}, querySelectorAll: () => [], querySelector: (s: string) => {if(s === "canvas") return canvas;if(s === "#status") return status;if(!controls.has(s)) controls.set(s,{value:s === '#material' ? 'ivory' : 'studio',checked:false,setAttribute() {}});return controls.get(s);} }, window: { addEventListener: (name: string, fn: any) => { events[name] = fn; if(name === "message") listeners.push(fn); } }, parent, devicePixelRatio: 1, ResizeObserver: class { observe() {} }, TextDecoder, Float32Array, Uint8Array, DataView, ArrayBuffer, performance });
+  vm.runInNewContext(html.match(/<script>([\s\S]*)<\/script>/)![1].replace('const isAssemblyPreview = true;', 'const isAssemblyPreview = false;'), { cancelAnimationFrame(id: number) { frames.delete(id); }, requestAnimationFrame: (fn: (now: number) => void) => { frames.set(++frameId, fn); return frameId; }, document: { createElement: element, body: { append() {} }, addEventListener() {}, querySelectorAll: () => [], querySelector: (s: string) => {if(s === "canvas") return canvas;if(s === "#status") return status;if(!controls.has(s)) controls.set(s,{value:s === '#material' ? 'ivory' : 'studio',checked:false,closest() {return {};},prepend() {},setAttribute() {}});return controls.get(s);} }, window: { addEventListener: (name: string, fn: any) => { events[name] = fn; if(name === "message") listeners.push(fn); } }, parent, devicePixelRatio: 1, ResizeObserver: class { observe() {} }, TextDecoder, Float32Array, Uint8Array, DataView, ArrayBuffer, performance });
   const dispatch = (data: any, ports: any[] = []) => { for(const listener of listeners)listener({source:parent,data,ports}); };
-  dispatch({ type: "pi-artifact-stream", size, streamVersion: legacy ? 1 : 2 }, [port]);
+  dispatch({ type: "pi-artifact-stream", size, assembly, streamVersion: legacy ? 1 : 2 }, [port]);
   if (!waitForIntent && size <= 20 * 1024 * 1024) uiElements[0].querySelector('.stl-load').onclick();
   let nextChunk = 0;
-  return { dispatch, send: (data: any) => port.onmessage({ data: data.type === "chunk" ? {id:nextChunk++, ...data} : data }), messages, portEvents, uiElements, uploads, status, canvas, values, drawn, deleted, events, canvasEvents, controls, draw: () => { const fn = frame; frame = undefined; fn?.(); } };
+  return { dispatch, send: (data: any) => port.onmessage({ data: data.type === "chunk" ? {id:nextChunk++, ...data} : data }), messages, portEvents, uiElements, uploads, status, canvas, values, drawn, deleted, events, canvasEvents, controls, draw: (now = 1000) => { const pending = [...frames.values()]; frames.clear(); for (const fn of pending) fn(now); } };
 }
 function binary(triangles: number) {
   const b = Buffer.alloc(84 + triangles * 50); b.writeUInt32LE(triangles, 80);
@@ -207,6 +208,43 @@ describe("full-detail STL stream", () => {
     const b = binary(1), h = await harness(b.length);
     h.send({ type: "chunk", bytes: Uint8Array.from(b.subarray(0, 100)).buffer }); h.send({ type: "end" });
     expect(h.messages.at(-1).type).toBe("error");
+  });
+});
+
+describe('assembly shared renderer',()=>{
+  it('uses per-part transforms/colors, motion-envelope fit and scrub without GPU reupload',async()=>{
+    const source=binary(1);
+    const metadata=Buffer.from(JSON.stringify({format:'pi-assembly',version:1,units:'mm',upAxis:'z',parts:[
+      {id:'a',name:'Base',color:'#ff0000',assembled:{translation:[10,0,0],rotation:[0,0,0,1]},explode:[0,0,20],size:source.length},
+      {id:'b',name:'Cover',color:'#00ff00',assembled:{translation:[0,0,0],rotation:[0,0,0,1]},explode:[0,0,-10],size:source.length},
+    ]}));
+    const header=Buffer.alloc(4);header.writeUInt32LE(metadata.length);const payload=Buffer.concat([header,metadata,source,source]);
+    const h=await harness(payload.length,0,false,false,true);
+    h.send({type:'chunk',bytes:Uint8Array.from(payload).buffer});h.send({type:'end'});h.draw();
+    expect(h.messages.at(-1)).toMatchObject({type:'complete',triangles:2});
+    expect(h.uploads.slice(0,2).map(b=>b.length)).toEqual([18,18]);
+    expect(h.values.center).toEqual([5.5,5,-.5]); // Z-up viewing-basis envelope center
+    expect(h.values.explosion).toEqual([0,0,0]);expect(h.values.partColor).toEqual([0,1,0]);
+    const count=h.uploads.length, scale=h.values.scale;
+    const slider=h.controls.get('#assembly-progress');slider.value='.375';slider.oninput();h.draw();
+    expect(h.values.progress).toBe(1);expect(h.values.explosion).toEqual([0,0,-3.75]);expect(h.values.scale).toBe(scale);expect(h.uploads.length).toBe(count);
+    h.controls.get('#assembly-end').onclick();h.draw();expect(h.values.explosion).toEqual([0,0,-10]);
+    h.controls.get('#assembly-reset').onclick();h.draw();expect(h.values.explosion).toEqual([0,0,0]);
+    expect(h.controls.get('#outlines').disabled).toBe(true);
+    const play=h.controls.get('#assembly-play'), reverse=h.controls.get('#assembly-reverse');
+    play.onclick(); h.draw(1000); h.draw(1100);
+    expect(Number(slider.value)).toBeCloseTo(.04); expect(play.textContent).toBe('Pause');
+    reverse.onclick(); h.draw(1200); h.draw(1300);
+    expect(Number(slider.value)).toBe(0); expect(play.textContent).toBe('Play');
+    reverse.onclick(); play.onclick();
+    for(let t=1400;t<=4200;t+=100) h.draw(t);
+    expect(Number(slider.value)).toBe(1); expect(play.textContent).toBe('Play');
+    expect(h.values.explosion).toEqual([0,0,-10]); expect(h.uploads.length).toBe(count);
+    play.onclick(); h.draw(4300); h.draw(4400);
+    expect(Number(slider.value)).toBeCloseTo(.96);
+    slider.value='.5'; slider.oninput(); h.draw(4500); h.draw(4600);
+    expect(slider.value).toBe('0.5'); expect(play.textContent).toBe('Play');
+    expect(h.values.explosion).toEqual([0,0,-5]);
   });
 });
 
