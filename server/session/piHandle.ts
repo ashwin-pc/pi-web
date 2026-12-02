@@ -1,5 +1,6 @@
 import type { PiWebSession } from "../types.js";
 import { projectMessages, projectSessionState } from "./projection.js";
+import { observeAgentMessageReads } from "./agentMessages.js";
 
 /** Pi-only operational slice isolated from the PR145 PiSessionHandle draft.
  * The host still owns identity, admission, work/viewer leases and the web bridge.
@@ -11,7 +12,7 @@ export class PiSessionHandle {
   private disposal?: Promise<void>;
   private lifetime: "open" | "closing" | "disposed" = "open";
 
-  constructor(private readonly raw: PiWebSession) {}
+  constructor(private readonly raw: PiWebSession) { observeAgentMessageReads(raw); }
 
   state(cwd: string) { return projectSessionState(this.raw, cwd); }
   messages() { return projectMessages(this.raw); }

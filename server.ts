@@ -45,6 +45,7 @@ import {
   AuthStoreBusyError,
 } from "./server/auth/kernel.js";
 import { ExtensionHttpRegistry, extensionHttpOrigin, hasExtensionCredential } from "./server/auth/extensionHttp.js";
+import { parseAgentMessageRequest } from "./server/session/agentMessages.js";
 import { resolveAuthConfig } from "./server/auth/config.js";
 import { secureSessionCookies } from "./server/auth/cookieSecurity.js";
 import { WebSocketRevocation } from "./server/auth/webSocketRevocation.js";
@@ -1479,6 +1480,25 @@ const server = createServer(withAccessLog(async (req, res, url) => {
           ...(body.waitFor === "admission" ? { waitFor: "admission" as const } : {}),
         });
         return sendJson(res, result.admission === "confirmed" ? 200 : 202, { ok: true, ...result });
+      }
+
+      if (method === "POST" && url.pathname === "/api/session/message") {
+        const sender = extensionHttp.senderSessionId(req);
+        if (!sender) return sendJson(res, 403, { ok: false, error: "Typed agent messages require an authenticated extension client" });
+        const body = parseAgentMessageRequest(await readBody(req));
+        if (!body) {
+          return sendJson(res, 400, { ok: false, error: "Expected sessionId, deliveryId, kind, literal message (1–100000 characters) and wake; no additional fields" });
+        }
+        try {
+          return sendJson(res, 202, { ok: true, ...await sessionService.sendAgentMessage(body.sessionId, sender, {
+            deliveryId: body.deliveryId, kind: body.kind, message: body.message, wake: body.wake,
+          }) });
+        } catch (error) {
+          // These service rejections occur before SDK invocation. No generic
+          // transport failure or SDK error is ever advertised as not submitted.
+          if (error instanceof SessionServiceError && [404, 409, 501].includes(error.status)) return sendJson(res, error.status, { ok: false, submitted: false, error: error.message });
+          throw error;
+        }
       }
 
       if (method === "POST" && url.pathname === "/api/session/retry") {

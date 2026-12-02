@@ -1,0 +1,101 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { createServer } from "node:net";
+import { once } from "node:events";
+import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { beforeAll, afterAll, describe, expect, it } from "vitest";
+import { isolatedAuthEnv } from "./auth-isolation.js";
+import { AuthStore } from "../server/auth/kernel.js";
+import { mintStoredApiToken } from "./auth-fixture.js";
+
+/** Real HTTP app, real SDK, trusted test extension, no provider calls or ambient
+ * credentials. This is intentionally not PI_WEB_MOCK: it exercises the actual
+ * bridge grant, authentication, route, service and custom-message ingestion path.
+ */
+describe("typed peer-message HTTP integration", () => {
+  let child: ChildProcess;
+  let dir: string;
+  let home: string;
+  let base: string;
+  let output = "";
+  let sessionId: string;
+  let token: string | undefined;
+  async function request(path: string, body?: unknown) {
+    return fetch(base + path, { headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body === undefined ? {} : { "content-type": "application/json" }) }, ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }), signal: AbortSignal.timeout(5000) });
+  }
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "pi-web-peer-http-"));
+    const env = isolatedAuthEnv(); home = env.PI_WEB_HOME!;
+    // Never let a missing test command fall through to a real authenticated model.
+    for (const key of Object.keys(env)) if (key.endsWith("_API_KEY") || key.endsWith("_TOKEN") || key.startsWith("AWS_") || key === "GOOGLE_APPLICATION_CREDENTIALS") delete env[key];
+    const agent = join(dir, "agent");
+    await mkdir(join(agent, "extensions"), { recursive: true });
+    await writeFile(join(agent, "extensions", "peer-probe.ts"), `
+      import { writeFileSync } from "node:fs";
+      export default function(pi) {
+        pi.registerCommand("peer-probe", { description: "Offline transport integration probe", handler: async (_args, ctx) => {
+          let client;
+          try {
+            client = ctx.ui.web.createApiClient({ name: "test-probe", scopes: ["sessions.message"] });
+            const response = await client.request("POST", "/api/session/message", { body: {
+              deliveryId: "12345678-1234-1234-1234-123456789abc", kind: "notice", message: "/literal heads-up", wake: false
+            } });
+            writeFileSync(process.env.PEER_PROBE_RESULT, JSON.stringify({ status: response.status, body: await response.json() }));
+          } catch (error) { writeFileSync(process.env.PEER_PROBE_RESULT, JSON.stringify({ error: String(error) })); }
+          finally { client?.dispose(); }
+        } });
+      }
+    `);
+    const listener = createServer(); listener.listen(0, "127.0.0.1"); await once(listener, "listening");
+    const address = listener.address(); if (!address || typeof address === "string") throw new Error("no test port");
+    const port = address.port; await new Promise<void>(resolve => listener.close(() => resolve()));
+    base = `http://127.0.0.1:${port}`;
+    child = spawn(process.execPath, ["--import", "tsx", "server.ts"], {
+      env: { ...env, NODE_ENV: "test", PI_WEB_MOCK: "0", PI_WEB_DEV: "0", PI_OFFLINE: "1", HOME: dir, PI_CODING_AGENT_DIR: agent, PI_WEB_CWD: dir, HOST: "127.0.0.1", PORT: String(port), PEER_PROBE_RESULT: join(dir, "result.json") },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    child.stdout?.on("data", data => { output = (output + data).slice(-10_000); });
+    child.stderr?.on("data", data => { output = (output + data).slice(-10_000); });
+    const deadline = Date.now() + 60_000;
+    while (Date.now() < deadline) {
+      try { const response = await request("/api/state"); if (response.ok) { sessionId = (await response.json()).sessionId; token = (await mintStoredApiToken(new AuthStore(env.PI_WEB_AUTH_STORE!), "peer-http-fixture")).secret; return; } } catch {}
+      if (child.exitCode !== null) throw new Error(`Test app exited: ${output}`);
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    throw new Error(`Test app startup timeout: ${output}`);
+  }, 70_000);
+  afterAll(async () => {
+    if (child?.exitCode === null && child.signalCode === null) {
+      const exited = once(child, "exit"); child.kill("SIGTERM");
+      await Promise.race([exited, new Promise(resolve => setTimeout(resolve, 2000))]);
+      if (child.exitCode === null && child.signalCode === null) { child.kill("SIGKILL"); await exited; }
+    }
+    if (dir) await rm(dir, { recursive: true, force: true });
+    if (home) await rm(home, { recursive: true, force: true });
+  });
+
+  it("ordinary API-token callers cannot impersonate agents", async () => {
+    const response = await request("/api/session/message", { sessionId, deliveryId: "12345678-1234-1234-1234-123456789abc", kind: "notice", message: "forged", wake: false, senderSessionId: "another-agent" });
+    expect(response.status).toBe(403);
+  });
+
+  it("a server-bound scoped client sends a typed idle notice without starting a model turn", async () => {
+    const commands = await (await request(`/api/commands?sessionId=${sessionId}`)).json();
+    expect(JSON.stringify(commands)).toContain("peer-probe");
+    const response = await request("/api/prompt", { sessionId, message: "/peer-probe" });
+    expect(response.status).toBe(202);
+    let result: any;
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      try { result = JSON.parse(await readFile(join(dir, "result.json"), "utf8")); break; } catch {}
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    expect(result).toMatchObject({ status: 202, body: { state: "queued", messageId: "12345678-1234-1234-1234-123456789abc" } });
+    const { messages } = await (await request(`/api/messages?sessionId=${sessionId}&scope=branch`)).json();
+    expect(messages).toContainEqual(expect.objectContaining({ role: "custom", customType: "agent-message", text: expect.stringContaining(`[Agent ${sessionId} · notice`) }));
+    expect(messages.filter((message: any) => message.role === "assistant")).toHaveLength(0);
+    const state = await (await request(`/api/state?sessionId=${sessionId}`)).json();
+    expect(state.runtime.isRunning).toBe(false);
+  });
+});

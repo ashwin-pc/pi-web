@@ -374,6 +374,34 @@ describe("generic prompt admission and settled interruption", () => {
     expect(await request).toMatchObject({ idle: true, pendingMessageCount: null });
   });
 
+  it("reports typed queue acceptance without waiting for the recipient's whole turn", async () => {
+    const { raw, service } = await fixture();
+    let finish!: () => void;
+    raw.sendCustomMessage = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
+    const result = await service.sendAgentMessage(raw.sessionId, "authenticated-sender", { deliveryId: "test-id", kind: "question", message: "/literal", wake: true });
+    expect(result).toMatchObject({ state: "queued", messageId: "test-id" });
+    expect(raw.sendCustomMessage).toHaveBeenCalledWith(expect.objectContaining({ customType: "agent-message", details: expect.objectContaining({ senderSessionId: "authenticated-sender" }) }), { triggerTurn: true, deliverAs: "followUp" });
+    finish();
+  });
+
+  it("rejects compaction before invoking the SDK typed-message method", async () => {
+    const { raw, service } = await fixture();
+    raw.isCompacting = true;
+    raw.sendCustomMessage = vi.fn(async () => {});
+    await expect(service.sendAgentMessage(raw.sessionId, "sender", { deliveryId: "test-id", kind: "notice", message: "text", wake: false })).rejects.toMatchObject({ status: 409 });
+    expect(raw.sendCustomMessage).not.toHaveBeenCalled();
+    raw.isCompacting = false;
+  });
+
+  it("does not advertise zero pending input when the SDK retains custom follow-ups", async () => {
+    const { raw, service } = await fixture();
+    raw.pendingMessageCount = 0;
+    raw.agent.hasQueuedMessages = () => true;
+    expect(await service.abort(raw.sessionId, "idle")).toMatchObject({ idle: true, pendingMessageCount: null });
+    // This only blocks automated replacement, never ordinary later prompts.
+    expect(await service.prompt(raw.sessionId, prompt)).toMatchObject({ admission: "confirmed" });
+  });
+
   it("propagates abort rejection instead of returning idle", async () => {
     const { raw, service } = await fixture();
     raw.abort = vi.fn(async () => { throw new Error("abort failed"); });

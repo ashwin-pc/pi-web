@@ -1,5 +1,5 @@
 /** Server-side only. These clients are never serialized into browser contributions. */
-export type PiWebHttpScope = "sessions.read" | "sessions.create" | "sessions.write" | "sessions.delete";
+export type PiWebHttpScope = "sessions.read" | "sessions.create" | "sessions.write" | "sessions.delete" | "sessions.message";
 
 export interface PiWebHttpClientOptions {
   /** Diagnostic label supplied by trusted code, not a verified package identity. */

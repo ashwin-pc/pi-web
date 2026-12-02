@@ -1,3 +1,5 @@
+import type { AgentSession } from "@earendil-works/pi-coding-agent";
+
 export interface PiWebModel {
   provider: string;
   id: string;
@@ -20,7 +22,12 @@ export interface PiWebSession {
   thinkingLevel: string;
   readonly systemPrompt: string;
   messages: unknown[];
-  agent: { state: { messages: unknown[]; streamingMessage?: unknown } };
+  agent: {
+    state: { messages: unknown[]; streamingMessage?: unknown };
+    transformContext?: AgentSession["agent"]["transformContext"];
+    streamFunction?: AgentSession["agent"]["streamFunction"];
+    hasQueuedMessages?: AgentSession["agent"]["hasQueuedMessages"];
+  };
   sessionName?: string;
   sessionManager: {
     newSession(): void;
@@ -36,6 +43,7 @@ export interface PiWebSession {
     branch?(entryId: string): void;
     resetLeaf?(): void;
     appendLabelChange?(targetId: string, label: string | undefined): string;
+    appendCustomEntry?(customType: string, data?: unknown): string;
   };
   modelRuntime: {
     getAvailableSnapshot(): readonly PiWebModel[];
@@ -43,6 +51,7 @@ export interface PiWebSession {
   };
   extensionRunner?: {
     getRegisteredCommands?(): unknown[];
+    hasHandlers?(event: string): boolean;
   };
   promptTemplates?: unknown[];
   resourceLoader?: {
@@ -73,6 +82,7 @@ export interface PiWebSession {
   abortCompaction?(): void;
   executeBash?(command: string, onChunk?: (chunk: string) => void, options?: { excludeFromContext?: boolean; operations?: unknown }): Promise<{ output: string; exitCode: number | undefined; cancelled: boolean; truncated: boolean; fullOutputPath?: string }>;
   prompt(message: string, options?: { images?: unknown[]; streamingBehavior?: string; preflightResult?: (success: boolean) => void }): Promise<void>;
+  sendCustomMessage?: AgentSession["sendCustomMessage"];
   retryFromFailure?(): Promise<void>;
   abort(): Promise<void>;
   clearQueue?(): void;

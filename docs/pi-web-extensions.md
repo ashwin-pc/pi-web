@@ -704,8 +704,8 @@ It lets one session spawn, monitor, steer, and interrupt other sessions, turning
 pi-web into a multi-agent workspace where each worker is a **normal, fully
 visible session** in the sidebar rather than a hidden subagent.
 
-It registers four tools — `sessions_spawn`, `sessions_status`, `sessions_prompt`,
-and `sessions_abort` — and a background poller that observes workers without
+It registers five tools — `sessions_spawn`, `sessions_status`, `sessions_send`,
+`sessions_prompt`, and `sessions_abort` — and a background poller that observes workers without
 model turns and delivers completion wakeups, so the parent need not poll. Transcript inspection
 uses core `sessions_read`, which accepts a session ID or message link in `id` and
 an optional `tail`. Update pi-web alongside the extension; the extension no longer
@@ -714,9 +714,52 @@ Worker models are chosen from user-authored **categories** (name + "when to use"
 prose + a model) configured through the Settings API above; the concrete model
 mapping stays private to the config and the spawn tool resolves it fail-closed.
 
+### Typed peer messages
+
+Use `sessions_send({ id, kind, message, replace? })` for attributed peer text.
+Only `kind:"task"` creates a completion watch. Questions, answers and handoffs
+wake idle recipients without reverse watches; notices never start a turn.
+Human steering precedes actionable SDK follow-ups. Notices received during a busy
+turn are appended together at its turn-end checkpoint without extra model turns.
+A worker's default `sessions_status` also shows its parent and that parent's
+currently tracked peers; these are dependencies, not a replacement for spawn
+navigation lineage.
+
+The initial receipt is **queued**, with a message ID. Intent is fsync-journaled
+before any HTTP send. Existing saved-record verification advances it to
+**delivered**; a saved host observation of final SDK-context inclusion advances it
+to **read**. `sessions_status({ messageIds:[id] })` reports these states. Read is
+not proof of successful remote processing or comprehension; payload-rewriting
+plugins can leave it unknown. Persistent recipient sessions are required.
+
+Replacement is deliberately limited: `replace` accepts an **unsubmitted** queued
+message of the same kind and target. Once SDK handoff has been attempted, an
+opaque queue cannot safely be recalled. Status reports `replaceable:false` even
+if its state is still queued. No human queue is cleared. This is narrower than
+replacement of every SDK-queued instruction. Follow-ups can wait until the
+recipient's current tool chain naturally stops; this is not immediate steering.
+
+Up to 256 unread messages and 32 completed/replaced receipt-history entries are
+retained. Status defaults to the newest ten receipts; explicit message IDs can
+retrieve older retained ones. Capacity rejects new intent instead of discarding unread messages.
+The extension polls without model turns, bounds concurrent recipient groups to
+four, and preserves per-recipient order. It uses the same process-global attempted
+claims and restart-only ambiguity recovery described below. An explicit host
+`submitted:false` rejection before SDK invocation is not an ambiguous SDK attempt
+and can be retried; an arbitrary error cannot release a claim. Read receipts can
+keep a journal present after its task watches have resolved.
+
+The existing `sessions_spawn` and `sessions_prompt` paths remain compatible task/
+steering operations, including interrupt-and-redirect. They are not silently
+converted to informational sends. New typed tasks require their actual typed
+entry, authenticated sender and kind in the active lineage; ordinary user text
+cannot forge that boundary. There is no new question/wait protocol: a worker turn
+can still end while asking for help, and a controller must explicitly resume or
+reassign its work when appropriate.
+
 ### Task text and attribution
 
-The extension prefixes every tracked message with its own UUID watermark, visible
+For legacy spawn/prompt operations, the extension prefixes every tracked message with its own UUID watermark, visible
 to the model and transcript UI. **All slash commands, prompt templates, and skills
 in tracked task text are literal text, not executed commands**, including registered
 commands and path-led tasks. Blank tasks are rejected before aborting a worker or
@@ -800,26 +843,27 @@ settled. A `settlement_dependencies_changed` event publishes snapshot changes to
 browser clients, and a `session-settled` event is emitted on the existing
 replayable WebSocket stream when `settled` transitions from false to true.
 
-From the checkout root, install **both** the extension entry and its adjacent
-helper, plus the companion skill:
+From the checkout root, install the extension entry and **both adjacent helpers**,
+plus the companion skill:
 
 ```bash
 mkdir -p .pi/web/extensions/session-orchestrator ~/.pi/agent/skills
 cp examples/pi-web-extensions/session-orchestrator.ts .pi/web/extensions/session-orchestrator.ts
 cp examples/pi-web-extensions/session-orchestrator/delivery.ts .pi/web/extensions/session-orchestrator/delivery.ts
+cp examples/pi-web-extensions/session-orchestrator/messages.ts .pi/web/extensions/session-orchestrator/messages.ts
 cp -r examples/pi-web-skills/session-orchestration ~/.pi/agent/skills/session-orchestration
 ```
 
-Keep both extension paths together when updating or installing globally. The helper
+Keep all three extension files together when updating or installing globally. The helper
 directory has no `index.ts`, so it is not separately auto-loaded as an extension;
 its runtime imports are self-contained. Update core and installed extension files
 together, then reload resources. Copies need manual updates; symlinks follow source
 changes. Process claims survive same-protocol resource reloads.
 
-To uninstall this project copy, remove both installed files (the skill is separate):
+To uninstall this project copy, remove all three installed files (the skill is separate):
 
 ```bash
-rm .pi/web/extensions/session-orchestrator.ts .pi/web/extensions/session-orchestrator/delivery.ts
+rm .pi/web/extensions/session-orchestrator.ts .pi/web/extensions/session-orchestrator/delivery.ts .pi/web/extensions/session-orchestrator/messages.ts
 rmdir .pi/web/extensions/session-orchestrator
 ```
 

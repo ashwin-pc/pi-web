@@ -1,6 +1,6 @@
 ---
 name: session-orchestration
-description: Orchestrate pi-web worker sessions with the sessions_spawn / sessions_status / sessions_read / sessions_prompt / sessions_abort tools. Use when a task has noisy or parallelizable parts worth delegating to background worker sessions (exploration, running test suites, isolated implementation steps), or when the user asks you to delegate, parallelize, or spawn workers.
+description: Orchestrate pi-web worker sessions with the sessions_spawn / sessions_status / sessions_read / sessions_send / sessions_prompt / sessions_abort tools. Use when a task has noisy or parallelizable parts worth delegating to background worker sessions (exploration, running test suites, isolated implementation steps), or when the user asks you to delegate, parallelize, or spawn workers.
 ---
 
 # Session orchestration
@@ -29,7 +29,8 @@ complete saved record in its own persistent SDK session file, across all branche
 Navigating the parent tree does not quarantine workers: wakeups go into whichever
 parent branch is active.
 
-Update pi-web and both installed extension files together; copied files need manual
+Update pi-web and all three installed extension files (entry, delivery.ts,
+messages.ts) together; copied files need manual
 updates, while symlinks follow the source. Reload resources after installation or
 updates. Same-protocol process-global claims survive resource reloads.
 
@@ -103,8 +104,25 @@ the session's default model. Never guess model ids; pass a category **name**.
 
 ## Steering and reviewing
 
-- `sessions_status` — quick glance (running/idle, cost). Fine occasionally,
-  e.g. before ending a message to the user.
+- `sessions_send { id, kind, message, replace? }` — literal, attributed peer
+  messages. Choose `question`, `answer`, `handoff` or `notice` to avoid creating
+  a completion watch. Only `task` creates one. Notices never start a turn;
+  actionable messages wake idle recipients and follow human steering when busy.
+  Follow-ups can wait until the current tool chain ends; use the existing
+  controller steering/interrupt operation for urgent redirection.
+  The receipt says **queued**, not delivered/read. Do not resend. The extension
+  journals intent and verifies complete saved delivery using the existing
+  restart-only ambiguity rules. Only an explicit host acknowledgement that no
+  SDK submission occurred permits an automatic retry after rejection.
+  `replace` works only before SDK submission,
+  for the same kind and target. `replaceable:false` means never clear queues
+  or resend to force a replacement. Up to 256 unread messages are retained;
+  capacity rejects new intent rather than losing existing messages.
+- `sessions_status` — quick glance (running/idle, cost), including parent and
+  currently tracked peers when running as a worker. Pass `messageIds:[id]` to
+  inspect **queued**, **delivered** (saved) or **read** (saved observation of
+  SDK-context inclusion). Read is not model comprehension or remote success;
+  provider-payload rewriting can leave it unknown. Fine occasionally, not in a loop.
 - `sessions_read { id, tail }` — core transcript reader, available without the
   orchestrator. `id` accepts a session ID or a copied session/message link.
   Use it to review evidence; keep tails small rather than importing a worker's

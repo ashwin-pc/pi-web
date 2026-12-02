@@ -25,11 +25,12 @@ import { mkdirSync, readFileSync, writeFileSync, renameSync, unlinkSync, openSyn
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { CompletionDelivery } from "./session-orchestrator/delivery.js";
+import { MESSAGE_KINDS, PeerMessaging, type PeerMessage } from "./session-orchestrator/messages.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { PiWebExtensionAPI, PiWebExtensionContext, PiWebSettingsSchema, PiWebHttpClient } from "@ashwin-pc/pi-web/extensions";
 
 const WORKER_MARKER = "[pi-web orchestrated worker]";
-const EXT_VERSION = "v9";
+const EXT_VERSION = "v10";
 const WAKEUP_CUSTOM_TYPE = "session-orchestrator";
 // Durable watch ledger: appended to the parent's session file so a freshly
 // re-materialized parent (server restart, /reload, idle disposal) can re-arm
@@ -134,7 +135,7 @@ export function resolveModel(
 // ---------------------------------------------------------------------------
 
 class ApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly notSubmitted = false) {
     super(message);
     this.name = "ApiError";
   }
@@ -230,7 +231,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
     if (!client) throw new Error("Session orchestration requires pi-web's scoped extension HTTP API; update pi-web and reload extensions.");
     const res = await client.request(method, path, { body });
     const json = await res.json().catch(() => ({}));
-    if (!res.ok || json?.ok === false) throw new ApiError(`${method} ${path} failed (${res.status}): ${json?.error || "unknown error"}`, res.status);
+    if (!res.ok || json?.ok === false) throw new ApiError(`${method} ${path} failed (${res.status}): ${json?.error || "unknown error"}`, res.status, path === "/api/session/message" && json?.submitted === false && [404, 409, 501].includes(res.status));
     return json;
   }
   async function fetchMessages(sessionId: string): Promise<any[]> {
@@ -263,9 +264,10 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
     dispatchId?: string;
     admissionPending?: boolean;
     fingerprint?: string;
+    agentMessage?: boolean;
   };
   type Pending = { deliveryId: string; members: { id: string; watchId: string; resolves: boolean }[]; message: { customType: string; content: string; display: boolean; details: Record<string, unknown> } };
-  type Journal = { version: 1; watches: Watched[]; pending: Pending[] };
+  type Journal = { version: 1; watches: Watched[]; pending: Pending[]; messages?: PeerMessage[] };
   let pending: Pending[] = [];
   const dispatching = new Set<string>();
   const dispatchQueues = new Map<string, Promise<unknown>>();
@@ -277,7 +279,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
   }
   function persist() {
     const path = journalPath();
-    if (!watched.size && !pending.length) {
+    if (!watched.size && !pending.length && !peerMessages.snapshot().length) {
       try { unlinkSync(path); } catch (error: any) { if (error?.code !== "ENOENT") throw error; }
       return;
     }
@@ -286,7 +288,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
     try {
       const fd = openSync(temp, "wx", 0o600);
       try {
-        writeFileSync(fd, JSON.stringify({ version: 1, watches: [...watched.values()], pending } satisfies Journal));
+        writeFileSync(fd, JSON.stringify({ version: 1, watches: [...watched.values()], pending, messages: peerMessages.snapshot() } satisfies Journal));
         fsyncSync(fd);
       } finally { closeSync(fd); }
       renameSync(temp, path);
@@ -313,6 +315,8 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
   let timer: ReturnType<typeof setInterval> | undefined;
   let pollInFlight = false;
   let selfSessionId = "";
+  let parentSessionId: string | undefined;
+  const peerMessages = new PeerMessaging({ owner: () => selfSessionId, api, persist, active: () => isActive() });
   let reportSettlementDependencies: ((dependencies: { sessionIds: string[] }) => void) | undefined;
   let disposed = false;
   let generation = 0;
@@ -326,7 +330,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
   function captureSelf(ctx: PiWebExtensionContext) {
     if (!client && !disposed) client = ctx.ui?.web?.createApiClient?.({
       name: "session-orchestrator",
-      scopes: ["sessions.read", "sessions.create", "sessions.write", "sessions.delete"],
+      scopes: ["sessions.read", "sessions.create", "sessions.write", "sessions.delete", "sessions.message"],
       // The existing tools deliberately accept arbitrary user-selected sessions,
       // including restored workers; cross-session access is explicit, not implicit.
       sessionIds: "all",
@@ -334,6 +338,17 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
     const id = ownSessionId(ctx);
     if (id && id !== "unknown") selfSessionId = id;
     selfSessionFile = ctx.sessionManager?.getSessionFile?.() ?? undefined;
+    if (!parentSessionId) {
+      // Navigation hint from the existing worker preamble, never an auth grant.
+      for (const entry of ctx.sessionManager?.getBranch?.() || []) {
+        const value = entry as any;
+        if (value.type !== "message" || value.message?.role !== "user") continue;
+        const content = value.message.content;
+        const text = typeof content === "string" ? content : Array.isArray(content) ? content.map((part: any) => part.type === "text" ? part.text : "").join(" ") : "";
+        const parent = text.includes(WORKER_MARKER) ? /spawned by session ([a-zA-Z0-9_-]+)/.exec(text)?.[1] : undefined;
+        if (parent && parent !== selfSessionId) { parentSessionId = parent; break; }
+      }
+    }
     const reporter = ctx?.ui?.web?.reportSettlementDependencies;
     if (typeof reporter === "function") reportSettlementDependencies = reporter.bind(ctx.ui.web);
   }
@@ -381,7 +396,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
   }
 
   function ensureTimer() {
-    if (!isActive() || timer || (watched.size === 0 && pending.length === 0)) return;
+    if (!isActive() || timer || (watched.size === 0 && pending.length === 0 && !peerMessages.pending)) return;
     const timerGeneration = generation;
     timer = setInterval(() => {
       if (isActive(timerGeneration)) void poll(timerGeneration);
@@ -389,16 +404,16 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
   }
 
   function stopTimerIfIdle() {
-    if (timer && watched.size === 0 && pending.length === 0) {
+    if (timer && watched.size === 0 && pending.length === 0 && !peerMessages.pending) {
       clearInterval(timer);
       timer = undefined;
     }
   }
 
-  function watch(id: string, name: string, categoryName = "Unknown", dispatchId?: string, admissionPending = false) {
+  function watch(id: string, name: string, categoryName = "Unknown", dispatchId?: string, admissionPending = false, agentMessage = false) {
     if (!isActive()) return;
     const previous = watched.get(id);
-    watched.set(id, { id, name: trunc(name, 80), categoryName, dispatchId, admissionPending, spawned: spawnedWorkers.has(id), watchId: randomUUID(), sawRunning: false, idlePolls: 0, errorPolls: 0, aborted: false, transcriptFailures: 0 });
+    watched.set(id, { id, name: trunc(name, 80), categoryName, dispatchId, admissionPending, ...(agentMessage ? { agentMessage: true } : {}), spawned: spawnedWorkers.has(id), watchId: randomUUID(), sawRunning: false, idlePolls: 0, errorPolls: 0, aborted: false, transcriptFailures: 0 });
     try { persist(); }
     catch (error) { if (previous) watched.set(id, previous); else watched.delete(id); throw error; }
     reportWatchedDependencies();
@@ -752,7 +767,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
         // ====================================================================
 
         const prompt = [
-          `${WORKER_MARKER} You are a worker session spawned by session ${parentId} to do one task. Work autonomously; the spawner cannot answer questions mid-task, so make reasonable assumptions and note them.`,
+          `${WORKER_MARKER} You are a worker session spawned by session ${parentId} to do one task. Work autonomously. Use sessions_send with kind=question to ask your parent and kind=answer, handoff or notice to communicate with peers; these do not create completion watches. Never send a question as a task. If no answer is needed, make reasonable assumptions and note them.`,
           `Lead your final report with four short labelled lines: Outcome: what you did/found; Changed: files touched (with paths); Verified: checks and results; Blocked: remaining issues or none. Keep these lines concise, then add details if needed. Do not spawn other sessions.`,
           ``,
           `TASK: ${params.task}`,
@@ -865,6 +880,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
     catch (error: any) { if (error.code !== "ENOENT") throw error; }
     if (restored && restored.version !== 1) throw new Error("Unsupported orchestrator journal version");
     if (restored) {
+      peerMessages.restore(restored.messages);
       for (const w of restored.watches) {
         watched.set(w.id, { ...w, idlePolls: 0, fingerprint: undefined });
       }
@@ -932,6 +948,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
     if (!isActive(expectedGeneration) || pollInFlight) return;
     pollInFlight = true;
     try {
+      await peerMessages.flush();
       await flushPending(expectedGeneration);
       if (!isActive(expectedGeneration)) return;
       const completed: { w: Watched; summary: WorkerReport }[] = [];
@@ -958,7 +975,10 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
           if (!isActive(expectedGeneration) || !current(w)) continue;
           w.transcriptFailures = 0;
           const marker = w.dispatchId ? `[pi-web-dispatch:${w.dispatchId}]` : undefined;
-          const boundary = marker ? messages.findIndex((m) => m.role === "user" && String(m.text ?? "").includes(marker)) : -1;
+          const boundary = marker ? messages.findIndex((m) => w.agentMessage
+            ? m.role === "custom" && m.customType === "agent-message" && m.raw?.details?.deliveryId === w.dispatchId && m.raw?.details?.senderSessionId === selfSessionId && m.raw?.details?.kind === "task"
+            : m.role === "user" && String(m.text ?? "").includes(marker)) : -1;
+          if (w.agentMessage && w.dispatchId && peerMessages.queued(w.dispatchId) && boundary < 0) continue;
           const fingerprint = createHash("sha256").update(JSON.stringify(messages)).digest("hex");
           w.idlePolls = w.fingerprint === fingerprint ? w.idlePolls + 1 : 1;
           w.fingerprint = fingerprint;
@@ -1016,14 +1036,28 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
   pi.registerTool({
     name: "sessions_status",
     label: "Worker session status",
-    description: "Get a one-line status (running/idle, category, cost, message counts) for worker sessions. With no ids, reports all workers spawned from this session that are still tracked. Prefer waiting for wakeup messages over calling this in a loop.",
+    description: "Get worker status and message receipts. With no ids, reports tracked workers; a spawned worker also sees its parent and the parent's currently tracked peers. Informational sends do not create watches. Prefer pushed wakeups over status polling.",
     promptSnippet: "Check status of spawned worker sessions",
     parameters: Type.Object({
       ids: Type.Optional(Type.Array(Type.String(), { description: "Session ids to check (defaults to all tracked workers)" })),
+      messageIds: Type.Optional(Type.Array(Type.String(), { description: "Message receipt IDs to check (defaults to newest ten retained receipts)" })),
     }),
     async execute(_toolCallId: string, params: any) {
-      const ids: string[] = params.ids?.length ? params.ids : Array.from(watched.keys());
-      const pendingLines = pending.map(batch => `Wakeup ${batch.deliveryId}: ${deliveryStatus.get(batch.deliveryId) || "Awaiting saved confirmation"}`);
+      const ids: string[] = params.ids?.length ? [...params.ids] : Array.from(watched.keys());
+      if (!params.ids?.length && parentSessionId) {
+        ids.push(parentSessionId);
+        try {
+          const parent = await api("GET", `/api/sessions/${encodeURIComponent(parentSessionId)}/status`);
+          for (const peer of parent.trackedWorkers || []) if (peer.id !== selfSessionId && !ids.includes(peer.id)) ids.push(peer.id);
+        } catch { /* Parent remains inspectable even if peer discovery fails. */ }
+      }
+      const allReceipts = peerMessages.status(params.messageIds);
+      const receipts = params.messageIds?.length ? allReceipts : allReceipts.slice(-10);
+      const pendingLines = [
+        ...(receipts.length < allReceipts.length ? [`Showing the newest ${receipts.length} of ${allReceipts.length} retained message receipts; pass messageIds for earlier ones.`] : []),
+        ...receipts.map(receipt => `Message ${receipt.messageId} → ${receipt.sessionId} (${receipt.kind}): ${receipt.supersededBy ? `replaced by ${receipt.supersededBy}; not sent` : receipt.state}${receipt.replaceable ? " — replaceable before submission" : ""}${receipt.reason ? ` — ${receipt.reason}` : ""}`),
+        ...pending.map(batch => `Wakeup ${batch.deliveryId}: ${deliveryStatus.get(batch.deliveryId) || "Awaiting saved confirmation"}`),
+      ];
       if (ids.length === 0 && !pendingLines.length) {
         return { content: [{ type: "text", text: "No tracked workers. (Workers you already received a wakeup for are untracked; pass their session id explicitly to check them.)" }], details: {} };
       }
@@ -1042,6 +1076,28 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
         }
       }
       return { content: [{ type: "text", text: lines.join("\n") }], details: {} };
+    },
+  });
+
+  // Typed peer messaging is independent of legacy task/control prompting.
+  pi.registerTool({
+    name: "sessions_send",
+    label: "Send agent message",
+    description: "Send literal, attributed text to another session. State kind explicitly: task creates a completion watch; question, answer and handoff wake an idle recipient without watching it; notice never starts a turn. Returns a durable queued receipt, NOT proof of reading. Use sessions_status with messageIds to observe delivery/read. Replace only before SDK submission; never resend an uncertain attempt.",
+    promptSnippet: "Message a parent or peer without creating an accidental task/watch",
+    parameters: Type.Object({
+      id: Type.String({ description: "Recipient session ID" }),
+      kind: Type.Union(MESSAGE_KINDS.map(kind => Type.Literal(kind))),
+      message: Type.String({ minLength: 1, maxLength: 100_000, description: "Literal message, including any commands or paths" }),
+      replace: Type.Optional(Type.String({ description: "ID of an unsubmitted queued message of the same kind and target to replace" })),
+    }),
+    async execute(_toolCallId: string, params: any) {
+      const receipt = peerMessages.enqueue(params, params.kind === "task" ? entry => {
+        const old = watched.get(params.id);
+        watch(params.id, old?.name || shortId(params.id), old?.categoryName, entry.deliveryId, true, true);
+      } : undefined);
+      ensureTimer();
+      return { content: [{ type: "text", text: `Message ${receipt.messageId}: queued (not yet delivered/read). Replaceable only before SDK submission. ${params.kind === "task" ? "Completion watch created." : "No completion watch created."}` }], details: receipt };
     },
   });
 

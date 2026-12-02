@@ -42,6 +42,7 @@ import type {
 import { PiSessionFactory, piSessionDirectory, type LocalSessionFactory, type LocalSessionInfo } from "./piFactory.js";
 export type { LocalSessionFactory, LocalSessionFactoryInput } from "./piFactory.js";
 import { branchMessages, sessionsReadTail, truncateSessionText, type SessionReadResult, type SessionReadText } from "./referenceTools.js";
+import { agentMessage, type AgentMessageInput } from "./agentMessages.js";
 import {
   conversationTreeForSession,
   getSessionSlashCommands,
@@ -691,6 +692,19 @@ export class LocalSessionService implements SessionService {
     return { sessionId: value.sessionId, ...(admission ? { admission } : {}) };
   }
 
+  async sendAgentMessage(sessionId: string, senderSessionId: string, input: AgentMessageInput) {
+    const value = await this.require(sessionId);
+    if (!value.sendCustomMessage) throw new SessionServiceError("Typed agent messages are unavailable", 501);
+    if (value.isCompacting) throw new SessionServiceError("Recipient is compacting; no message submitted", 409);
+    // The extension owns durable intent, replay and saved-record confirmation.
+    // Queue acceptance is not persistence or model inclusion. Never await a
+    // whole idle recipient turn in the HTTP request.
+    void this.withWorkLease(value, "agent-message", "general", () => value.sendCustomMessage!(agentMessage(senderSessionId, input), {
+      triggerTurn: input.wake, deliverAs: "followUp",
+    })).catch(error => this.emitError(value, error));
+    return { sessionId: value.sessionId, messageId: input.deliveryId, state: "queued" as const };
+  }
+
   async retry(sessionId: string) {
     const value = await this.require(sessionId);
     await this.startSessionRetry(value);
@@ -707,7 +721,7 @@ export class LocalSessionService implements SessionService {
     } else void this.abortSession(value);
     if (waitFor !== "idle") return { sessionId: value.sessionId };
     const pending = value.pendingMessageCount;
-    return { sessionId: value.sessionId, idle: true as const, pendingMessageCount: typeof pending === "number" && Number.isFinite(pending) ? pending : null };
+    return { sessionId: value.sessionId, idle: true as const, pendingMessageCount: value.agent.hasQueuedMessages?.() && pending === 0 ? null : typeof pending === "number" && Number.isFinite(pending) ? pending : null };
   }
 
   async abortCompaction(sessionId: string) {
