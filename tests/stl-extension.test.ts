@@ -227,9 +227,10 @@ describe('assembly shared renderer',()=>{
     expect(h.values.explosion).toEqual([0,0,0]);expect(h.values.partColor).toEqual([0,1,0]);
     const count=h.uploads.length, scale=h.values.scale;
     const slider=h.controls.get('#assembly-progress');slider.value='.375';slider.oninput();h.draw();
-    expect(h.values.progress).toBe(1);expect(h.values.explosion).toEqual([0,0,-3.75]);expect(h.values.scale).toBe(scale);expect(h.uploads.length).toBe(count);
+    expect(h.values.progress).toBeUndefined();expect(h.values.explosion).toEqual([0,0,-3.75]);expect(h.values.scale).toBe(scale);expect(h.uploads.length).toBe(count);
     h.controls.get('#assembly-end').onclick();h.draw();expect(h.values.explosion).toEqual([0,0,-10]);
     h.controls.get('#assembly-reset').onclick();h.draw();expect(h.values.explosion).toEqual([0,0,0]);
+    expect(h.controls.get('#dimensions').textContent).toMatch(/ mm$/);
     expect(h.controls.get('#outlines').disabled).toBe(true);
     const play=h.controls.get('#assembly-play'), reverse=h.controls.get('#assembly-reverse');
     play.onclick(); h.draw(1000); h.draw(1100);

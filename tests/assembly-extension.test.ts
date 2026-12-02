@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, truncate, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import vm from "node:vm";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { findArtifactFile } from "../server/shared/artifacts.js";
 import { deriveAssembly, parseAssembly } from "../examples/pi-web-extensions/3d-modeling/assembly.js";
 import { stlContribution } from "../examples/pi-web-extensions/3d-modeling/stl.js";
 const manifest = () => ({ format: "pi-assembly", version: 1, units: "mm", upAxis: "z", parts: [{id:"base",name:"Base",src:"parts/base.stl",color:"#abc123",explode:[0,0,20]}] });
@@ -34,6 +36,61 @@ describe("assembly preview information", () => {
   });
 });
 describe("assembly schema and source authority",()=>{
+  it("accepts core-selected workspace/root aliases with canonical containment", async () => {
+    const f = await fixture();
+    const alias = path.join(f.cwd, "workspace-alias");
+    await symlink(f.cwd, alias, "dir");
+    const source = findArtifactFile([alias], "model/jig.assembly.json")!;
+    expect(source).toBe(path.resolve(alias, ".pi/web/artifacts/model/jig.assembly.json"));
+    expect(source).not.toBe(await realpath(source));
+    await deriveAssembly(alias, source, f.destination, new AbortController().signal);
+    expect((await readFile(f.destination)).length).toBeGreaterThan(f.stl.length);
+    await rm(f.destination);
+    const rootAlias = path.join(f.cwd, "artifact-root-alias");
+    await mkdir(path.join(rootAlias, ".pi/web"), { recursive: true });
+    await symlink(path.join(f.cwd, ".pi/web/artifacts"), path.join(rootAlias, ".pi/web/artifacts"), "dir");
+    const rootSource = findArtifactFile([rootAlias], "model/jig.assembly.json")!;
+    await deriveAssembly(rootAlias, rootSource, f.destination, new AbortController().signal);
+    const outside = await fixture();
+    await expect(deriveAssembly(alias, outside.source, path.join(f.cwd, "escape"), new AbortController().signal)).rejects.toThrow("outside");
+    const escaped = path.join(f.folder, "escaped.assembly.json");
+    await symlink(outside.source, escaped);
+    expect(findArtifactFile([alias], "model/escaped.assembly.json")).toBeUndefined();
+    await expect(deriveAssembly(alias, escaped, path.join(f.cwd, "escape"), new AbortController().signal)).rejects.toThrow("outside");
+    await rm(path.join(f.folder, "parts/base.stl"));
+    await symlink(path.join(outside.folder, "parts/base.stl"), path.join(f.folder, "parts/base.stl"));
+    await expect(deriveAssembly(alias, source, path.join(f.cwd, "escape"), new AbortController().signal)).rejects.toThrow("Symlink assembly part");
+  });
+  it("surfaces safe validation hints but hides unexpected filesystem paths", async () => {
+    const f = await fixture();
+    const deriveError = async () => {
+      await rm(f.destination, { force: true });
+      await stlContribution(() => f.cwd, true).derive({ path: "ignored" }, { source: f.source, destination: f.destination, signal: new AbortController().signal });
+      const bytes = await readFile(f.destination);
+      const error = JSON.parse(bytes.subarray(4).toString()).error as string;
+      expect(error).not.toContain(f.cwd);
+      return error;
+    };
+    for (const [part, hint] of [
+      [{ color: "red" }, "Part color must be #rrggbb"],
+      [{ interval: [1, 0] }, "Invalid explosion stage"],
+      [{ group: "missing" }, "Missing explosion group"],
+    ] as const) {
+      await writeFile(f.source, JSON.stringify({ ...manifest(), parts: [{ ...manifest().parts[0], ...part }] }));
+      expect(await deriveError()).toContain(hint);
+    }
+    await writeFile(f.source, '{"private-host-path": "' + f.cwd);
+    expect(await deriveError()).toBe("Invalid assembly JSON. Check JSON syntax (quoted keys, commas and brackets).");
+    await writeFile(f.source, JSON.stringify(manifest()));
+    const part = path.join(f.folder, "parts/base.stl");
+    await truncate(part, 128 * 1048576 + 1);
+    expect(await deriveError()).toContain("Invalid or oversized assembly part: base");
+    await rm(part); await symlink(f.source, part);
+    expect(await deriveError()).toContain("Symlink assembly part is not allowed: base");
+    await rm(f.source);
+    expect(await deriveError()).toContain("Assembly validation failed.");
+    expect(await deriveError()).not.toContain("ENOENT");
+  });
   it("validates defaults, unit quaternion and strict explicit part list",()=>{
     expect(parseAssembly(manifest()).parts[0].assembled).toEqual({translation:[0,0,0],rotation:[0,0,0,1]});
     for (const change of [{version:2},{units:"feet"},{parts:[]},{resources:[]},{parts:Array(65).fill(manifest().parts[0])}]) expect(()=>parseAssembly({...manifest(),...change})).toThrow();
@@ -154,6 +211,33 @@ describe("hierarchical staged explosion", () => {
     const legacy=scope.compileAssemblyMotion(parseAssembly(manifest())).get("base");
     expect(scope.assemblyOffset(legacy.motion,.5)).toEqual([0,0,10]);
     expect(legacy.max).toEqual([0,0,20]);
+  });
+});
+describe("assembly presentation controls", () => {
+  it("keeps extracted playback, scrub, reverse and endpoints deterministic", () => {
+    const nodes = new Map<string, any>();
+    const node = (selector: string) => {
+      if (!nodes.has(selector)) nodes.set(selector, { value: "0", closest: () => ({}) });
+      return nodes.get(selector);
+    };
+    const frames = new Map<number, Function>(); let next = 0, ready = false, failed = false, renders = 0;
+    const listeners = new Map<string, Function>();
+    const scope: any = { document: { querySelector: node }, requestAnimationFrame: (fn: Function) => { frames.set(++next, fn); return next; }, cancelAnimationFrame: (id: number) => frames.delete(id), window: { addEventListener: (type: string, fn: Function) => listeners.set(type, fn) } };
+    vm.runInNewContext(readFileSync(new URL("../examples/pi-web-extensions/3d-modeling/assembly-runtime.js", import.meta.url), "utf8"), scope);
+    const controls = scope.bindAssemblyControls({ render: () => renders++, isReady: () => ready, isFailed: () => failed });
+    const tick = (time: number) => { const [id, fn] = [...frames][0]; frames.delete(id); fn(time); };
+    expect(frames.size).toBe(0);
+    node("#assembly-play").onclick(); expect(frames.size).toBe(0);
+    ready = true; node("#assembly-play").onclick(); tick(100); tick(200);
+    expect(controls.progress).toBeCloseTo(.04);
+    node("#assembly-reverse").onclick(); tick(300);
+    expect(controls.progress).toBe(0); expect(frames.size).toBe(0);
+    node("#assembly-progress").value = ".5"; node("#assembly-progress").oninput();
+    expect(controls.progress).toBe(.5); expect(frames.size).toBe(0);
+    node("#assembly-end").onclick(); expect(controls.progress).toBe(1);
+    node("#assembly-reset").onclick(); expect(controls.progress).toBe(0);
+    node("#assembly-play").onclick(); failed = true; tick(400); expect(frames.size).toBe(0);
+    expect(renders).toBeGreaterThan(0); listeners.get("pagehide")!();
   });
 });
 describe("assembly streaming and transforms",()=>{

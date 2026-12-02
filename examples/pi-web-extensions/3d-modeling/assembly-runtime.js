@@ -83,6 +83,54 @@ function assemblyPoint(part, x, y, z) {
   const r = part.rotation, t = part.assembled.translation;
   return [r[0]*x+r[3]*y+r[6]*z+t[0], r[1]*x+r[4]*y+r[7]*z+t[1], r[2]*x+r[5]*y+r[8]*z+t[2]];
 }
+// Assembly-owned presentation stays separate from the shared STL drawing path.
+function renderAssemblyInfo(manifest) {
+  document.querySelector("#up-axis").value = manifest.upAxis;
+  const list = document.createElement("ul");
+  const appendBranch = (container, parent) => {
+    for (const group of manifest.groups || []) if (group.parent === parent) {
+      const item = document.createElement("li"), details = document.createElement("details"), summary = document.createElement("summary"), children = document.createElement("ul");
+      details.open = true; summary.textContent = `${group.name || group.id} · ${group.interval[0]}–${group.interval[1]}`;
+      appendBranch(children, group.id); details.append(summary, children); item.append(details); container.append(item);
+    }
+    for (const part of manifest.parts) if (part.group === parent) {
+      const item = document.createElement("li"); item.textContent = part.name; item.style.color = part.color; container.append(item);
+    }
+  };
+  appendBranch(list, undefined);
+  const note = document.createElement("p");
+  note.textContent = `Assembly units: ${manifest.units}. Bounds show the full motion envelope. Explosions are cumulative world-axis translations; group and part intervals stage the motion. Feature outlines are unavailable for assemblies.`;
+  document.querySelector(".information").prepend(note, list);
+}
+function bindAssemblyControls({ render, isReady, isFailed }) {
+  let progress = 0, playing = false, direction = 1, animationFrame = 0, previousFrame = 0;
+  const edgeToggle = document.querySelector("#outlines");
+  edgeToggle.disabled = true;
+  edgeToggle.closest("label").hidden = true;
+  document.querySelector("#edge-status").textContent = "Feature outlines are unavailable for assemblies.";
+  const slider = document.querySelector("#assembly-progress"), play = document.querySelector("#assembly-play");
+  const sync = () => { slider.value = String(progress); document.querySelector("#assembly-percent").textContent = `${Math.round(progress*100)}%`; play.textContent = playing ? "Pause" : "Play"; document.querySelector("#assembly-reverse").title = direction > 0 ? "Reverse direction (currently exploding)" : "Reverse direction (currently assembling)"; render(); };
+  const stop = () => { playing = false; cancelAnimationFrame(animationFrame); previousFrame = 0; };
+  const tick = (now) => {
+    if (!playing || isFailed()) { stop(); return; }
+    if (previousFrame) progress = Math.max(0, Math.min(1, progress + direction * Math.min(now-previousFrame,100)/2500));
+    previousFrame = now;
+    if (progress === (direction > 0 ? 1 : 0)) stop();
+    sync(); if (playing) animationFrame = requestAnimationFrame(tick);
+  };
+  slider.oninput = () => { stop(); progress = Number(slider.value); sync(); };
+  play.onclick = () => {
+    if (!isReady()) return;
+    if (playing) stop(); else { if (progress === (direction > 0 ? 1 : 0)) direction *= -1; playing = true; animationFrame = requestAnimationFrame(tick); }
+    sync();
+  };
+  document.querySelector("#assembly-reverse").onclick = () => { direction *= -1; sync(); };
+  document.querySelector("#assembly-reset").onclick = () => { stop(); progress = 0; sync(); };
+  document.querySelector("#assembly-end").onclick = () => { stop(); progress = 1; sync(); };
+  window.addEventListener("pagehide", stop);
+  // No autoplay, including for reduced-motion users. Explicit playback only.
+  return { get progress() { return progress; } };
+}
 // The original selected stream authorizes only the manifest. The extension
 // derives a bounded package after consent, never accepts browser resource URLs.
 function loadAssemblySource(event, ui) {
