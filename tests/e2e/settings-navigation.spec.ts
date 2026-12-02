@@ -139,6 +139,203 @@ test("bucket rename preserves a label written concurrently outside the open sett
   await expect(page.getByRole("textbox", { name: "Cyan bucket name" })).toHaveValue("Builds");
 });
 
+test("bucket owners survive delayed rename acknowledgements and reconcile remote state after cancel or blur", async ({ page }) => {
+  const frames: string[] = [];
+  page.on("websocket", socket => socket.on("framereceived", frame => frames.push(String(frame.payload))));
+  await page.goto("/"); await openSessionDrawerFooterAction(page, "Preferences"); await page.locator("#settingsNavBuckets").click();
+  let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
+  let accepted!: () => void; const saved = new Promise<void>(resolve => { accepted = resolve; }); let intercepted = false;
+  await page.route("**/api/session-ui-state", async route => {
+    if (!intercepted && route.request().method() === "PATCH" && route.request().postDataJSON()?.bucketLabels?.cyan === "Builds") {
+      intercepted = true; const response = await route.fetch(); accepted(); await gate; await route.fulfill({ response });
+    } else await route.continue();
+  });
+  const cyan = page.getByRole("textbox", { name: "Cyan bucket name" }); const handle = page.getByRole("button", { name: "Reorder Builds bucket" });
+  const originalHandle = await page.getByRole("button", { name: "Reorder Cyan bucket" }).elementHandle();
+  try {
+    await cyan.fill("Builds"); await cyan.press("Tab"); await saved; await handle.focus(); await page.keyboard.press("Space");
+    await expect(handle).toHaveAttribute("aria-pressed", "true");
+  } finally { release(); }
+  await expect(page.locator("#settingsStatus")).toContainText("Bucket names saved");
+  await expect(page.locator("#settingsNavBuckets .settingsNavSummary")).toHaveText("1 custom");
+  await expect(page.locator('#settingDefaultBucketColorSelect option[value="cyan"]')).toHaveText("Builds");
+  await expect(handle).toBeFocused(); await expect(handle).toHaveAttribute("aria-pressed", "true");
+  expect(await handle.evaluate((element, original) => element === original, originalHandle)).toBe(true);
+  for (let index = 0; index < 6; index++) await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Space"); await expect(page.locator("#settingsStatus")).toContainText("Bucket order saved");
+  await expect(handle).toBeFocused(); await expect(page.locator(".settingsBucketNameDefault").first()).toHaveText("Cyan");
+  await expect(page.locator("#settingsNavBuckets .settingsNavSummary")).toHaveText("1 custom · Custom order");
+  await expect(page.locator("#settingDefaultBucketColorSelect option").nth(1)).toHaveText("Builds");
+  await expect.poll(async () => (await (await page.request.get("/api/session-ui-state")).json()).sessionUiState.bucketOrder)
+    .toEqual(["cyan", "blue", "purple", "yellow", "red", "green", "orange", "pink"]);
+
+  const noOpOrder = ["pink", "blue", "purple", "yellow", "red", "green", "orange", "cyan"];
+  await page.keyboard.press("Space");
+  await seedSessionUiState(page, { bucketLabels: { cyan: "Builds", purple: "Remote no-op drop" }, bucketOrder: noOpOrder });
+  await expect.poll(() => frames.some(frame => frame.includes("Remote no-op drop"))).toBe(true);
+  await page.keyboard.press("Space");
+  await expect.poll(() => page.locator(".settingsBucketNameRow").evaluateAll(rows => rows.map(row => row.getAttribute("data-bucket-color")))).toEqual(noOpOrder);
+  await expect(handle).toBeFocused(); await expect(handle).not.toHaveAttribute("aria-pressed", "true");
+
+  const remoteOrder = ["pink", "purple", "yellow", "red", "green", "orange", "cyan", "blue"];
+  await page.keyboard.press("Space"); await page.keyboard.press("ArrowUp");
+  await seedSessionUiState(page, { bucketLabels: { cyan: "Builds", purple: "Remote while grabbed" }, bucketOrder: remoteOrder });
+  await expect.poll(() => frames.some(frame => frame.includes("Remote while grabbed"))).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("textbox", { name: "Purple bucket name" })).toHaveValue("Remote while grabbed");
+  await expect.poll(() => page.locator(".settingsBucketNameRow").evaluateAll(rows => rows.map(row => row.getAttribute("data-bucket-color")))).toEqual(remoteOrder);
+  await expect(handle).toBeFocused(); await expect(handle).not.toHaveAttribute("aria-pressed", "true"); await expect(page.locator("#settingsPanel")).toBeVisible();
+
+  const blurOrder = [...remoteOrder].reverse();
+  await page.keyboard.press("Space"); await page.keyboard.press("ArrowUp");
+  await seedSessionUiState(page, { bucketLabels: { cyan: "Builds", purple: "Remote after blur" }, bucketOrder: blurOrder });
+  await expect.poll(() => frames.some(frame => frame.includes("Remote after blur"))).toBe(true);
+  await page.locator("#settingsCloseButton").focus();
+  await expect(page.getByRole("textbox", { name: "Purple bucket name" })).toHaveValue("Remote after blur");
+  await expect.poll(() => page.locator(".settingsBucketNameRow").evaluateAll(rows => rows.map(row => row.getAttribute("data-bucket-color")))).toEqual(blurOrder);
+  await expect(page.locator("#settingsCloseButton")).toBeFocused(); await expect(handle).not.toHaveAttribute("aria-pressed", "true");
+});
+
+test("clean focused bucket input follows remote canonical changes without becoming a draft", async ({ page }) => {
+  const frames: string[] = [];
+  page.on("websocket", socket => socket.on("framereceived", frame => frames.push(String(frame.payload))));
+  await page.goto("/"); await openSessionDrawerFooterAction(page, "Preferences"); await page.locator("#settingsNavBuckets").click();
+  const cyan = page.getByRole("textbox", { name: "Cyan bucket name" });
+  const original = await cyan.elementHandle();
+  await cyan.focus();
+  const remoteOrder = ["cyan", "blue", "purple", "yellow", "red", "green", "orange", "pink"];
+  await seedSessionUiState(page, { bucketLabels: { cyan: "Remote clean" }, bucketOrder: remoteOrder });
+  await expect(cyan).toHaveValue("Remote clean"); await expect(cyan).toBeFocused();
+  expect(await cyan.evaluate((element, old) => element === old, original)).toBe(true);
+  await expect(page.getByRole("button", { name: "Reorder Remote clean bucket" })).toBeVisible();
+  await expect(page.locator(".settingsBucketNameDefault").first()).toHaveText("Cyan");
+  await cyan.evaluate(input => input.setSelectionRange(2, 4));
+  await seedSessionUiState(page, { bucketLabels: { cyan: "Remote clean", purple: "Other update" } });
+  await expect(page.getByRole("textbox", { name: "Purple bucket name" })).toHaveValue("Other update");
+  expect(await cyan.evaluate(input => [input.selectionStart, input.selectionEnd])).toEqual([2, 4]);
+  await cyan.fill("Local draft");
+  await seedSessionUiState(page, { bucketLabels: { cyan: "Remote dirty" }, bucketOrder: [...remoteOrder].reverse() });
+  await expect.poll(() => frames.some(frame => frame.includes("Remote dirty"))).toBe(true);
+  await expect(cyan).toHaveValue("Local draft"); await expect(cyan).toBeFocused();
+  await cyan.press("Tab");
+  await expect.poll(async () => (await (await page.request.get("/api/session-ui-state")).json()).sessionUiState.bucketLabels.cyan).toBe("Local draft");
+});
+
+test("default-name commit normalizes the editor before a late acknowledgement", async ({ page }) => {
+  await seedSessionUiState(page, { bucketLabels: { cyan: "Custom before default" } });
+  await page.goto("/"); await openSessionDrawerFooterAction(page, "Preferences"); await page.locator("#settingsNavBuckets").click();
+  let release!: () => void; let accepted!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const saved = new Promise<void>(resolve => { accepted = resolve; });
+  let intercepted = false;
+  await page.route("**/api/session-ui-state", async route => {
+    if (!intercepted && route.request().method() === "PATCH" && route.request().postDataJSON()?.bucketLabels) {
+      intercepted = true; const response = await route.fetch(); accepted(); await gate; await route.fulfill({ response });
+    } else await route.continue();
+  });
+  const cyan = page.getByRole("textbox", { name: "Cyan bucket name" }); const original = await cyan.elementHandle();
+  try {
+    await cyan.fill("Cyan"); await cyan.press("Tab"); await saved; await cyan.focus();
+    await expect(cyan).toHaveValue("");
+  } finally { release(); }
+  await expect(page.locator("#settingsStatus")).toContainText("Bucket names saved");
+  await expect(page.locator("#settingsNavBuckets .settingsNavSummary")).toHaveText("Names and display order");
+  await expect(page.locator('#settingDefaultBucketColorSelect option[value="cyan"]')).toHaveText("Cyan");
+  await expect(cyan).toBeFocused();
+  expect(await cyan.evaluate((element, old) => element === old, original)).toBe(true);
+  await seedSessionUiState(page, { bucketLabels: { cyan: "After default" } });
+  await expect(cyan).toHaveValue("After default"); await expect(cyan).toBeFocused();
+});
+
+test("default bucket select retains option identity until canonical changes can flush on blur", async ({ page }, testInfo) => {
+  await page.goto("/"); await openSessionDrawerFooterAction(page, "Preferences"); await page.locator("#settingsNavBuckets").click();
+  let release!: () => void; let accepted!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; }); const saved = new Promise<void>(resolve => { accepted = resolve; });
+  let intercepted = false;
+  await page.route("**/api/session-ui-state", async route => {
+    if (!intercepted && route.request().method() === "PATCH" && route.request().postDataJSON()?.bucketLabels?.cyan === "Builds") {
+      intercepted = true; const response = await route.fetch(); accepted(); await gate; await route.fulfill({ response });
+    } else await route.continue();
+  });
+  const select = page.locator("#settingDefaultBucketColorSelect");
+  let option: Awaited<ReturnType<typeof select.elementHandle>> = null;
+  try {
+    await page.getByRole("textbox", { name: "Cyan bucket name" }).fill("Builds");
+    await page.getByRole("textbox", { name: "Cyan bucket name" }).press("Tab"); await saved;
+    if (testInfo.project.name === "mobile") await page.locator("#settingsBackButton").click();
+    await page.locator("#settingsNavNewSessions").click();
+    await expect(select.locator('option[value="cyan"]')).toHaveText("Builds");
+    await select.focus();
+    option = await select.locator('option[value="cyan"]').elementHandle();
+  } finally { release(); }
+  await expect(page.locator("#settingsStatus")).toContainText("Bucket names saved");
+  expect(await select.locator('option[value="cyan"]').evaluate((element, old) => element === old, option)).toBe(true);
+  const selectedValue = await select.inputValue(); await select.focus();
+  const remoteOrder = ["cyan", "blue", "purple", "yellow", "red", "green", "orange", "pink"];
+  await seedSessionUiState(page, { bucketLabels: { cyan: "Remote option" }, bucketOrder: remoteOrder });
+  await expect(page.getByRole("textbox", { name: "Cyan bucket name", includeHidden: true })).toHaveValue("Remote option");
+  await expect(select).toBeFocused(); await expect(select).toHaveValue(selectedValue);
+  expect(await select.locator('option[value="cyan"]').evaluate((element, old) => element === old, option)).toBe(true);
+  await expect(select.locator('option[value="cyan"]')).toHaveText("Builds");
+  await select.press("Tab");
+  await expect(select.locator('option[value="cyan"]')).toHaveText("Remote option");
+  await expect(select.locator("option").nth(1)).toHaveAttribute("value", "cyan");
+  await expect(select).toHaveValue(selectedValue);
+});
+
+test("bucket controls enable with canonical rows after delayed preference startup", async ({ page }) => {
+  let release!: () => void; let requested!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const reading = new Promise<void>(resolve => { requested = resolve; });
+  await page.route("**/api/state*", async route => {
+    const response = await route.fetch(); const data = await response.json();
+    delete data.sessionUiState;
+    await route.fulfill({ response, json: data });
+  });
+  await page.route("**/api/session-ui-state", async route => {
+    if (route.request().method() === "GET") { requested(); await gate; await route.continue(); }
+    else await route.continue();
+  });
+  await page.goto("/"); await reading;
+  await openSessionDrawerFooterAction(page, "Preferences");
+  await page.locator("#settingsNavBuckets").click();
+  const cyan = page.getByRole("textbox", { name: "Cyan bucket name" });
+  try {
+    await expect(cyan).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Reorder Cyan bucket" })).toBeDisabled();
+    await seedSessionUiState(page, { bucketLabels: { cyan: "Startup label" }, bucketOrder: ["cyan", "blue", "purple", "yellow", "red", "green", "orange", "pink"] });
+  } finally { release(); }
+  await expect(cyan).toBeEnabled(); await expect(cyan).toHaveValue("Startup label");
+  await expect(page.getByRole("button", { name: "Reorder Startup label bucket" })).toBeEnabled();
+  await expect(page.locator(".settingsBucketNameDefault").first()).toHaveText("Cyan");
+});
+
+test("bucket reconciliation preserves dirty input and releases keyboard ownership on Tab", async ({ page }) => {
+  const frames: string[] = [];
+  page.on("websocket", socket => socket.on("framereceived", frame => frames.push(String(frame.payload))));
+  await page.goto("/");
+  await openSessionDrawerFooterAction(page, "Preferences");
+  await page.locator("#settingsNavBuckets").click();
+  const cyan = page.getByRole("textbox", { name: "Cyan bucket name" });
+  await cyan.fill("Uncommitted edit");
+  await seedSessionUiState(page, { bucketLabels: { purple: "Remote while typing" } });
+  await expect.poll(() => frames.some(frame => frame.includes("Remote while typing"))).toBe(true);
+  await expect(cyan).toHaveValue("Uncommitted edit");
+  await expect(cyan).toBeFocused();
+  await cyan.press("Tab");
+  await expect(page.getByRole("textbox", { name: "Purple bucket name" })).toHaveValue("Remote while typing");
+  const handle = page.getByRole("button", { name: "Reorder Uncommitted edit bucket" });
+  for (const key of ["Tab", "Shift+Tab"]) {
+    await handle.focus();
+    await page.keyboard.press("Space");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press(key);
+    await expect(handle).not.toHaveAttribute("aria-pressed", "true");
+    await expect(handle).not.toBeFocused();
+    await expect(page.locator(".settingsBucketNameDefault")).toHaveText(["Blue", "Purple", "Yellow", "Red", "Green", "Orange", "Cyan", "Pink"]);
+  }
+});
+
 test("bucket handles reorder with mouse and touch pointers, persist, and cancel safely", async ({ page, context }, testInfo) => {
   await page.goto("/");
   await openSessionDrawerFooterAction(page, "Preferences");
@@ -180,12 +377,69 @@ test("bucket handles reorder with mouse and touch pointers, persist, and cancel 
   await expect(page.locator(".settingsBucketNameDefault")).toHaveText(["Purple", "Yellow", "Red", "Green", "Blue", "Orange", "Cyan", "Pink"]);
 });
 
-test("reorder motion honors reduced-motion preferences", async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: "reduce" });
+test("pointer settling cannot clear a newer keyboard gesture", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/");
   await openSessionDrawerFooterAction(page, "Preferences");
   await page.locator("#settingsNavBuckets").click();
-  await expect(page.locator(".settingsBucketNameRow").first()).toHaveCSS("transition-duration", "0s");
+  await page.clock.install();
+  await page.clock.pauseAt(new Date());
+  const handle = page.getByRole("button", { name: "Reorder Blue bucket" });
+  const row = page.locator('[data-bucket-color="blue"]');
+  const rect = await handle.boundingBox(); expect(rect).not.toBeNull();
+  await page.mouse.move(rect!.x + rect!.width / 2, rect!.y + rect!.height / 2);
+  await page.mouse.down(); await page.mouse.up();
+  await expect(row).toHaveClass(/isSettling/);
+  await page.clock.runFor(90);
+  await handle.focus(); await page.keyboard.press("Space");
+  await expect(row).not.toHaveClass(/isSettling/);
+  await page.keyboard.press("ArrowDown");
+  await expect(handle).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".settingsBucketNameDefault").nth(1)).toHaveText("Blue");
+  await page.clock.runFor(180);
+  await expect(handle).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".settingsBucketNameDefault").nth(1)).toHaveText("Blue");
+  await page.keyboard.press("Escape");
+  // A different row also accepts a real pointer pickup before the old deadline.
+  const restored = await handle.boundingBox(); expect(restored).not.toBeNull();
+  await page.mouse.move(restored!.x + restored!.width / 2, restored!.y + restored!.height / 2);
+  await page.mouse.down(); await page.mouse.up();
+  await expect(row).toHaveClass(/isSettling/);
+  await page.clock.runFor(90);
+  const purple = page.getByRole("button", { name: "Reorder Purple bucket" });
+  const start = await purple.boundingBox(); const target = await page.locator('[data-bucket-color="orange"]').boundingBox();
+  expect(start).not.toBeNull(); expect(target).not.toBeNull();
+  const x = start!.x + start!.width / 2;
+  await page.mouse.move(x, start!.y + start!.height / 2); await page.mouse.down();
+  await expect(page.locator('[data-bucket-color="purple"]')).toHaveClass(/isDragging/);
+  await page.clock.runFor(100);
+  await page.mouse.move(x, target!.y + 2); await page.clock.runFor(16);
+  await expect(page.locator('[data-bucket-color="purple"]')).toHaveClass(/isDragging/);
+  await page.mouse.up(); await page.clock.runFor(180);
+  await expect.poll(async () => (await (await page.request.get("/api/session-ui-state")).json()).sessionUiState.bucketOrder)
+    .toEqual(["blue", "yellow", "red", "green", "purple", "orange", "cyan", "pink"]);
+  // Losing pointer capture cancels ownership and flushes current canonical UI.
+  const current = await purple.boundingBox(); expect(current).not.toBeNull();
+  await page.mouse.move(current!.x + current!.width / 2, current!.y + current!.height / 2);
+  await page.mouse.down(); await purple.dispatchEvent("lostpointercapture");
+  await expect(page.locator('[data-bucket-color="purple"]')).not.toHaveClass(/isDragging/);
+  await page.mouse.up();
+});
+
+test("reorder motion honors reduced-motion preferences", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  await openSessionDrawerFooterAction(page, "Preferences");
+  await page.locator("#settingsNavBuckets").click();
+  // Retained row controllers read the current preference at gesture start.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const row = page.locator(".settingsBucketNameRow").first();
+  await expect(row).toHaveCSS("transition-duration", "0s");
+  const rect = await row.locator(".settingsBucketDragHandle").boundingBox(); expect(rect).not.toBeNull();
+  await page.mouse.move(rect!.x + rect!.width / 2, rect!.y + rect!.height / 2); await page.mouse.down();
+  await page.mouse.move(rect!.x + rect!.width / 2, rect!.y + rect!.height / 2 + 20);
+  await expect.poll(() => row.evaluate(element => element.style.transform)).toContain("translateY");
+  expect(await row.evaluate(element => element.style.transform)).not.toContain("scale"); await page.mouse.up();
   await page.locator("#settingsCloseButton").click();
   await expect(page.locator(".sessionBarTab").first()).toHaveCSS("transition-duration", "0s");
 });
