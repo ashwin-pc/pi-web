@@ -157,7 +157,7 @@ describe("sender-owned peer-message delivery", () => {
 
   it("rejects blank/unknown messages and cross-target or cross-kind replacement", async () => {
     const h = await fixture();
-    for (const params of [{ id: "r", kind: "notice", message: " " }, { id: "r", kind: "system", message: "x" }, { id: "", kind: "notice", message: "x" }]) expect(() => h.box.enqueue(params as any)).toThrow();
+    for (const params of [{ id: "r", kind: "notice", message: " " }, { id: "r", kind: "system", message: "x" }, { id: "", kind: "notice", message: "x" }, { id: " recipient ", kind: "notice", message: "x" }, { id: "x".repeat(257), kind: "notice", message: "x" }]) expect(() => h.box.enqueue(params as any)).toThrow();
     const old = h.box.enqueue({ id: "r", kind: "notice", message: "original" });
     expect(() => h.box.enqueue({ id: "other", kind: "notice", message: "x", replace: old.messageId })).toThrow();
     expect(() => h.box.enqueue({ id: "r", kind: "task", message: "x", replace: old.messageId })).toThrow();

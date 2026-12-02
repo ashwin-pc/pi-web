@@ -60,7 +60,7 @@ export class PeerMessaging {
   }
   enqueue(input: { id: string; kind: MessageKind; message: string; replace?: string }, commit?: (entry: PeerMessage) => void) {
     if (!this.deps.active() || !this.deps.owner()) throw new Error("Messaging runtime is unavailable");
-    if (typeof input.id !== "string" || !input.id.trim() || typeof input.message !== "string" || !input.message.trim() || input.message.length > 100_000 || !MESSAGE_KINDS.includes(input.kind)) throw new Error("Expected a target, message kind and nonblank literal message (maximum 100000 characters)");
+    if (typeof input.id !== "string" || !input.id.trim() || input.id.trim() !== input.id || input.id.length > 256 || typeof input.message !== "string" || !input.message.trim() || input.message.length > 100_000 || !MESSAGE_KINDS.includes(input.kind)) throw new Error("Expected a target, message kind and nonblank literal message (maximum 100000 characters)");
     const old = input.replace ? this.entries.find(entry => entry.deliveryId === input.replace) : undefined;
     if (input.replace && (!old || old.targetId !== input.id || old.kind !== input.kind || !this.replaceable(old))) throw new Error("Only an unsubmitted queued message of the same kind and target can be replaced; SDK queues are never cleared");
     if (this.entries.filter(entry => !entry.supersededBy && entry.state !== "read").length - (old ? 1 : 0) >= 256) throw new Error("256 unread messages already retained; no message discarded or submitted");
