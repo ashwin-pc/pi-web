@@ -2,6 +2,28 @@
 
 <!-- Describe the user-visible problem and the resulting behavior. Link the issue. -->
 
+## System impact
+
+<!-- Required for every PR. Write "None" if this PR changes none of the areas below.
+Otherwise explain each change in plain language, so a reader understands it without reading the code.
+- Stored data: which file, database, browser storage or format version changes, and what happens to existing data on upgrade.
+- Rollback: can the previous version still read the data afterwards? If not, what breaks and how to recover.
+- Interfaces: HTTP routes or payloads, events, the extension API, CLI commands or flags, settings keys or environment variables.
+- How it runs: processes, ports, background jobs, permissions, security boundaries, new dependencies.
+- Running clients: what happens to open tabs, extensions and scripts still on the previous version.
+- Limits and errors: new limits, or errors handled differently.
+Delete the rows that do not apply.
+-->
+
+| Area | What changes |
+| --- | --- |
+| Stored data | <!-- What is stored differently, and what happens to existing data on upgrade --> |
+| Rollback | <!-- Whether the previous version still works afterwards, and how to recover if not --> |
+| Interfaces | <!-- Routes, events, extension API, CLI, settings or environment variables --> |
+| How it runs | <!-- Processes, permissions, security boundaries, dependencies --> |
+| Running clients | <!-- Open tabs, extensions or scripts on the previous version --> |
+| Limits and errors | <!-- New limits, or errors handled differently --> |
+
 ## Before and after evidence
 
 <!-- Required for every PR. Show each behavior changed by this PR.
