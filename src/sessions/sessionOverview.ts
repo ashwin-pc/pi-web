@@ -8,7 +8,7 @@ import { installOverviewGesture } from "./overviewGesture.js";
 import { ResponsePreviews } from "./responsePreviews.js";
 import { renderTranscriptPreview } from "./transcriptPreview.js";
 
-const builtinLanes = new Set(["pinned", "parked", "bookmarks"]);
+import { isBuiltinLane } from "../../server/shared/sessionLanes.js";
 export interface OverviewItem {
   id: string; title: string; firstMessage?: string; note?: string; cwd?: string; age?: string; stale: boolean;
   marker?: SessionMarkerColorId; unread: boolean;
@@ -189,7 +189,7 @@ export function createSessionOverview(actions: OverviewActions) {
   function patch(next?: OverviewSnapshot) {
     if (!root?.isConnected) return;
     snapshot = next ?? actions.snapshot();
-    if (!snapshot.laneDefinitions.some(value => value.id === lane)) lane = snapshot.laneDefinitions.some(value => value.id === snapshot.focusedLane) ? snapshot.focusedLane : "pinned";
+    if (snapshot.writable && !snapshot.laneDefinitions.some(value => value.id === lane)) lane = snapshot.laneDefinitions.some(value => value.id === snapshot.focusedLane) ? snapshot.focusedLane : "pinned";
     if (structure !== structureKey(snapshot)) { cancelReorder?.(); rebuild(false); return; }
     if (root.querySelector(".reorder-pressed,.dragging")) { if (!snapshot.writable) cancelReorder?.(); else return; }
     const drawer = root.querySelector<HTMLElement>(".sessionLaneDrawer")!;
@@ -220,7 +220,7 @@ export function createSessionOverview(actions: OverviewActions) {
     size.querySelector("input")!.setAttribute("aria-valuetext", overviewCardSizes[cardSize].label);
     drawer.dataset.layout = layout; root!.dataset.layout = layout; drawer.dataset.singleLane = "true";
     drawer.querySelector<HTMLButtonElement>("[data-create-lane]")!.disabled = !snapshot.writable || laneOrder().length >= 32;
-    for (const action of drawer.querySelectorAll<HTMLButtonElement>("[data-custom-lane-action]")) action.disabled = !snapshot.writable || builtinLanes.has(lane);
+    for (const action of drawer.querySelectorAll<HTMLButtonElement>("[data-custom-lane-action]")) action.disabled = !snapshot.writable || isBuiltinLane(lane);
     for (const tab of drawer.querySelectorAll<HTMLButtonElement>("[role=tab]")) { const selected = tab.dataset.lane === lane; tab.setAttribute("aria-selected", String(selected)); tab.tabIndex = selected ? 0 : -1; }
     drawer.querySelector("[data-show-read]")?.setAttribute("aria-pressed", String(showRead));
     for (const mode of drawer.querySelectorAll<HTMLElement>("[data-mode]")) mode.setAttribute("aria-pressed", String(mode.dataset.mode === layout));
@@ -260,8 +260,9 @@ export function createSessionOverview(actions: OverviewActions) {
       renderSessionActivity(card, item.indicator);
       const handle = card.querySelector<HTMLButtonElement>(".sessionLaneDragHandle")!;
       const reasons = [!snapshot.writable ? "Session preferences must be ready" : "", bucket ? "Show all buckets" : "", search.trim() ? "Clear search" : "", !showRead ? "Enable Show read" : ""].filter(Boolean);
-      handle.disabled = reasons.length > 0;
-      handle.title = reasons.length ? `${reasons.join("; ")} to reorder sessions` : "Drag to reorder or move between lanes";
+      handle.disabled = !snapshot.writable;
+      handle.dataset.dragDisabled = String(reasons.length > 0);
+      handle.title = reasons.length ? `${reasons.join("; ")} to drag; use arrow keys to reorder visible sessions when preferences are ready` : "Drag or use arrow keys to reorder or move between lanes";
       handle.setAttribute("aria-label", handle.title);
   }
   function renderSections(drawer: HTMLElement) {
@@ -283,7 +284,7 @@ export function createSessionOverview(actions: OverviewActions) {
     const focusedHandle = active?.matches(".sessionLaneDragHandle") && root?.contains(active) ? active.closest<HTMLElement>("[data-session-id]")?.dataset.sessionId : undefined;
     cleanup?.(); snapshot = actions.snapshot();
     if (initializeLane) { lane = snapshot.focusedLane; initializeLane = false; }
-    if (!snapshot.laneDefinitions.some(value => value.id === lane)) lane = "pinned";
+    if (snapshot.writable && !snapshot.laneDefinitions.some(value => value.id === lane)) lane = "pinned";
     structure = structureKey(snapshot);
     const backdrop = document.createElement("div"); backdrop.className = "sessionLaneDrawerBackdrop"; backdrop.dataset.layout = layout;
     const drawer = document.createElement("section"); drawer.className = "sessionLaneDrawer"; drawer.tabIndex = -1; drawer.setAttribute("role", "region"); drawer.setAttribute("aria-label", "Session overview");
@@ -358,7 +359,8 @@ export function createSessionOverview(actions: OverviewActions) {
       if (dragHandle.disabled || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
       event.preventDefault(); cancelReorder?.();
       const entries = snapshot.entries.filter(value => value.sessionId !== entry.sessionId);
-      const same = snapshot.entries.filter(value => value.lane === lane);
+      const visibleIds = new Set([...card.parentElement!.querySelectorAll<HTMLElement>(".sessionLaneDrawerCard")].filter(node => !node.hidden).map(node => node.dataset.sessionId));
+      const same = snapshot.entries.filter(value => value.lane === lane && visibleIds.has(value.sessionId));
       const direction = event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : 1;
       const index = same.findIndex(value => value.sessionId === entry.sessionId);
       const adjacent = same[index + direction];
@@ -479,7 +481,7 @@ export function createSessionOverview(actions: OverviewActions) {
         backdrop.addEventListener("lostpointercapture", event => { if (event.target === backdrop) cancelDrag(event); });
         dragHandle.addEventListener("pointerdown", (event) => {
           if (!snapshot.writable || dragPointer !== undefined || (event.pointerType === "mouse" && event.button !== 0)) return;
-          if (dragHandle.disabled) return;
+          if (dragHandle.disabled || dragHandle.dataset.dragDisabled === "true") return;
           cancelReorder?.(); cancelReorder = cancelDrag;
           armed = event.pointerType === "mouse";
           if (!armed) holdTimer = setTimeout(() => { armed = true; card.classList.add("reorder-ready"); }, 280);

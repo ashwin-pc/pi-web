@@ -85,10 +85,10 @@ test("metadata patches do not persist preferences; scroll writes coalesce and cl
   expect(await page.evaluate(() => history.state.piWebMainView.kind)).toBe("conversation");
   const closedWrites = await writes(); await unread(page); await page.waitForTimeout(150); expect(await writes()).toBe(closedWrites);
 });
-test("default hidden-read and filtered drag handles explain how to enable reordering", async ({ page }) => {
+test("default hidden-read and filtered handles expose keyboard reorder while explaining pointer requirements", async ({ page }) => {
   await page.goto("/"); await page.getByRole("button", { name: /^Session overview — / }).click();
   const handle = page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"] .sessionLaneDragHandle');
-  await expect(handle).toBeDisabled(); await expect(handle).toHaveAttribute("title", /Enable Show read/);
+  await expect(handle).toBeEnabled(); await expect(handle).toHaveAttribute("data-drag-disabled", "true"); await expect(handle).toHaveAttribute("title", /Enable Show read.*arrow keys/);
   await page.getByRole("button", { name: "Show read", exact: true }).click(); await expect(handle).toBeEnabled();
   await page.getByRole("searchbox").fill("mock"); await expect(handle).toHaveAttribute("title", /Clear search/);
   await page.getByRole("searchbox").fill("");

@@ -2022,6 +2022,10 @@ export function createSessions(options: {
         const owner = sessionOpenGeneration;
         void opening.then(() => {
           if (owner === sessionOpenGeneration && document.activeElement === document.body) document.querySelector<HTMLElement>(".sessionOverviewButton")?.focus({ preventScroll: true });
+        }, error => {
+          if (owner !== sessionOpenGeneration) return;
+          if (state.mainView.kind !== "overview") showOverview(returnId, "replace");
+          overview.showError(error instanceof Error ? error.message : String(error));
         });
       }, () => overviewAnchor(targetId));
     } catch (error) {
@@ -2034,7 +2038,7 @@ export function createSessions(options: {
   }
 
   function renderSessionBar() {
-    if (!laneOrder().includes(focusedLane)) { focusedLane = "pinned"; saveLaneFocus(); }
+    if (uiSync.ready && !laneOrder().includes(focusedLane)) { focusedLane = "pinned"; saveLaneFocus(); }
     overview.patch();
     if (sessionBarGestureInFlight) {
       sessionBarRenderQueued = true;

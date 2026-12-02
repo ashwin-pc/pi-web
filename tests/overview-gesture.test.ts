@@ -47,6 +47,23 @@ describe("overview touch claim ownership", () => {
     touch(document, "touchcancel", 0, first.surface, 1); inward(next.surface); expect(next.action).toHaveBeenCalledTimes(1);
     touch(document, "touchend", 0, next.surface, 0); inward(first.surface); expect(first.action).toHaveBeenCalledTimes(2);
   });
+  it("leaves start, opposite and below-threshold native pinches unprevented", () => {
+    const { install } = setup(); const { surface, action } = install();
+    expect(touch(surface, "touchstart", 100)).toBe(false);
+    expect(touch(surface, "touchmove", 150)).toBe(false); expect(action).not.toHaveBeenCalled();
+    expect(touch(surface, "touchmove", 90)).toBe(false);
+    expect(touch(surface, "touchmove", 60)).toBe(true); expect(action).toHaveBeenCalledTimes(1);
+  });
+  it("preserves Ctrl mouse-wheel and opposite trackpad zoom, claiming only the triggering fractional event", () => {
+    const { install } = setup(); const { surface, action } = install();
+    const wheel = (deltaY: number, deltaMode = 0) => { const event = new Event("wheel", { cancelable: true }); Object.defineProperties(event, { ctrlKey: { value: true }, deltaY: { value: deltaY }, deltaX: { value: 0 }, deltaMode: { value: deltaMode } }); surface.dispatchEvent(event); return event.defaultPrevented; };
+    expect(wheel(90)).toBe(false); expect(wheel(-90)).toBe(false); expect(wheel(2.5,1)).toBe(false); expect(wheel(-2.5)).toBe(false); expect(action).not.toHaveBeenCalled();
+    for(let index=0;index<32;index++) { expect(wheel(-2.5)).toBe(false); expect(wheel(2.5)).toBe(false); }
+    expect(action).not.toHaveBeenCalled();
+    expect(wheel(-2.5)).toBe(false);
+    for(let index=0;index<31;index++) expect(wheel(2.5)).toBe(false);
+    expect(wheel(2.5)).toBe(true); expect(action).toHaveBeenCalledTimes(1);
+  });
   it("retains media exclusions, unchanged thresholds, and one action for an entire gesture", () => {
     const { install } = setup(); const { surface, action } = install(); const media = new Surface(); media.excluded = true;
     expect(touch(surface, "touchstart", 140, media)).toBe(false); touch(surface, "touchmove", 50, media); expect(action).not.toHaveBeenCalled();

@@ -25,13 +25,15 @@ export function installOverviewGesture(surface: HTMLElement, action: () => void,
     if (touchGestureOwner && event.changedTouches?.length === event.touches.length) touchGestureOwner = undefined;
     if (touchGestureOwner || event.touches.length !== 2 || excluded(event.target) || Array.from(event.touches).some((touch) => excluded(touch.target))) return;
     initial = distance(event.touches);
-    if (event.cancelable) event.preventDefault();
   }, { passive: false, signal });
   surface.addEventListener("touchmove", (event) => {
     if (!initial || event.touches.length !== 2) { initial = 0; return; }
-    if (event.cancelable) event.preventDefault();
     const delta = (direction === "in" ? -1 : 1) * (distance(event.touches) - initial);
-    if (!fired && !touchGestureOwner && delta >= Math.max(24, initial * .2)) { touchGestureOwner = controller; fire(); }
+    if (!fired && !touchGestureOwner && delta >= Math.max(24, initial * .2)) {
+      touchGestureOwner = controller;
+      if (event.cancelable) event.preventDefault();
+      fire();
+    } else if (fired && touchGestureOwner === controller && event.cancelable) event.preventDefault();
   }, { passive: false, signal });
   const reset = (event: TouchEvent) => {
     initial = 0; fired = false;
@@ -43,13 +45,15 @@ export function installOverviewGesture(surface: HTMLElement, action: () => void,
     if (touchGestureOwner === controller) touchGestureOwner = undefined;
   }, { signal });
   surface.addEventListener("wheel", (event) => {
-    if (!event.ctrlKey || excluded(event.target)) return;
-    if (event.cancelable) event.preventDefault();
+    // Ctrl+mouse-wheel is native page zoom. Fractional, small pixel deltas are
+    // the conservative trackpad signature; ambiguous/integer/line input wins.
+    if (!event.ctrlKey || excluded(event.target) || event.deltaMode !== 0 || !Number.isFinite(event.deltaY) || Number.isInteger(event.deltaY) || Math.abs(event.deltaY) > 12 || event.deltaX !== 0) return;
+    if (event.deltaY * (direction === "in" ? 1 : -1) <= 0) { wheelDistance = 0; fired = false; return; }
     if (performance.now() - lastWheelAction < 300) return;
     wheelDistance = Math.max(0, wheelDistance + event.deltaY * (direction === "in" ? 1 : -1));
     if (wheelTimer !== undefined) clearTimeout(wheelTimer);
     wheelTimer = setTimeout(() => { wheelDistance = 0; fired = false; }, 250);
-    if (!fired && wheelDistance >= 80) { lastWheelAction = performance.now(); fire(); }
+    if (!fired && wheelDistance >= 80) { lastWheelAction = performance.now(); if (event.cancelable) event.preventDefault(); fire(); }
   }, { passive: false, signal });
   return () => {
     // Closing can detach the original touch target before touchend reaches
