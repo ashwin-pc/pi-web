@@ -3,13 +3,13 @@ import type { ApiClient } from "../app/api.js";
 import { blurActiveEditableOnMobile } from "../app/focus.js";
 import type { AppElements } from "../app/elements.js";
 import { setIcon } from "../app/icons.js";
-import { defaultAccentColor, defaultLoadingAnimation, defaultPiWebSettings, normalizeMarkerColor, orderedSessionMarkerColors, type AppState, type LoadingAnimation, type PiWebModelSetting, type PiWebSettings, type SessionMarkerColorId, type SessionUiState, type WebSettingsSchema } from "../app/types.js";
+import { defaultAccentColor, defaultLoadingAnimation, defaultPiWebSettings, normalizeMarkerColor, orderedSessionMarkerColors, type AppState, type LoadingAnimation, type PiWebModelSetting, type PiWebSettings, type SessionUiState, type WebSettingsSchema } from "../app/types.js";
 import type { RightPanelHandle, RightPanelManager } from "../layout/rightPanel.js";
 import { createExtensionSettings, type ExtensionSettingsController } from "./extensionSettings.js";
 import { createRunNotifications } from "./runNotifications.js";
 import { createRestartSettings } from "./restartSettings.js";
 import { createSettingsShell, type SettingsShellController } from "./settingsShell.js";
-import { edgeScrollVelocity, insertionIndex, prefersReducedReorderMotion } from "../components/reorderMotion.js";
+import { createBucketEditor } from "./bucketEditor.js";
 import { createSecuritySettings, type AuthMode } from "./securitySettings.js";
 import type { UiIntent } from "../sessions/sessionUiSync.js";
 
@@ -103,10 +103,13 @@ function splitModelKey(key: string): PiWebModelSetting | undefined {
 
 function populateBucketColorSelect(select: HTMLSelectElement, state: AppState) {
   const selected = select.value || state.settings.defaults.sessionBucketColor || "";
-  select.replaceChildren(new Option("No default bucket", ""));
-  for (const color of orderedSessionMarkerColors(state.bucketOrder)) {
-    select.append(new Option(state.bucketLabels[color.id] || color.label, color.id));
-  }
+  const choices = [{ value: "", label: "No default bucket" }, ...orderedSessionMarkerColors(state.bucketOrder)
+    .map(color => ({ value: color.id, label: state.bucketLabels[color.id] || color.label }))];
+  const unchanged = select.options.length === choices.length && choices.every((choice, index) =>
+    select.options[index].value === choice.value && select.options[index].text === choice.label);
+  // Preserve native picker/highlight ownership; blur reconciles current state.
+  if (unchanged || document.activeElement === select) return;
+  select.replaceChildren(...choices.map(choice => new Option(choice.label, choice.value)));
   select.value = selected;
 }
 
@@ -127,7 +130,7 @@ export function createSettings(options: {
   let settingsPanelHandle: RightPanelHandle | undefined;
   let extSettings: ExtensionSettingsController | undefined;
   let settingsShell: SettingsShellController | undefined;
-  let finishBucketSettling: (() => void) | undefined;
+  let bucketEditor: ReturnType<typeof createBucketEditor> | undefined;
   let identitySettings: ReturnType<typeof createIdentitySettings> | undefined;
   let securitySettings: ReturnType<typeof createSecuritySettings> | undefined;
   let restartSettings: ReturnType<typeof createRestartSettings> | undefined;
@@ -439,274 +442,20 @@ export function createSettings(options: {
     const reordered = state.bucketOrder.some((id, index) => id !== defaultColors[index]?.id);
     settingsShell?.setSummary("buckets", [customLabelCount ? `${customLabelCount} custom` : "", reordered ? "Custom order" : ""].filter(Boolean).join(" · ") || "Names and display order");
     settingsShell?.setSearchTerms("buckets", Object.values(state.bucketLabels).filter((label): label is string => Boolean(label)));
-    const colors = orderedSessionMarkerColors(state.bucketOrder);
-    const rows = Array.from(container.querySelectorAll<HTMLElement>(".settingsBucketNameRow"));
-    const writable = canEditBucketPreference();
-    const gestureOwned = rows.some(row => row.classList.contains("isDragging") || row.classList.contains("isSettling"));
-    const active = document.activeElement;
-    const editing = active instanceof HTMLInputElement && container.contains(active)
-      && active.value !== (state.bucketLabels[active.closest<HTMLElement>(".settingsBucketNameRow")?.dataset.bucketColor as SessionMarkerColorId] || "");
-    // Keep the existing gesture/editor owner until release; cleanup and blur
-    // reconcile against current canonical state, never a pre-gesture snapshot.
-    if (writable && (gestureOwned || editing)) return;
-    const byColor = new Map(rows.map(row => [row.dataset.bucketColor, row]));
-    if (rows.length === colors.length && colors.every(color => byColor.has(color.id)) && !(gestureOwned && !writable)) {
-      const focused = active instanceof HTMLElement && container.contains(active) ? active : undefined;
-      colors.forEach((color, index) => {
-        const row = byColor.get(color.id)!;
-        const input = row.querySelector<HTMLInputElement>("input")!;
-        const handle = row.querySelector<HTMLButtonElement>(".settingsBucketDragHandle")!;
-        input.disabled = handle.disabled = !writable;
-        if (!writable || document.activeElement !== input) input.value = state.bucketLabels[color.id] || "";
-        const label = input.value.trim() || color.label;
-        handle.setAttribute("aria-label", `Reorder ${label} bucket`); handle.title = `Drag to reorder ${label}`;
-        const current = container.querySelectorAll(".settingsBucketNameRow")[index];
-        if (current !== row) container.insertBefore(row, current || null);
-      });
-      // A synchronous DOM move can blur its owner. Never override newer focus.
-      if (focused?.isConnected && document.activeElement === document.body) focused.focus({ preventScroll: true });
-      return;
-    }
-    container.replaceChildren();
-    const instructions = document.createElement("p");
-    instructions.className = "settingsBucketOrderInstructions";
-    instructions.textContent = "Drag the grip to reorder. Keyboard: Space to pick up, arrow keys to move, Space to drop, Escape to cancel.";
-    const live = document.createElement("span");
-    live.className = "srOnly";
-    live.setAttribute("aria-live", "polite");
-    live.setAttribute("aria-atomic", "true");
-    container.append(instructions, live);
-
-    const orderFromRows = () => Array.from(container.querySelectorAll<HTMLElement>(".settingsBucketNameRow"))
-      .map((item) => item.dataset.bucketColor as SessionMarkerColorId);
-    const commitOrder = async (next: SessionMarkerColorId[], previous: SessionMarkerColorId[], movedColor: SessionMarkerColorId, delayMs = 0) => {
-      if (!canEditBucketPreference()) { setSettingsStatus("Session preferences are read-only; reload before editing buckets.", true); renderBucketNames(); return; }
-      if (next.every((id, index) => id === previous[index])) { renderBucketNames(); return; }
-      state.bucketOrder = next;
-      const index = next.indexOf(movedColor);
-      const savedPromise = saveBucketPreference({ bucketOrder: next }, {
-        kind: "order", field: "bucketOrder", id: movedColor, before: next[index + 1], after: next[index - 1],
-      });
-      const [saved] = await Promise.all([savedPromise, new Promise<void>((resolve) => window.setTimeout(resolve, delayMs))]);
-      // On failure the coordinator restores canonical state, not an obsolete
-      // pre-gesture snapshot that could erase another client's newer order.
-      renderBucketNames();
-      setSettingsStatus(saved ? "Bucket order saved" : "Bucket order was not saved. Reload before retrying.", !saved);
-    };
-
-    colors.forEach((color) => {
-      const row = document.createElement("div");
-      row.className = `settingsBucketNameRow marker-${color.id}`;
-      row.dataset.bucketColor = color.id;
-      const swatch = document.createElement("span");
-      swatch.className = "settingsBucketNameSwatch";
-      swatch.setAttribute("aria-hidden", "true");
-      const copy = document.createElement("span");
-      copy.className = "settingsBucketNameDefault";
-      copy.textContent = color.label;
-      const input = document.createElement("input");
-      input.type = "text";
-      input.maxLength = 40;
-      input.value = state.bucketLabels[color.id] || "";
-      input.disabled = !canEditBucketPreference();
-      input.placeholder = color.label;
-      input.setAttribute("aria-label", `${color.label} bucket name`);
-      input.addEventListener("change", async () => {
-        if (!canEditBucketPreference()) { setSettingsStatus("Session preferences are read-only; reload before editing buckets.", true); renderBucketNames(); return; }
-        const label = input.value.trim().slice(0, 40);
-        input.value = label;
-        const bucketLabels = { ...state.bucketLabels };
-        if (!label || label === color.label) delete bucketLabels[color.id];
-        else bucketLabels[color.id] = label;
-        state.bucketLabels = bucketLabels;
-        try {
-          const saved = await saveBucketPreference({ bucketLabels });
-          if (!saved) throw new Error("Bucket names were not saved. Reload before retrying.");
-          renderBucketNames();
-          setSettingsStatus("Bucket names saved");
-        } catch (error) {
-          setSettingsStatus(error instanceof Error ? error.message : String(error), true);
-          renderBucketNames();
-        }
-      });
-
-      const handle = document.createElement("button");
-      handle.type = "button";
-      handle.disabled = !canEditBucketPreference();
-      handle.className = "settingsBucketDragHandle";
-      handle.textContent = "⠿";
-      handle.setAttribute("aria-describedby", instructions.id ||= "bucketOrderInstructions");
-      const updateHandleLabel = () => {
-        const bucketLabel = input.value.trim() || color.label;
-        handle.setAttribute("aria-label", `Reorder ${bucketLabel} bucket`);
-        handle.title = `Drag to reorder ${bucketLabel}`;
-      };
-      updateHandleLabel();
-      input.addEventListener("input", updateHandleLabel);
-
-      let pointerId: number | undefined;
-      let pointerIndex = 0;
-      let originalOrder: SessionMarkerColorId[] = [];
-      let keyboardGrabbed = false;
-      let dragStartY = 0;
-      let dragClientY = 0;
-      let dragScrollTop = 0;
-      let dragRows: HTMLElement[] = [];
-      let dragRects: DOMRect[] = [];
-      let dragFrame: number | undefined;
-      let autoScrollFrame: number | undefined;
-      let scrollport: HTMLElement | undefined;
-      let reducedMotion = prefersReducedReorderMotion();
-      const announcePosition = () => {
-        const position = Array.from(container.querySelectorAll(".settingsBucketNameRow")).indexOf(row) + 1;
-        live.textContent = `${input.value.trim() || color.label} bucket, position ${position} of ${colors.length}.`;
-      };
-      const clearDragFrames = () => {
-        if (dragFrame !== undefined) cancelAnimationFrame(dragFrame);
-        if (autoScrollFrame !== undefined) cancelAnimationFrame(autoScrollFrame);
-        dragFrame = autoScrollFrame = undefined;
-      };
-      const clearDragStyles = () => {
-        clearDragFrames();
-        dragRows.forEach((item) => { item.style.transform = ""; });
-        row.classList.remove("isDragging", "isSettling");
-        container.classList.remove("isReordering");
+    bucketEditor ??= createBucketEditor({
+      container,
+      scrollFallback: elements.settingsPanel,
+      getSnapshot: () => ({ bucketLabels: state.bucketLabels, bucketOrder: state.bucketOrder, writable: canEditBucketPreference() }),
+      savePreference: (patch, order) => {
+        if (patch.bucketLabels) state.bucketLabels = patch.bucketLabels;
+        if (patch.bucketOrder) state.bucketOrder = patch.bucketOrder;
+        const saving = saveBucketPreference(patch, order);
         renderBucketNames();
-      };
-      const paintDrag = () => {
-        dragFrame = undefined;
-        if (pointerId === undefined) return;
-        const originalIndex = dragRows.indexOf(row);
-        const scrollDelta = (scrollport?.scrollTop || 0) - dragScrollTop;
-        const rawDy = dragClientY - dragStartY + scrollDelta;
-        const minDy = dragRects[0].top - dragRects[originalIndex].top;
-        const maxDy = dragRects.at(-1)!.bottom - dragRects[originalIndex].bottom;
-        const dy = Math.max(minDy, Math.min(maxDy, rawDy));
-        const center = dragRects[originalIndex].top + dragRects[originalIndex].height / 2 + dy;
-        pointerIndex = insertionIndex(dragRects, center, "y", originalIndex);
-        row.style.transform = `translateY(${dy}px)${reducedMotion ? "" : " scale(1.015)"}`;
-        dragRows.forEach((item, index) => {
-          if (item === row) return;
-          let shift = 0;
-          if (index > originalIndex && index <= pointerIndex) shift = dragRects[index - 1].top - dragRects[index].top;
-          else if (index < originalIndex && index >= pointerIndex) shift = dragRects[index + 1].top - dragRects[index].top;
-          item.style.transform = shift ? `translateY(${shift}px)` : "";
-        });
-        live.textContent = `${input.value.trim() || color.label} bucket, position ${pointerIndex + 1} of ${colors.length}.`;
-      };
-      const schedulePaint = () => { if (dragFrame === undefined) dragFrame = requestAnimationFrame(paintDrag); };
-      const autoScroll = () => {
-        if (pointerId === undefined || !scrollport) return;
-        const rect = scrollport.getBoundingClientRect();
-        const velocity = edgeScrollVelocity(dragClientY, rect.top, rect.bottom, Math.min(56, rect.height / 4), 12);
-        if (velocity) { scrollport.scrollTop += velocity; schedulePaint(); }
-        autoScrollFrame = requestAnimationFrame(autoScroll);
-      };
-      const cancelDrag = () => {
-        if (pointerId === undefined) return;
-        pointerId = undefined;
-        clearDragStyles();
-        live.textContent = "Reordering cancelled.";
-      };
-      handle.addEventListener("pointerdown", (event) => {
-        if (event.button !== 0 || pointerId !== undefined) return;
-        finishBucketSettling?.();
-        if (!handle.isConnected || handle.disabled) return;
-        pointerId = event.pointerId;
-        reducedMotion = prefersReducedReorderMotion();
-        originalOrder = [...state.bucketOrder];
-        pointerIndex = originalOrder.indexOf(color.id);
-        dragStartY = dragClientY = event.clientY;
-        dragRows = Array.from(container.querySelectorAll<HTMLElement>(".settingsBucketNameRow"));
-        dragRects = dragRows.map((item) => item.getBoundingClientRect());
-        scrollport = Array.from(container.parentElement ? [container.parentElement, ...Array.from(container.parentElement.closest(".settingsContent") ? [container.parentElement.closest(".settingsContent")!] : [])] : [])
-          .find((item): item is HTMLElement => item instanceof HTMLElement && item.scrollHeight > item.clientHeight) || elements.settingsPanel;
-        dragScrollTop = scrollport.scrollTop;
-        handle.setPointerCapture(event.pointerId);
-        row.classList.add("isDragging");
-        container.classList.add("isReordering");
-        autoScrollFrame = requestAnimationFrame(autoScroll);
-        event.preventDefault();
-      });
-      handle.addEventListener("pointermove", (event) => {
-        if (event.pointerId !== pointerId) return;
-        dragClientY = event.clientY;
-        schedulePaint();
-        event.preventDefault();
-      });
-      handle.addEventListener("pointerup", (event) => {
-        if (event.pointerId !== pointerId) return;
-        pointerId = undefined;
-        clearDragFrames();
-        const originalIndex = dragRows.indexOf(row);
-        row.classList.remove("isDragging");
-        row.classList.add("isSettling");
-        row.style.transform = `translateY(${dragRects[pointerIndex].top - dragRects[originalIndex].top}px)`;
-        try { handle.releasePointerCapture(event.pointerId); } catch { /* capture may already be gone */ }
-        const next = [...originalOrder];
-        next.splice(next.indexOf(color.id), 1);
-        next.splice(pointerIndex, 0, color.id);
-        live.textContent = `${input.value.trim() || color.label} bucket dropped.`;
-        const delay = reducedMotion ? 0 : 180;
-        void commitOrder(next, originalOrder, color.id, delay);
-        const finish = () => {
-          if (finishBucketSettling !== finish) return;
-          window.clearTimeout(timer);
-          finishBucketSettling = undefined;
-          clearDragStyles();
-        };
-        const timer = window.setTimeout(finish, delay);
-        finishBucketSettling = finish;
-      });
-      handle.addEventListener("pointercancel", cancelDrag);
-      handle.addEventListener("lostpointercapture", () => { if (pointerId !== undefined) cancelDrag(); });
-      handle.addEventListener("keydown", (event) => {
-        if (event.key === " " || event.key === "Enter") {
-          event.preventDefault();
-          event.stopPropagation();
-          if (!keyboardGrabbed) {
-            finishBucketSettling?.();
-            if (!handle.isConnected || handle.disabled) return;
-            keyboardGrabbed = true;
-            originalOrder = [...state.bucketOrder];
-            row.classList.add("isDragging");
-            handle.setAttribute("aria-pressed", "true");
-            live.textContent = `${input.value.trim() || color.label} bucket picked up.`;
-          } else {
-            keyboardGrabbed = false;
-            row.classList.remove("isDragging");
-            handle.removeAttribute("aria-pressed");
-            live.textContent = `${input.value.trim() || color.label} bucket dropped.`;
-            void commitOrder(orderFromRows(), originalOrder, color.id);
-          }
-        } else if (keyboardGrabbed && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
-          event.preventDefault();
-          event.stopPropagation();
-          const sibling = event.key === "ArrowUp" ? row.previousElementSibling : row.nextElementSibling;
-          if (sibling?.classList.contains("settingsBucketNameRow")) {
-            if (event.key === "ArrowUp") container.insertBefore(row, sibling);
-            else container.insertBefore(sibling, row);
-            handle.focus({ preventScroll: true });
-            announcePosition();
-          } else live.textContent = "Already at the boundary.";
-        } else if (keyboardGrabbed && event.key === "Escape") {
-          event.preventDefault();
-          event.stopPropagation();
-          keyboardGrabbed = false;
-          row.classList.remove("isDragging"); handle.removeAttribute("aria-pressed");
-          live.textContent = "Reordering cancelled.";
-          renderBucketNames();
-        }
-      });
-      row.addEventListener("focusout", () => queueMicrotask(() => {
-        if (keyboardGrabbed && document.activeElement !== handle) {
-          keyboardGrabbed = false; row.classList.remove("isDragging"); handle.removeAttribute("aria-pressed");
-        }
-        renderBucketNames();
-      }));
-      row.append(handle, swatch, copy, input);
-      container.append(row);
+        return saving.finally(renderBucketNames);
+      },
+      setStatus: setSettingsStatus,
     });
+    bucketEditor.render();
   }
 
   function prepareOpenSettings() {
@@ -785,6 +534,7 @@ export function createSettings(options: {
     settingsShell = createSettingsShell(elements.settingsPanel);
     identitySettings = createIdentitySettings(elements.settingsPanel, api, value => applySettings(value as PiWebSettings), message => setSettingsStatus(message, true), message => setSettingsStatus(message, false));
     settingsShell.init();
+    elements.settingDefaultBucketColorSelect.addEventListener("blur", renderBucketNames);
     document.addEventListener("pi-web-bucket-labels-changed", () => {
       if (!elements.settingsPanel.hidden) renderBucketNames();
     });

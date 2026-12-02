@@ -192,6 +192,91 @@ test("bucket owners survive delayed rename acknowledgements and reconcile remote
   await expect(page.locator("#settingsCloseButton")).toBeFocused(); await expect(handle).not.toHaveAttribute("aria-pressed", "true");
 });
 
+test("clean focused bucket input follows remote canonical changes without becoming a draft", async ({ page }) => {
+  const frames: string[] = [];
+  page.on("websocket", socket => socket.on("framereceived", frame => frames.push(String(frame.payload))));
+  await page.goto("/"); await openSessionDrawerFooterAction(page, "Preferences"); await page.locator("#settingsNavBuckets").click();
+  const cyan = page.getByRole("textbox", { name: "Cyan bucket name" });
+  const original = await cyan.elementHandle();
+  await cyan.focus();
+  const remoteOrder = ["cyan", "blue", "purple", "yellow", "red", "green", "orange", "pink"];
+  await seedSessionUiState(page, { bucketLabels: { cyan: "Remote clean" }, bucketOrder: remoteOrder });
+  await expect(cyan).toHaveValue("Remote clean"); await expect(cyan).toBeFocused();
+  expect(await cyan.evaluate((element, old) => element === old, original)).toBe(true);
+  await expect(page.getByRole("button", { name: "Reorder Remote clean bucket" })).toBeVisible();
+  await expect(page.locator(".settingsBucketNameDefault").first()).toHaveText("Cyan");
+  await cyan.evaluate(input => input.setSelectionRange(2, 4));
+  await seedSessionUiState(page, { bucketLabels: { cyan: "Remote clean", purple: "Other update" } });
+  await expect(page.getByRole("textbox", { name: "Purple bucket name" })).toHaveValue("Other update");
+  expect(await cyan.evaluate(input => [input.selectionStart, input.selectionEnd])).toEqual([2, 4]);
+  await cyan.fill("Local draft");
+  await seedSessionUiState(page, { bucketLabels: { cyan: "Remote dirty" }, bucketOrder: [...remoteOrder].reverse() });
+  await expect.poll(() => frames.some(frame => frame.includes("Remote dirty"))).toBe(true);
+  await expect(cyan).toHaveValue("Local draft"); await expect(cyan).toBeFocused();
+  await cyan.press("Tab");
+  await expect.poll(async () => (await (await page.request.get("/api/session-ui-state")).json()).sessionUiState.bucketLabels.cyan).toBe("Local draft");
+});
+
+test("default-name commit normalizes the editor before a late acknowledgement", async ({ page }) => {
+  await seedSessionUiState(page, { bucketLabels: { cyan: "Custom before default" } });
+  await page.goto("/"); await openSessionDrawerFooterAction(page, "Preferences"); await page.locator("#settingsNavBuckets").click();
+  let release!: () => void; let accepted!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const saved = new Promise<void>(resolve => { accepted = resolve; });
+  let intercepted = false;
+  await page.route("**/api/session-ui-state", async route => {
+    if (!intercepted && route.request().method() === "PATCH" && route.request().postDataJSON()?.bucketLabels) {
+      intercepted = true; const response = await route.fetch(); accepted(); await gate; await route.fulfill({ response });
+    } else await route.continue();
+  });
+  const cyan = page.getByRole("textbox", { name: "Cyan bucket name" }); const original = await cyan.elementHandle();
+  try {
+    await cyan.fill("Cyan"); await cyan.press("Tab"); await saved; await cyan.focus();
+    await expect(cyan).toHaveValue("");
+  } finally { release(); }
+  await expect(page.locator("#settingsStatus")).toContainText("Bucket names saved");
+  await expect(cyan).toBeFocused();
+  expect(await cyan.evaluate((element, old) => element === old, original)).toBe(true);
+  await seedSessionUiState(page, { bucketLabels: { cyan: "After default" } });
+  await expect(cyan).toHaveValue("After default"); await expect(cyan).toBeFocused();
+});
+
+test("default bucket select retains option identity until canonical changes can flush on blur", async ({ page }, testInfo) => {
+  await page.goto("/"); await openSessionDrawerFooterAction(page, "Preferences"); await page.locator("#settingsNavBuckets").click();
+  let release!: () => void; let accepted!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; }); const saved = new Promise<void>(resolve => { accepted = resolve; });
+  let intercepted = false;
+  await page.route("**/api/session-ui-state", async route => {
+    if (!intercepted && route.request().method() === "PATCH" && route.request().postDataJSON()?.bucketLabels?.cyan === "Builds") {
+      intercepted = true; const response = await route.fetch(); accepted(); await gate; await route.fulfill({ response });
+    } else await route.continue();
+  });
+  const select = page.locator("#settingDefaultBucketColorSelect");
+  let option: Awaited<ReturnType<typeof select.elementHandle>> = null;
+  try {
+    await page.getByRole("textbox", { name: "Cyan bucket name" }).fill("Builds");
+    await page.getByRole("textbox", { name: "Cyan bucket name" }).press("Tab"); await saved;
+    if (testInfo.project.name === "mobile") await page.locator("#settingsBackButton").click();
+    await page.locator("#settingsNavNewSessions").click();
+    await expect(select.locator('option[value="cyan"]')).toHaveText("Builds");
+    await select.focus();
+    option = await select.locator('option[value="cyan"]').elementHandle();
+  } finally { release(); }
+  await expect(page.locator("#settingsStatus")).toContainText("Bucket names saved");
+  expect(await select.locator('option[value="cyan"]').evaluate((element, old) => element === old, option)).toBe(true);
+  const selectedValue = await select.inputValue(); await select.focus();
+  const remoteOrder = ["cyan", "blue", "purple", "yellow", "red", "green", "orange", "pink"];
+  await seedSessionUiState(page, { bucketLabels: { cyan: "Remote option" }, bucketOrder: remoteOrder });
+  await expect(page.getByRole("textbox", { name: "Cyan bucket name", includeHidden: true })).toHaveValue("Remote option");
+  await expect(select).toBeFocused(); await expect(select).toHaveValue(selectedValue);
+  expect(await select.locator('option[value="cyan"]').evaluate((element, old) => element === old, option)).toBe(true);
+  await expect(select.locator('option[value="cyan"]')).toHaveText("Builds");
+  await select.press("Tab");
+  await expect(select.locator('option[value="cyan"]')).toHaveText("Remote option");
+  await expect(select.locator("option").nth(1)).toHaveAttribute("value", "cyan");
+  await expect(select).toHaveValue(selectedValue);
+});
+
 test("bucket controls enable with canonical rows after delayed preference startup", async ({ page }) => {
   let release!: () => void; let requested!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
