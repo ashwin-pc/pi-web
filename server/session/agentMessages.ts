@@ -40,7 +40,13 @@ export function observeAgentMessageReads(session: PiWebSession) {
   if (!stream || !append) return; // Lightweight/older runtimes cannot prove read.
   let candidates = new Map<unknown, string>();
   const read = new Set<string>();
-  for (const raw of session.sessionManager.getBranch?.() || []) {
+  let branch: unknown[] = [];
+  try { branch = session.sessionManager.getBranch?.() || []; } catch { /* Observation must not prevent opening a runtime. */ }
+  const fingerprint = (message: { content: unknown; details?: unknown }) => {
+    try { return JSON.stringify({ content: message.content, details: message.details }); }
+    catch { return undefined; } // Context plugins may attach non-JSON metadata.
+  };
+  for (const raw of branch) {
     const entry = raw as { type?: string; customType?: string; data?: { deliveryIds?: unknown[] } };
     if (entry.type === "custom" && entry.customType === AGENT_READ_ENTRY) {
       for (const id of entry.data?.deliveryIds || []) if (typeof id === "string") read.add(id);
@@ -50,14 +56,15 @@ export function observeAgentMessageReads(session: PiWebSession) {
     const originals = new Map(messages.flatMap(message => {
       if (message.role !== "custom" || message.customType !== AGENT_MESSAGE_TYPE) return [];
       const id = (message.details as { deliveryId?: unknown } | undefined)?.deliveryId;
-      return typeof id === "string" ? [[id, JSON.stringify({ content: message.content, details: message.details })] as const] : [];
+      const payload = fingerprint(message);
+      return typeof id === "string" && payload !== undefined ? [[id, payload] as const] : [];
     }));
     const final = transform ? await transform(messages, signal) : messages;
     candidates = new Map();
     for (const message of final) {
       if (message.role !== "custom" || message.customType !== AGENT_MESSAGE_TYPE || !Array.isArray(message.content)) continue;
       const id = (message.details as { deliveryId?: unknown } | undefined)?.deliveryId;
-      if (typeof id === "string" && !read.has(id) && originals.get(id) === JSON.stringify({ content: message.content, details: message.details })) candidates.set(message.content, id);
+      if (typeof id === "string" && !read.has(id) && originals.get(id) !== undefined && originals.get(id) === fingerprint(message)) candidates.set(message.content, id);
     }
     return final;
   };

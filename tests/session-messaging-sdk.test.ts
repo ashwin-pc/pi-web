@@ -10,12 +10,13 @@ import type { PiWebSession } from "../server/types.js";
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
-async function fixture(options: { filterCustom?: boolean; editCustom?: boolean; payloadHook?: boolean; throwStream?: boolean } = {}) {
+async function fixture(options: { filterCustom?: boolean; editCustom?: boolean; nonJsonMetadata?: boolean; payloadHook?: boolean; throwStream?: boolean } = {}) {
   const cwd = await mkdtemp(join(tmpdir(), "pi-web-peer-sdk-"));
   const loader = new DefaultResourceLoader({ cwd, agentDir: cwd, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
     extensionFactories: [pi => {
       if (options.filterCustom) pi.on("context", event => ({ messages: event.messages.filter(message => message.role !== "custom") }));
       if (options.editCustom) pi.on("context", event => ({ messages: event.messages.map(message => message.role === "custom" ? { ...message, content: [{ type: "text", text: "replaced content" }] } : message) }));
+      if (options.nonJsonMetadata) pi.on("context", event => ({ messages: event.messages.map(message => message.role === "custom" ? { ...message, details: { deliveryId: "notice-1", extra: 1n } } : message) }));
       if (options.payloadHook) pi.on("before_provider_request", event => event.payload);
     }],
   });
@@ -156,7 +157,7 @@ describe("real SDK peer-message boundaries (offline provider)", () => {
     expect(session.sessionManager.getBranch().some(entry => entry.type === "custom" && entry.customType === AGENT_READ_ENTRY)).toBe(false);
   });
 
-  it.each([{ editCustom: true }, { payloadHook: true }])("leaves read unknown when a plugin can replace the payload: %j", async options => {
+  it.each([{ editCustom: true }, { payloadHook: true }, { nonJsonMetadata: true }])("leaves read unknown when a plugin can replace the payload: %j", async options => {
     const { session, requests, finish } = await fixture(options);
     observeAgentMessageReads(session as unknown as PiWebSession);
     await session.sendCustomMessage(notice, { triggerTurn: false });
