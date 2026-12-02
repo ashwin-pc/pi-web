@@ -1,5 +1,5 @@
-import type { SessionLaneId, SessionMarkerColorId } from "../app/types.js";
-import { sessionLaneIcon, sessionLaneMeta } from "./lanes.js";
+import type { SessionLaneDefinition, SessionLaneId, SessionMarkerColorId } from "../app/types.js";
+import { sessionLaneIcon } from "./lanes.js";
 
 export type SessionInspectorItem = {
   sessionId: string;
@@ -13,6 +13,7 @@ export type SessionInspectorItem = {
 export type SessionInspectorInvocationContext = "tab" | "lane" | "session";
 
 type InspectorOptions = {
+  laneDefinitions: () => SessionLaneDefinition[];
   item: (sessionId: string) => SessionInspectorItem;
   moveToLane: (sessionId: string, lane: SessionLaneId) => void;
   setBucket: (sessionId: string, color: SessionMarkerColorId) => void;
@@ -36,9 +37,9 @@ export function buildSessionInspector(options: InspectorOptions) {
 
     const laneRow = document.createElement("div"); laneRow.className = "sessionInspectorRow"; const laneLabel = document.createElement("span"); laneLabel.textContent = "Lane"; laneRow.append(laneLabel);
     const lanes = document.createElement("div"); lanes.className = "sessionInspectorLanes";
-    const none = document.createElement("button"); none.type = "button"; none.textContent = "×"; none.title = "Remove from lanes"; none.className = item.lane ? "" : "selected"; none.addEventListener("click", () => { options.removeFromLanes(item.sessionId); close(); }); lanes.append(none);
-    for (const lane of ["pinned", "parked", "bookmarks"] as SessionLaneId[]) {
-      const button = document.createElement("button"); button.type = "button"; button.className = item.lane === lane ? "selected" : ""; button.title = sessionLaneMeta[lane].label; button.setAttribute("aria-label", `Move to ${sessionLaneMeta[lane].label}`); button.append(sessionLaneIcon(lane)); button.addEventListener("click", () => { if (item.lane !== lane) options.moveToLane(item.sessionId, lane); close(); }); lanes.append(button);
+    const none = document.createElement("button"); none.type = "button"; none.textContent = "×"; none.title = "Remove from lanes"; none.className = item.lane ? "" : "selected"; none.addEventListener("click", () => { if (window.confirm("Remove from this window? The session remains in Recents and will not be stopped.")) { options.removeFromLanes(item.sessionId); close(); } }); lanes.append(none);
+    for (const { id: lane, name } of options.laneDefinitions()) {
+      const button = document.createElement("button"); button.type = "button"; button.className = item.lane === lane ? "selected" : ""; button.title = name; button.setAttribute("aria-label", `Move to ${name}`); button.append(sessionLaneIcon(lane)); button.addEventListener("click", () => { if (item.lane !== lane) options.moveToLane(item.sessionId, lane); close(); }); lanes.append(button);
     }
     laneRow.append(lanes); card.append(laneRow);
 
@@ -60,7 +61,7 @@ export function buildSessionInspector(options: InspectorOptions) {
 
     const actions = document.createElement("footer");
     const unread = document.createElement("button"); unread.type = "button"; unread.textContent = item.unread ? "Mark as read" : "Mark as unread"; unread.addEventListener("click", () => { options.setUnread(item.sessionId, !item.unread); close(); });
-    const remove = document.createElement("button"); remove.type = "button"; remove.className = "danger"; remove.textContent = "Remove"; remove.disabled = !item.lane; remove.addEventListener("click", () => { options.removeFromLanes(item.sessionId); close(); });
+    const remove = document.createElement("button"); remove.type = "button"; remove.className = "danger"; remove.textContent = "Remove"; remove.disabled = !item.lane; remove.addEventListener("click", () => { if (window.confirm("Remove from this window? The session remains in Recents and will not be stopped.")) { options.removeFromLanes(item.sessionId); close(); } });
     actions.append(unread);
     if (context !== "tab") { const open = document.createElement("button"); open.type = "button"; open.textContent = "↗ Open"; open.addEventListener("click", () => { options.openSession(item.sessionId); close(); }); actions.append(open); }
     actions.append(remove); actions.dataset.actionCount = String(actions.childElementCount); card.append(actions);

@@ -1,7 +1,14 @@
 import { sessionMarkerColors, type SessionLaneId, type SessionMarkerColorId } from "../app/types.js";
 
 export const overviewPreferencesKey = "pi-web.session-overview.v1";
+export const overviewCardSizes = [
+  { label: "Compact", width: 220 },
+  { label: "Comfortable", width: 280 },
+  { label: "Large", width: 340 },
+  { label: "Extra large", width: 400 },
+] as const;
 export interface OverviewPreferences {
+  cardSize?: number;
   lane: SessionLaneId | "all";
   layout: "cards" | "list";
   showRead: boolean;
@@ -14,8 +21,9 @@ export function readOverviewPreferences(): OverviewPreferences | undefined {
     const value = JSON.parse(localStorage.getItem(overviewPreferencesKey) || "null");
     if (!value || value.version !== 1) return;
     return {
-      lane: ["all", "pinned", "parked", "bookmarks"].includes(value.lane) ? value.lane : "all",
+      lane: typeof value.lane === "string" && value.lane.length <= 128 ? value.lane : "all",
       layout: value.layout === "list" ? "list" : "cards",
+      cardSize: Number.isInteger(value.cardSize) && value.cardSize >= 0 && value.cardSize < overviewCardSizes.length ? value.cardSize : 1,
       showRead: value.showRead === true,
       search: typeof value.search === "string" ? value.search.slice(0, 512) : "",
       bucket: sessionMarkerColors.find(color => color.id === value.bucket)?.id,

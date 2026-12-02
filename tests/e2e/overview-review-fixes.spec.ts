@@ -10,7 +10,7 @@ const unread = async (page: Page, id = "mock-current") => {
 const unreadIds = async (page: Page) => (await (await page.request.get("/api/session-ui-state")).json()).sessionUiState.sessionUnreadStates.map((entry: { sessionId: string }) => entry.sessionId);
 test.beforeEach(async ({ page }) => {
   await page.request.post("/api/mock/reset");
-  await seedSessionUiState(page, { lanes: [{ sessionId: "mock-current", lane: "pinned", since: now }, { sessionId: "mock-older", lane: "parked", since: now }] });
+  await seedSessionUiState(page, { lanes: [{ sessionId: "mock-current", lane: "pinned", since: now }, { sessionId: "mock-older", lane: "pinned", since: now }] });
 });
 for (const dismiss of ["button", "Escape", "backdrop"] as const) test(`${dismiss} dismissal canonically reads the revealed conversation once`, async ({ page }) => {
   await page.goto("/"); await openAllLaneOverview(page); await unread(page);
@@ -52,12 +52,12 @@ test("history overview exit always opens and reads, including when the document 
 });
 test("launcher retains focused lane icon/name/highlight and opaque sticky geometry", async ({ page }) => {
   await page.goto("/"); await openAllLaneOverview(page);
-  await page.locator('[data-lane="parked"].sessionLaneDrawerSection .sessionLaneDrawerHeading').click();
+  await page.getByRole("tab", { name: "Parked", exact: true }).click();
   const launcher = page.locator(".sessionOverviewButton"); await expect(launcher).toHaveAttribute("aria-label", "Session overview — Parked"); await expect(launcher).toHaveClass(/\bcur\b/);
   await expect(launcher.locator("path")).toHaveAttribute("d", sessionLaneMeta.parked.path);
-  await openAllLaneOverview(page); await page.locator('[data-lane="bookmarks"].sessionLaneDrawerSection .sessionLaneDrawerHeading').click();
+  await openAllLaneOverview(page); await page.getByRole("tab", { name: "Bookmarks", exact: true }).click();
   await expect(launcher).toHaveAttribute("aria-label", "Session overview — Bookmarks"); await expect(launcher.locator("path")).toHaveAttribute("d", sessionLaneMeta.bookmarks.path);
-  await openAllLaneOverview(page); await page.locator('[data-lane="pinned"].sessionLaneDrawerSection .sessionLaneDrawerHeading').click();
+  await openAllLaneOverview(page); await page.getByRole("tab", { name: "Pinned", exact: true }).click();
   await expect(launcher).toHaveAttribute("aria-label", "Session overview — Pinned"); await expect(launcher).not.toHaveClass(/\bcur\b/);
   const style = await launcher.evaluate(el => { const s = getComputedStyle(el); return { background: s.backgroundColor, border: s.borderRightWidth, width: s.width, position: s.position }; });
   expect(style.background).not.toBe("rgba(0, 0, 0, 0)"); expect(style.background).not.toBe("transparent"); expect(style.border).toBe("1px"); expect(style.width).toBe("38px"); expect(style.position).toBe("sticky");

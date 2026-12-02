@@ -11,7 +11,7 @@ export function sessionLaneIcon(lane: SessionLaneId) {
   svg.setAttribute("viewBox", "0 0 16 16");
   svg.setAttribute("aria-hidden", "true");
   const path = document.createElementNS(svg.namespaceURI, "path");
-  path.setAttribute("d", sessionLaneMeta[lane].path);
+  path.setAttribute("d", sessionLaneMeta[lane]?.path || "M2 2h12v12H2zM3 5h10V3H3z");
   path.setAttribute("fill", "currentColor");
   svg.append(path);
   return svg;

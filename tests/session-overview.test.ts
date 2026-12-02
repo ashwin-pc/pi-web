@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
-import { createSessionOverview, matchesOverviewItem, type OverviewItem } from "../src/sessions/sessionOverview.js";
+import { createSessionOverview, isTerminalOverviewDragClick, matchesOverviewItem, type OverviewItem } from "../src/sessions/sessionOverview.js";
 const item: OverviewItem = { id: "session", title: "Title", firstMessage: "First metadata", note: "Note", stale: false, marker: "blue", unread: false, indicator: { kind: "none" } };
 describe("overview canonical metadata membership", () => {
+  it("owns trusted legacy MouseEvent activation but not another pointer, programmatic or keyboard activation", () => {
+    expect(isTerminalOverviewDragClick({ isTrusted: true, detail: 1 }, 7)).toBe(true);
+    expect(isTerminalOverviewDragClick({ isTrusted: true, detail: 1, pointerId: 7 }, 7)).toBe(true);
+    expect(isTerminalOverviewDragClick({ isTrusted: true, detail: 1, pointerId: 8 }, 7)).toBe(false);
+    expect(isTerminalOverviewDragClick({ isTrusted: false, detail: 1 }, 7)).toBe(false);
+    expect(isTerminalOverviewDragClick({ isTrusted: true, detail: 0 }, 7)).toBe(false);
+  });
   it("closed patches do not acquire domain snapshots", () => {
     const snapshot = vi.fn();
     const overview = createSessionOverview({ snapshot, loadMetadata: vi.fn(), close: vi.fn(), openSession: vi.fn(), openRecents: vi.fn(), switchLane: vi.fn(), attachInspector: vi.fn(), inspect: vi.fn(), reorder: vi.fn() });
