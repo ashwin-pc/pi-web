@@ -1,9 +1,9 @@
 import { expect, type Page } from "@playwright/test";
 import { ScriptedProviderHostApp, record } from "../../fixtures/scriptedProviderHostApp.js";
-import type { Binding, Scenario, RuntimeScenario } from "../../fixtures/scriptedProviderControl.js";
+import { quotePlans, quoteAttachments, type QuoteScenario, type Binding, type Scenario, type RuntimeScenario } from "../../fixtures/scriptedProviderControl.js";
 import { seedSessionUiState } from "./sessionUiState.js";
 
-export type LegacyBrowserSettings = "stop" | "markdown" | "reset-only";
+export type LegacyBrowserSettings = "stop" | "markdown" | "reset-only" | "quotes";
 
 /** Normal browser APIs only: inherited context retains the maintained project's device/SW settings. */
 export class ScriptedProviderPage {
@@ -37,6 +37,74 @@ export class ScriptedProviderPage {
     return this.openWith(app, page, settings, async () => ({ binding: scenario === "streamFollow" ? await app.prepareStreamFollow() : await app.create(scenario) }));
   }
 
+  static async openQuotes(app: ScriptedProviderHostApp, page: Page, profile: QuoteScenario): Promise<{
+    owner: ScriptedProviderPage; binding: Binding; seedAssistantEntryId: string; drainAndVerify(): Promise<void>;
+  }> {
+    let seedAssistantEntryId = ""; let drain: (() => Promise<void>) | undefined;
+    const owner = await this.openWith(app, page, "quotes", async () => {
+      const prepared = await app.prepareQuotes(profile); seedAssistantEntryId = prepared.seedAssistantEntryId;
+      return { binding: prepared.binding, beforeNavigate: async (current: ScriptedProviderPage) => { drain = await current.observeQuotes(profile); } };
+    });
+    return Object.freeze({ owner, binding: owner.binding, seedAssistantEntryId, drainAndVerify: async () => {
+      if (!drain) throw new Error("Quote observation not installed"); await drain();
+    } });
+  }
+
+  private async observeQuotes(profile: QuoteScenario): Promise<() => Promise<void>> {
+    // Capture original pointerup selection READ ONLY, before the app's bubbling
+    // handler wraps ranges. No event injection, focus/DOM mutation or body await.
+    await this.page.addInitScript(() => {
+      const state: { selections: Array<{ sessionId: string | null; sourceMessageId: string; startOffset: number; endOffset: number; quote: string; bodyText: string }>; invalid: boolean } = { selections: [], invalid: false };
+      (globalThis as unknown as { __scriptedQuoteCapture: typeof state }).__scriptedQuoteCapture = state;
+      document.addEventListener("pointerup", event => {
+        try {
+          if (!(event.target instanceof Element) || event.target.closest("[data-quote-reply-ui]") || !event.target.closest(".message.assistant > .body")) return;
+          const selection = getSelection(); if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return;
+          const range = selection.getRangeAt(0); if (range.startContainer.nodeType !== Node.TEXT_NODE || range.endContainer.nodeType !== Node.TEXT_NODE) return;
+          const body = range.startContainer.parentElement?.closest<HTMLElement>(".message.assistant > .body");
+          if (!body || body !== range.endContainer.parentElement?.closest(".message.assistant > .body")) return;
+          const sourceMessageId = body.closest<HTMLElement>(".message.assistant")?.dataset.entryId;
+          if (!sourceMessageId || !Array.from(range.getClientRects()).some(rect => rect.width && rect.height)) { state.invalid = true; return; }
+          const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT); let bodyText = ""; let startOffset = -1; let endOffset = -1;
+          while (walker.nextNode()) {
+            const node = walker.currentNode as Text; if (node.parentElement?.closest("[data-quote-reply-ui]")) continue;
+            if (node === range.startContainer) startOffset = bodyText.length + range.startOffset;
+            if (node === range.endContainer) endOffset = bodyText.length + range.endOffset;
+            bodyText += node.data;
+          }
+          const item = { sessionId: new URL(location.href).searchParams.get("sessionId"), sourceMessageId, startOffset, endOffset,
+            quote: selection.toString().replace(/\s+/g, " ").trim(), bodyText };
+          if (!state.selections.some(old => old.sourceMessageId === item.sourceMessageId && old.startOffset === item.startOffset && old.endOffset === item.endOffset)) {
+            if (state.selections.length >= 2 || bodyText.length > 16384) state.invalid = true; else state.selections.push(item);
+          }
+        } catch { state.invalid = true; }
+      }, true);
+    });
+    const wires: Array<{ message: string; attachments: unknown }> = [];
+    await this.page.route(`${this.app.listenerReceipt.origin}/api/prompt`, async route => {
+      try {
+        const request = route.request(); const payload = record(request.postDataJSON());
+        if (request.method() !== "POST" || payload.sessionId !== this.binding.sessionId || typeof payload.message !== "string") throw new Error("Foreign quote request");
+        const attachments = payload.attachments;
+        if (Array.isArray(attachments) && attachments.length) {
+          const captured = await this.page.evaluate(() => (globalThis as unknown as { __scriptedQuoteCapture: { selections: unknown[]; invalid: boolean } }).__scriptedQuoteCapture);
+          if (!captured || captured.invalid) throw new Error("Original quote selection unavailable");
+          await this.app.prepareQuoteSubmission(this.binding, captured.selections);
+          const expected = quoteAttachments(profile, this.binding.sessionId, this.app.control.quoteSources(this.binding.sessionId), this.app.control.quoteSelections(this.binding.sessionId));
+          if (payload.message !== quotePlans[profile].wireMessage || JSON.stringify(attachments) !== JSON.stringify(expected)) throw new Error("Outgoing quote wire metadata mismatch");
+        } else if (profile !== "quotePairs" || wires.length !== 0 || payload.message !== "Create another response") throw new Error("Unexpected plain quote request");
+        if (wires.length >= quotePlans[profile].requests - 1) throw new Error("Repeated quote submission");
+        wires.push({ message: payload.message, attachments });
+      } catch { this.failures.push(new Error("Owned quote request/selection observation failed")); }
+      // Observation only: NEVER fulfill/replace/abort the actual normal request.
+      await route.continue();
+    });
+    return async () => {
+      if (this.failures.length || wires.length !== quotePlans[profile].requests - 1) throw new Error("Quote wire observation incomplete");
+      await this.app.quoteDrain(this.binding);
+    };
+  }
+
   static async openRoles(app: ScriptedProviderHostApp, page: Page, scenario: RuntimeScenario, settings: LegacyBrowserSettings, pins: "none" | "current" | "both" = "both"):
     Promise<Readonly<{ owner: ScriptedProviderPage; current: Binding; older: Binding }>> {
     if (pins !== "none" && pins !== "current" && pins !== "both") throw new Error("Unknown finite runtime pin setup");
@@ -51,7 +119,7 @@ export class ScriptedProviderPage {
     return Object.freeze({ owner, current: owner.binding, older: owner.older });
   }
 
-  private static async openWith(app: ScriptedProviderHostApp, page: Page, settings: LegacyBrowserSettings, prepare: () => Promise<{ binding: Binding; older?: Binding }>): Promise<ScriptedProviderPage> {
+  private static async openWith(app: ScriptedProviderHostApp, page: Page, settings: LegacyBrowserSettings, prepare: () => Promise<{ binding: Binding; older?: Binding; beforeNavigate?: (owner: ScriptedProviderPage) => Promise<void> }>): Promise<ScriptedProviderPage> {
     let owner: ScriptedProviderPage | undefined;
     let earlyClose: Promise<void> | undefined;
     app.registerBrowserClient({ close: () => owner ? owner.close() : (earlyClose ??= page.context().close()) });
@@ -67,13 +135,14 @@ export class ScriptedProviderPage {
         : {
           appearance: { density: "comfortable", accentColor: "#e2b15f", loadingAnimation: "fireworks" },
           composer: { queueMode: "steer", expanded: false },
-          defaults: { model: null, thinkingLevel: null },
+          ...(settings === "markdown" ? { defaults: { model: null, thinkingLevel: null } } : {}),
         } });
       expect(response.status()).toBe(200);
       await response.dispose();
     }
-    const { binding, older } = await prepare();
+    const { binding, older, beforeNavigate } = await prepare();
     owner = new ScriptedProviderPage(app, page, binding, older);
+    await beforeNavigate?.(owner);
     const target = new URL("/", origin);
     target.searchParams.set("sessionId", binding.sessionId);
     await page.goto(target.href);

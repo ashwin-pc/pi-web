@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import WebSocket from "ws";
 import { dirname, isAbsolute, join } from "node:path";
 import { setImmediate as nextImmediate } from "node:timers/promises";
-import { API, MODEL, PROVIDER, TOOLS, scriptedModelsConfig, ScriptedControl, plans, seededPlan, inputForRequest, isRuntimeScenario, isQueueScenario, queuePlans, sessionKey, type QueueInputReceipt, type Binding, type Scenario, type RoleName, type RuntimeScenario } from "./scriptedProviderControl.js";
+import { API, MODEL, PROVIDER, TOOLS, scriptedModelsConfig, ScriptedControl, plans, seededPlan, inputForRequest, isRuntimeScenario, isQueueScenario, isQuoteScenario, quotePlans, quoteAttachments, quoteSelectionFromSnapshot, assertQuoteInput, streamFollowSeed, queuePlans, sessionKey, type QuoteScenario, type QuoteSelection, type QueueInputReceipt, type Binding, type Scenario, type RoleName, type RuntimeScenario } from "./scriptedProviderControl.js";
 import { assertScriptedSourceUnchanged, captureScriptedSource, scriptedProjectRoot, type SourceSnapshot } from "./scriptedProviderSourceEvidence.js";
 
 export interface ExecutableReceipt {
@@ -878,6 +878,64 @@ export class ScriptedProviderHostApp {
     await this.seedHistory(binding); // Actual settled SDK history, before browser navigation.
     return binding;
   }
+  async prepareQuotes(scenario: QuoteScenario): Promise<{ binding: Binding; seedAssistantEntryId: string }> {
+    if (!isQuoteScenario(scenario)) throw new Error("Unknown finite quote profile");
+    const binding = await this.create(scenario); await this.seedHistory(binding);
+    const entries = await this.quoteSourceEntries(binding, 1);
+    this.control.recordQuoteSource(binding.sessionId, 1, entries[0]!);
+    return { binding, seedAssistantEntryId: entries[0]! };
+  }
+  private async quoteSourceEntries(binding: Binding, count: number): Promise<string[]> {
+    if (!isQuoteScenario(binding.scenario) || (count !== 1 && !(binding.scenario === "quotePairs" && count === 2))) throw new Error("Invalid quote source count");
+    await this.control.waitMarker(binding.sessionId, count, "done"); await this.idle(binding.sessionId, true);
+    const messages = rows((await this.messages(binding.sessionId)).messages);
+    const users = messages.filter(item => item.role === "user"); const assistants = messages.filter(item => item.role === "assistant");
+    if (users.length !== count || assistants.length !== count || users[0]?.text !== streamFollowSeed.input
+      || (count === 2 && users[1]?.text !== "Create another response")) throw new Error("Unexpected actual quote source history");
+    const ids = assistants.map((item, index) => {
+      const raw = record(item.raw);
+      if (item.text !== (index === 0 ? streamFollowSeed.final : "Mock response.") || raw.stopReason !== "stop"
+        || raw.provider !== PROVIDER || raw.model !== MODEL || raw.api !== API || typeof item.entryId !== "string"
+        || !/^[a-zA-Z0-9-]{1,128}$/.test(item.entryId)) throw new Error("Missing actual public quote source entry");
+      return item.entryId;
+    });
+    if (new Set(ids).size !== count) throw new Error("Repeated actual quote source entry");
+    return ids;
+  }
+  async prepareQuoteSubmission(binding: Binding, snapshots: readonly unknown[]): Promise<void> {
+    if (!isQuoteScenario(binding.scenario)) throw new Error("Not a finite quote plan");
+    const count = quotePlans[binding.scenario].questions.length; const ids = await this.quoteSourceEntries(binding, count);
+    for (const [index, id] of ids.entries()) this.control.recordQuoteSource(binding.sessionId, index + 1, id);
+    if (snapshots.length !== count) throw new Error("Unexpected original quote selections");
+    const selected: QuoteSelection[] = snapshots.map((snapshot, index) => quoteSelectionFromSnapshot(binding.scenario as QuoteScenario, index, binding.sessionId, ids[index]!, snapshot));
+    this.control.recordQuoteSelections(binding.sessionId, selected);
+  }
+  async quoteDrain(binding: Binding): Promise<void> {
+    await this.preflight(binding); if (!isQuoteScenario(binding.scenario)) throw new Error("Not a finite quote plan");
+    const count = quotePlans[binding.scenario].requests;
+    await this.control.waitMarker(binding.sessionId, count, "done"); const state = await this.idle(binding.sessionId, true);
+    const queue = record(state.queue);
+    if (!Array.isArray(queue.steering) || !Array.isArray(queue.followUp) || queue.steering.length || queue.followUp.length) throw new Error("Quote submission unexpectedly queued");
+    const attempts = this.control.attempts();
+    if (attempts.length !== count || attempts.some((item, index) => item.sessionId !== binding.sessionId || item.admitted !== index + 1 || item.outcome !== "done")) throw new Error("Unexpected quote callback accounting");
+    const expectedFinal = this.control.expectedInput(binding.sessionId, count);
+    assertQuoteInput(expectedFinal, binding.scenario, binding.sessionId, this.control.quoteSources(binding.sessionId), this.control.quoteSelections(binding.sessionId));
+    const admitted = this.control.read(`${binding.sessionId}.quote-input-${count}.json`);
+    if (!isRecord(admitted) || admitted.version !== 1 || admitted.nonce !== binding.nonce || admitted.sessionId !== binding.sessionId || admitted.request !== count || admitted.text !== expectedFinal) throw new Error("Missing canonical quote input admission receipt");
+    const messages = rows((await this.messages(binding.sessionId)).messages); const users = messages.filter(item => item.role === "user"); const assistants = messages.filter(item => item.role === "assistant");
+    if (users.length !== count || assistants.length !== count) throw new Error("Unexpected stored quote turn count");
+    if (this.control.quoteSources(binding.sessionId).some(source => assistants[source.request - 1]?.entryId !== source.entryId)) throw new Error("Stored quote source identity changed");
+    for (let request = 1; request <= count; request++) {
+      const rawUser = record(users[request - 1]?.raw); const content = rawUser.content;
+      const actual = typeof content === "string" ? content : rows(content).map(item => item.type === "text" ? String(item.text) : "INVALID").join("");
+      const rawAssistant = record(assistants[request - 1]?.raw);
+      if (actual !== this.control.expectedInput(binding.sessionId, request) || assistants[request - 1]?.text !== (request === 1 ? streamFollowSeed.final : "Mock response.")
+        || rawAssistant.stopReason !== "stop" || rawAssistant.provider !== PROVIDER || rawAssistant.model !== MODEL || rawAssistant.api !== API
+        || !this.control.has(binding.sessionId, request, "done") || (request > 1 && !this.control.has(binding.sessionId, request, "context"))) throw new Error("Stored canonical quote/context mismatch");
+    }
+    const attachments = quoteAttachments(binding.scenario, binding.sessionId, this.control.quoteSources(binding.sessionId), this.control.quoteSelections(binding.sessionId));
+    if (JSON.stringify(users.at(-1)?.attachments) !== JSON.stringify(attachments)) throw new Error("Stored quote attachment projection mismatch");
+  }
   private async seedHistory(binding: Binding): Promise<void> {
     const admitted = await this.prompt(binding);
     if (admitted.ok !== true || admitted.admission !== "confirmed") throw new Error("History setup not admitted");
@@ -885,7 +943,7 @@ export class ScriptedProviderHostApp {
     await this.idle(binding.sessionId, true);
     const items = rows((await this.messages(binding.sessionId)).messages);
     const users = items.filter(item => item.role === "user"); const assistants = items.filter(item => item.role === "assistant");
-    const final = seededPlan(binding.scenario)?.seedFinal ?? plans[binding.scenario].final;
+    const final = isQuoteScenario(binding.scenario) ? streamFollowSeed.final : seededPlan(binding.scenario)?.seedFinal ?? plans[binding.scenario].final;
     if (users.length !== 1 || users[0]?.text !== inputForRequest(binding.scenario, 1) || assistants.length !== 1
       || assistants[0]?.text !== final || record(assistants[0]?.raw).stopReason !== "stop") throw new Error("Actual settled SDK history setup mismatch");
   }

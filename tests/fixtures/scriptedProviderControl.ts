@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { constants, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, opendirSync, readSync, realpathSync, writeFileSync, linkSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
+import { attachmentFence, serializeAttachmentMarkup, type QuoteReplyMessageAttachment } from "../../server/shared/attachments.js";
 
 export const PROVIDER = "pi-web-scripted-baseline";
 export const MODEL = "finite-v1";
@@ -48,6 +49,10 @@ export const plans = Object.freeze({
   queueFollowUp: Object.freeze({ input: "slow queue demo", final: "Mock response." }),
   queueThree: Object.freeze({ input: "slow queue demo", final: "Mock response." }),
   streamFollow: Object.freeze({ input: "slow pending tool refresh", final: "Let me check that for you." }),
+  quoteEditor: Object.freeze({ input: "Can you add image attachments?", final: "Mock response." }),
+  quoteCollapsed: Object.freeze({ input: "Can you add image attachments?", final: "Mock response." }),
+  quotePairs: Object.freeze({ input: "Can you add image attachments?", final: "Mock response." }),
+  markdownAdjacent: Object.freeze({ input: "streaming markdown adjacent indexes", final: "## Adjacent block zero\n\nFirst independent buffer.\n\n## Adjacent block one\n\nSecond independent buffer." }),
 });
 export type Scenario = keyof typeof plans;
 export const queuePlans = Object.freeze({
@@ -56,6 +61,52 @@ export const queuePlans = Object.freeze({
   queueFollowUp: Object.freeze({ mode: "followUp" as const, inputs: Object.freeze(["summarize after that"]) }),
   queueThree: Object.freeze({ mode: "steer" as const, inputs: Object.freeze(["first queued steer", "second queued steer", "third queued steer"]) }),
 });
+export const adjacentTextParts = Object.freeze(["## Adjacent block zero\n\nFirst independent buffer.", "## Adjacent block one\n\nSecond independent buffer."] as const);
+export const quotePlans = Object.freeze({
+  quoteEditor: Object.freeze({ requests: 2 as const, instruction: "Please review the submitted comments.", wireMessage: "", questions: Object.freeze(["Short again"]) }),
+  quoteCollapsed: Object.freeze({ requests: 2 as const, instruction: "Please review the submitted comments.", wireMessage: "", questions: Object.freeze(["Explain this attachment support"]) }),
+  quotePairs: Object.freeze({ requests: 3 as const, instruction: "Keep the answer concise.", wireMessage: "Keep the answer concise.", questions: Object.freeze(["How should this behave on mobile?", "What should happen next?"]) }),
+});
+export type QuoteScenario = keyof typeof quotePlans;
+export function isQuoteScenario(value: unknown): value is QuoteScenario { return typeof value === "string" && Object.hasOwn(quotePlans, value); }
+export interface QuoteSelection { readonly sessionId: string; readonly sourceMessageId: string; readonly startOffset: number; readonly endOffset: number; readonly quote: string }
+export interface QuoteSource { readonly request: number; readonly entryId: string }
+interface QuoteSourceReceipt extends QuoteSource { readonly version: 1; readonly nonce: string; readonly sessionId: string }
+interface QuoteSelectionReceipt extends QuoteSelection { readonly version: 1; readonly nonce: string; readonly sequence: number }
+interface QuoteInputReceipt { readonly version: 1; readonly nonce: string; readonly sessionId: string; readonly request: number; readonly text: string }
+/** Exact production v2 codec over a finite fixture schema, not a generic prompt service. */
+export function quoteAttachments(scenario: QuoteScenario, sessionId: string, sources: readonly QuoteSource[], selections: readonly QuoteSelection[]): readonly QuoteReplyMessageAttachment[] {
+  const plan = quotePlans[scenario];
+  if (sources.length !== plan.questions.length || selections.length !== plan.questions.length) throw new Error("Incomplete finite quote authorities");
+  return Object.freeze(plan.questions.map((question, index) => {
+    const source = sources[index]!; const selected = selections[index]!; const quote = index === 0 ? "Image attachment support" : "Mock response";
+    if (source.request !== index + 1 || !/^[a-zA-Z0-9-]{1,128}$/.test(source.entryId) || (index > 0 && source.entryId === sources[0]!.entryId)
+      || selected.sessionId !== sessionId || selected.sourceMessageId !== source.entryId || selected.quote !== quote
+      || !Number.isSafeInteger(selected.startOffset) || selected.startOffset < 0 || !Number.isSafeInteger(selected.endOffset)
+      || selected.endOffset - selected.startOffset !== quote.length) throw new Error("Invalid finite quote source/range");
+    return { type: "quote-reply" as const, id: `quote-reply-${index + 1}`, label: `Excerpt ${index + 1}`, quote, question,
+      source: { messageId: source.entryId, startOffset: selected.startOffset, endOffset: selected.endOffset } };
+  }));
+}
+export function quoteInputText(scenario: QuoteScenario, sessionId: string, sources: readonly QuoteSource[], selections: readonly QuoteSelection[]): string {
+  return serializeAttachmentMarkup(quotePlans[scenario].instruction, [...quoteAttachments(scenario, sessionId, sources, selections)]);
+}
+export function assertQuoteInput(text: string, scenario: QuoteScenario, sessionId: string, sources: readonly QuoteSource[], selections: readonly QuoteSelection[]): void {
+  const prefix = `${quotePlans[scenario].instruction}\n\n${attachmentFence}\n`;
+  if (text.length > 4096 || !text.startsWith(prefix) || !text.endsWith("\n~~~")) throw new Error("Invalid finite quote input fence");
+  const parsed: unknown = JSON.parse(text.slice(prefix.length, -4));
+  if (!object(parsed) || parsed.version !== 2 || !Array.isArray(parsed.attachments)
+    || JSON.stringify(parsed) !== JSON.stringify({ version: 2, attachments: quoteAttachments(scenario, sessionId, sources, selections) })
+    || text !== quoteInputText(scenario, sessionId, sources, selections)) throw new Error("Invalid finite quote attachment metadata");
+}
+export function quoteSelectionFromSnapshot(scenario: QuoteScenario, index: number, sessionId: string, entryId: string, value: unknown): QuoteSelection {
+  const quote = index === 0 ? "Image attachment support" : "Mock response";
+  if (!Number.isSafeInteger(index) || index < 0 || index >= quotePlans[scenario].questions.length || !object(value)
+    || value.sessionId !== sessionId || value.sourceMessageId !== entryId || value.quote !== quote || typeof value.bodyText !== "string" || value.bodyText.length > 16384
+    || typeof value.startOffset !== "number" || typeof value.endOffset !== "number" || !Number.isSafeInteger(value.startOffset) || !Number.isSafeInteger(value.endOffset)
+    || value.startOffset < 0 || value.endOffset - value.startOffset !== quote.length || value.bodyText.slice(value.startOffset, value.endOffset) !== quote) throw new Error("Original UTF16 quote selection does not match actual source");
+  return Object.freeze({ sessionId, sourceMessageId: entryId, quote, startOffset: value.startOffset, endOffset: value.endOffset });
+}
 export type QueueScenario = keyof typeof queuePlans;
 export function isQueueScenario(value: unknown): value is QueueScenario { return typeof value === "string" && Object.hasOwn(queuePlans, value); }
 export interface QueueInputReceipt { readonly version: 1; readonly nonce: string; readonly sessionId: string; readonly sequence: number; readonly mode: "steer" | "followUp"; readonly text: string }
@@ -76,6 +127,11 @@ export function seededPlan(scenario: Scenario): SeededPlan | undefined {
   return undefined;
 }
 export function inputForRequest(scenario: Scenario, request: number): string {
+  if (isQuoteScenario(scenario)) {
+    if (request === 1) return streamFollowSeed.input;
+    if (scenario === "quotePairs" && request === 2) return "Create another response";
+    throw new Error("Quoted submission requires bound source/range authority");
+  }
   if (isQueueScenario(scenario)) {
     if (!Number.isSafeInteger(request) || request < 1 || request > queuePlans[scenario].inputs.length + 1) throw new Error("Invalid queue request ordinal");
     return request === 1 ? plans[scenario].input : queuePlans[scenario].inputs[request - 2]!;
@@ -102,6 +158,14 @@ export function sessionKey(value: string): string {
 }
 export function isScenario(value: unknown): value is Scenario { return typeof value === "string" && Object.hasOwn(plans, value); }
 function object(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null && !Array.isArray(value); }
+export function maximumRequests(scenario: Scenario): number {
+  return isQueueScenario(scenario) ? queuePlans[scenario].inputs.length + 1 : isQuoteScenario(scenario) ? quotePlans[scenario].requests
+    : ["tool", "toolError", "twoTurn"].includes(scenario) || seededPlan(scenario) ? 2 : 1;
+}
+export function requestOrdinalForScenario(scenario: Scenario, request: number): number {
+  if (request === 1 || request === 2 || ((request === 3 || request === 4) && scenario === "queueThree") || (request === 3 && scenario === "quotePairs")) return request;
+  throw new Error("Invalid scenario request ordinal");
+}
 function ordinal(value: number): number { if (value !== 1 && value !== 2) throw new Error("Invalid request ordinal"); return value; }
 export function checkSignal(signal?: AbortSignal): void { if (signal?.aborted) throw new Error("fixture aborted"); }
 
@@ -416,7 +480,7 @@ export class ScriptedControl {
       return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     } finally { closeSync(fd); }
   }
-  private write(key: string, value: Binding | LoadedReceipt | AttemptReceipt | QueueInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
+  private write(key: string, value: Binding | LoadedReceipt | AttemptReceipt | QueueInputReceipt | QuoteSourceReceipt | QuoteSelectionReceipt | QuoteInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
     // Every variable-length field is bounded BEFORE JSON serialization.
     if (value.nonce !== this.nonce || ("name" in value && (value.name.length > 100 || value.sessionId.length > 36 || !isScenario(value.scenario)))
       || ("extensionPath" in value && (value.extensionPath.length > 512 || /[\p{Cc}]/u.test(value.extensionPath) || value.provider !== PROVIDER || value.model !== MODEL || value.api !== API))) throw new Error("Invalid control value");
@@ -503,10 +567,68 @@ export class ScriptedControl {
       || value.name !== (value.role === undefined ? `Fixture ${value.scenario}` : roleNames[value.role as RoleName])) throw new Error("Invalid session binding");
     return Object.freeze({ version: 1, nonce: this.nonce, sessionId, scenario: value.scenario, name: value.name, ...(isRoleName(value.role) ? { role: value.role } : {}) });
   }
+  quoteSources(sessionId: string): readonly QuoteSource[] {
+    const binding = this.binding(sessionId); if (!isQuoteScenario(binding.scenario)) throw new Error("Not a finite quote plan");
+    return Object.freeze(quotePlans[binding.scenario].questions.map((_, index) => {
+      const value = this.read(`${sessionId}.quote-source-${index + 1}.json`);
+      if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || value.request !== index + 1
+        || typeof value.entryId !== "string" || !/^[a-zA-Z0-9-]{1,128}$/.test(value.entryId)) throw new Error("Invalid quote source receipt");
+      return Object.freeze({ request: index + 1, entryId: value.entryId });
+    }));
+  }
+  recordQuoteSource(sessionId: string, request: number, entryId: string): void {
+    const binding = this.binding(sessionId);
+    if (!isQuoteScenario(binding.scenario) || (request !== 1 && !(binding.scenario === "quotePairs" && request === 2))
+      || !/^[a-zA-Z0-9-]{1,128}$/.test(entryId) || !this.has(sessionId, request, "done")
+      || this.has(sessionId, request, "error") || this.has(sessionId, request, "aborted")) throw new Error("Uncompleted quote source authority");
+    const key = `${sessionId}.quote-source-${request}.json`;
+    if (existsSync(this.path(key))) {
+      const value = this.read(key);
+      if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || value.request !== request || value.entryId !== entryId) throw new Error("Quote source changed");
+      return;
+    }
+    this.write(key, { version: 1, nonce: this.nonce, sessionId, request, entryId });
+  }
+  recordQuoteSelections(sessionId: string, selections: readonly QuoteSelection[]): void {
+    const binding = this.binding(sessionId); if (!isQuoteScenario(binding.scenario)) throw new Error("Not a finite quote plan");
+    quoteAttachments(binding.scenario, sessionId, this.quoteSources(sessionId), selections);
+    for (const [index, selected] of selections.entries()) this.write(`${sessionId}.quote-selection-${index + 1}.json`,
+      { version: 1, nonce: this.nonce, sessionId, sequence: index + 1, sourceMessageId: selected.sourceMessageId,
+        startOffset: selected.startOffset, endOffset: selected.endOffset, quote: selected.quote });
+  }
+  quoteSelections(sessionId: string): readonly QuoteSelection[] {
+    const binding = this.binding(sessionId); if (!isQuoteScenario(binding.scenario)) throw new Error("Not a finite quote plan");
+    const selections = quotePlans[binding.scenario].questions.map((_, index) => {
+      const value = this.read(`${sessionId}.quote-selection-${index + 1}.json`);
+      if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || value.sequence !== index + 1
+        || typeof value.sourceMessageId !== "string" || typeof value.startOffset !== "number" || typeof value.endOffset !== "number" || typeof value.quote !== "string") throw new Error("Invalid quote selection receipt");
+      return Object.freeze({ sessionId, sourceMessageId: value.sourceMessageId, startOffset: value.startOffset, endOffset: value.endOffset, quote: value.quote });
+    });
+    quoteAttachments(binding.scenario, sessionId, this.quoteSources(sessionId), selections);
+    return Object.freeze(selections);
+  }
+  expectedInput(sessionId: string, request: number): string {
+    const binding = this.binding(sessionId);
+    if (isQuoteScenario(binding.scenario) && request === quotePlans[binding.scenario].requests)
+      return quoteInputText(binding.scenario, sessionId, this.quoteSources(sessionId), this.quoteSelections(sessionId));
+    return inputForRequest(binding.scenario, request);
+  }
+  admitQuotedInput(sessionId: string, text: string): void {
+    const binding = this.binding(sessionId); if (!isQuoteScenario(binding.scenario)) throw new Error("Not a finite quote plan");
+    const maximum = quotePlans[binding.scenario].requests;
+    const request = !this.has(sessionId, 1, "input") ? 1 : binding.scenario === "quotePairs" && !this.has(sessionId, 2, "input") ? 2 : maximum;
+    if (this.has(sessionId, request, "input") || (request > 1 && (!this.has(sessionId, request - 1, "done")
+      || this.has(sessionId, request - 1, "error") || this.has(sessionId, request - 1, "aborted")))) throw new Error("Quote input is duplicate or history incomplete");
+    const expected = this.expectedInput(sessionId, request);
+    if (request === maximum) {
+      assertQuoteInput(text, binding.scenario, sessionId, this.quoteSources(sessionId), this.quoteSelections(sessionId));
+      this.write(`${sessionId}.quote-input-${request}.json`, { version: 1, nonce: this.nonce, sessionId, request, text });
+    } else if (text !== expected) throw new Error("Unexpected finite quote prompt");
+    this.mark(sessionId, request, "input");
+  }
   private requestOrdinal(sessionId: string, request: number): number {
     if (request === 1 || request === 2) return ordinal(request);
-    if ((request === 3 || request === 4) && this.binding(sessionId).scenario === "queueThree") return request;
-    throw new Error("Invalid scenario request ordinal");
+    return requestOrdinalForScenario(this.binding(sessionId).scenario, request);
   }
   /** Durable input-hook admissions, separate from model request ordinals. */
   queueInputs(sessionId: string): readonly QueueInputReceipt[] {
@@ -549,12 +671,13 @@ export class ScriptedControl {
   acquire(sessionId: string): { readonly request: number; release(): void } {
     sessionKey(sessionId); if (this.active.has(sessionId)) throw new Error("Overlapping fixture request");
     const binding = this.binding(sessionId); const request = this.next.get(sessionId) ?? 1;
-    const maximum = isQueueScenario(binding.scenario) ? queuePlans[binding.scenario].inputs.length + 1
-      : ["tool", "toolError", "twoTurn"].includes(binding.scenario) || seededPlan(binding.scenario) ? 2 : 1;
+    const maximum = maximumRequests(binding.scenario);
     if (request > maximum) throw new Error("Fixture ordinal exhausted");
     if (seededPlan(binding.scenario) && request === 2
       && (!this.has(sessionId, 1, "done") || !this.has(sessionId, 2, "input")
         || this.has(sessionId, 1, "error") || this.has(sessionId, 1, "aborted"))) throw new Error("Routing seed incomplete/unadmitted followup");
+    if (isQuoteScenario(binding.scenario) && (!this.has(sessionId, request, "input") || (request > 1
+      && (!this.has(sessionId, request - 1, "done") || this.has(sessionId, request - 1, "error") || this.has(sessionId, request - 1, "aborted"))))) throw new Error("Quote request not admitted after completed history");
     if (isQueueScenario(binding.scenario) && request > 1
       && (this.queueInputs(sessionId).length < request - 1 || !this.has(sessionId, request - 1, "done")
         || this.has(sessionId, request - 1, "error") || this.has(sessionId, request - 1, "aborted"))) throw new Error("Queue continuation not naturally admitted");
