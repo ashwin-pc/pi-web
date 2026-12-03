@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
-import { API, MODEL, PROVIDER, maximumRequests, inputForRequest } from "./fixtures/scriptedProviderControl.js";
+import { API, MODEL, PROVIDER, maximumRequests, inputForRequest, type Binding } from "./fixtures/scriptedProviderControl.js";
+import { ScriptedProviderHostApp } from "./fixtures/scriptedProviderHostApp.js";
 import { assertAttachmentContext } from "./fixtures/scripted-model-provider.js";
 import { attachmentPlans, attachmentBytes, attachmentPngBase64, attachmentReport, attachmentInput, parseAttachmentInput, assertAttachmentDescriptor, assertAttachmentAdmission, attachmentReportInput, attachmentReportOutput, type AttachmentScenario } from "./fixtures/scriptedProviderAttachments.js";
 
@@ -103,5 +104,72 @@ describe("finite owned file-pointer protocol ROOTLESS", () => {
   it("Current mock session is a finite NAME policy only on the four original pi-web hook profiles", () => {
     expect(profiles.filter(value => attachmentPlans[value].title)).toEqual(["attachmentDrop", "attachmentCorrelation", "attachmentOnly", "attachmentNavigation"]);
     expect(profiles).toHaveLength(7);
+  });
+});
+
+// Exercise the existing request method without allocating a host, SDK root or socket.
+// Synthetic ownership fields/fetch below prove cancellation/admission only, NOT real root identity.
+const apiBinding: Binding = { version: 1, nonce: "rootless-nonce", sessionId: id, scenario: "attachmentApiInvalidPng", name: "Fixture attachmentApiInvalidPng" };
+function rootlessApiOwner(flags: { closePromise?: Promise<void>; exitObserved?: boolean; closeObserved?: boolean } = {}) {
+  const state = { sessionId: id, stage: 0, authorizedDelete: false };
+  const rootMatches = vi.fn(() => true);
+  const host = {
+    ...flags, attachmentApiState: state, rootMatches,
+    attachmentApiFetch: ScriptedProviderHostApp.prototype.attachmentApiFetch,
+    control: { binding: () => apiBinding },
+    listenerReceipt: { origin: "http://127.0.0.1:9876" },
+    remainingWork: () => 1_000,
+  } as unknown as ScriptedProviderHostApp;
+  return { host, state, rootMatches };
+}
+const uploadInit = () => ({ method: "POST", headers: { "content-type": "application/octet-stream" }, body: Buffer.from("png") });
+const uploadPath = "/api/attachments?name=tiny.png&mediaType=image%2Fpng";
+
+describe("finite attachment API cancellation/admission ROOTLESS", () => {
+  it("forwards a combined native caller/work signal and returns the untouched Response", async () => {
+    const { host, state } = rootlessApiOwner();
+    const controller = new AbortController();
+    const response = new Response("synthetic", { status: 201 });
+    let forwarded: AbortSignal | null | undefined;
+    const request = vi.fn((_target: unknown, init: RequestInit) => { forwarded = init.signal; return Promise.resolve(response); });
+    vi.stubGlobal("fetch", request);
+    try {
+      expect(await host.attachmentApiFetch(apiBinding, uploadPath, { ...uploadInit(), signal: controller.signal })).toBe(response);
+      expect(state.stage).toBe(1);
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(forwarded).toBeInstanceOf(AbortSignal);
+      expect(forwarded).not.toBe(controller.signal);
+      if (!forwarded) throw new Error("Missing native forwarded signal");
+      const reason = new Error("synthetic runner cancellation");
+      controller.abort(reason);
+      expect(forwarded.aborted).toBe(true);
+      expect(forwarded.reason).toBe(reason);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("rejects an already-aborted caller before root observation, stage admission or fetch", async () => {
+    const { host, state, rootMatches } = rootlessApiOwner();
+    const controller = new AbortController(); const reason = new Error("synthetic timeout");
+    controller.abort(reason);
+    const request = vi.fn(); vi.stubGlobal("fetch", request);
+    try {
+      await expect(host.attachmentApiFetch(apiBinding, uploadPath, { ...uploadInit(), signal: controller.signal })).rejects.toBe(reason);
+      expect(state.stage).toBe(0);
+      expect(rootMatches).not.toHaveBeenCalled();
+      expect(request).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("rejects new requests as soon as canonical close starts or the owned process exits", async () => {
+    const request = vi.fn(); vi.stubGlobal("fetch", request);
+    try {
+      for (const flags of [{ closePromise: Promise.resolve() }, { exitObserved: true }, { closeObserved: true }]) {
+        const { host, state, rootMatches } = rootlessApiOwner(flags);
+        await expect(host.attachmentApiFetch(apiBinding, uploadPath, uploadInit())).rejects.toThrow("admission closed");
+        expect(state.stage).toBe(0);
+        expect(rootMatches).not.toHaveBeenCalled();
+      }
+      expect(request).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
   });
 });
