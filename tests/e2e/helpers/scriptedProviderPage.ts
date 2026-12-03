@@ -5,6 +5,8 @@ import { seedSessionUiState } from "./sessionUiState.js";
 
 import { isMarkdownScenario, type MarkdownScenario } from "../../fixtures/scriptedProviderMarkdown.js";
 
+import { isRevealScenario, assertRevealMappedEvents, type RevealScenario } from "../../fixtures/scriptedProviderReveal.js";
+
 export type LegacyBrowserSettings = "stop" | "markdown" | "reset-only" | "quotes";
 
 /** Normal browser APIs only: inherited context retains the maintained project's device/SW settings. */
@@ -37,6 +39,46 @@ export class ScriptedProviderPage {
 
   static async open(app: ScriptedProviderHostApp, page: Page, scenario: Scenario, settings: LegacyBrowserSettings): Promise<ScriptedProviderPage> {
     return this.openWith(app, page, settings, async () => ({ binding: scenario === "streamFollow" ? await app.prepareStreamFollow() : await app.create(scenario) }));
+  }
+
+  static async openReveal(app: ScriptedProviderHostApp, page: Page, scenario: RevealScenario): Promise<{
+    owner: ScriptedProviderPage; binding: Binding; drainAndVerify(): Promise<void>;
+  }> {
+    if (!isRevealScenario(scenario)) throw new Error("Unknown finite reveal profile");
+    let verifyReceive: (() => void) | undefined;
+    const owner = await this.openWith(app, page, "reset-only", async () => ({ binding: await app.create(scenario),
+      beforeNavigate: async (current: ScriptedProviderPage) => { verifyReceive = current.observeReveal(scenario); },
+    }));
+    return { owner, binding: owner.binding, drainAndVerify: async () => {
+      await app.revealDrain(owner.binding);
+      if (!verifyReceive) throw new Error("Missing bounded reveal receive observation");
+      verifyReceive();
+    } };
+  }
+  private observeReveal(scenario: RevealScenario): () => void {
+    const received: unknown[] = [];
+    this.page.on("websocket", socket => {
+      const url = new URL(socket.url());
+      if (url.origin.replace(/^ws/, "http") !== this.app.listenerReceipt.origin || url.pathname !== "/ws") return;
+      socket.on("framereceived", frame => {
+        try {
+          const text = typeof frame.payload === "string" ? frame.payload : frame.payload.toString("utf8");
+          if (text.length > 128 * 1024) throw new Error("Reveal frame bound");
+          const wire = record(JSON.parse(text));
+          if (wire.type !== "agent_event" || wire.sessionId !== this.binding.sessionId) return;
+          const event = record(wire.event);
+          if (event.type === "message_update") received.push(record(event.assistantMessageEvent));
+          else if (event.type === "message_start" && record(event.message).role === "assistant") received.push({ type: "message_start", role: "assistant" });
+          else if (event.type === "message_end" && record(event.message).role === "assistant") {
+            const message = record(event.message);
+            received.push({ type: "message_end", role: "assistant", content: message.content, stopReason: message.stopReason });
+          }
+          if (received.length > 8) throw new Error("Finite reveal receive bound");
+        } catch { this.failures.push(new Error("Actual reveal mapped receive observation failed")); }
+      });
+    });
+    // Read-only actual frames; no clock, interception, producer release or replacement event.
+    return () => { if (this.failures.length) throw new AggregateError(this.failures, "Reveal browser observation failed"); assertRevealMappedEvents(scenario, received); };
   }
 
   static async openProviderError(app: ScriptedProviderHostApp, page: Page, density: "compact" | "comfortable"): Promise<{

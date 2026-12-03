@@ -19,6 +19,8 @@ const REQUIRED_BINDINGS = [
   "tests/scripted-provider-quote-protocol.test.ts",
   "tests/scripted-provider-markdown-protocol.test.ts",
   "tests/scripted-provider-tree-protocol.test.ts",
+  "tests/scripted-provider-reveal-protocol.test.ts",
+  "tests/fixtures/scriptedProviderReveal.ts",
   "tests/fixtures/scriptedProviderMarkdown.ts",
   "tests/session-scripted-provider-bindings.test.ts",
   "tests/e2e/sdk-provider-bindings.spec.ts",
@@ -35,6 +37,7 @@ const REQUIRED_BINDINGS = [
   "tests/e2e/sdk-streaming-markdown-core-bindings.spec.ts",
   "tests/e2e/sdk-provider-error-tree-bindings.spec.ts",
   "tests/e2e/sdk-tree-message-actions-bindings.spec.ts",
+  "tests/e2e/sdk-streaming-reveal-bindings.spec.ts",
 ] as const;
 export interface SourceEntry { readonly path: string; readonly mode: string; readonly bytes: number; readonly sha256: string }
 export interface SourceSnapshot { readonly root: string; readonly head: string; readonly digest: string; readonly entries: readonly SourceEntry[] }

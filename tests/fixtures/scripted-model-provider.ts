@@ -7,6 +7,8 @@ import { API, MODEL, PROVIDER, TOOLS, scriptedProviderMetadataConfig, ScriptedCo
 
 import { isMarkdownScenario, streamingMarkdownFixtureBlocks, markdownRead, markdownToolCallId, markdownChunks, markdownChunkDelay, markdownBoundaryDelay, assertBuiltinReadTools, assertMarkdownReadCall, assertMarkdownReadPhase } from "./scriptedProviderMarkdown.js";
 
+import { isRevealScenario, revealPlans, revealFinal, revealChunk } from "./scriptedProviderReveal.js";
+
 export function fixtureModelState(model: Pick<Model<Api>, "id" | "provider" | "api"> | undefined): "absent" | "expected" | "unexpected" {
   return !model ? "absent" : model.id === MODEL && model.provider === PROVIDER && model.api === API ? "expected" : "unexpected";
 }
@@ -70,6 +72,13 @@ export function assertQuotedContext(messages: TranscriptContext["messages"], sce
     } else if (item.role !== "assistant" || item.stopReason !== "stop" || item.provider !== PROVIDER || item.api !== API || item.model !== MODEL
       || text(item.content) !== (index === 1 ? streamFollowSeed.final : "Mock response.")) throw new Error("Missing actual completed quote history");
   }
+}
+export function assertRevealContext(messages: TranscriptContext["messages"], scenario: Scenario, request: number): void {
+  const turns = messages.filter(item => item.role !== "system"); const user = turns[0];
+  if (!isRevealScenario(scenario) || request !== 1 || turns.length !== 1 || user?.role !== "user") throw new Error("Unexpected finite reveal context");
+  const content = user.content;
+  if (typeof content === "string" ? content !== revealPlans[scenario].input
+    : content.length !== 1 || content[0]?.type !== "text" || content[0].text !== revealPlans[scenario].input) throw new Error("Wrong finite reveal user input");
 }
 export function assertTreeProfileContext(messages: TranscriptContext["messages"], scenario: Scenario, request: number): void {
   const turns = messages.filter(item => item.role !== "system");
@@ -184,6 +193,7 @@ export function makeScriptedStream(control: ScriptedControl) {
         }
         if (isQuoteScenario(binding.scenario)) assertQuotedContext(context.messages, binding.scenario,
           Array.from({ length: request }, (_, index) => control.expectedInput(sessionId!, index + 1)));
+        if (isRevealScenario(binding.scenario)) { assertRevealContext(context.messages, binding.scenario, request); control.mark(sessionId, 1, "context"); }
         if (binding.scenario === "providerErrorTree" || isMessageActionsScenario(binding.scenario)) {
           assertTreeProfileContext(context.messages, binding.scenario, request);
           if (request === 2) {
@@ -231,6 +241,7 @@ export function makeScriptedStream(control: ScriptedControl) {
           (binding.scenario === "streamFollow" || isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final.length
             : isMarkdownScenario(binding.scenario) ? streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1].length : 512);
         if (isMarkdownScenario(binding.scenario) && finalText !== (request === 1 ? streamFollowSeed.final : streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1])) throw new Error("Rich immutable payload replacement refused");
+        if (isRevealScenario(binding.scenario) && finalText !== revealFinal(binding.scenario)) throw new Error("Finite reveal payload replacement refused");
         checkSignal(options?.signal);
         // There is no HTTP response; do not fabricate an onResponse callback.
         if (binding.scenario === "providerError") throw new Error("fixture provider failure");
@@ -251,7 +262,19 @@ export function makeScriptedStream(control: ScriptedControl) {
           await control.waitGate(sessionId, request, "model", options?.signal); checkSignal(options?.signal);
           stream.push({ type: "thinking_end", contentIndex: 0, content: thought.thinking, partial: output }); thinkingOpen = false;
         }
-        if (isMarkdownScenario(binding.scenario) && request > 1) {
+        if (isRevealScenario(binding.scenario)) {
+          const block = { type: "text" as const, text: "" }; output.content.push(block); textOpen = true;
+          stream.push({ type: "text_start", contentIndex: 0, partial: output });
+          for (let index = 0; index < revealPlans[binding.scenario].chunks.length; index++) {
+            checkSignal(options?.signal); control.remaining();
+            const chunk = revealChunk(binding.scenario, index); block.text += chunk.text;
+            stream.push({ type: "text_delta", contentIndex: 0, delta: chunk.text, partial: output });
+            // Fixed AUTOMATIC original wait, including final delta -> text_end. No browser handshake.
+            await markdownWait(chunk.wait, control, options?.signal);
+          }
+          stream.push({ type: "text_end", contentIndex: 0, content: block.text, partial: output }); textOpen = false;
+          output.stopReason = "stop";
+        } else if (isMarkdownScenario(binding.scenario) && request > 1) {
           const blockIndex = request === 2 ? 0 : 1;
           const block = { type: "text" as const, text: "" }; output.content.push(block); textOpen = true;
           stream.push({ type: "text_start", contentIndex: 0, partial: output });
@@ -358,6 +381,7 @@ export function fixtureInputGuard(
       if (event.streamingBehavior !== undefined || control.busy(id) || !ctx.isIdle()) return { action: "handled" };
       control.admitQuotedInput(id, event.text); return { action: "continue" };
     }
+    if (isRevealScenario(binding.scenario) && (event.streamingBehavior !== undefined || control.has(id, 1, "input"))) return { action: "handled" };
     if (isMessageActionsScenario(binding.scenario)) {
       if (event.streamingBehavior !== undefined || control.busy(id) || !ctx.isIdle() || control.has(id, 2, "input")) return { action: "handled" };
       const request = control.has(id, 1, "input") ? 2 : 1;
