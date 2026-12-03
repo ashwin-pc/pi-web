@@ -903,12 +903,16 @@ export class ScriptedProviderHostApp {
     return binding;
   }
   async attachmentApiFetch(binding: Binding, path: string, init: RequestInit = {}): Promise<Response> {
+    if (this.closePromise || this.exitObserved || this.closeObserved) throw new Error("Attachment API owner admission closed");
+    const callerSignal = init.signal;
+    if (callerSignal != null && !(callerSignal instanceof AbortSignal)) throw new Error("Attachment API cancellation signal refused");
+    callerSignal?.throwIfAborted();
     const state = this.attachmentApiState;
     if (binding.scenario !== "attachmentApiInvalidPng" || !state || state.sessionId !== binding.sessionId || !this.rootMatches()) throw new Error("Finite attachment API owner refused");
     const canonical = this.control.binding(binding.sessionId);
     if (canonical.nonce !== binding.nonce || canonical.scenario !== binding.scenario || canonical.name !== binding.name) throw new Error("Canonical API binding changed");
     const target = new URL(path, this.listenerReceipt.origin); const method = init.method ?? "GET";
-    if (Object.keys(init).some(key => !["method", "headers", "body"].includes(key)) || target.origin !== this.listenerReceipt.origin || target.hash || init.signal) throw new Error("Finite attachment API scope refused");
+    if (Object.keys(init).some(key => !["method", "headers", "body", "signal"].includes(key)) || target.origin !== this.listenerReceipt.origin || target.hash) throw new Error("Finite attachment API scope refused");
     let body = init.body;
     if (state.stage === 0) {
       if (path !== "/api/attachments?name=tiny.png&mediaType=image%2Fpng" || method !== "POST" || !Buffer.isBuffer(body) || !body.equals(attachmentBytes("attachmentApiInvalidPng"))) throw new Error("Exact invalid PNG upload required");
@@ -930,7 +934,8 @@ export class ScriptedProviderHostApp {
     headers.set("Origin", this.listenerReceipt.origin); headers.set("x-pi-web-client-id", "scripted-fixture-client");
     headers.set("x-scripted-fixture-user", "synthetic-owner"); headers.set("x-pi-web-test-client-intent", "api-test");
     // RAW normal Response: no body consumption, status substitution, delay, preflight/idle or admission wait.
-    return fetch(target, { ...init, method, headers, body, redirect: "error", signal: AbortSignal.timeout(this.remainingWork()) });
+    const workSignal = AbortSignal.timeout(this.remainingWork());
+    return fetch(target, { ...init, method, headers, body, redirect: "error", signal: callerSignal ? AbortSignal.any([callerSignal, workSignal]) : workSignal });
   }
   async assertOwnedUploadDirectory(binding: Binding, value: unknown): Promise<void> {
     const state = this.attachmentApiState;
