@@ -15,6 +15,7 @@ const MAX_INVENTORY = 1024 * 1024;
 // inclusion requirement, never a replacement allowlist or payload exclusion.
 const REQUIRED_BINDINGS = [
   "tests/scripted-provider-wait-completion.test.ts",
+  "tests/scripted-provider-resource-policy.test.ts",
   "tests/session-scripted-provider-bindings.test.ts",
   "tests/e2e/sdk-provider-bindings.spec.ts",
   "tests/e2e/helpers/scriptedProviderPage.ts",

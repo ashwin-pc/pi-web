@@ -11,6 +11,7 @@
     "fixtures/scriptedProviderSourceEvidence.ts",
     "scripted-model-provider.test.ts",
     "scripted-provider-wait-completion.test.ts",
+    "scripted-provider-resource-policy.test.ts",
     "session-scripted-provider-http.test.ts",
     "session-scripted-provider-bindings.test.ts",
     "e2e/sdk-provider-bindings.spec.ts",
