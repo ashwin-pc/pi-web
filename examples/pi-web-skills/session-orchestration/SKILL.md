@@ -109,13 +109,14 @@ the session's default model. Never guess model ids; pass a category **name**.
   do not. Notices never start a turn. Actionable sends wake idle recipients and
   follow human steering when busy; use existing steering/interrupt for urgent
   redirection. Peer requests never override human instructions.
-  The initial receipt says **queued**, not saved or read. Do not resend an
-  uncertain attempt. Saved-record verification produces **delivered** and ends
-  background tracking, without waiting for the recipient to run. Only an explicit
-  host acknowledgement that no SDK submission occurred permits automatic retry.
+  The target must exist and be persistent before a message is queued or a watch
+  created. **Queued** is not saved/read. Saved-record verification produces
+  **delivered**; definite non-submission to a disappeared target produces
+  **failed**. Both stop background tracking. Transient compaction can retry, but
+  uncertain SDK attempts must not be resent without the existing recovery proof.
 - `sessions_status` — inspect explicit session IDs or tracked workers. Pass
-  `messageIds:[id]` for queued or saved-delivery receipts from the sender's current
-  branch. Neither state proves reading or completion. There is no queued
+  `messageIds:[id]` for queued, delivered or failed receipts from the sender's
+  current branch. These do not prove reading or task completion. There is no queued
   replacement or automatic peer discovery. Fine occasionally, not in a loop.
 - `sessions_read { id, tail }` — core transcript reader, available without the
   orchestrator. `id` accepts a session ID or a copied session/message link.

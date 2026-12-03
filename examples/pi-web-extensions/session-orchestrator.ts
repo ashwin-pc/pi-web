@@ -25,7 +25,7 @@ import { mkdirSync, readFileSync, writeFileSync, renameSync, unlinkSync, openSyn
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { CompletionDelivery } from "./session-orchestrator/delivery.js";
-import { DELIVERED_ENTRY, PeerMessaging, registerSendTool, type PeerMessage } from "./session-orchestrator/messages.js";
+import { MESSAGE_RECEIPT_ENTRY, PeerMessaging, registerSendTool, type PeerMessage } from "./session-orchestrator/messages.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { PiWebExtensionAPI, PiWebExtensionContext, PiWebSettingsSchema, PiWebHttpClient } from "@ashwin-pc/pi-web/extensions";
 
@@ -265,6 +265,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
     admissionPending?: boolean;
     fingerprint?: string;
     agentMessage?: boolean;
+    dispatchFailure?: string;
   };
   type Pending = { deliveryId: string; members: { id: string; watchId: string; resolves: boolean }[]; message: { customType: string; content: string; display: boolean; details: Record<string, unknown> } };
   type Journal = { version: 1; watches: Watched[]; pending: Pending[]; messages?: PeerMessage[] };
@@ -316,7 +317,14 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
   let pollInFlight = false;
   let selfSessionId = "";
   let senderEntries: () => readonly unknown[] = () => [];
-  const peerMessages = new PeerMessaging({ owner: () => selfSessionId, api, persist, active: () => isActive(), entries: () => senderEntries(), delivered: receipt => pi.appendEntry(DELIVERED_ENTRY, receipt) });
+  const peerMessages = new PeerMessaging({
+    owner: () => selfSessionId, api, persist, active: () => isActive(), entries: () => senderEntries(),
+    record: receipt => pi.appendEntry(MESSAGE_RECEIPT_ENTRY, receipt),
+    failed: (entry, reason) => {
+      const w = watched.get(entry.targetId);
+      if (w?.agentMessage && w.dispatchId === entry.deliveryId) w.dispatchFailure = reason;
+    },
+  });
   let reportSettlementDependencies: ((dependencies: { sessionIds: string[] }) => void) | undefined;
   let disposed = false;
   let generation = 0;
@@ -945,6 +953,10 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
       for (const w of [...watched.values()]) {
         if (!isActive(expectedGeneration)) return;
         if (!current(w) || pending.some((p) => p.members.some((m) => m.watchId === w.watchId))) continue;
+        if (w.dispatchFailure) {
+          completed.push({ w, summary: { outcome: "failed", isError: true, text: `Task was not submitted: ${w.dispatchFailure}` } });
+          continue;
+        }
         try {
           const state = await api("GET", `/api/state?sessionId=${encodeURIComponent(w.id)}`);
           if (!isActive(expectedGeneration) || !current(w)) continue;
@@ -1026,11 +1038,11 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
   pi.registerTool({
     name: "sessions_status",
     label: "Worker session status",
-    description: "Get tracked worker status and queued/saved message receipts. Pass explicit session IDs to inspect a parent or peer. Informational sends do not create watches. Prefer pushed wakeups over status polling.",
+    description: "Get tracked worker status and queued/delivered/failed message receipts. Pass explicit session IDs to inspect a parent or peer. Informational sends do not create watches. Prefer pushed wakeups over status polling.",
     promptSnippet: "Check status of spawned worker sessions",
     parameters: Type.Object({
       ids: Type.Optional(Type.Array(Type.String(), { description: "Session ids to check (defaults to all tracked workers)" })),
-      messageIds: Type.Optional(Type.Array(Type.String(), { description: "Queued or saved-delivery receipt IDs to check (defaults to newest ten)" })),
+      messageIds: Type.Optional(Type.Array(Type.String(), { description: "Queued or terminal receipt IDs to check (defaults to newest ten)" })),
     }),
     async execute(_toolCallId: string, params: any) {
       const ids: string[] = params.ids?.length ? [...params.ids] : Array.from(watched.keys());
@@ -1042,7 +1054,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
         ...pending.map(batch => `Wakeup ${batch.deliveryId}: ${deliveryStatus.get(batch.deliveryId) || "Awaiting saved confirmation"}`),
       ];
       if (ids.length === 0 && !pendingLines.length) {
-        return { content: [{ type: "text", text: params.messageIds?.length ? "No queued or saved receipt found in this sender branch. This is not proof of non-delivery; do not resend an uncertain attempt." : "No tracked workers. (Workers you already received a wakeup for are untracked; pass their session id explicitly to check them.)" }], details: {} };
+        return { content: [{ type: "text", text: params.messageIds?.length ? "No queued or terminal receipt found in this sender branch. This is not proof of non-delivery; do not resend an uncertain attempt." : "No tracked workers. (Workers you already received a wakeup for are untracked; pass their session id explicitly to check them.)" }], details: {} };
       }
       const lines: string[] = [...pendingLines];
       for (const id of ids) {

@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 export type CompletionMessage = { customType: string; content: string | Array<{ type: "text"; text: string }>; display: boolean; details: Record<string, unknown> };
 export type CompletionInput = { deliveryId: string; message: CompletionMessage };
 export type ParentIdentity = { sessionId: string; sessionFile?: string };
-export type Receipt = { state: "saved" | "pending"; entryId?: string; reason?: string };
+export type Receipt = { state: "saved" | "pending"; entryId?: string; reason?: string; notSubmitted?: boolean };
 type SavedProof = Receipt | { state: "absent" };
 
 function canonical(value: unknown): string {
@@ -154,8 +154,11 @@ export class CompletionDelivery {
       if (!(error instanceof SubmissionNotAttempted)) throw error;
       // Only the explicit host pre-submission rejection contract can release
       // this fresh claim. Native throws/rejections/void still retain it forever.
-      if (!savedClaims.has(claimKey)) registry.claims.delete(claimKey);
-      return { state: "pending", reason: `Not submitted: ${error.message}` };
+      if (!savedClaims.has(claimKey)) {
+        registry.claims.delete(claimKey);
+        return { state: "pending", notSubmitted: true, reason: `Not submitted: ${error.message}` };
+      }
+      return { state: "pending", reason: "Saved logical identity observed elsewhere; submission outcome uncertain" };
     }
     if (!active()) return { state: "pending", reason: "Orchestrator instance replaced" };
     const confirmed = await this.reader.read(parent, input);

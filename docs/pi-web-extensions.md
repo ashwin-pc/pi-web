@@ -722,13 +722,16 @@ idle recipients without reverse watches; notices never start a turn. The kind
 vocabulary and watch/wake policy belong entirely to this extension. Core sees
 only an opaque label, authenticated sender, literal text and wake flag.
 
-The initial receipt is **queued**, with a message ID. Intent is fsync-journaled
-before HTTP submission. Existing saved-record verification advances it to
-**delivered**. The extension records that receipt in the sender's session ledger
-and removes the saved message from its pending journal and poller immediately,
-regardless of whether the recipient ever runs again. `sessions_status` can inspect
-queued receipts and delivery entries in the sender's current branch. Persistent
-recipient sessions are required. Neither state claims the model read the text.
+The target is checked before journaling or creating a task watch. Unknown IDs
+and nonpersistent targets fail the tool call without queued intent. For a valid
+target, the initial receipt is **queued**, with an fsync-journaled message ID.
+Saved-record verification advances it to **delivered**. A recipient disappearing
+before submission produces **failed** only with definite non-submission evidence;
+transient compaction and ambiguous submissions remain pending. Terminal receipts
+are recorded as `orchestrator-message-receipt` entries in the sender's session,
+then removed from the message queue. A failed unsent task uses the existing
+saved completion-wakeup path before releasing its matching watch, never a newer assignment. `sessions_status` reads queued and
+terminal receipts in the sender's current branch. None claims model reading.
 
 Human steering precedes actionable SDK follow-ups. Notices received during a
 busy turn are appended at its turn-end checkpoint without extra model turns.
@@ -748,6 +751,24 @@ entry, authenticated sender and task label in the active lineage; ordinary user 
 cannot forge that boundary. There is no new question/wait protocol: a worker turn
 can still end while asking for help, and a controller must explicitly resume or
 reassign its work when appropriate.
+
+### Upgrade and rollback
+
+Upgrade pi-web, the extension entry, both helpers and the companion skill together.
+An older host rejects the new `sessions.message` scope during client creation,
+which prevents the whole orchestrator from initializing, not only `sessions_send`.
+Back up journals and saved sessions before updating. Existing v9 watches and
+pending completion wakeups are read unchanged; the optional `messages` array is
+added for new sends, and typed task watches carry an `agentMessage` flag.
+
+Before rollback, drain new sends **and typed task watches**, stop the runtime and
+back up the current drained journal. Roll back host and extension together. Do
+not load v9 with pending `messages`: it ignores that array and can overwrite it,
+silently discarding queued intent. It also cannot interpret typed task boundaries.
+If obligations cannot be drained, keep the matching new version and follow its
+ambiguity recovery procedure rather than downgrading over them. Do not blindly
+restore/replay an old journal backup. New transcript entries remain generic SDK
+custom entries; older tools do not interpret the new receipt metadata.
 
 ### Task text and attribution
 
