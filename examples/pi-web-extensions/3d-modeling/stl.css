@@ -332,3 +332,12 @@ details { position: relative; }
 .stl-unload {position:absolute;right:104px;top:18px;height:36px;z-index:4}
 .stl-stream-overlay [hidden] {display:none!important}
 @media(max-width:480px){.stl-stream-overlay{padding:20px}.stl-unload{top:18px;right:98px}}
+.assembly-controls {position:absolute;bottom:76px;left:50%;transform:translateX(-50%);z-index:3;display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;width:min(94%,780px);padding:10px;border-radius:12px;background:#24231ff2;font-size:12px}
+.assembly-controls label {display:flex;align-items:center;gap:8px}
+.assembly-controls input {width:clamp(90px,24vw,230px);accent-color:#e9cc8a}
+.assembly-controls button {font-size:12px;padding:5px 8px}
+.assembly-controls output {min-width:32px}
+.assembly-controls ~ .controls {bottom:16px}
+.assembly-stage canvas {height:calc(100% - 145px);top:35px}
+.assembly-stage .gesture-hint {display:none}
+@media(max-width:480px){.assembly-stage canvas{height:calc(100% - 170px)}}

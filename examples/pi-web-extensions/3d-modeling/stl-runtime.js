@@ -6,6 +6,11 @@ function initializeStlRenderer(sourceEvent, streamUI) {
     ended = false;
   const buffers = [],
     edgeBuffers = [];
+  const assembly = sourceEvent.data.assembly === true;
+  let assemblyMotions, assemblyUnits;
+  const assemblyControls = assembly ? bindAssemblyControls({ render: () => render(), isReady: () => ended, isFailed: () => failed || disposed }) : null;
+  const identityPart = { rotation: [1,0,0,0,1,0,0,0,1], assembled: {translation:[0,0,0]}, explode:[0,0,0], rgb:[.68,.68,.68] };
+  let currentPart = identityPart;
   const edgeToggle = document.querySelector("#outlines"),
     edgeStatus = document.querySelector("#edge-status");
   let edgePort,
@@ -35,6 +40,7 @@ function initializeStlRenderer(sourceEvent, streamUI) {
     clearEdges();
     port?.postMessage({ type: "derive-cancel" });
     status.textContent = e.message || String(e);
+    streamUI.error?.(status.textContent);
     document.querySelector("#waiting").hidden = true;
     for (const entry of buffers) gl.deleteBuffer(entry.buffer);
     buffers.length = 0;
@@ -67,17 +73,17 @@ function initializeStlRenderer(sourceEvent, streamUI) {
         gl.VERTEX_SHADER,
         `#version 300 es
 in vec3 p, n;
-uniform mat3 r;
-uniform vec3 center;
+uniform mat3 r, partRotation;
+uniform vec3 center, partTranslation, explosion;
 uniform float scale, aspect;
 uniform vec2 pan;
 out vec3 normal;
 
 void main() {
-  vec3 q = r * (p - center) * scale;
+  vec3 q = r * (partRotation * p + partTranslation + explosion - center) * scale;
   // Camera +Z points toward the eye; WebGL LESS requires nearer = smaller.
   gl_Position = vec4(q.x / aspect + pan.x, q.y + pan.y, -q.z * .45, 1);
-  normal = r * n;
+  normal = r * partRotation * n;
 }`,
       ),
     );
@@ -90,6 +96,7 @@ precision mediump float;
 in vec3 normal;
 uniform bool line;
 uniform float alpha;
+uniform vec3 partColor;
 out vec4 color;
 
 void main() {
@@ -100,7 +107,7 @@ void main() {
   float normalLengthSquared = dot(normal, normal);
   vec3 unitNormal = normalLengthSquared > 0.0 ? normal * inversesqrt(normalLengthSquared) : vec3(0.0);
   float d = abs(dot(unitNormal, normalize(vec3(.35, .55, .8))));
-  vec3 base = vec3(.68);
+  vec3 base = partColor;
   color = vec4(base * (.58 + .42 * d), alpha);
 }`,
       ),
@@ -126,7 +133,7 @@ void main() {
   const p = gl.getAttribLocation(program, "p"),
     n = gl.getAttribLocation(program, "n");
   const uniforms = Object.fromEntries(
-    ["r", "center", "scale", "aspect", "pan", "line", "alpha"].map((k) => [
+    ["r", "center", "scale", "aspect", "pan", "line", "alpha", "partRotation", "partTranslation", "explosion", "partColor"].map((k) => [
       k,
       gl.getUniformLocation(program, k),
     ]),
@@ -156,7 +163,7 @@ void main() {
       throw Error(
         "GPU memory allocation failed; close the model or use a larger-memory device.",
       );
-    buffers.push({ buffer, count: used / 6 });
+    buffers.push({ buffer, count: used / 6, part: currentPart });
     used = 0;
     uploadMs += performance.now() - uploadStart;
   };
@@ -194,12 +201,21 @@ void main() {
       nz /= normalLength;
     }
     // Zero-area triangles remain present with a zero normal.
+    if (assembly) {
+      for (const point of [assemblyPoint(currentPart, ax, ay, az), assemblyPoint(currentPart, bx, by, bz), assemblyPoint(currentPart, cx, cy, cz)]) {
+        for (let k = 0; k < 3; k++) {
+          bounds[k] = Math.min(bounds[k], point[k] + currentPart.motionBounds.min[k]);
+          bounds[k+3] = Math.max(bounds[k+3], point[k] + currentPart.motionBounds.max[k]);
+        }
+      }
+    } else {
     bounds[0] = Math.min(bounds[0], ax, bx, cx);
     bounds[1] = Math.min(bounds[1], ay, by, cy);
     bounds[2] = Math.min(bounds[2], az, bz, cz);
     bounds[3] = Math.max(bounds[3], ax, bx, cx);
     bounds[4] = Math.max(bounds[4], ay, by, cy);
     bounds[5] = Math.max(bounds[5], az, bz, cz);
+    }
     batch[used++] = ax;
     batch[used++] = ay;
     batch[used++] = az;
@@ -373,6 +389,10 @@ void main(){color=vec4(ink.rgb,ink.a*fade);}`,
     gl.polygonOffset(1, 1);
     const meshPass = () => {
       for (const entry of buffers) {
+        gl.uniformMatrix3fv(uniforms.partRotation, false, entry.part.rotation);
+        gl.uniform3fv(uniforms.partTranslation, entry.part.assembled.translation);
+        gl.uniform3fv(uniforms.explosion, assembly ? assemblyOffset(entry.part.motionBounds.motion, assemblyControls.progress) : entry.part.explode);
+        gl.uniform3fv(uniforms.partColor, entry.part.rgb);
         gl.bindBuffer(gl.ARRAY_BUFFER, entry.buffer);
         gl.vertexAttribPointer(p, 3, gl.FLOAT, false, 24, 0);
         gl.vertexAttribPointer(n, 3, gl.FLOAT, false, 24, 12);
@@ -417,8 +437,17 @@ void main(){color=vec4(ink.rgb,ink.a*fade);}`,
     onOpen(sourcePort, sourceSize) {
       port = sourcePort;
       size = sourceSize;
-      sourceDecoder = createStlDecoder({
+      sourceDecoder = (assembly ? createAssemblyDecoder : createStlDecoder)({
         size,
+        onPart(part) {
+          upload();
+          currentPart = { ...part, motionBounds: assemblyMotions.get(part.id), rotation: assemblyRotation(part.assembled.rotation), rgb: [1,3,5].map((i) => parseInt(part.color.slice(i,i+2),16)/255) };
+        },
+        onManifest(manifest) {
+          assemblyMotions = compileAssemblyMotion(manifest);
+          assemblyUnits = manifest.units;
+          renderAssemblyInfo(manifest);
+        },
         onTriangle: triangle,
         onProgress(count, bytes) {
           status.textContent = `${count.toLocaleString()} triangles decoded · ${((bytes / size) * 100).toFixed(0)}% received`;
@@ -450,6 +479,7 @@ void main(){color=vec4(ink.rgb,ink.a*fade);}`,
       upload();
       batch = null;
       ended = true;
+      if (assembly) for (const control of document.querySelectorAll(".assembly-controls input, .assembly-controls button")) control.disabled = false;
       const dimensions = [0, 1, 2]
         .map((k) => (bounds[k + 3] - bounds[k]).toFixed(2))
         .join(" × ");
@@ -457,7 +487,7 @@ void main(){color=vec4(ink.rgb,ink.a*fade);}`,
       document.querySelector("#info-count").textContent =
         `${sourceDecoder.count.toLocaleString()} source triangles · 100% retained`;
       document.querySelector("#dimensions").textContent =
-        `${dimensions} model units`;
+        `${dimensions} ${assembly ? assemblyUnits : "model units"}`;
       document.querySelector("#source-size").textContent =
         `${(size / 1048576).toFixed(1)} MiB source · face normals`;
       document.querySelector("#waiting").hidden = true;
@@ -614,7 +644,7 @@ window.addEventListener("message", (event) => {
   sourcePort.postMessage({ type: "connected" });
   const ui = createStlStreamUI(sourcePort, event.data.size);
   ui.start(() => {
-    try { initializeStlRenderer(event, ui); }
+    try { if (isAssemblyPreview) loadAssemblySource(event, ui); else initializeStlRenderer(event, ui); }
     catch (error) { sourcePort.postMessage({ type: "error", error: error.message || String(error) }); }
   });
 });

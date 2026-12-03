@@ -65,14 +65,14 @@ describe("single CLI-backed modeling extension", () => {
     const contribute = vi.fn();
     const context = { cwd: "/workspace", ui: { web: { capabilities: { slots: ["artifact-preview", "artifact-action"], kinds: ["rendered"] }, contribute } } };
     handlers.get("session_start")!({}, context);
-    expect(contribute.mock.calls.map(c => c[0])).toEqual(["gcode-viewer.preview", "stl-viewer.preview", "3d-modeling.slice"]);
+    expect(contribute.mock.calls.map(c => c[0])).toEqual(["gcode-viewer.preview", "stl-viewer.preview", "assembly-viewer.preview", "3d-modeling.slice"]);
     const sliceAction = contribute.mock.calls.find(c => c[0] === "3d-modeling.slice")![1];
     mocks.sliceStl.mockResolvedValue({ url: "/api/artifacts/model.gcode", bytes: 123 });
     const rendered = await sliceAction.render({ context: { name: "model.stl", path: "/api/artifacts/model.stl" } });
     expect(mocks.sliceStl).toHaveBeenCalledWith(expect.anything(), "/workspace", expect.objectContaining({ input: "model.stl", output: "model.gcode" }));
     expect(rendered.markdown).toContain("/api/artifacts/model.gcode");
     handlers.get("session_shutdown")!({}, context);
-    expect(contribute.mock.calls.slice(-3).map(c => [c[0], c[1]])).toEqual([["gcode-viewer.preview", undefined], ["stl-viewer.preview", undefined], ["3d-modeling.slice", undefined]]);
+    expect(contribute.mock.calls.slice(-4).map(c => [c[0], c[1]])).toEqual([["gcode-viewer.preview", undefined], ["stl-viewer.preview", undefined], ["assembly-viewer.preview", undefined], ["3d-modeling.slice", undefined]]);
   });
 
   it("does not require browser UI to register the CLI tool", () => {

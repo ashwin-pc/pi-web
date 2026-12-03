@@ -127,6 +127,104 @@ Measured on the exact 207,486,284-byte, 4,149,724-triangle angel: 90,776 crease 
 
 On desktop and mobile, every STL renderer waits for **Load 3D preview** inside its sandboxed iframe. The actual source size is shown for all models; only sources above 20 MiB show the substantial-memory/tab-crash warning. Historical previews do not eagerly consume GPU contexts or full-source bandwidth. This is not a hard resource budget: explicitly loading many models can still exhaust device limits. Only a one-byte metadata probe happens before confirmation: no full-file loading, parsing or GPU allocation. The renderer announces that it is connected while waiting for consent, so taking more than 15 seconds to decide does not trigger the boot timeout. The extension owns loading progress, triangle/GPU diagnostics and model-specific controls; core handles only generic byte transport and lifetime. **Unload** releases the iframe and GPU memory through the generic release intent; reopening obtains a fresh selection and requires confirmation again. The extension enforces its own one-worker limit independently of other preview extensions.
 
+## Assembly animation (`.assembly.json`)
+
+The same WebGL2 renderer supports versioned assemblies with independently named,
+colored STL parts. Select a manifest, then **Load 3D preview**. Scrub continuously
+between assembled and exploded, Play/Pause, Reverse direction, or choose either
+endpoint. Scrubbing pauses playback; playback stops at endpoints and never starts
+automatically (including reduced-motion users). Orbit/pan/zoom remain available.
+Fit changes only the camera; the initial fit covers the complete motion envelope.
+Transforms are shader uniforms: scrubbing never reloads or reuploads geometry.
+Feature outlines are not available for assemblies; ordinary STL previews retain
+all their existing behavior.
+
+```json
+{
+  "format": "pi-assembly",
+  "version": 1,
+  "units": "mm",
+  "upAxis": "z",
+  "parts": [{
+    "id": "cover",
+    "name": "Removable cover",
+    "src": "stl/cover.stl",
+    "color": "#97aaca",
+    "assembled": {"translation": [0, 0, 0], "rotation": [0, 0, 0, 1]},
+    "explode": [0, 0, 45]
+  }]
+}
+```
+
+Version 1 uses right-handed coordinates, unit quaternions in **[x,y,z,w]** order,
+no scale, and world-axis explosion displacements. Position is
+`R * sourcePosition + translation + progress * explode`; normals use `R` only.
+All parts share declared units (`mm`, `cm`, `m`, `in`) and up axis (`z`, `y`).
+Omitted assembled transforms and explosion default to identity/zero. Exported
+STLs already in assembly coordinates should use identity, not a second placement.
+Use separate manifests for mutually exclusive guide/configuration variants.
+Unknown fields, duplicate IDs, invalid colors/nonfinite transforms and nonunit
+quaternions fail validation. Names are plain text. Up to 64 parts and a 64 KiB
+manifest are allowed; the complete derived package is limited to 128 MiB.
+
+### Hierarchical, staged motion
+
+Version 1 optionally accepts `groups`; parts reference a group with `group`.
+Groups require `name`, `explode`, and `interval: [start, end]`; parts may omit
+`interval` for the default `[0, 1]`. For example,
+add these groups and fields to the cover example above:
+
+```json
+{
+  "groups": [
+    {"id": "station", "name": "Station", "explode": [0, 0, 30], "interval": [0, 0.3]},
+    {"id": "branch", "name": "Side branch", "parent": "station", "explode": [60, 20, 0], "interval": [0.3, 0.7]}
+  ],
+  "parts": [{
+    "id": "cover", "name": "Removable cover", "src": "stl/cover.stl", "color": "#97aaca",
+    "group": "branch", "explode": [0, 0, 45], "interval": [0.7, 1]
+  }]
+}
+```
+
+This fragment supplements the required `format`, `version`, `units`, and `upAxis`.
+At progress `t`, each node contributes `explode * clamp((t-start)/(end-start),0,1)`.
+A part's displacement is the sum of its own contribution and every ancestor's.
+Intervals use the **global progress**, not progress relative to the parent. They
+may overlap: set a parent's interval to `[0, 0.65]` and its child's to `[0.35, 1]`
+to start the child while the parent is still moving. Both contributions are active
+between 35% and 65%; nesting does not impose serial playback. This avoids a
+stop-then-start handoff without changing the linear interpolation or adding easing.
+All offsets use **world axes in the manifest's declared units** (use `mm` for
+millimetres); neither part rotation nor a parent rotates these offsets. Groups
+have no placement or rotation. Part `explode` is a local *additive contribution*,
+not a duplicate final-total displacement. Existing flat manifests retain their
+original linear motion. Reverse and scrub evaluate the same deterministic path.
+The hierarchy is shown as collapsible groups in model information. Exact bounds
+include every interval boundary, including intermediate overshoot when parent
+and child offsets oppose one another. Motion is schematic, not a collision-free
+or mechanically validated disassembly plan.
+
+Group IDs and part IDs share one unique namespace. At most 64 groups, 64 parts,
+and 16 group levels are allowed; missing references, cycles, nonfinite or
+out-of-range components (absolute maximum 1,000,000), and intervals not satisfying
+`0 <= start < end <= 1` are rejected. Group fields `name`, `explode`, and `interval` cannot be omitted or null.
+Resource authority and cancellation are unchanged.
+
+This is an extension-owned **derived package**, not arbitrary child fetch access.
+The host streams only the selected manifest. After consent, the trusted derive
+handler reads its core-bound source and validates every listed resource under
+both the registering session's canonical `.pi/web/artifacts` root and the selected
+manifest directory. Only plain manifest-relative STL paths are accepted: no URLs,
+absolute paths, dot segments, percent escapes, backslashes or symlinks. The iframe
+never receives filesystem paths, credentials, or resource-selection authority.
+All parts are preflighted before streaming the package; no partial assembly is
+presented as complete. File identities are checked after copying, cancellation
+is checked between bounded reads, and core invalidates changed selected sources.
+There is no shared assembly cache. As with core artifact reads, this is not a
+filesystem snapshot against hostile concurrent local writers. Missing parts
+identify the manifest part ID without exposing host filesystem paths.
+
 ## Security and limits
 
 Artifact paths are decoded, validated, and checked by real path to prevent traversal and symlink escapes. Screenshot and slicing writes use pi's canonical per-file mutation queue, temporary files, and atomic rename so they coordinate with built-in `write` and `edit` tools. G-code previews accept at most 12 MB and retain roughly 50,000 compact, quantized path segments, with feature quotas that preserve about 48 or more samples per external-perimeter run. Separate Layer/Z and in-layer Move controls provide source-line detail, while Layer and Accumulated display modes keep shells readable. The viewer includes all source layer markers, G2/G3 arc tessellation, object/bed framing, the complete start/purge track, a physical 180 × 180 mm Prusa MINI bed at Z=0, feature colors, travel/full-track toggles, and unrestricted above/below-bed orbit. STL previews opt into the host's selected-artifact binary stream. Existing authenticated, session-scoped artifact routes stream from disk; credentials never enter the opaque sandbox. A private MessageChannel transfers at most two acknowledged 1 MiB chunks (a 2 MiB credit window). `stl-runtime.js` decodes binary or line-oriented ASCII STL incrementally, uploads fixed 8,192-triangle GPU batches and retains no full CPU-side mesh. The HTML response remains below 1 MB regardless of STL size. GPU storage is roughly 72 bytes per triangle (about 285 MiB for 4.15 million triangles), plus browser/driver overhead; device limits can still cause failure or a tab crash. Non-finite coordinates, incomplete models and GPU allocation errors fail visibly rather than dropping triangles. No former 20 MB source limit or automatic simplification remains. Host and extension must be upgraded together; older hosts do not supply this opt-in stream. Slicing accepts a 64 MB STL and caps generated G-code at 256 MB with a three-minute timeout.
