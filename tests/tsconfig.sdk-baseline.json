@@ -18,6 +18,8 @@
     "scripted-provider-markdown-protocol.test.ts",
     "scripted-provider-tree-protocol.test.ts",
     "scripted-provider-reveal-protocol.test.ts",
+    "helpers/supervisorReadinessDiagnostics.ts",
+    "supervisor-readiness-diagnostics.test.ts",
     "session-scripted-provider-http.test.ts",
     "session-scripted-provider-bindings.test.ts",
     "e2e/sdk-provider-bindings.spec.ts",
