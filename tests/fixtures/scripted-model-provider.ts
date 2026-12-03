@@ -2,7 +2,7 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createAssistantMessageEventStream, getCurrentTools, Type, type AssistantMessage, type Model, type Api, type TranscriptContext, type SimpleStreamOptions, type ToolCall } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI, type ExtensionContext, type InputEvent, type InputEventResult, type ProviderConfig } from "@earendil-works/pi-coding-agent";
-import { API, MODEL, PROVIDER, TOOLS, scriptedProviderMetadataConfig, ScriptedControl, verifyScriptedControlOwner, checkSignal, plans, seededPlan, inputForRequest, isQueueScenario, streamFollowSeed, sessionKey, type Scenario, type AttemptReceipt } from "./scriptedProviderControl.js";
+import { API, MODEL, PROVIDER, TOOLS, scriptedProviderMetadataConfig, ScriptedControl, verifyScriptedControlOwner, checkSignal, plans, seededPlan, inputForRequest, isQueueScenario, isQuoteScenario, quotePlans, adjacentTextParts, streamFollowSeed, sessionKey, type Scenario, type AttemptReceipt } from "./scriptedProviderControl.js";
 
 export function fixtureModelState(model: Pick<Model<Api>, "id" | "provider" | "api"> | undefined): "absent" | "expected" | "unexpected" {
   return !model ? "absent" : model.id === MODEL && model.provider === PROVIDER && model.api === API ? "expected" : "unexpected";
@@ -55,6 +55,19 @@ export function assertQueuedContext(messages: TranscriptContext["messages"], req
       || item.provider !== PROVIDER || item.model !== MODEL || item.api !== API) throw new Error("Missing completed queued assistant context");
   }
 }
+export function assertQuotedContext(messages: TranscriptContext["messages"], scenario: Scenario, expectedInputs: readonly string[]): void {
+  if (!isQuoteScenario(scenario) || expectedInputs.length < 1 || expectedInputs.length > quotePlans[scenario].requests
+    || expectedInputs[0] !== streamFollowSeed.input || (scenario === "quotePairs" && expectedInputs.length > 1 && expectedInputs[1] !== "Create another response")) throw new Error("Invalid finite quote context plan");
+  const turns = messages.filter(item => item.role !== "system");
+  if (turns.length !== expectedInputs.length * 2 - 1) throw new Error("Unexpected quote context length");
+  for (let index = 0; index < turns.length; index++) {
+    const item = turns[index]!;
+    if (index % 2 === 0) {
+      if (item.role !== "user" || text(item.content) !== expectedInputs[index / 2]) throw new Error("Unexpected quote user context");
+    } else if (item.role !== "assistant" || item.stopReason !== "stop" || item.provider !== PROVIDER || item.api !== API || item.model !== MODEL
+      || text(item.content) !== (index === 1 ? streamFollowSeed.final : "Mock response.")) throw new Error("Missing actual completed quote history");
+  }
+}
 function payloadText(value: unknown, maximum = 512): string {
   if (typeof value !== "object" || value === null || !("text" in value) || typeof value.text !== "string" || value.text.length > maximum) throw new Error("Unsupported fixture payload replacement");
   return value.text;
@@ -104,7 +117,7 @@ export function makeScriptedStream(control: ScriptedControl) {
         if (!control.has(sessionId, 1, "input")) throw new Error("No public input admission");
         const users = context.messages.filter(item => item.role === "user");
         const lastUser = users.at(-1);
-        const expected = inputForRequest(binding.scenario, request);
+        const expected = control.expectedInput(sessionId, request);
         if (!lastUser || text(lastUser.content) !== expected) throw new Error("Unexpected context marker");
         if (isQueueScenario(binding.scenario)) {
           assertQueuedContext(context.messages, request, binding.scenario);
@@ -113,7 +126,10 @@ export function makeScriptedStream(control: ScriptedControl) {
             control.mark(sessionId, request, "context");
           }
         }
-        let finalText: string = plan.final;
+        if (isQuoteScenario(binding.scenario)) assertQuotedContext(context.messages, binding.scenario,
+          Array.from({ length: request }, (_, index) => control.expectedInput(sessionId!, index + 1)));
+        let finalText: string = isQuoteScenario(binding.scenario) && request === 1 ? streamFollowSeed.final : plan.final;
+        if (isQuoteScenario(binding.scenario) && request > 1) control.mark(sessionId, request, "context");
         const seeded = seededPlan(binding.scenario);
         if (seeded) {
           assertSeededContext(context.messages, request, binding.scenario);
@@ -140,7 +156,7 @@ export function makeScriptedStream(control: ScriptedControl) {
         const payload = { text: finalText };
         const replacement = await payloadHook(options, payload, model, control.remaining());
         finalText = payloadText(replacement === undefined ? payload : replacement,
-          binding.scenario === "streamFollow" && request === 1 ? streamFollowSeed.final.length : 512);
+          (binding.scenario === "streamFollow" || isQuoteScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final.length : 512);
         checkSignal(options?.signal);
         // There is no HTTP response; do not fabricate an onResponse callback.
         if (binding.scenario === "providerError") throw new Error("fixture provider failure");
@@ -160,7 +176,16 @@ export function makeScriptedStream(control: ScriptedControl) {
           await control.waitGate(sessionId, request, "model", options?.signal); checkSignal(options?.signal);
           stream.push({ type: "thinking_end", contentIndex: 0, content: thought.thinking, partial: output }); thinkingOpen = false;
         }
-        if ((binding.scenario === "tool" || binding.scenario === "toolError") && request === 1) {
+        if (binding.scenario === "markdownAdjacent") {
+          if (finalText !== adjacentTextParts.join("\n\n")) throw new Error("Adjacent immutable text replacement refused");
+          for (const [contentIndex, value] of adjacentTextParts.entries()) {
+            const block = { type: "text" as const, text: "" }; output.content.push(block);
+            stream.push({ type: "text_start", contentIndex, partial: output }); block.text = value;
+            stream.push({ type: "text_delta", contentIndex, delta: value, partial: output });
+            stream.push({ type: "text_end", contentIndex, content: value, partial: output });
+          }
+          output.stopReason = "stop";
+        } else if ((binding.scenario === "tool" || binding.scenario === "toolError") && request === 1) {
           const toolCall: ToolCall = { type: "toolCall", id: `fixture-${sessionId}`, name: binding.scenario === "tool" ? "fixture_echo" : "fixture_fail", arguments: {} };
           output.content.push(toolCall); stream.push({ type: "toolcall_start", contentIndex: 0, partial: output });
           toolCall.arguments = { value: "synthetic" };
@@ -223,6 +248,10 @@ export function fixtureInputGuard(
     assertFixtureModel(ctx.model); assertFixtureTools(pi.getActiveTools());
     const binding = control.binding(id);
     if (pi.getSessionName() !== binding.name || event.images?.length) return { action: "handled" };
+    if (isQuoteScenario(binding.scenario)) {
+      if (event.streamingBehavior !== undefined || control.busy(id) || !ctx.isIdle()) return { action: "handled" };
+      control.admitQuotedInput(id, event.text); return { action: "continue" };
+    }
     if (isQueueScenario(binding.scenario)) {
       if (event.streamingBehavior !== undefined) {
         if (ctx.isIdle()) return { action: "handled" };

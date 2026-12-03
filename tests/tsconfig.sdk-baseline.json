@@ -12,6 +12,7 @@
     "scripted-model-provider.test.ts",
     "scripted-provider-wait-completion.test.ts",
     "scripted-provider-resource-policy.test.ts",
+    "scripted-provider-quote-protocol.test.ts",
     "session-scripted-provider-http.test.ts",
     "session-scripted-provider-bindings.test.ts",
     "e2e/sdk-provider-bindings.spec.ts",
@@ -20,7 +21,9 @@
     "e2e/sdk-composer-runtime-bindings.spec.ts",
     "e2e/sdk-session-runtime-bindings.spec.ts",
     "e2e/sdk-pending-input-bindings.spec.ts",
-    "e2e/sdk-stream-follow-bindings.spec.ts"
+    "e2e/sdk-stream-follow-bindings.spec.ts",
+    "e2e/sdk-quote-bindings.spec.ts",
+    "e2e/sdk-adjacent-content-bindings.spec.ts"
   ],
   "exclude": []
 }

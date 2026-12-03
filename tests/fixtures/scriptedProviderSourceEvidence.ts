@@ -16,6 +16,7 @@ const MAX_INVENTORY = 1024 * 1024;
 const REQUIRED_BINDINGS = [
   "tests/scripted-provider-wait-completion.test.ts",
   "tests/scripted-provider-resource-policy.test.ts",
+  "tests/scripted-provider-quote-protocol.test.ts",
   "tests/session-scripted-provider-bindings.test.ts",
   "tests/e2e/sdk-provider-bindings.spec.ts",
   "tests/e2e/helpers/scriptedProviderPage.ts",
@@ -26,6 +27,8 @@ const REQUIRED_BINDINGS = [
   "tests/e2e/sdk-session-runtime-bindings.spec.ts",
   "tests/e2e/sdk-pending-input-bindings.spec.ts",
   "tests/e2e/sdk-stream-follow-bindings.spec.ts",
+  "tests/e2e/sdk-quote-bindings.spec.ts",
+  "tests/e2e/sdk-adjacent-content-bindings.spec.ts",
 ] as const;
 export interface SourceEntry { readonly path: string; readonly mode: string; readonly bytes: number; readonly sha256: string }
 export interface SourceSnapshot { readonly root: string; readonly head: string; readonly digest: string; readonly entries: readonly SourceEntry[] }
