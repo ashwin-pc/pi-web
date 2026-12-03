@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import WebSocket from "ws";
 import { dirname, isAbsolute, join } from "node:path";
 import { setImmediate as nextImmediate } from "node:timers/promises";
+import { isRevealScenario, revealPlans, revealFinal } from "./scriptedProviderReveal.js";
 import { isMarkdownScenario, markdownRead, markdownToolCallId, streamingMarkdownFixtureBlocks, type MarkdownScenario } from "./scriptedProviderMarkdown.js";
 import { API, MODEL, PROVIDER, TOOLS, scriptedModelsConfig, ScriptedControl, plans, seededPlan, inputForRequest, isRuntimeScenario, isQueueScenario, isQuoteScenario, quotePlans, quoteAttachments, quoteSelectionFromSnapshot, assertQuoteInput, streamFollowSeed, queuePlans, sessionKey, providerTreeError, isMessageActionsScenario, type MessageActionsScenario, type QuoteScenario, type QuoteSelection, type QueueInputReceipt, type Binding, type Scenario, type RoleName, type RuntimeScenario } from "./scriptedProviderControl.js";
 import { assertScriptedSourceUnchanged, captureScriptedSource, scriptedProjectRoot, type SourceSnapshot } from "./scriptedProviderSourceEvidence.js";
@@ -873,6 +874,23 @@ export class ScriptedProviderHostApp {
     if (older.sessionId === current.sessionId) throw new Error("Runtime roles must be distinct actual allocations");
     await this.seedHistory(older);
     return Object.freeze({ current, older });
+  }
+  async revealDrain(binding: Binding): Promise<void> {
+    if (!isRevealScenario(binding.scenario)) throw new Error("Not a finite reveal profile");
+    await this.control.waitMarker(binding.sessionId, 1, "done"); await this.preflight(binding);
+    const state = await this.idle(binding.sessionId, true); const queue = record(state.queue);
+    if (!Array.isArray(queue.steering) || !Array.isArray(queue.followUp) || queue.steering.length || queue.followUp.length) throw new Error("Reveal unexpectedly queued");
+    const attempts = this.control.attempts();
+    if (attempts.length !== 1 || attempts[0]?.sessionId !== binding.sessionId || attempts[0].admitted !== 1 || attempts[0].outcome !== "done"
+      || !this.control.has(binding.sessionId, 1, "input") || !this.control.has(binding.sessionId, 1, "context")
+      || this.control.has(binding.sessionId, 1, "error") || this.control.has(binding.sessionId, 1, "aborted")) throw new Error("Unexpected reveal callback/context accounting");
+    const messages = rows((await this.messages(binding.sessionId)).messages).filter(item => item.role !== "system");
+    const user = messages[0]; const assistant = messages[1]; const raw = record(assistant?.raw);
+    if (messages.length !== 2 || user?.role !== "user" || user.text !== revealPlans[binding.scenario].input || assistant?.role !== "assistant"
+      || typeof user.entryId !== "string" || typeof assistant.entryId !== "string" || assistant.parentEntryId !== user.entryId
+      || raw.stopReason !== "stop" || raw.provider !== PROVIDER || raw.model !== MODEL || raw.api !== API
+      || JSON.stringify(raw.content) !== JSON.stringify([{ type: "text", text: revealFinal(binding.scenario) }])
+      || assistant.text !== revealFinal(binding.scenario)) throw new Error("Actual SDK reveal history/content mismatch");
   }
   private readonly messageActionSeeds = new Map<string, { readonly user: string; readonly assistant: string }>();
   private readonly messageActionResets = new Set<string>();

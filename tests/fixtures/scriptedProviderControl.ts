@@ -5,6 +5,8 @@ import { attachmentFence, serializeAttachmentMarkup, type QuoteReplyMessageAttac
 
 import { isMarkdownScenario, markdownPlans, streamingMarkdownFixtureBlocks } from "./scriptedProviderMarkdown.js";
 
+import { revealPlans, revealFinal, isRevealScenario } from "./scriptedProviderReveal.js";
+
 export const PROVIDER = "pi-web-scripted-baseline";
 export const MODEL = "finite-v1";
 export const API = "pi-web-scripted-baseline-v1";
@@ -58,6 +60,10 @@ export const plans = Object.freeze({
   quoteEditor: Object.freeze({ input: "Can you add image attachments?", final: "Mock response." }),
   quoteCollapsed: Object.freeze({ input: "Can you add image attachments?", final: "Mock response." }),
   quotePairs: Object.freeze({ input: "Can you add image attachments?", final: "Mock response." }),
+  revealFade: Object.freeze({ input: revealPlans.revealFade.input, final: revealFinal("revealFade") }),
+  revealRapid: Object.freeze({ input: revealPlans.revealRapid.input, final: revealFinal("revealRapid") }),
+  revealDuplicate: Object.freeze({ input: revealPlans.revealDuplicate.input, final: revealFinal("revealDuplicate") }),
+  revealReference: Object.freeze({ input: revealPlans.revealReference.input, final: revealFinal("revealReference") }),
   markdownCorePaced: Object.freeze({ input: markdownPlans.markdownCorePaced.input, final: streamingMarkdownFixtureBlocks[1] }),
   markdownCoreBursty: Object.freeze({ input: markdownPlans.markdownCoreBursty.input, final: streamingMarkdownFixtureBlocks[1] }),
   markdownSelectionPaced: Object.freeze({ input: markdownPlans.markdownSelectionPaced.input, final: streamingMarkdownFixtureBlocks[1] }),
@@ -138,6 +144,10 @@ export function seededPlan(scenario: Scenario): SeededPlan | undefined {
   return undefined;
 }
 export function inputForRequest(scenario: Scenario, request: number): string {
+  if (isRevealScenario(scenario)) {
+    if (request !== 1) throw new Error("Invalid finite reveal request ordinal");
+    return revealPlans[scenario].input;
+  }
   if (isMessageActionsScenario(scenario)) {
     if (request !== 1 && request !== 2) throw new Error("Invalid message action request ordinal");
     return request === 1 ? streamFollowSeed.input : plans[scenario].input;
