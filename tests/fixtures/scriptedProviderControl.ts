@@ -1,0 +1,632 @@
+import { randomUUID } from "node:crypto";
+import { constants, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, opendirSync, readSync, realpathSync, writeFileSync, linkSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
+
+export const PROVIDER = "pi-web-scripted-baseline";
+export const MODEL = "finite-v1";
+export const API = "pi-web-scripted-baseline-v1";
+export const syntheticProviderMetadata = Object.freeze({
+  provider: PROVIDER, name: "Synthetic fixture only", api: API, baseUrl: "https://scripted.invalid", apiKey: "synthetic-not-a-credential",
+  model: Object.freeze({ id: MODEL, name: "Finite synthetic fixture", reasoning: false,
+    input: Object.freeze<Array<"text" | "image">>(["text"]), contextWindow: 200_000, maxTokens: 1024,
+    cost: Object.freeze({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }) }),
+});
+/** Fresh mutable SDK/config values, both derived from the same immutable finite metadata. */
+export function scriptedProviderMetadataConfig() {
+  const value = syntheticProviderMetadata;
+  const cost: { input: number; output: number; cacheRead: number; cacheWrite: number } = { ...value.model.cost };
+  return { name: value.name, api: value.api, baseUrl: value.baseUrl, apiKey: value.apiKey,
+    models: [{ ...value.model, input: [...value.model.input], cost }] };
+}
+export function scriptedModelsConfig() { return { providers: { [syntheticProviderMetadata.provider]: scriptedProviderMetadataConfig() } }; }
+export const TOOLS = ["fixture_echo", "fixture_fail"] as const;
+export const plans = Object.freeze({
+  plain: Object.freeze({ input: "fixture:plain", final: "Plain fixture complete." }),
+  legacyAbort: Object.freeze({ input: "slow background task", final: "Prefix — **雪🙂**\nTail complete." }),
+  routingRoot: Object.freeze({ input: "Can you add image attachments?", final: "Current routing setup complete.", secondInput: "slow background task", secondFinal: "Prefix — **雪🙂**\nTail complete." }),
+  routingOlder: Object.freeze({ input: "Review the mobile composer layout", final: "Older routing setup complete." }),
+  quietRuntime: Object.freeze({ input: "quiet runtime", final: "Mock response." }),
+  slowBackground: Object.freeze({ input: "slow background task", final: "Mock response." }),
+  quietBackground: Object.freeze({ input: "slow quiet runtime background task", final: "Mock response." }),
+  quietForeground: Object.freeze({ input: "slow quiet runtime foreground task", final: "Mock response." }),
+  budgetRegression: Object.freeze({ input: "budget regression", final: "Mock response." }),
+  slowTask: Object.freeze({ input: "slow running task", final: "Prefix — **雪🙂**\nTail complete." }),
+  thinkingCard: Object.freeze({ input: "please show a thinking card", heading: "**Inspecting request**\n\n", body: "First I will inspect the request and decide what to answer.", final: "Final answer after thinking." }),
+  markdown: Object.freeze({ input: "please return markdown", final: "Here is **bold** markdown.\n\n- one\n- two\n\n```ts\nconst answer = 42;\n```" }),
+  htmlInteractive: Object.freeze({ input: "please return html preview", final: "Interactive result:\n\n```html-preview\n<style>body{margin:8px}.widget{display:inline-block;width:240px;background:#eef;padding:8px}#more{height:180px}</style><div class=\"widget\"><button onclick=\"more.hidden=!more.hidden\">Toggle</button><span id=\"ran\">waiting</span><div id=\"more\" hidden></div></div><script>ran.textContent='script ran'</script>\n```" }),
+  htmlStable: Object.freeze({ input: "please return stable html preview", final: "Stable previews:\n\n```html-preview\n<style>html,body{margin:0}.full{box-sizing:border-box;width:100%;padding:12px;background:#eef}</style><div class=\"full\">Full-width preview</div>\n```\n\n```html-preview\nBare preview text\n```" }),
+  mermaidValid: Object.freeze({ input: "please return mermaid", final: "Here is a Mermaid diagram:\n\n```mermaid\ngraph TD\n  A[Default dark node] --> B[Pastel node]\n  style B fill:#dbeafe\n```" }),
+  mermaidInvalid: Object.freeze({ input: "please return invalid mermaid", final: "Here is an invalid Mermaid diagram:\n\n```mermaid\ngraph TD\n  A --> B\n  A -->\n```" }),
+  stream: Object.freeze({ input: "fixture:stream", final: "Prefix — **雪🙂**\nTail complete." }),
+  tool: Object.freeze({ input: "fixture:tool", final: "Echo verified." }),
+  toolError: Object.freeze({ input: "fixture:tool-error", final: "Tool failure verified." }),
+  providerError: Object.freeze({ input: "fixture:provider-error", final: "fixture provider failure" }),
+  abort: Object.freeze({ input: "fixture:abort", final: "Prefix — **雪🙂**\nTail complete." }),
+  twoTurn: Object.freeze({ input: "fixture:first", final: "First retained." }),
+  queueSteer: Object.freeze({ input: "slow queue demo", final: "Mock response." }),
+  queueRefresh: Object.freeze({ input: "slow queue demo", final: "Mock response." }),
+  queueFollowUp: Object.freeze({ input: "slow queue demo", final: "Mock response." }),
+  queueThree: Object.freeze({ input: "slow queue demo", final: "Mock response." }),
+  streamFollow: Object.freeze({ input: "slow pending tool refresh", final: "Let me check that for you." }),
+});
+export type Scenario = keyof typeof plans;
+export const queuePlans = Object.freeze({
+  queueSteer: Object.freeze({ mode: "steer" as const, inputs: Object.freeze(["steer it this way"]) }),
+  queueRefresh: Object.freeze({ mode: "steer" as const, inputs: Object.freeze(["keep this queued through refresh"]) }),
+  queueFollowUp: Object.freeze({ mode: "followUp" as const, inputs: Object.freeze(["summarize after that"]) }),
+  queueThree: Object.freeze({ mode: "steer" as const, inputs: Object.freeze(["first queued steer", "second queued steer", "third queued steer"]) }),
+});
+export type QueueScenario = keyof typeof queuePlans;
+export function isQueueScenario(value: unknown): value is QueueScenario { return typeof value === "string" && Object.hasOwn(queuePlans, value); }
+export interface QueueInputReceipt { readonly version: 1; readonly nonce: string; readonly sessionId: string; readonly sequence: number; readonly mode: "steer" | "followUp"; readonly text: string }
+export const runtimeScenarios = ["slowBackground", "quietBackground", "quietForeground"] as const;
+export type RuntimeScenario = typeof runtimeScenarios[number];
+export function isRuntimeScenario(value: unknown): value is RuntimeScenario { return typeof value === "string" && (runtimeScenarios as readonly string[]).includes(value); }
+export const roleNames = Object.freeze({ current: "Current mock session", older: "Older mock session" });
+export type RoleName = keyof typeof roleNames;
+function isRoleName(value: unknown): value is RoleName { return value === "current" || value === "older"; }
+export const streamFollowSeed = Object.freeze({ input: "Can you add image attachments?",
+  final: ("## Image attachment support\n\nImage attachment support is **enabled**.\n\n- Upload images\n- Preview images\n\n```ts\nconst enabled = true;\n```\n\n").repeat(18) });
+export interface SeededPlan { readonly seedInput: string; readonly seedFinal: string; readonly bodyInput: string; readonly bodyFinal: string; readonly gate: "prefix" | "before-final" }
+/** Finite canonical history protocol shared by old routing and new role cases. */
+export function seededPlan(scenario: Scenario): SeededPlan | undefined {
+  if (scenario === "routingRoot") return { seedInput: plans.routingRoot.input, seedFinal: plans.routingRoot.final, bodyInput: plans.routingRoot.secondInput, bodyFinal: plans.routingRoot.secondFinal, gate: "prefix" };
+  if (scenario === "streamFollow") return { seedInput: streamFollowSeed.input, seedFinal: streamFollowSeed.final, bodyInput: plans.streamFollow.input, bodyFinal: plans.streamFollow.final, gate: "before-final" };
+  if (isRuntimeScenario(scenario)) return { seedInput: plans.routingRoot.input, seedFinal: plans.routingRoot.final, bodyInput: plans[scenario].input, bodyFinal: plans[scenario].final, gate: "before-final" };
+  return undefined;
+}
+export function inputForRequest(scenario: Scenario, request: number): string {
+  if (isQueueScenario(scenario)) {
+    if (!Number.isSafeInteger(request) || request < 1 || request > queuePlans[scenario].inputs.length + 1) throw new Error("Invalid queue request ordinal");
+    return request === 1 ? plans[scenario].input : queuePlans[scenario].inputs[request - 2]!;
+  }
+  if (request !== 1 && request !== 2) throw new Error("Invalid input request ordinal");
+  const seeded = seededPlan(scenario);
+  return seeded ? request === 1 ? seeded.seedInput : seeded.bodyInput : scenario === "twoTurn" && request === 2 ? "fixture:second" : plans[scenario].input;
+}
+const markers = ["loaded", "input", "request", "prefix", "held", "thinking-prefix", "tool-partial", "tool-final", "tool-result", "context", "done", "error", "aborted", "refused", "sdk-tool-start", "sdk-tool-update", "sdk-tool-end", "session-start-entered", "startup-model-absent", "startup-model-expected", "startup-model-unexpected", "startup-tools-verified"] as const;
+export type Marker = typeof markers[number];
+export type Gate = "model" | "tool" | "finish";
+export interface RootIdentity { readonly dev: number; readonly ino: number; readonly uid: number }
+export interface Binding { readonly version: 1; readonly nonce: string; readonly sessionId: string; readonly scenario: Scenario; readonly name: string; readonly role?: RoleName }
+export interface LoadedReceipt { readonly version: 1; readonly nonce: string; readonly sessionId: string; readonly provider: string; readonly model: string; readonly api: string; readonly extensionPath: string }
+export type AttemptOutcome = "started" | "done" | "error" | "aborted" | "refused";
+export interface AttemptReceipt { readonly version: 1; readonly nonce: string; readonly attempt: number; readonly sessionId: string | null; readonly outcome: AttemptOutcome; readonly admitted: number | null }
+function attemptNumber(value: number): number { if (!Number.isSafeInteger(value) || value < 1 || value > 64) throw new Error("Attempt receipt bound"); return value; }
+function gateKey(value: unknown): Gate { if (value !== "model" && value !== "tool" && value !== "finish") throw new Error("Unknown fixture gate"); return value; }
+const MAX_BYTES = 4096;
+const markerNames: readonly string[] = markers;
+export function sessionKey(value: string): string {
+  if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value)) throw new Error("Invalid actual session ID");
+  return value;
+}
+export function isScenario(value: unknown): value is Scenario { return typeof value === "string" && Object.hasOwn(plans, value); }
+function object(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null && !Array.isArray(value); }
+function ordinal(value: number): number { if (value !== 1 && value !== 2) throw new Error("Invalid request ordinal"); return value; }
+export function checkSignal(signal?: AbortSignal): void { if (signal?.aborted) throw new Error("fixture aborted"); }
+
+const OWNER_SLOT = Symbol.for("pi-web.owned-scripted-control-owner.v1");
+const OWNER_VERSION = "owned-scripted-control-owner-v1";
+function ownData(value: object, key: PropertyKey): PropertyDescriptor {
+  const descriptor = Object.getOwnPropertyDescriptor(value, key);
+  if (!descriptor || !("value" in descriptor)) throw new Error("Unknown scripted owner data descriptor");
+  return descriptor;
+}
+function immutableData(value: object, key: PropertyKey): unknown {
+  const descriptor = ownData(value, key);
+  if (descriptor.writable !== false || descriptor.configurable !== false) throw new Error("Mutable scripted owner identity/protocol");
+  const result: unknown = descriptor.value; return result;
+}
+/** Cross-jiti protocol: no instanceof, inherited fields, getter reads or fake-owner adoption. */
+export function verifyScriptedControlOwner(candidate: unknown): ScriptedControl {
+  if (!object(candidate)) throw new Error("Unknown scripted control owner");
+  // Inspect ALL own descriptors before reading data or calling the constructor's verifier.
+  if (Object.values(Object.getOwnPropertyDescriptors(candidate)).some(descriptor => !("value" in descriptor))) throw new Error("Accessor scripted control owner");
+  const root = immutableData(candidate, "root"); const nonce = immutableData(candidate, "nonce");
+  const deadline = immutableData(candidate, "deadline"); const identity = immutableData(candidate, "identity");
+  if (typeof root !== "string" || typeof nonce !== "string" || typeof deadline !== "number" || !object(identity)
+    || !Object.isFrozen(identity) || Object.getPrototypeOf(identity) !== Object.prototype || Reflect.ownKeys(identity).length !== 3) throw new Error("Unknown scripted owner identity");
+  for (const key of ["dev", "ino", "uid"] as const) {
+    const value = immutableData(identity, key);
+    if (typeof value !== "number" || !Number.isSafeInteger(value)) throw new Error("Unknown scripted owner identity field");
+  }
+  const prototype: unknown = Object.getPrototypeOf(candidate);
+  if (!object(prototype) || Object.getPrototypeOf(prototype) !== Object.prototype
+    || Object.values(Object.getOwnPropertyDescriptors(prototype)).some(descriptor => !("value" in descriptor))) throw new Error("Unknown scripted owner prototype");
+  const protocol = immutableData(candidate, OWNER_SLOT);
+  if (!object(protocol) || !Object.isFrozen(protocol) || Reflect.ownKeys(protocol).length !== 2) throw new Error("Unknown scripted owner protocol");
+  const version = immutableData(protocol, "version"); const verify = immutableData(protocol, "verify");
+  if (version !== OWNER_VERSION || typeof verify !== "function") throw new Error("Unknown scripted owner protocol version/verifier");
+  verify(candidate); // constructor-created closure rejects a copied protocol on any other object
+  return candidate as unknown as ScriptedControl;
+}
+
+type WaitOrigin = "initial" | "poll" | "abort" | "deadline" | "setup";
+type WaitMetadata = Readonly<{ root: string; nonce: string; dev: number; ino: number; uid: number }>;
+type WaitDescriptor = { kind: "marker" | "model" | "tool" | "finish"; label: string; sessionId: string; request: number; listener: boolean };
+type WaitRow = { id: number; owner: number; session: number; request: number; kind: string; label: string; setup: string; setupFailed: boolean; initial: string; poll: string;
+  polls: number; checks: number; duplicates: number; sequence: number; claim: [WaitOrigin, boolean, number] | null; cleanupKinds: string[]; cleanup: string[]; settlement: string; saturated: boolean };
+type WaitRoot = { allocationId: string; metadata: WaitMetadata; sequence: number; active: boolean; unavailable: boolean; overflow: boolean; owners: object[]; sessions: string[]; rows: WaitRow[] };
+export type ScriptedWaitProgressSnapshot = { allocationId: string; owners: number; sessions: number; unavailable: boolean; overflow: boolean; waits: WaitRow[] };
+type WaitPoint = { point: "setup"; stage: string } | { point: "inspect"; origin: "initial" | "poll" } | { point: "check" }
+  | { point: "predicate"; origin: "initial" | "poll"; outcome: string } | { point: "claim"; origin?: WaitOrigin; ok: boolean }
+  | { point: "duplicate" } | { point: "cleanup"; slot: number; state: string } | { point: "settlement"; state: string };
+const waitStages = new WeakMap<object, { registered: number; unavailable: boolean; ids: Set<string> }>();
+const waitRoots = new WeakMap<object, WaitRoot>();
+const waitOwners = new WeakMap<object, { root: WaitRoot; owner: number }>();
+const waitRows = new WeakMap<object, { root: WaitRoot; row: WaitRow }>();
+function createWaitStage(): object { const key = Object.freeze({}); waitStages.set(key, { registered: 0, unavailable: false, ids: new Set() }); return key; }
+function registerWaitRoot(stage: object, allocationId: string, metadata: WaitMetadata): object | undefined {
+  const state = waitStages.get(stage);
+  try {
+    if (!state || state.registered >= 96 || typeof allocationId !== "string" || state.ids.has(allocationId) || !/^[a-f0-9]{64}-[12]$/.test(allocationId) || typeof metadata.root !== "string" || metadata.root.length > 512
+      || typeof metadata.nonce !== "string" || !/^[a-f0-9-]{36}$/.test(metadata.nonce) || ![metadata.dev, metadata.ino, metadata.uid].every(value => Number.isSafeInteger(value) && value >= 0)) throw new Error("Observation association unavailable");
+    state.registered++; state.ids.add(allocationId);
+    const key = Object.freeze({}); waitRoots.set(key, { allocationId, metadata: Object.freeze({ ...metadata }), sequence: 0, active: true, unavailable: false, overflow: false, owners: [], sessions: [], rows: [] }); return key;
+  } catch { if (state) state.unavailable = true; return undefined; }
+}
+function bindWaitOwner(key: object | undefined, owner: object): boolean {
+  const root = key && waitRoots.get(key);
+  try {
+    if (!root || !root.active) return false;
+    const prior = waitOwners.get(owner);
+    if (prior) { if (prior.root === root) return true; throw new Error("Observation owner already associated"); }
+    // Only ORIGINAL immutable data, no method/admission call, constructor adoption, getter or filesystem read.
+    const data = (target: object, name: string): unknown => { const d = Object.getOwnPropertyDescriptor(target, name); if (!d || !("value" in d) || d.writable !== false || d.configurable !== false) throw new Error("Observation data unavailable"); return d.value; };
+    const identity = data(owner, "identity");
+    if (!object(identity) || data(owner, "root") !== root.metadata.root || data(owner, "nonce") !== root.metadata.nonce
+      || data(identity, "dev") !== root.metadata.dev || data(identity, "ino") !== root.metadata.ino || data(identity, "uid") !== root.metadata.uid) throw new Error("Observation owner mismatch");
+    if (root.owners.length >= 2) { root.overflow = true; return false; }
+    root.owners.push(owner); waitOwners.set(owner, { root, owner: root.owners.length }); return true;
+  } catch { if (root) root.unavailable = true; return false; }
+}
+function beginWaitObservation(owner: object, descriptor: WaitDescriptor): object | undefined {
+  const binding = waitOwners.get(owner); if (!binding?.root.active) return undefined;
+  const root = binding.root;
+  try {
+    if (typeof descriptor.listener !== "boolean" || !["marker", "model", "tool", "finish"].includes(descriptor.kind) || (descriptor.kind === "marker" ? !markerNames.includes(descriptor.label as Marker) : descriptor.label !== descriptor.kind)
+      || typeof descriptor.sessionId !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(descriptor.sessionId) || (descriptor.request !== 1 && descriptor.request !== 2)) throw new Error("Observation label unavailable");
+    if (root.rows.length >= 8) { root.overflow = true; return undefined; }
+    let session = root.sessions.indexOf(descriptor.sessionId);
+    if (session < 0) { if (root.sessions.length >= 8) { root.overflow = true; return undefined; } root.sessions.push(descriptor.sessionId); session = root.sessions.length - 1; }
+    const row: WaitRow = { id: root.rows.length + 1, owner: binding.owner, session: session + 1, request: descriptor.request, kind: descriptor.kind, label: descriptor.label,
+      setup: "entered", setupFailed: false, initial: "none", poll: "none", polls: 0, checks: 0, duplicates: 0, sequence: 0, claim: null,
+      cleanupKinds: ["deadline-timer", "progress-timer", "abort-listener"], cleanup: ["none", "none", descriptor.listener ? "none" : "na"], settlement: "none", saturated: false };
+    root.rows.push(row); const key = Object.freeze({}); waitRows.set(key, { root, row }); return key;
+  } catch { root.unavailable = true; return undefined; }
+}
+function recordWaitObservation(key: object | undefined, event: WaitPoint): void {
+  const binding = key && waitRows.get(key); if (!binding || !binding.root.active) return;
+  const { root, row } = binding;
+  try {
+    const increment = (name: "polls" | "checks" | "duplicates", maximum: number) => {
+      if (row[name] >= maximum) { row.saturated = true; root.overflow = true; } else row[name]++;
+    };
+    if (root.sequence >= 65_535) { row.saturated = true; root.overflow = true; } else root.sequence++;
+    row.sequence = root.sequence; // Root-local order is shared by both actual owners and all bounded waits.
+    if (event.point === "setup") {
+      if (!["signal-checked", "root-checked", "prechecked", "progress", "timed", "listening", "failed"].includes(event.stage)) throw new Error("Unknown observation stage");
+      if (event.stage === "failed") { if (!["listening", "initial"].includes(row.setup)) row.setupFailed = true; }
+      else row.setup = event.stage;
+    } else if (event.point === "inspect") {
+      if (!["initial", "poll"].includes(event.origin)) throw new Error("Unknown observation inspect origin");
+      if (event.origin === "poll") increment("polls", 255); else row.setup = "initial";
+    } else if (event.point === "check") increment("checks", 255);
+    else if (event.point === "predicate") {
+      if (!["initial", "poll"].includes(event.origin) || !["false", "true", "expired", "signal-threw", "predicate-threw"].includes(event.outcome)) throw new Error("Unknown observation outcome");
+      if (event.origin === "initial") row.initial = event.outcome; else row.poll = event.outcome;
+    } else if (event.point === "claim") {
+      if (typeof event.ok !== "boolean" || !event.origin || !["initial", "poll", "abort", "deadline", "setup"].includes(event.origin) || row.claim) throw new Error("Unknown observation claim");
+      row.claim = [event.origin, event.ok, row.sequence];
+    } else if (event.point === "duplicate") increment("duplicates", 255);
+    else if (event.point === "cleanup") {
+      if (![0, 1, 2].includes(event.slot) || !["entered", "returned", "threw", "na"].includes(event.state)) throw new Error("Unknown observation cleanup");
+      row.cleanup[event.slot] = event.state;
+    } else if (event.point === "settlement") {
+      if (!["resolve-invoked", "reject-invoked"].includes(event.state)) throw new Error("Unknown observation settlement"); row.settlement = event.state;
+    } else throw new Error("Unknown observation point");
+  } catch { root.unavailable = true; }
+}
+function freezeWaitRoot(key: object | undefined): void { try { const root = key && waitRoots.get(key); if (root) root.active = false; } catch { /* diagnostics never acquire runtime authority */ } }
+function snapshotWaitRoot(key: object | undefined): ScriptedWaitProgressSnapshot | undefined {
+  const root = key && waitRoots.get(key); if (!root) return undefined;
+  try { return { allocationId: root.allocationId, owners: root.owners.length, sessions: root.sessions.length, unavailable: root.unavailable, overflow: root.overflow,
+    waits: root.rows.map(row => ({ ...row, claim: row.claim ? [...row.claim] as [WaitOrigin, boolean, number] : null, cleanupKinds: [...row.cleanupKinds], cleanup: [...row.cleanup] })) }; }
+  catch { root.unavailable = true; return undefined; }
+}
+function releaseWaitRoot(key: object | undefined): void { try { const root = key && waitRoots.get(key); if (root) { root.active = false; root.owners.length = 0; root.sessions.length = 0; root.rows.length = 0; } } catch { /* no runtime effect */ } }
+function encodeWaitProgress(failed: boolean, payload: { taskHash: string; cutoff: string; roots: Array<ScriptedWaitProgressSnapshot | undefined>; quiet?: unknown }, remaining: number): string | undefined {
+  try {
+    if (!failed || !/^[a-f0-9]{64}$/.test(payload.taskHash) || remaining <= 0 || payload.roots.length > 2 || payload.roots.some(root => root && root.waits.length > 8)) return undefined;
+    const roots = payload.roots.map(root => root && ({ ...root, waits: [...root.waits] })); let omitted = 0;
+    while (true) {
+      const quiet = object(payload.quiet) ? payload.quiet : undefined;
+      const unavailable = roots.some(root => !root || root.unavailable) || quiet?.unavailable === true || quiet?.complete === false;
+      const overflow = roots.some(root => root?.overflow) || quiet?.overflow === true;
+      const text = `[scripted-control-wait-progress] ${JSON.stringify({ version: 1, taskHash: payload.taskHash, cutoff: payload.cutoff,
+        observation: "AFTER_FAILURE_NOT_DEADLINE_OR_RETIREMENT", roots, ...(payload.quiet === undefined ? {} : { quiet: payload.quiet }),
+        omitted, partial: omitted > 0, unavailable, overflow, complete: !unavailable && !overflow && omitted === 0 })}`;
+      if (Buffer.byteLength(text) + 1 <= Math.min(4096, remaining)) return text;
+      const last = [...roots].reverse().find(root => root && root.waits.length > 0); if (!last) return undefined;
+      last.waits.pop(); omitted++;
+    }
+  } catch { return undefined; }
+}
+/** Explicit finite pure-unit binding only; none of these seams admits a model/owner or reads a root. */
+export const scriptedWaitObservation = Object.freeze({ createStage: createWaitStage, register: registerWaitRoot, bind: bindWaitOwner, begin: beginWaitObservation,
+  record: recordWaitObservation, freeze: freezeWaitRoot, snapshot: snapshotWaitRoot, release: releaseWaitRoot, encode: encodeWaitProgress });
+
+export type ScriptedWaitCompletion = { readonly ok: true } | { readonly ok: false; readonly error: unknown };
+/** The ONE finish path for scripted marker/gate waits; cleanup failure is not resource retirement. */
+type WaitCleanupSlots = [(() => void) | undefined, (() => void) | undefined, (() => void) | undefined];
+type WaitFinisher = ((outcome: ScriptedWaitCompletion, origin?: WaitOrigin) => void) & { readonly isClaimed: () => boolean };
+export function createScriptedWaitCompletion(callbacks: {
+  readonly resolve: () => void;
+  readonly reject: (error: unknown) => void;
+  readonly observation?: object;
+} & ({ readonly cleanupSlots: WaitCleanupSlots } | {
+  readonly clearTimer: () => void;
+  readonly closeWatcher: () => void; // Historical generic cleanup seam; production slot1 cancels progress timer, NOT a watcher.
+  readonly removeAbortListener?: () => void;
+})): WaitFinisher {
+  let claimed = false;
+  const finish = (outcome: ScriptedWaitCompletion, origin?: WaitOrigin): void => {
+    if (claimed) { recordWaitObservation(callbacks.observation, { point: "duplicate" }); return; }
+    claimed = true; // Claim BEFORE cleanup: reentrant/late callbacks cannot retry uncertain cleanup.
+    recordWaitObservation(callbacks.observation, { point: "claim", origin, ok: outcome.ok });
+    const errors: unknown[] = [];
+    const cleanups = "cleanupSlots" in callbacks ? callbacks.cleanupSlots : [callbacks.clearTimer, callbacks.closeWatcher, callbacks.removeAbortListener];
+    for (let slot = 0; slot < cleanups.length; slot++) {
+      const cleanup = cleanups[slot];
+      if (cleanup) {
+        recordWaitObservation(callbacks.observation, { point: "cleanup", slot, state: "entered" });
+        try { cleanup(); recordWaitObservation(callbacks.observation, { point: "cleanup", slot, state: "returned" }); }
+        catch (error) { errors.push(error); recordWaitObservation(callbacks.observation, { point: "cleanup", slot, state: "threw" }); }
+      } else recordWaitObservation(callbacks.observation, { point: "cleanup", slot, state: "na" });
+    }
+    if (!outcome.ok) errors.unshift(outcome.error); // Explicit discriminant preserves falsy primary failures.
+    if (errors.length === 0) { recordWaitObservation(callbacks.observation, { point: "settlement", state: "resolve-invoked" }); callbacks.resolve(); }
+    else { recordWaitObservation(callbacks.observation, { point: "settlement", state: "reject-invoked" }); callbacks.reject(errors.length === 1 ? errors[0] : new AggregateError(errors, "Fixture wait completion failed")); }
+  };
+  return Object.freeze(Object.assign(finish, { isClaimed: () => claimed }));
+}
+
+/** SAME production inspect/expiry/finish path, with explicit clock inputs for deterministic rootless tests. */
+export function createScriptedPredicateWait(options: {
+  readonly remaining: number; readonly controlDeadline: number; readonly initialMonotonic: number;
+  readonly predicate: () => boolean; readonly signal?: AbortSignal; readonly observation?: object;
+  readonly resolve: () => void; readonly reject: (error: unknown) => void;
+}) {
+  const expiry = options.initialMonotonic + options.remaining; // Original R captured ONCE, never refreshed by a tick.
+  const controlDeadline = options.controlDeadline; const signal = options.signal;
+  const cleanupSlots: WaitCleanupSlots = [undefined, undefined, undefined];
+  const finish = createScriptedWaitCompletion({ cleanupSlots, resolve: options.resolve, reject: options.reject, observation: options.observation });
+  const expire = () => { if (!finish.isClaimed()) finish({ ok: false, error: new Error("Fixture control deadline exceeded") }, "deadline"); };
+  return Object.freeze({
+    isClaimed: finish.isClaimed,
+    allocated(slot: 0 | 1 | 2, cleanup: () => void): void { cleanupSlots[slot] = cleanup; },
+    inspect(origin: "initial" | "poll", tick: { monotonic: number; wall: number }): void {
+      if (finish.isClaimed()) return; // Late queued ticks do NO signal/predicate/filesystem work.
+      recordWaitObservation(options.observation, { point: "inspect", origin });
+      if (tick.monotonic >= expiry || tick.wall >= controlDeadline) {
+        recordWaitObservation(options.observation, { point: "predicate", origin, outcome: "expired" }); expire(); return;
+      }
+      let checkingSignal = true;
+      try {
+        checkSignal(signal); checkingSignal = false;
+        recordWaitObservation(options.observation, { point: "check" }); const ready = options.predicate();
+        recordWaitObservation(options.observation, { point: "predicate", origin, outcome: ready ? "true" : "false" });
+        if (ready) finish({ ok: true }, origin);
+      } catch (error) {
+        recordWaitObservation(options.observation, { point: "predicate", origin, outcome: checkingSignal ? "signal-threw" : "predicate-threw" });
+        finish({ ok: false, error }, origin);
+      }
+    },
+    abort(): void { if (!finish.isClaimed()) finish({ ok: false, error: new Error("fixture aborted") }, "abort"); },
+    expire,
+    setupFailed(error: unknown): void { recordWaitObservation(options.observation, { point: "setup", stage: "failed" }); finish({ ok: false, error }, "setup"); },
+  });
+}
+
+/** Files are immutable, exclusive and bounded. No arbitrary plan contents or path adoption. */
+export class ScriptedControl {
+  private readonly active = new Map<string, symbol>();
+  private readonly next = new Map<string, number>();
+  private readonly sessions = new Set<string>();
+  readonly deadline: number;
+  /** Includes calls refused before trusted I/O; saturates rather than allocating unbounded state. */
+  attemptedCalls = 0;
+  private admitSession(id: string): string {
+    sessionKey(id);
+    if (!this.sessions.has(id) && this.sessions.size >= 16) throw new Error("Fixture session bound exceeded");
+    this.sessions.add(id); return id;
+  }
+  constructor(readonly root: string, readonly nonce: string, readonly identity: RootIdentity) {
+    if (!/^[a-f0-9-]{36}$/.test(nonce)) throw new Error("Invalid control nonce");
+    this.assertRoot();
+    const manifest = this.read("manifest.json");
+    if (!object(manifest) || manifest.version !== 1 || manifest.nonce !== nonce || manifest.dev !== identity.dev
+      || manifest.ino !== identity.ino || manifest.uid !== identity.uid || typeof manifest.deadline !== "number" || !Number.isSafeInteger(manifest.deadline)) throw new Error("Control manifest mismatch");
+    this.deadline = manifest.deadline;
+    this.identity = Object.freeze({ dev: identity.dev, ino: identity.ino, uid: identity.uid });
+    for (const key of ["root", "nonce", "identity", "deadline"] as const) {
+      Object.defineProperty(this, key, { value: this[key], writable: false, configurable: false, enumerable: true });
+    }
+    const original = this; const prototype: object = Object.getPrototypeOf(this);
+    const originalMethods = Object.getOwnPropertyDescriptors(prototype);
+    const originalMethodKeys = Reflect.ownKeys(prototype);
+    if (originalMethodKeys.length > 64 || originalMethodKeys.some(key => typeof ownData(prototype, key).value !== "function")) {
+      throw new Error("Unsupported original scripted owner method protocol");
+    }
+    const assertAdmitted = this.assertAdmission.bind(this);
+    const protocol = Object.freeze({ version: OWNER_VERSION, verify(candidate: unknown): void {
+      if (candidate !== original || Object.getPrototypeOf(original) !== prototype) throw new Error("Copied/replaced scripted owner protocol");
+      // Complete ORIGINAL method-key set, including read/private helpers,
+      // constructor and symbols: reject OWN data-method shadows BEFORE admission.
+      if (originalMethodKeys.some(key => Object.hasOwn(original, key))) throw new Error("Shadowed scripted owner method protocol");
+      const currentMethods = Object.getOwnPropertyDescriptors(prototype);
+      if (Reflect.ownKeys(currentMethods).length !== Reflect.ownKeys(originalMethods).length
+        || originalMethodKeys.some(key => {
+          const before = Object.getOwnPropertyDescriptor(originalMethods, key)?.value as PropertyDescriptor | undefined;
+          const after = Object.getOwnPropertyDescriptor(currentMethods, key)?.value as PropertyDescriptor | undefined;
+          return !before || !after || !("value" in after) || after.value !== before.value
+            || after.writable !== before.writable || after.configurable !== before.configurable || after.enumerable !== before.enumerable;
+        })) throw new Error("Changed scripted owner method protocol");
+      assertAdmitted(); // captured original method after descriptor checks, never caller no-op/getter
+    } });
+    Object.defineProperty(this, OWNER_SLOT, { value: protocol, writable: false, configurable: false, enumerable: false });
+  }
+  /** Revalidate the admitted owner on EVERY environment-registry lookup. */
+  assertAdmission(): void {
+    this.assertRoot();
+    const manifest = this.read("manifest.json");
+    if (!object(manifest) || manifest.version !== 1 || manifest.nonce !== this.nonce
+      || manifest.dev !== this.identity.dev || manifest.ino !== this.identity.ino || manifest.uid !== this.identity.uid
+      || manifest.deadline !== this.deadline || !Number.isSafeInteger(this.deadline) || this.deadline <= Date.now()) {
+      throw new Error("Control admission expired/changed");
+    }
+  }
+  static create(parent: string, deadline = Date.now() + 55_000): ScriptedControl {
+    const root = join(parent, "control"); mkdirSync(root, { mode: 0o700 });
+    const stat = lstatSync(root); const nonce = randomUUID();
+    const identity = { dev: stat.dev, ino: stat.ino, uid: stat.uid };
+    writeFileSync(join(root, "manifest.json"), JSON.stringify({ version: 1, nonce, ...identity, deadline }), { flag: "wx", mode: 0o600 });
+    return new ScriptedControl(root, nonce, identity);
+  }
+  assertRoot(): void {
+    const stat = lstatSync(this.root);
+    if (realpathSync(this.root) !== this.root || !stat.isDirectory() || stat.isSymbolicLink() || (stat.mode & 0o777) !== 0o700
+      || stat.uid !== process.getuid?.() || stat.uid !== this.identity.uid || stat.dev !== this.identity.dev || stat.ino !== this.identity.ino) throw new Error("Control root identity/mode mismatch");
+  }
+  private path(key: string): string {
+    if (!/^[a-zA-Z0-9.-]{1,160}$/.test(key)) throw new Error("Invalid control key");
+    this.assertRoot(); return join(this.root, key);
+  }
+  read(key: string): unknown {
+    const path = this.path(key); const before = lstatSync(path);
+    if (!before.isFile() || before.isSymbolicLink() || before.uid !== this.identity.uid || (before.mode & 0o777) !== 0o600 || before.size > MAX_BYTES) throw new Error("Invalid control file");
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const opened = fstatSync(fd);
+      if (opened.dev !== before.dev || opened.ino !== before.ino || opened.size !== before.size) throw new Error("Control identity changed");
+      const bytes = Buffer.alloc(opened.size); let offset = 0;
+      while (offset < bytes.length) { const n = readSync(fd, bytes, offset, bytes.length - offset, offset); if (!n) throw new Error("Truncated control file"); offset += n; }
+      const after = fstatSync(fd);
+      if (after.size !== opened.size || after.mtimeMs !== opened.mtimeMs || after.ctimeMs !== opened.ctimeMs) throw new Error("Control changed during read");
+      return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    } finally { closeSync(fd); }
+  }
+  private write(key: string, value: Binding | LoadedReceipt | AttemptReceipt | QueueInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
+    // Every variable-length field is bounded BEFORE JSON serialization.
+    if (value.nonce !== this.nonce || ("name" in value && (value.name.length > 100 || value.sessionId.length > 36 || !isScenario(value.scenario)))
+      || ("extensionPath" in value && (value.extensionPath.length > 512 || /[\p{Cc}]/u.test(value.extensionPath) || value.provider !== PROVIDER || value.model !== MODEL || value.api !== API))) throw new Error("Invalid control value");
+    if ("attempt" in value) {
+      attemptNumber(value.attempt);
+      if (value.sessionId !== null) sessionKey(value.sessionId);
+      if (value.admitted !== null) this.requestOrdinal(value.sessionId ?? "", value.admitted);
+      if (!["started", "done", "error", "aborted", "refused"].includes(value.outcome)) throw new Error("Invalid attempt outcome");
+    }
+    const encoded = JSON.stringify(value);
+    if (Buffer.byteLength(encoded) > MAX_BYTES) throw new Error("Control value too large");
+    const destination = this.path(key);
+    const temporary = this.path(`${randomUUID()}.pending`);
+    writeFileSync(temporary, encoded, { flag: "wx", mode: 0o600 });
+    let primary: unknown;
+    try { linkSync(temporary, destination); } catch (error) { primary = error; }
+    try { unlinkSync(temporary); } catch (cleanup) { throw new AggregateError(primary ? [primary, cleanup] : [cleanup], "Control publication cleanup failed"); }
+    if (primary) throw primary;
+  }
+  beginAttempt(candidate: unknown): AttemptReceipt {
+    this.attemptedCalls = Math.min(65, this.attemptedCalls + 1); // before guards, including root/writer failures
+    this.assertRoot();
+    const sessionId = typeof candidate === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(candidate) ? candidate : null;
+    for (let attempt = 1; attempt <= 64; attempt++) {
+      const receipt: AttemptReceipt = { version: 1, nonce: this.nonce, attempt, sessionId, outcome: "started", admitted: null };
+      try { this.write(`attempt-${attempt}.json`, receipt); return receipt; }
+      catch (error) { if (!object(error) || error.code !== "EEXIST") throw error; }
+    }
+    throw new Error("Fixture attempt budget exhausted");
+  }
+  finishAttempt(started: AttemptReceipt, outcome: Exclude<AttemptOutcome, "started">, admitted?: number): void {
+    const receipt: AttemptReceipt = { version: 1, nonce: this.nonce, attempt: started.attempt, sessionId: started.sessionId, outcome, admitted: admitted === undefined ? null : this.requestOrdinal(started.sessionId ?? "", admitted) };
+    this.write(`attempt-${attemptNumber(started.attempt)}.finished.json`, receipt);
+  }
+  attempts(): readonly AttemptReceipt[] {
+    const result: AttemptReceipt[] = [];
+    for (let attempt = 1; attempt <= 64; attempt++) {
+      const key = `attempt-${attempt}.json`; if (!existsSync(this.path(key))) break;
+      const finish = `attempt-${attempt}.finished.json`;
+      const value = this.read(existsSync(this.path(finish)) ? finish : key);
+      if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.attempt !== attempt
+        || (value.sessionId !== null && (typeof value.sessionId !== "string" || sessionKey(value.sessionId) !== value.sessionId))
+        || (value.admitted !== null && (typeof value.admitted !== "number" || this.requestOrdinal(value.sessionId as string, value.admitted) !== value.admitted))
+        || (value.outcome !== "started" && value.outcome !== "done" && value.outcome !== "error" && value.outcome !== "aborted" && value.outcome !== "refused")) throw new Error("Invalid attempt receipt");
+      result.push({ version: 1, nonce: this.nonce, attempt, sessionId: value.sessionId, outcome: value.outcome, admitted: value.admitted });
+    }
+    return Object.freeze(result);
+  }
+  remaining(cap = 15_000, at = Date.now()): number {
+    const remaining = Math.min(cap, this.deadline - at);
+    if (remaining <= 0) throw new Error("Fixture shared deadline exhausted"); return remaining;
+  }
+  bind(sessionId: string, scenario: Scenario, role?: RoleName): Binding {
+    this.admitSession(sessionId); if (!isScenario(scenario)) throw new Error("Unknown scenario");
+    if (role !== undefined && !isRoleName(role)) throw new Error("Unknown finite role");
+    const value: Binding = Object.freeze({ version: 1, nonce: this.nonce, sessionId, scenario, name: role === undefined ? `Fixture ${scenario}` : roleNames[role], ...(role === undefined ? {} : { role }) });
+    this.write(`${sessionId}.binding.json`, value); return value;
+  }
+  loaded(sessionId: string, extensionPath?: string): LoadedReceipt {
+    this.admitSession(sessionId);
+    if (extensionPath !== undefined) this.write(`${sessionId}.loaded.json`, { version: 1, nonce: this.nonce, sessionId, provider: PROVIDER, model: MODEL, api: API, extensionPath });
+    const value = this.read(`${sessionId}.loaded.json`);
+    if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || value.provider !== PROVIDER || value.model !== MODEL || value.api !== API || typeof value.extensionPath !== "string" || value.extensionPath.length > 512) throw new Error("Invalid loaded-provider receipt");
+    return Object.freeze({ version: 1, nonce: this.nonce, sessionId, provider: PROVIDER, model: MODEL, api: API, extensionPath: value.extensionPath });
+  }
+  loadedSessions(): readonly LoadedReceipt[] {
+    this.assertRoot(); const directory = opendirSync(this.root); const result: LoadedReceipt[] = []; let count = 0;
+    try {
+      for (let entry = directory.readSync(); entry; entry = directory.readSync()) {
+        if (++count > 1024) throw new Error("Control journal count bound exceeded");
+        if (entry.name.length === 36 + ".loaded.json".length && entry.name.endsWith(".loaded.json")) {
+          if (result.length >= 16) throw new Error("Loaded session bound exceeded");
+          const id = sessionKey(entry.name.slice(0, -".loaded.json".length));
+          if (this.has(id, 1, "loaded")) result.push(this.loaded(id));
+        }
+      }
+    } finally { directory.closeSync(); }
+    return Object.freeze(result);
+  }
+  binding(sessionId: string): Binding {
+    const value = this.read(`${this.admitSession(sessionId)}.binding.json`);
+    if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || !isScenario(value.scenario)
+      || (value.role !== undefined && !isRoleName(value.role)) || typeof value.name !== "string"
+      || value.name !== (value.role === undefined ? `Fixture ${value.scenario}` : roleNames[value.role as RoleName])) throw new Error("Invalid session binding");
+    return Object.freeze({ version: 1, nonce: this.nonce, sessionId, scenario: value.scenario, name: value.name, ...(isRoleName(value.role) ? { role: value.role } : {}) });
+  }
+  private requestOrdinal(sessionId: string, request: number): number {
+    if (request === 1 || request === 2) return ordinal(request);
+    if ((request === 3 || request === 4) && this.binding(sessionId).scenario === "queueThree") return request;
+    throw new Error("Invalid scenario request ordinal");
+  }
+  /** Durable input-hook admissions, separate from model request ordinals. */
+  queueInputs(sessionId: string): readonly QueueInputReceipt[] {
+    const binding = this.binding(sessionId); if (!isQueueScenario(binding.scenario)) throw new Error("Not a finite queue plan");
+    const plan = queuePlans[binding.scenario]; const result: QueueInputReceipt[] = [];
+    for (let sequence = 1; sequence <= plan.inputs.length; sequence++) {
+      const key = `${sessionId}.queue-input-${sequence}.json`;
+      if (!existsSync(this.path(key))) break;
+      const value = this.read(key);
+      if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || value.sequence !== sequence
+        || value.mode !== plan.mode || value.text !== plan.inputs[sequence - 1]) throw new Error("Invalid queued input admission");
+      result.push(Object.freeze({ version: 1, nonce: this.nonce, sessionId, sequence, mode: plan.mode, text: plan.inputs[sequence - 1]! }));
+    }
+    return Object.freeze(result);
+  }
+  admitQueueInput(sessionId: string, text: string, mode: unknown): void {
+    const binding = this.binding(sessionId); if (!isQueueScenario(binding.scenario)) throw new Error("Not a finite queue plan");
+    const plan = queuePlans[binding.scenario]; const sequence = this.queueInputs(sessionId).length + 1;
+    if (mode !== plan.mode || sequence > plan.inputs.length || text !== plan.inputs[sequence - 1]
+      || !this.busy(sessionId) || this.next.get(sessionId) !== 2 || !this.has(sessionId, 1, "input") || !this.has(sessionId, 1, "held")
+      || this.has(sessionId, 1, "done") || this.has(sessionId, 1, "error") || this.has(sessionId, 1, "aborted")
+      || existsSync(this.path(`${sessionId}.1.model.release.json`))) throw new Error("Queue input outside finite held admission");
+    this.write(`${sessionId}.queue-input-${sequence}.json`, { version: 1, nonce: this.nonce, sessionId, sequence, mode: plan.mode, text });
+  }
+  mark(sessionId: string, request: number, marker: Marker): void {
+    this.admitSession(sessionId);
+    if (!markerNames.includes(marker)) throw new Error("Invalid marker");
+    this.write(`${sessionKey(sessionId)}.${this.requestOrdinal(sessionId, request)}.${marker}.json`, { version: 1, nonce: this.nonce, ordinal: request, marker });
+  }
+  has(sessionId: string, request: number, marker: Marker): boolean {
+    if (!markerNames.includes(marker)) throw new Error("Invalid marker");
+    const key = `${sessionKey(sessionId)}.${this.requestOrdinal(sessionId, request)}.${marker}.json`;
+    if (!existsSync(this.path(key))) return false;
+    const value = this.read(key);
+    if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.ordinal !== request || value.marker !== marker) throw new Error("Invalid marker receipt");
+    return true;
+  }
+  busy(sessionId: string): boolean { return this.active.has(sessionKey(sessionId)); }
+  /** Synchronous acquisition before any provider await; refusal never spends an ordinal. */
+  acquire(sessionId: string): { readonly request: number; release(): void } {
+    sessionKey(sessionId); if (this.active.has(sessionId)) throw new Error("Overlapping fixture request");
+    const binding = this.binding(sessionId); const request = this.next.get(sessionId) ?? 1;
+    const maximum = isQueueScenario(binding.scenario) ? queuePlans[binding.scenario].inputs.length + 1
+      : ["tool", "toolError", "twoTurn"].includes(binding.scenario) || seededPlan(binding.scenario) ? 2 : 1;
+    if (request > maximum) throw new Error("Fixture ordinal exhausted");
+    if (seededPlan(binding.scenario) && request === 2
+      && (!this.has(sessionId, 1, "done") || !this.has(sessionId, 2, "input")
+        || this.has(sessionId, 1, "error") || this.has(sessionId, 1, "aborted"))) throw new Error("Routing seed incomplete/unadmitted followup");
+    if (isQueueScenario(binding.scenario) && request > 1
+      && (this.queueInputs(sessionId).length < request - 1 || !this.has(sessionId, request - 1, "done")
+        || this.has(sessionId, request - 1, "error") || this.has(sessionId, request - 1, "aborted"))) throw new Error("Queue continuation not naturally admitted");
+    const owner = Symbol(); this.active.set(sessionId, owner);
+    try { this.mark(sessionId, request, "request"); this.next.set(sessionId, request + 1); }
+    catch (error) { this.active.delete(sessionId); throw error; } // Existing key refuses cold replay.
+    return { request, release: () => { if (this.active.get(sessionId) === owner) this.active.delete(sessionId); } };
+  }
+  private assertFinishPhase(sessionId: string, request: number): void {
+    if (this.binding(sessionId).scenario !== "streamFollow" || request !== 2) throw new Error("Gate not in immutable plan");
+    if (!this.has(sessionId, 2, "held") || !this.has(sessionId, 2, "request") || !this.has(sessionId, 2, "context")
+      || !this.has(sessionId, 2, "prefix") || !existsSync(this.path(`${sessionId}.2.model.release.json`))
+      || this.has(sessionId, 2, "done") || this.has(sessionId, 2, "error") || this.has(sessionId, 2, "aborted")) throw new Error("Gate is early or retired");
+  }
+  release(sessionId: string, request: number, candidate: unknown): void {
+    const gate = gateKey(candidate);
+    const binding = this.binding(sessionId);
+    const seeded = seededPlan(binding.scenario);
+    if (gate === "finish") this.assertFinishPhase(sessionId, request);
+    const permitted = gate === "finish" ? binding.scenario === "streamFollow" && request === 2
+      : gate === "tool" ? request === 1 && binding.scenario === "tool"
+      : seeded ? request === 2
+      : request === 1 && (["stream", "abort", "legacyAbort", "slowTask", "thinkingCard", "quietRuntime"].includes(binding.scenario) || isQueueScenario(binding.scenario));
+    if (!permitted) throw new Error("Gate not in immutable plan");
+    if (isQueueScenario(binding.scenario) && this.queueInputs(sessionId).length !== queuePlans[binding.scenario].inputs.length) throw new Error("Queued inputs not fully admitted before release");
+    const ready = gate === "finish" ? "prefix" : gate === "tool" ? "tool-partial" : binding.scenario === "thinkingCard" ? "thinking-prefix"
+      : binding.scenario === "quietRuntime" || isQueueScenario(binding.scenario) || seeded?.gate === "before-final" ? "held" : "prefix";
+    if (!this.has(sessionId, request, ready)
+      || this.has(sessionId, request, "aborted") || this.has(sessionId, request, "error")
+      || this.has(sessionId, request, gate === "tool" ? "sdk-tool-end" : "done")) throw new Error("Gate is early or retired");
+    this.write(`${sessionId}.${request}.${gate}.release.json`, { version: 1, nonce: this.nonce, ordinal: request, marker: gate });
+  }
+  async waitGate(sessionId: string, request: number, gate: Gate, signal?: AbortSignal): Promise<void> {
+    const observation = beginWaitObservation(this, { kind: gate, label: gate, sessionId, request, listener: signal !== undefined });
+    try {
+      gateKey(gate);
+      if (gate === "finish") this.assertFinishPhase(sessionId, request);
+      const key = `${sessionKey(sessionId)}.${this.requestOrdinal(sessionId, request)}.${gate}.release.json`;
+      await this.wait(() => {
+        if (!existsSync(this.path(key))) return false;
+        const value = this.read(key);
+        if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.ordinal !== request || value.marker !== gate) throw new Error("Invalid gate release");
+        return true;
+      }, signal, observation);
+    } catch (error) { recordWaitObservation(observation, { point: "setup", stage: "failed" }); throw error; }
+  }
+  async waitMarker(sessionId: string, request: number, marker: Marker, signal?: AbortSignal): Promise<void> {
+    const observation = beginWaitObservation(this, { kind: "marker", label: marker, sessionId, request, listener: signal !== undefined });
+    try { await this.wait(() => this.has(sessionId, request, marker), signal, observation); }
+    catch (error) { recordWaitObservation(observation, { point: "setup", stage: "failed" }); throw error; }
+  }
+  private wait(check: () => boolean, signal?: AbortSignal, observation?: object): Promise<void> {
+    checkSignal(signal); recordWaitObservation(observation, { point: "setup", stage: "signal-checked" });
+    this.assertRoot(); recordWaitObservation(observation, { point: "setup", stage: "root-checked" });
+    const initialMonotonic = performance.now(); const initialWall = Date.now(); const remaining = this.remaining(15_000, initialWall);
+    recordWaitObservation(observation, { point: "setup", stage: "prechecked" });
+    return new Promise((resolve, reject) => {
+      const progress = createScriptedPredicateWait({ remaining, controlDeadline: this.deadline, initialMonotonic, predicate: check, signal, resolve, reject, observation });
+      try {
+        const timer = setInterval(() => {
+          if (!progress.isClaimed()) progress.inspect("poll", { monotonic: performance.now(), wall: Date.now() });
+        }, 20); // Fixed progress sampling, not a model/test retry or configurable latency guarantee.
+        progress.allocated(1, () => clearInterval(timer)); recordWaitObservation(observation, { point: "setup", stage: "progress" });
+        const deadline = setTimeout(progress.expire, remaining); progress.allocated(0, () => clearTimeout(deadline));
+        recordWaitObservation(observation, { point: "setup", stage: "timed" });
+        if (signal) {
+          progress.allocated(2, () => signal.removeEventListener("abort", progress.abort)); // Includes uncertain partial listener attachment.
+          signal.addEventListener("abort", progress.abort, { once: true });
+        }
+        recordWaitObservation(observation, { point: "setup", stage: "listening" });
+        progress.inspect("initial", { monotonic: performance.now(), wall: Date.now() });
+      } catch (error) { progress.setupFailed(error); } // Cancel every allocated slot; preserve original setup cause.
+    });
+  }
+}
