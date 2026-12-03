@@ -22,6 +22,7 @@ export function scriptedProviderMetadataConfig() {
     models: [{ ...value.model, input: [...value.model.input], cost }] };
 }
 export function scriptedModelsConfig() { return { providers: { [syntheticProviderMetadata.provider]: scriptedProviderMetadataConfig() } }; }
+export const providerTreeError = 'Codex error: {"type":"error","error":{"type":"usage_limit_reached","message":"The usage limit has been reached","resets_in_seconds":120},"status_code":429}';
 export const TOOLS = ["fixture_echo", "fixture_fail"] as const;
 export const plans = Object.freeze({
   plain: Object.freeze({ input: "fixture:plain", final: "Plain fixture complete." }),
@@ -43,6 +44,9 @@ export const plans = Object.freeze({
   stream: Object.freeze({ input: "fixture:stream", final: "Prefix — **雪🙂**\nTail complete." }),
   tool: Object.freeze({ input: "fixture:tool", final: "Echo verified." }),
   toolError: Object.freeze({ input: "fixture:tool-error", final: "Tool failure verified." }),
+  providerErrorTree: Object.freeze({ input: "provider error", final: "" }),
+  messageRerun: Object.freeze({ input: "Can you add image attachments?", final: "Mock response." }),
+  messageContinue: Object.freeze({ input: "branch followup", final: "Mock response." }),
   providerError: Object.freeze({ input: "fixture:provider-error", final: "fixture provider failure" }),
   abort: Object.freeze({ input: "fixture:abort", final: "Prefix — **雪🙂**\nTail complete." }),
   twoTurn: Object.freeze({ input: "fixture:first", final: "First retained." }),
@@ -60,6 +64,8 @@ export const plans = Object.freeze({
   markdownAdjacent: Object.freeze({ input: "streaming markdown adjacent indexes", final: "## Adjacent block zero\n\nFirst independent buffer.\n\n## Adjacent block one\n\nSecond independent buffer." }),
 });
 export type Scenario = keyof typeof plans;
+export type MessageActionsScenario = "messageRerun" | "messageContinue";
+export function isMessageActionsScenario(value: unknown): value is MessageActionsScenario { return value === "messageRerun" || value === "messageContinue"; }
 export const queuePlans = Object.freeze({
   queueSteer: Object.freeze({ mode: "steer" as const, inputs: Object.freeze(["steer it this way"]) }),
   queueRefresh: Object.freeze({ mode: "steer" as const, inputs: Object.freeze(["keep this queued through refresh"]) }),
@@ -132,6 +138,10 @@ export function seededPlan(scenario: Scenario): SeededPlan | undefined {
   return undefined;
 }
 export function inputForRequest(scenario: Scenario, request: number): string {
+  if (isMessageActionsScenario(scenario)) {
+    if (request !== 1 && request !== 2) throw new Error("Invalid message action request ordinal");
+    return request === 1 ? streamFollowSeed.input : plans[scenario].input;
+  }
   if (isMarkdownScenario(scenario)) {
     if (request !== 1 && request !== 2 && request !== 3) throw new Error("Invalid Markdown request ordinal");
     return request === 1 ? streamFollowSeed.input : markdownPlans[scenario].wireInput; // Callback3 continues the SAME user input2.
@@ -169,7 +179,7 @@ export function isScenario(value: unknown): value is Scenario { return typeof va
 function object(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null && !Array.isArray(value); }
 export function maximumRequests(scenario: Scenario): number {
   return isMarkdownScenario(scenario) ? 3 : isQueueScenario(scenario) ? queuePlans[scenario].inputs.length + 1 : isQuoteScenario(scenario) ? quotePlans[scenario].requests
-    : ["tool", "toolError", "twoTurn"].includes(scenario) || seededPlan(scenario) ? 2 : 1;
+    : isMessageActionsScenario(scenario) || ["tool", "toolError", "twoTurn"].includes(scenario) || seededPlan(scenario) ? 2 : 1;
 }
 export function requestOrdinalForScenario(scenario: Scenario, request: number): number {
   if (request === 1 || request === 2 || ((request === 3 || request === 4) && scenario === "queueThree") || (request === 3 && (scenario === "quotePairs" || isMarkdownScenario(scenario)))) return request;

@@ -15,6 +15,7 @@
     "scripted-provider-resource-policy.test.ts",
     "scripted-provider-quote-protocol.test.ts",
     "scripted-provider-markdown-protocol.test.ts",
+    "scripted-provider-tree-protocol.test.ts",
     "session-scripted-provider-http.test.ts",
     "session-scripted-provider-bindings.test.ts",
     "e2e/sdk-provider-bindings.spec.ts",
@@ -26,7 +27,9 @@
     "e2e/sdk-stream-follow-bindings.spec.ts",
     "e2e/sdk-quote-bindings.spec.ts",
     "e2e/sdk-adjacent-content-bindings.spec.ts",
-    "e2e/sdk-streaming-markdown-core-bindings.spec.ts"
+    "e2e/sdk-streaming-markdown-core-bindings.spec.ts",
+    "e2e/sdk-provider-error-tree-bindings.spec.ts",
+    "e2e/sdk-tree-message-actions-bindings.spec.ts"
   ],
   "exclude": []
 }
