@@ -1,0 +1,1074 @@
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
+import { constants, openSync, closeSync, fstatSync, readSync, readlinkSync, type BigIntStats, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import WebSocket from "ws";
+import { dirname, join } from "node:path";
+import { setImmediate as nextImmediate } from "node:timers/promises";
+import { API, MODEL, PROVIDER, TOOLS, scriptedModelsConfig, ScriptedControl, plans, seededPlan, inputForRequest, isRuntimeScenario, isQueueScenario, queuePlans, sessionKey, type QueueInputReceipt, type Binding, type Scenario, type RoleName, type RuntimeScenario } from "./scriptedProviderControl.js";
+import { assertScriptedSourceUnchanged, captureScriptedSource, scriptedProjectRoot, type SourceSnapshot } from "./scriptedProviderSourceEvidence.js";
+
+export interface ExecutableReceipt {
+  readonly path: string; readonly sha256: string; readonly size: number; readonly mode: number; readonly uid: number;
+  readonly dev: string; readonly ino: string; readonly mtimeNs: string; readonly ctimeNs: string;
+  readonly expectedPin: "matched" | "not-requested";
+}
+export interface NodeReceipt extends ExecutableReceipt { readonly version: string; readonly platform: string; readonly arch: string }
+function checkpoint(deadline: number): void { if (Date.now() >= deadline) throw new Error("Executable observation budget exhausted"); }
+function sameFile(a: BigIntStats, b: BigIntStats): boolean {
+  return a.dev === b.dev && a.ino === b.ino && a.uid === b.uid && a.mode === b.mode && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
+}
+function measureExecutable(path: string, expectedSha?: string, deadline = Infinity): ExecutableReceipt {
+  if (expectedSha !== undefined && !/^[a-f0-9]{64}$/.test(expectedSha)) throw new Error("Invalid expected executable digest");
+  checkpoint(deadline); const canonical = realpathSync(path); const before = lstatSync(canonical, { bigint: true });
+  if (!before.isFile() || before.isSymbolicLink() || before.size < 1n || before.size > 160n * 1024n * 1024n
+    || (before.mode & 0o111n) === 0n || (before.mode & 0o6022n) !== 0n) throw new Error("Executable type/size/mode refused");
+  const fd = openSync(canonical, constants.O_RDONLY | constants.O_NOFOLLOW); let failed = false; let primary: unknown;
+  try {
+    if (!sameFile(before, fstatSync(fd, { bigint: true }))) throw new Error("Executable FD identity changed");
+    const hash = createHash("sha256"); const chunk = Buffer.alloc(65_536); let offset = 0; const size = Number(before.size);
+    while (offset < size) {
+      checkpoint(deadline); const count = readSync(fd, chunk, 0, Math.min(chunk.length, size - offset), offset);
+      if (!count) throw new Error("Executable truncated during measurement"); hash.update(chunk.subarray(0, count)); offset += count;
+    }
+    if (readSync(fd, chunk, 0, 1, offset) !== 0 || !sameFile(before, fstatSync(fd, { bigint: true }))
+      || !sameFile(before, lstatSync(canonical, { bigint: true })) || realpathSync(path) !== canonical) throw new Error("Executable changed during measurement");
+    checkpoint(deadline); const sha256 = hash.digest("hex");
+    if (expectedSha !== undefined && sha256 !== expectedSha) throw new Error("Expected executable digest mismatch");
+    return Object.freeze({ path: canonical, sha256, size, mode: Number(before.mode & 0o7777n), uid: Number(before.uid), dev: String(before.dev), ino: String(before.ino),
+      mtimeNs: String(before.mtimeNs), ctimeNs: String(before.ctimeNs), expectedPin: expectedSha === undefined ? "not-requested" : "matched" });
+  } catch (cause) { failed = true; primary = cause; throw cause; }
+  finally {
+    try { closeSync(fd); } catch (cause) { if (failed) throw new AggregateError([primary, cause], "Executable observation/FD close failures"); throw cause; }
+  }
+}
+export function measureCurrentNode(expectedSha?: string, deadline = Infinity): NodeReceipt {
+  return Object.freeze({ ...measureExecutable(realpathSync(process.execPath), expectedSha, deadline), version: process.version, platform: process.platform, arch: process.arch });
+}
+function verifyExecutable(receipt: ExecutableReceipt, deadline = Infinity): void {
+  const actual = measureExecutable(receipt.path, undefined, deadline);
+  for (const key of ["path", "sha256", "size", "mode", "uid", "dev", "ino", "mtimeNs", "ctimeNs"] as const) if (actual[key] !== receipt[key]) throw new Error("Admitted executable changed");
+}
+export function scriptedTempParent(): string {
+  if ((process.platform !== "darwin" && process.platform !== "linux") || !process.getuid || !process.geteuid || process.getuid() !== process.geteuid()) throw new Error("POSIX macOS/Linux identity required");
+  const parent = realpathSync(tmpdir()); const value = lstatSync(parent);
+  if (!value.isDirectory() || value.isSymbolicLink()) throw new Error("Canonical temp parent refused");
+  ancestors(parent, { root: scriptedProjectRoot }); return parent;
+}
+type ObserverPlatform = "darwin" | "linux";
+export interface ObserverResult { readonly status: number | null; readonly signal: NodeJS.Signals | null; readonly stdout: string; readonly stderr: string; readonly error?: Error }
+function observerText(result: ObserverResult, statuses: readonly number[]): string {
+  if (result.error || result.signal !== null || result.status === null || !statuses.includes(result.status) || result.stderr !== "" || Buffer.byteLength(result.stdout) > 16_384) {
+    throw new Error("Owned observer UNKNOWN", { cause: result.error ?? { status: result.status, signal: result.signal, stderr: result.stderr } });
+  }
+  return result.stdout;
+}
+function numericPid(value: unknown): value is number { return typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 2147483647; }
+export function parseKernelIdentity(result: ObserverResult, pid: number, platform: ObserverPlatform): (ProcessStartIdentity & { ppid: number }) | undefined {
+  const data = record(JSON.parse(observerText(result, [0])));
+  if (!numericPid(pid) || data.pid !== pid || data.platform !== platform) throw new Error("Kernel identity scope mismatch");
+  if (data.state === "absent" && data.reason === "process-gone") return undefined;
+  const birth = platform === "darwin" ? /^darwin:[1-9][0-9]{0,18}:[0-9]{1,6}$/ : /^linux:[1-9][0-9]{0,19}$/;
+  if (data.state !== "present" || !numericPid(data.pgid) || typeof data.ppid !== "number" || !Number.isSafeInteger(data.ppid) || data.ppid < 0 || data.ppid > 2147483647
+    || typeof data.uid !== "number" || !Number.isSafeInteger(data.uid) || data.uid < 0 || data.uid > 4294967295 || typeof data.started !== "string" || !birth.test(data.started)) throw new Error("Kernel identity UNKNOWN");
+  return { pid, ppid: data.ppid, pgid: data.pgid, uid: data.uid, started: data.started };
+}
+export function groupObserverArguments(platform: ObserverPlatform, pgid: number): string[] {
+  if (!numericPid(pgid)) throw new Error("Invalid scoped group");
+  return platform === "darwin" ? ["-a", "-g", String(pgid)] : ["-g", String(pgid)];
+}
+export function parseGroupObservation(result: ObserverResult): number[] {
+  const text = observerText(result, [0, 1]);
+  if (result.status === 1 && text === "") return [];
+  if (result.status !== 0 || !/^(?:[1-9][0-9]*\n)+$/.test(text)) throw new Error("Group observation UNKNOWN");
+  const pids = text.trimEnd().split("\n").map(Number);
+  if (pids.length > 2048 || pids.some(pid => !numericPid(pid)) || new Set(pids).size !== pids.length) throw new Error("Group observation bound/schema");
+  return pids;
+}
+export function parseRootHandles(result: ObserverResult): { empty: boolean; files: Array<{ pid: number; fd: string }> } {
+  const text = observerText(result, [0, 1]);
+  if (result.status === 1 && text === "") return { empty: true, files: [] };
+  if (!text.endsWith("\n") || text === "") throw new Error("Role handle observation UNKNOWN");
+  const files: Array<{ pid: number; fd: string }> = []; let pid: number | undefined; let hasFile = false;
+  for (const line of text.slice(0, -1).split("\n")) {
+    if (/^p[1-9][0-9]*$/.test(line)) {
+      if (pid !== undefined && !hasFile) throw new Error("Missing mandatory lsof file field");
+      pid = Number(line.slice(1)); if (!numericPid(pid)) throw new Error("Invalid lsof PID"); hasFile = false;
+    } else if (/^f(?:[0-9]+|cwd|rtd|txt|mem)$/.test(line) && pid !== undefined) { files.push({ pid, fd: line.slice(1) }); hasFile = true; }
+    else throw new Error("Unsupported lsof field; handles UNKNOWN");
+    if (files.length > 2048) throw new Error("Role handle field bound");
+  }
+  if (!hasFile || !files.length) throw new Error("Missing mandatory lsof file record");
+  // Status1 may be partial selection. Presence is not completeness; empty is only the separately calibrated signature.
+  return { empty: false, files };
+}
+function observerPlatform(): ObserverPlatform {
+  if (process.platform !== "darwin" && process.platform !== "linux") throw new Error("Unsupported observer platform"); return process.platform;
+}
+type ObserverTool = "python" | "pgrep" | "lsof";
+function admitObserverTool(tool: ObserverTool, platform: ObserverPlatform, deadline: number): ExecutableReceipt {
+  const candidates = tool === "python" ? (platform === "darwin" ? [
+    "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9",
+    "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/Current/bin/python3",
+  ] : ["/usr/bin/python3"]) : [tool === "pgrep" ? "/usr/bin/pgrep" : platform === "darwin" ? "/usr/sbin/lsof" : "/usr/bin/lsof"];
+  for (const candidate of candidates) {
+    let path: string;
+    try { path = realpathSync(candidate); } catch (cause) {
+      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") continue; throw cause;
+    }
+    const knownTarget = tool !== "python" ? path === candidate : platform === "linux" ? /^\/usr\/bin\/python3(?:\.[0-9]+)?$/.test(path)
+      : /^\/Library\/Developer\/CommandLineTools\/Library\/Frameworks\/Python3\.framework\/Versions\/3\.[0-9]+\/bin\/python3(?:\.[0-9]+)?$/.test(path);
+    if (!knownTarget) throw new Error("Observer executable outside known public installation");
+    const receipt = measureExecutable(path, undefined, deadline);
+    if (receipt.uid !== 0) throw new Error("Observer executable must be public root-owned code"); return receipt;
+  }
+  throw new Error(`Required public ${tool} observer unavailable`);
+}
+// Fixed, private, isolated helper. No commands/names/environment are returned. Darwin ABI matches the reviewed public headers/probe.
+const IDENTITY_SCRIPT = String.raw`import ctypes, errno, json, os, sys
+class Gone(Exception): pass
+def bounded(path, cap):
+    try:
+        fd=os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            data=os.read(fd, cap+1)
+            if len(data)>cap: raise RuntimeError('BOUND')
+            return data
+        finally: os.close(fd)
+    except OSError as error:
+        if error.errno in (errno.ENOENT, errno.ESRCH):
+            # The known Node caller must remain visible; missing/unsupported procfs is UNKNOWN, not gone.
+            os.stat('/proc/'+str(os.getppid()))
+            try: os.stat('/proc/'+str(target))
+            except OSError as gone:
+                if gone.errno in (errno.ENOENT, errno.ESRCH): raise Gone()
+        raise
+def linux_read():
+    stat=bounded('/proc/'+str(target)+'/stat',4096)
+    end=stat.rfind(b') ')
+    if not stat.startswith(str(target).encode()+b' (') or end<0: raise RuntimeError('STAT')
+    fields=stat[end+2:].split()
+    if len(fields)<20 or len(fields[0])!=1: raise RuntimeError('STAT_FIELDS')
+    ppid=int(fields[1]); pgid=int(fields[2]); ticks=int(fields[19])
+    status=bounded('/proc/'+str(target)+'/status',16384)
+    selected={}
+    for line in status.splitlines():
+        key, sep, value=line.partition(b':')
+        if key in (b'Pid',b'PPid',b'Uid'):
+            if key in selected: raise RuntimeError('DUPLICATE_STATUS')
+            selected[key]=value.split()
+    if selected.get(b'Pid')!=[str(target).encode()] or selected.get(b'PPid')!=[str(ppid).encode()] or len(selected.get(b'Uid',[]))!=4: raise RuntimeError('STATUS')
+    uid=int(selected[b'Uid'][1])
+    if ticks<1: raise RuntimeError('START')
+    return dict(pid=target,ppid=ppid,pgid=pgid,uid=uid,started='linux:'+str(ticks))
+def darwin_reader():
+    class BsdInfo(ctypes.Structure):
+        _fields_=[('pbi_flags',ctypes.c_uint32),('pbi_status',ctypes.c_uint32),('pbi_xstatus',ctypes.c_uint32),('pbi_pid',ctypes.c_uint32),('pbi_ppid',ctypes.c_uint32),('pbi_uid',ctypes.c_uint32),('pbi_gid',ctypes.c_uint32),('pbi_ruid',ctypes.c_uint32),('pbi_rgid',ctypes.c_uint32),('pbi_svuid',ctypes.c_uint32),('pbi_svgid',ctypes.c_uint32),('rfu_1',ctypes.c_uint32),('pbi_comm',ctypes.c_char*16),('pbi_name',ctypes.c_char*32),('pbi_nfiles',ctypes.c_uint32),('pbi_pgid',ctypes.c_uint32),('pbi_pjobc',ctypes.c_uint32),('e_tdev',ctypes.c_uint32),('e_tpgid',ctypes.c_uint32),('pbi_nice',ctypes.c_int32),('pbi_start_tvsec',ctypes.c_uint64),('pbi_start_tvusec',ctypes.c_uint64)]
+    if ctypes.sizeof(BsdInfo)!=136 or [getattr(BsdInfo,k).offset for k in ['pbi_pid','pbi_ppid','pbi_uid','pbi_pgid','pbi_start_tvsec','pbi_start_tvusec']]!=[12,16,20,100,120,128]: raise RuntimeError('ABI')
+    lib=ctypes.CDLL('/usr/lib/libproc.dylib',use_errno=True); fn=lib.proc_pidinfo
+    fn.argtypes=[ctypes.c_int,ctypes.c_int,ctypes.c_uint64,ctypes.c_void_p,ctypes.c_int]; fn.restype=ctypes.c_int
+    def read():
+        info=BsdInfo(); ctypes.set_errno(0); size=fn(target,3,0,ctypes.byref(info),ctypes.sizeof(info))
+        if size!=ctypes.sizeof(info):
+            if ctypes.get_errno()==errno.ESRCH: raise Gone()
+            raise RuntimeError('LIBPROC_UNKNOWN')
+        if info.pbi_pid!=target or info.pbi_start_tvsec<1 or info.pbi_start_tvusec>=1000000: raise RuntimeError('IDENTITY')
+        return dict(pid=int(info.pbi_pid),ppid=int(info.pbi_ppid),pgid=int(info.pbi_pgid),uid=int(info.pbi_uid),started='darwin:'+str(info.pbi_start_tvsec)+':'+str(info.pbi_start_tvusec))
+    return read
+try:
+    if len(sys.argv)!=2 or not sys.argv[1].isascii() or not sys.argv[1].isdigit(): raise RuntimeError('SCOPE')
+    target=int(sys.argv[1])
+    if target<1 or target>2147483647: raise RuntimeError('PID')
+    read=darwin_reader() if sys.platform=='darwin' else linux_read if sys.platform=='linux' else None
+    if read is None: raise RuntimeError('PLATFORM')
+    a=read(); b=read()
+    if a!=b: raise RuntimeError('UNSTABLE')
+    result=dict(state='present',platform=sys.platform,**a)
+except Gone:
+    result=dict(state='absent',reason='process-gone',platform=sys.platform,pid=target)
+except BaseException:
+    result=dict(state='unknown',reason='observer-error')
+encoded=json.dumps(result,separators=(',',':'))
+if len(encoded.encode('ascii'))>4096: raise RuntimeError('OUTPUT_BOUND')
+print(encoded)
+`;
+
+export interface OwnedListenerReceipt { readonly pid: number; readonly fd: number; readonly origin: string }
+export function parseOwnedListener(result: ObserverResult, pid: number): OwnedListenerReceipt {
+  const text = observerText(result, [0]);
+  if (!numericPid(pid) || !text.endsWith("\0\n")) throw new Error("Listener framing/actor UNKNOWN");
+  const records: Array<Map<string, string>> = []; let current: Map<string, string> | undefined; let processSeen = false;
+  const fields = text.split("\0");
+  if (fields.length > 128) throw new Error("Listener field bound");
+  for (let index = 0; index < fields.length; index++) {
+    let field = fields[index];
+    if (field === "\n" && index === fields.length - 1) continue;
+    if (!field || field === "\n") throw new Error("Unsupported empty listener field");
+    if (field.startsWith("\n")) {
+      field = field.slice(1); if (!field.startsWith("f")) throw new Error("Unsupported listener set boundary");
+    }
+    if (!/^[\x20-\x7e]+$/.test(field) || field.length > 256) throw new Error("Unsupported listener field framing");
+    const tag = field[0]; const value = field.slice(1);
+    if (tag === "p") {
+      if (processSeen || value !== String(pid) || current) throw new Error("Foreign/duplicate listener PID"); processSeen = true;
+    } else if (tag === "f") {
+      if (!processSeen || !/^[0-9]{1,10}$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) > 2147483647) throw new Error("Invalid listener FD");
+      current = new Map([["f", value]]); records.push(current); if (records.length > 1) throw new Error("Ambiguous owned listeners");
+    } else {
+      if (!current || !tag || !["t", "P", "n", "T"].includes(tag)) throw new Error("Unknown listener field");
+      const key = tag === "T" ? field.slice(0, 3) : tag;
+      if (current.has(key)) throw new Error("Duplicate listener field");
+      if (tag === "T" && !/^T(?:ST=LISTEN|QR=[0-9]{1,10}|QS=[0-9]{1,10})$/.test(field)) throw new Error("Unsupported TCP state/queue");
+      current.set(key, tag === "T" ? field.slice(3) : value);
+    }
+  }
+  const row = records[0];
+  if (!processSeen || records.length !== 1 || !row || row.get("t") !== "IPv4" || row.get("P") !== "TCP" || row.get("TST") !== "=LISTEN") throw new Error("Expected one IPv4 TCP LISTEN socket");
+  const address = row.get("n") ?? ""; const match = /^127\.0\.0\.1:([1-9][0-9]{0,4})$/.exec(address);
+  if (!match || Number(match[1]) > 65535) throw new Error("Listener address/port refused");
+  return Object.freeze({ pid, fd: Number(row.get("f")), origin: `http://${address}` });
+}
+export function assertLiveListenerActor(admitted: ProcessStartIdentity, current: ProcessStartIdentity | undefined,
+  state: Pick<ChildProcess, "exitCode" | "signalCode">, rootMatches: boolean): void {
+  if (!rootMatches || state.exitCode !== null || state.signalCode !== null || !current || !numericPid(admitted.pid)
+    || !numericPid(admitted.ppid) || !Number.isSafeInteger(admitted.uid) || admitted.uid < 0 || !admitted.started || admitted.pid !== admitted.pgid || current.pid !== admitted.pid || current.ppid !== admitted.ppid || current.pgid !== admitted.pgid
+    || current.uid !== admitted.uid || current.started !== admitted.started) throw new Error("Listener actor/root identity UNKNOWN");
+}
+export function controlledTerminationConfirmed(requested: boolean, forced: boolean, code: number | null, signal: NodeJS.Signals | null): boolean {
+  return requested && !forced && code === null && signal === "SIGTERM";
+}
+/** Observed close does not erase an earlier sticky client/wire failure. */
+export function clientSettlementConfirmed(closures: readonly { status: "fulfilled" | "rejected" }[], failures: readonly Error[]): boolean {
+  return failures.length === 0 && closures.every(item => item.status === "fulfilled");
+}
+export interface ScriptedOwnedClient { close(): Promise<void>; failure?(): unknown }
+/** Preserve original causes even when close fulfills after a retained transport failure. */
+export async function settleScriptedClient(client: ScriptedOwnedClient): Promise<void> {
+  const failures: unknown[] = [];
+  try { await client.close(); } catch (cause) { failures.push(cause); }
+  try { const retained = client.failure?.(); if (retained !== undefined && !failures.includes(retained)) failures.push(retained); }
+  catch (cause) { if (!failures.includes(cause)) failures.push(cause); }
+  if (failures.length === 1) throw failures[0];
+  if (failures.length) throw new AggregateError(failures, "Owned client close/retained transport failures");
+}
+function isRecord(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === "object" && !Array.isArray(value); }
+export function record(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) throw new Error("Expected HTTP object"); return value;
+}
+export function rows(value: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(value) || value.length > 512) throw new Error("Expected bounded HTTP array"); return value.map(record);
+}
+function ancestors(path: string, source: Pick<SourceSnapshot, "root">): void {
+  for (let current = path;; current = dirname(current)) {
+    for (const name of ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD", ".agents", ".pi"]) {
+      const candidate = join(current, name);
+      if (!existsSync(candidate)) continue;
+      if (current === source.root && (name === ".pi" || name === "AGENTS.md" || name === "AGENTS.MD")) continue;
+      throw new Error("Unknown context/resource ancestor; refusing app allocation");
+    }
+    if (dirname(current) === current) break;
+  }
+}
+function privateFile(path: string, contents: string): void { if (contents.length > 16_384) throw new Error("Role file bound"); writeFileSync(path, contents, { flag: "wx", mode: 0o600 }); }
+
+export type BudgetPhase = "work" | "cleanup";
+/** 55s cooperative lifecycle leaves margin inside the unchanged 60s test owner. Not syscall preemption. */
+export class ScriptedLifecycleBudget {
+  readonly workDeadline: number;
+  readonly deadline: number;
+  constructor(private readonly now: () => number = Date.now) { const start = now(); this.workDeadline = start + 35_000; this.deadline = start + 55_000; }
+  remaining(phase: BudgetPhase, cap = 10_000): number {
+    const remaining = Math.min(cap, (phase === "work" ? this.workDeadline : this.deadline) - this.now());
+    if (remaining <= 0) throw new Error(`Fixture ${phase} budget exhausted; outstanding ownership not cancelled`);
+    return Math.floor(remaining);
+  }
+  fenceDeadline(): number { if (this.remaining("cleanup", 55_000) < 2000) throw new Error("Insufficient source-fence budget; certificate UNKNOWN"); return this.deadline; }
+}
+type StartupChannel = "stdout" | "stderr";
+/** Byte-bounded per-channel lines: scan completed lines once, never rescan a growing partial line. */
+export class ScriptedStartupLineClassifier {
+  private readonly channels = { stdout: { bytes: Buffer.alloc(8192), length: 0 }, stderr: { bytes: Buffer.alloc(8192), length: 0 } };
+  private total = 0;
+  private unknown = false;
+  listenerObserved = false;
+  registrationFailure = false;
+  get observedBytes(): number { return this.total; }
+  private inspect(channel: StartupChannel): void {
+    const value = this.channels[channel]; const line = value.bytes.subarray(0, value.length).toString("utf8"); value.length = 0;
+    if (channel === "stdout" && line.includes("pi-web listening on http://127.0.0.1:0")) this.listenerObserved = true;
+    if (/Error:|UnhandledPromiseRejection/.test(line)
+      || /\[extensions\]\s+(?:failed path=|load failed\b|extension-free fallback failed\b|continuing without extensions\b)/.test(line)
+      || /Extension fetch timed out after\b/.test(line)) this.registrationFailure = true;
+  }
+  feed(channel: StartupChannel, chunk: Buffer): void {
+    if (this.unknown) throw new Error("Startup classifier UNKNOWN");
+    if (chunk.length > 256 * 1024 - this.total) { this.unknown = true; throw new Error("Child diagnostic byte bound exceeded; classifier UNKNOWN"); }
+    this.total += chunk.length; const value = this.channels[channel]; let offset = 0;
+    while (offset < chunk.length) {
+      const newline = chunk.indexOf(10, offset); const end = newline === -1 ? chunk.length : newline;
+      const count = end - offset;
+      if (count > 8192 - value.length) { this.unknown = true; throw new Error("Startup diagnostic line bound exceeded; classifier UNKNOWN"); }
+      chunk.copy(value.bytes, value.length, offset, end); value.length += count;
+      if (newline !== -1) { this.inspect(channel); offset = newline + 1; } else offset = end;
+    }
+  }
+  flush(): void {
+    if (this.unknown) throw new Error("Startup classifier UNKNOWN");
+    for (const channel of ["stdout", "stderr"] as const) if (this.channels[channel].length) this.inspect(channel);
+  }
+}
+export type StartupReason = "CLI_SETUP_FAILED" | "PROVIDER_DIAGNOSTICS_FAILED" | "READINESS_REJECTED" | "READINESS_BUDGET_FAILED" | "STARTUP_CATCH";
+export interface StartupFailureMetadata {
+  reason: StartupReason;
+  phase: "ready-observer" | "ready-classifier" | "startup-catch";
+  observedFailureAt: string;
+  listenerObserved: boolean | "unknown";
+  registrationFailure: boolean | "unknown";
+  diagnosticBoundExceeded: boolean;
+  loadedReceiptsCount: number | "unknown";
+  attemptsCount: number | "unknown";
+  pidIdentityStatus: "admitted" | "unknown";
+  exitObserved: boolean;
+  closeObserved: boolean;
+}
+/** Fixed 4KiB head + 4KiB non-overlapping ring tail per channel; no retained input chunks. */
+export class ScriptedStartupDiagnostics {
+  private readonly channels = {
+    stdout: { head: Buffer.alloc(4096), tail: Buffer.alloc(4096), headLength: 0, tailLength: 0, tailOffset: 0, bytes: 0, chunks: 0, saturated: false },
+    stderr: { head: Buffer.alloc(4096), tail: Buffer.alloc(4096), headLength: 0, tailLength: 0, tailOffset: 0, bytes: 0, chunks: 0, saturated: false },
+  };
+  observe(channel: StartupChannel, chunk: Buffer): void {
+    const value = this.channels[channel];
+    value.saturated ||= value.bytes > Number.MAX_SAFE_INTEGER - chunk.length || value.chunks === Number.MAX_SAFE_INTEGER;
+    value.bytes = Math.min(Number.MAX_SAFE_INTEGER, value.bytes + chunk.length); value.chunks = Math.min(Number.MAX_SAFE_INTEGER, value.chunks + 1);
+    const headCount = Math.min(chunk.length, 4096 - value.headLength);
+    chunk.copy(value.head, value.headLength, 0, headCount); value.headLength += headCount;
+    const remaining = chunk.length - headCount;
+    if (remaining >= 4096) {
+      chunk.copy(value.tail, 0, chunk.length - 4096, chunk.length); value.tailLength = 4096; value.tailOffset = 0;
+    } else if (remaining > 0) {
+      const first = Math.min(remaining, 4096 - value.tailOffset);
+      chunk.copy(value.tail, value.tailOffset, headCount, headCount + first);
+      chunk.copy(value.tail, 0, headCount + first, chunk.length);
+      value.tailOffset = (value.tailOffset + remaining) % 4096; value.tailLength = Math.min(4096, value.tailLength + remaining);
+    }
+  }
+  snapshot() {
+    const channelSnapshot = (channel: StartupChannel) => {
+      const value = this.channels[channel]; const tail = Buffer.alloc(value.tailLength);
+      const start = value.tailLength === 4096 ? value.tailOffset : 0; const first = Math.min(value.tailLength, 4096 - start);
+      value.tail.copy(tail, 0, start, start + first); value.tail.copy(tail, first, 0, value.tailLength - first);
+      return { channel, observedBytes: value.bytes, observedChunks: value.chunks, counterSaturated: value.saturated,
+        keptHeadBytes: value.headLength, keptTailBytes: value.tailLength, truncated: value.saturated || value.bytes > value.headLength + value.tailLength,
+        headBase64: value.head.subarray(0, value.headLength).toString("base64"), tailBase64: tail.toString("base64") };
+    };
+    const stdout = channelSnapshot("stdout"); const stderr = channelSnapshot("stderr");
+    return { rawCapacityBytes: 16_384, totalKeptBytes: stdout.keptHeadBytes + stdout.keptTailBytes + stderr.keptHeadBytes + stderr.keptTailBytes,
+      truncated: stdout.truncated || stderr.truncated, totalObservedBytes: Math.min(Number.MAX_SAFE_INTEGER, stdout.observedBytes + stderr.observedBytes),
+      totalObservedChunks: Math.min(Number.MAX_SAFE_INTEGER, stdout.observedChunks + stderr.observedChunks),
+      totalCounterSaturated: stdout.counterSaturated || stderr.counterSaturated || stdout.observedBytes > Number.MAX_SAFE_INTEGER - stderr.observedBytes || stdout.observedChunks > Number.MAX_SAFE_INTEGER - stderr.observedChunks,
+      stdout, stderr };
+  }
+}
+/** Failure-only fixed private leaf. Diagnostic publication has NO process signal/admission authority. */
+export function captureScriptedStartupDiagnostics(primary: unknown, root: RoleRootReceipt, diagnostics: ScriptedStartupDiagnostics,
+  metadata: StartupFailureMetadata, budget: ScriptedLifecycleBudget, hasAdmittedIdentity: boolean): unknown {
+  try {
+    budget.remaining("cleanup");
+    if (!hasAdmittedIdentity) throw new Error("Startup capture lacks acknowledged process identity; retained root");
+    const value = lstatSync(root.path);
+    if (!value.isDirectory() || value.isSymbolicLink() || realpathSync(root.path) !== root.path || value.dev !== root.dev || value.ino !== root.ino
+      || value.uid !== root.uid || root.uid !== process.getuid?.() || root.mode !== 0o700 || (value.mode & 0o7777) !== root.mode) throw new Error("Startup capture root identity mismatch");
+    const reasons: readonly StartupReason[] = ["CLI_SETUP_FAILED", "PROVIDER_DIAGNOSTICS_FAILED", "READINESS_REJECTED", "READINESS_BUDGET_FAILED", "STARTUP_CATCH"];
+    if (!reasons.includes(metadata.reason) || !["ready-observer", "ready-classifier", "startup-catch"].includes(metadata.phase)
+      || typeof metadata.observedFailureAt !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(metadata.observedFailureAt)
+      || ![metadata.listenerObserved, metadata.registrationFailure].every(flag => typeof flag === "boolean" || flag === "unknown")
+      || ![metadata.diagnosticBoundExceeded, metadata.exitObserved, metadata.closeObserved].every(flag => typeof flag === "boolean")
+      || ![metadata.loadedReceiptsCount, metadata.attemptsCount].every(count => count === "unknown" || (typeof count === "number" && Number.isSafeInteger(count) && count >= 0))
+      || !["admitted", "unknown"].includes(metadata.pidIdentityStatus)) throw new Error("Invalid bounded startup metadata");
+    // Explicit primitive fields only: no Error/object walking, env, prompt, headers, or arbitrary metadata serialization.
+    const contents = JSON.stringify({ version: 1, capturedAt: new Date().toISOString(), observedFailureAt: metadata.observedFailureAt,
+      reason: metadata.reason, phase: metadata.phase, catchPhase: "startup-catch", listenerObserved: metadata.listenerObserved, registrationFailure: metadata.registrationFailure,
+      diagnosticBoundExceeded: metadata.diagnosticBoundExceeded, loadedReceiptsCount: metadata.loadedReceiptsCount, attemptsCount: metadata.attemptsCount,
+      pidIdentityStatus: metadata.pidIdentityStatus, exitObserved: metadata.exitObserved, closeObserved: metadata.closeObserved, channels: diagnostics.snapshot() });
+    if (Buffer.byteLength(contents, "utf8") > 32_768) throw new Error("Private startup diagnostics byte bound");
+    budget.remaining("cleanup");
+    // Separate explicit32KiB contract; generic privateFile's16KiB bound is unchanged. Base64 is PRIVATE, not redaction.
+    const leaf = join(root.path, "startup-diagnostics.json");
+    writeFileSync(leaf, contents, { flag: "wx", mode: 0o600 });
+    const written = lstatSync(leaf);
+    if (!written.isFile() || written.isSymbolicLink() || written.uid !== root.uid || (written.mode & 0o7777) !== 0o600) throw new Error("Private startup diagnostics file identity/mode mismatch");
+    budget.remaining("cleanup"); return primary;
+  } catch (cause) { return new AggregateError([primary, cause], "Startup failure and private diagnostic capture UNKNOWN; root retained"); }
+}
+
+export interface ProcessStartIdentity { readonly pid: number; readonly ppid?: number; readonly pgid: number; readonly uid: number; readonly started: string }
+export interface RoleRootReceipt { readonly path: string; readonly dev: number; readonly ino: number; readonly uid: number; readonly mode: number }
+/** Sole bin creator: only the independently measured current interpreter, never its installation directory. */
+export function createScriptedNodeBin(root: RoleRootReceipt, node: NodeReceipt): { bin: string; path: string } {
+  const verifyRoot = () => {
+    const value = lstatSync(root.path);
+    if (!value.isDirectory() || value.isSymbolicLink() || realpathSync(root.path) !== root.path
+      || value.dev !== root.dev || value.ino !== root.ino || value.uid !== root.uid
+      || root.uid !== process.getuid?.() || root.mode !== 0o700 || (value.mode & 0o7777) !== root.mode) throw new Error("Owned bin root identity mismatch");
+  };
+  verifyRoot();
+  if (node.path !== realpathSync(process.execPath)) throw new Error("Not the admitted current interpreter");
+  const bin = join(root.path, "bin"); mkdirSync(bin, { mode: 0o700 }); // exclusive; never adopt a preexisting leaf
+  verifyRoot();
+  const value = lstatSync(bin);
+  if (!value.isDirectory() || value.isSymbolicLink() || value.uid !== root.uid || value.dev !== root.dev || (value.mode & 0o7777) !== 0o700) throw new Error("Owned bin identity/mode mismatch");
+  // Explicit known-public-executable exception, not arbitrary source/link escape permission.
+  symlinkSync(node.path, join(bin, "node"));
+  if (readlinkSync(join(bin, "node")) !== node.path || readdirSync(bin).join("\0") !== "node") throw new Error("Node-only bin verification failed");
+  verifyRoot(); return { bin, path: `${bin}:/usr/bin:/bin` };
+}
+export interface ChildOwnerControls {
+  current(pid: number): ProcessStartIdentity | undefined;
+  rootMatches(): boolean;
+  signal(pgid: number, signal: NodeJS.Signals): void;
+}
+/** Process ownership only: typed fault controls are NOT a fake SDK/session/engine. */
+export class ScriptedChildOwner {
+  private revoked = false;
+  private acknowledged = false;
+  readonly admitted: ProcessStartIdentity;
+  constructor(admitted: ProcessStartIdentity, private readonly state: Pick<ChildProcess, "exitCode" | "signalCode">, private readonly controls: ChildOwnerControls) {
+    if (!Number.isSafeInteger(admitted.pid) || admitted.pid <= 0 || admitted.pid !== admitted.pgid || !Number.isSafeInteger(admitted.uid) || (admitted.ppid !== undefined && (!Number.isSafeInteger(admitted.ppid) || admitted.ppid < 0 || admitted.ppid > 2147483647)) || !admitted.started || admitted.started.length > 80) throw new Error("Invalid owned process admission");
+    this.admitted = Object.freeze({ ...admitted });
+  }
+  exited(): void { this.revoked = true; }
+  get signalRevoked(): boolean { return this.revoked || this.state.exitCode !== null || this.state.signalCode !== null; }
+  acknowledgePublication(): void {
+    if (this.signalRevoked) throw new Error("Admission acknowledgement after exit refused");
+    this.acknowledged = true;
+  }
+  signal(signal: NodeJS.Signals): void {
+    if (this.signalRevoked) throw new Error("Leader exited; numeric PID/PGID signal authority revoked");
+    if (!this.acknowledged) throw new Error("Unpublished admission has no signal authority");
+    if (!this.controls.rootMatches()) throw new Error("Role identity changed; signal refused");
+    const current = this.controls.current(this.admitted.pid);
+    if (!current || current.pid !== this.admitted.pid || current.pgid !== this.admitted.pgid || current.uid !== this.admitted.uid || current.ppid !== this.admitted.ppid || current.started !== this.admitted.started) throw new Error("Current process identity uncertain; signal refused");
+    if (this.revoked || this.state.exitCode !== null || this.state.signalCode !== null) throw new Error("Leader exited during signal admission");
+    this.controls.signal(this.admitted.pgid, signal); // cooperative check, not an OS race-proof lease
+  }
+}
+/** One pending/publication boundary; exit is shared even when no installed owner exists. */
+export class ScriptedChildAdmission {
+  private pending?: ScriptedChildOwner;
+  private installed?: ScriptedChildOwner;
+  private exitObserved = false;
+  private failed = false;
+  get owner(): ScriptedChildOwner | undefined { return this.installed; }
+  exited(): void { this.exitObserved = true; this.pending?.exited(); this.installed?.exited(); }
+  fail(): void { this.failed = true; this.pending?.exited(); this.installed?.exited(); this.pending = undefined; this.installed = undefined; }
+  async publish(candidate: ScriptedChildOwner, publication: () => void | Promise<void>): Promise<void> {
+    try {
+      if (this.pending || this.installed || this.failed || this.exitObserved) { candidate.exited(); throw new Error("Admission already closed or uncertain"); }
+      this.pending = candidate;
+      if (candidate.signalRevoked) throw new Error("Candidate exited before publication");
+      await publication();
+      if (this.failed || this.exitObserved || candidate.signalRevoked || this.pending !== candidate) throw new Error("Late admission acknowledgement refused");
+      candidate.acknowledgePublication(); this.installed = candidate; this.pending = undefined;
+    } catch (cause) { candidate.exited(); this.fail(); throw cause; }
+  }
+}
+export interface ScriptedChildEventSource {
+  on(event: "error", listener: (error: Error) => void): unknown;
+  on(event: "exit" | "close", listener: (code: number | null, signal: NodeJS.Signals | null) => void): unknown;
+  on(event: "message", listener: (message: unknown) => void): unknown;
+}
+export interface ScriptedChildObservers {
+  error(error: Error): void;
+  exit(code: number | null, signal: NodeJS.Signals | null): void;
+  close(code: number | null, signal: NodeJS.Signals | null): void;
+  message(value: unknown): void;
+}
+/** No budget, timer, Promise executor, receipt I/O or process probe may precede these registrations. */
+export function attachScriptedChildObservers(child: ScriptedChildEventSource, observers: ScriptedChildObservers): void {
+  child.on("error", observers.error); child.on("exit", observers.exit);
+  child.on("close", observers.close); child.on("message", observers.message);
+}
+
+export interface RetirementEvidence { readonly exited: boolean; readonly closed: boolean; readonly groupEmpty: boolean; readonly roleHandlesEmpty: boolean; readonly rootMatches: boolean }
+export function retirementConfirmed(value: RetirementEvidence): boolean { return value.exited && value.closed && value.groupEmpty && value.roleHandlesEmpty && value.rootMatches; }
+
+/** Sole owner of source-before/app/source-after lifecycle. Normal CLI only, never a factory override. */
+export const scriptedBrowserHeaders = Object.freeze({ "x-scripted-fixture-user": "synthetic-owner" });
+export function scriptedMutationHeaders(origin: string): Readonly<Record<string, string>> {
+  const value = new URL(origin);
+  if (value.origin !== origin || value.protocol !== "http:" || value.hostname !== "127.0.0.1" || !value.port || value.username || value.password) throw new Error("Owned mutation origin refused");
+  return Object.freeze({ ...scriptedBrowserHeaders, "x-pi-web-test-client-intent": "playwright-test", "x-pi-web-client-id": "scripted-fixture-client", Origin: origin });
+}
+
+export class ScriptedProviderHostApp {
+  readonly control: ScriptedControl;
+  readonly root: string;
+  readonly extensionPath = join(scriptedProjectRoot, "tests/fixtures/scripted-model-provider.ts");
+  readonly owned = new Set<string>();
+  readonly browserHeaders = scriptedBrowserHeaders;
+  get mutationHeaders(): Readonly<Record<string, string>> { return scriptedMutationHeaders(this.listenerReceipt.origin); }
+  private readonly browserClients: ScriptedOwnedClient[] = [];
+  registerBrowserClient(client: ScriptedOwnedClient): void {
+    if (this.closePromise || this.exitObserved || this.closeObserved || !this.owner || this.browserClients.length >= 2
+      || !client || typeof client.close !== "function" || (client.failure !== undefined && typeof client.failure !== "function")
+      || this.browserClients.includes(client)) throw new Error("Browser client admission closed/bounded/invalid");
+    this.browserClients.push(client);
+  }
+  remainingWork(): number { return this.budget.remaining("work"); }
+  sourceAfter?: SourceSnapshot;
+  private readonly child: ChildProcess;
+  private readonly closed: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
+  private readonly ready: Promise<OwnedListenerReceipt>;
+  private tryStartup?: () => void;
+  private startupCheckQueued = false;
+  private terminationRequested = false;
+  private forcedTermination = false;
+  private origin = "";
+  private observedListener?: OwnedListenerReceipt;
+  get listenerReceipt(): OwnedListenerReceipt { if (!this.observedListener) throw new Error("No owned listener receipt"); return this.observedListener; }
+  private closePromise?: Promise<void>;
+  private exitObserved = false;
+  private closeObserved = false;
+  private readonly exited: Promise<void>;
+  private readonly admission = new ScriptedChildAdmission();
+  private get owner(): ScriptedChildOwner | undefined { return this.admission.owner; }
+  readonly roleRoot: RoleRootReceipt;
+  retirement: "unknown" | "confirmed" = "unknown";
+  fence: "unknown" | "complete" = "unknown";
+  private cancelReady?: () => void;
+  private readonly sockets: Array<{ socket: WebSocket; closed: Promise<void>; isClosed(): boolean; failure(): Error | undefined }> = [];
+  private readonly startupDiagnostics = new ScriptedStartupDiagnostics(); // fixed buffers allocated PRE-spawn
+  private readonly startupClassifier = new ScriptedStartupLineClassifier(); // same pre-spawn ownership
+  private classifierUnknown = false;
+  private startupFailure?: StartupFailureMetadata;
+  private pipeObserversInstalled = false;
+  private startupLoadedCount: number | "unknown" = "unknown";
+  private startupAttemptCount: number | "unknown" = "unknown";
+  private diagnosticsBytes = 0;
+  private listenerObserved = false;
+  private registrationFailure = false;
+  private readonly failures: Error[] = [];
+  private readonly node: NodeReceipt;
+  private readonly platform: ObserverPlatform;
+  private readonly tools: Record<ObserverTool, ExecutableReceipt>;
+  private readonly observerEnv: Readonly<Record<string, string>>;
+  private fdObservable = false;
+  private groupObservable = false;
+  private constructor(readonly sourceBefore: SourceSnapshot, readonly budget: ScriptedLifecycleBudget, expectedNodeSha?: string) {
+    budget.remaining("work"); const tempParent = scriptedTempParent(); ancestors(scriptedProjectRoot, sourceBefore);
+    const known = new Map([["AGENTS.md", "d1f334f3a45e27d49b1d0d72a9d2e1032f48f00ceada451d6a361dd1397bfd0e"], [".pi/extensions/auto-session-name.ts", "a06a1f5f652288307214d7b01b36588b6647b988ca9ad434832f2070e0edbff6"]]);
+    for (const [path, digest] of known) if (sourceBefore.entries.find(entry => entry.path === path)?.sha256 !== digest) throw new Error("Known source instruction/extension admission changed");
+    if (sourceBefore.entries.some(entry => entry.path.startsWith(".pi/") && !known.has(entry.path)) || readdirSync(join(scriptedProjectRoot, ".pi/extensions")).join("\0") !== "auto-session-name.ts") throw new Error("Unexpected bundled source resource");
+    this.node = measureCurrentNode(expectedNodeSha, budget.workDeadline); this.platform = observerPlatform();
+    budget.remaining("work");
+    this.root = realpathSync(mkdtempSync(join(tempParent, "spf-")));
+    const rootStat = lstatSync(this.root);
+    this.roleRoot = Object.freeze({ path: this.root, dev: rootStat.dev, ino: rootStat.ino, uid: rootStat.uid, mode: rootStat.mode & 0o7777 });
+    if (this.roleRoot.mode !== 0o700 || this.roleRoot.uid !== process.getuid?.()) throw new Error("Private role root identity/mode mismatch");
+    const roles = ["home", "agent", "workspace", "web", "auth", "ui", "settings", "bindings", "push", "notes", "xdg", "cache", "config", "state", "data", "tmp", "codex", "claude", "gemini"];
+    for (const role of roles) mkdirSync(join(this.root, role), { mode: 0o700 });
+    this.control = ScriptedControl.create(this.root, budget.workDeadline);
+    privateFile(join(this.root, "npm-user"), ""); privateFile(join(this.root, "npm-global"), "");
+    privateFile(join(this.root, "gitconfig"), "[core]\n hooksPath = /dev/null\n fsmonitor = false\n");
+    privateFile(join(this.root, "inert.cjs"), "// Owned inert CommonJS role; no ambient preload.\n");
+    privateFile(join(this.root, "agent/auth.json"), "{}");
+    privateFile(join(this.root, "agent/models.json"), JSON.stringify(scriptedModelsConfig()));
+    privateFile(join(this.root, "agent/settings.json"), JSON.stringify({ defaultProvider: PROVIDER, defaultModel: MODEL, enabledModels: [`${PROVIDER}/${MODEL}`], defaultThinkingLevel: "off", defaultTools: [], cacheWarming: "off", compaction: { enabled: false }, retry: { enabled: false, maxRetries: 0, provider: { maxRetries: 0 } }, packages: [], extensions: [this.extensionPath], skills: [], prompts: [], themes: [], defaultProjectTrust: "never", enableInstallTelemetry: false, enableAnalytics: false }));
+    const privateNodeBin = createScriptedNodeBin(this.roleRoot, this.node); // bin is deliberately absent from roles above
+    this.tools = { python: admitObserverTool("python", this.platform, budget.workDeadline), pgrep: admitObserverTool("pgrep", this.platform, budget.workDeadline), lsof: admitObserverTool("lsof", this.platform, budget.workDeadline) };
+    this.observerEnv = Object.freeze({ PATH: privateNodeBin.path, HOME: join(this.root, "home"), LC_ALL: "C", TMPDIR: join(this.root, "tmp") });
+    privateFile(join(this.root, "tool-admission.json"), JSON.stringify({ version: 1, node: this.node, observers: this.tools, identityScriptSha256: createHash("sha256").update(IDENTITY_SCRIPT).digest("hex") }));
+    this.preflightObservers(); // self/kernel/group/known-FD calibration BEFORE an application process can exist
+    const env: Record<string, string> = {
+      PATH: privateNodeBin.path, HOME: join(this.root, "home"), USER: "synthetic-fixture", LOGNAME: "synthetic-fixture", LANG: "en_US.UTF-8",
+      TMPDIR: join(this.root, "tmp"), TMP: join(this.root, "tmp"), TEMP: join(this.root, "tmp"),
+      XDG_CONFIG_HOME: join(this.root, "config"), XDG_CACHE_HOME: join(this.root, "cache"), XDG_DATA_HOME: join(this.root, "data"), XDG_STATE_HOME: join(this.root, "state"),
+      CODEX_HOME: join(this.root, "codex"), CLAUDE_CONFIG_DIR: join(this.root, "claude"), GEMINI_CLI_HOME: join(this.root, "gemini"),
+      NPM_CONFIG_USERCONFIG: join(this.root, "npm-user"), NPM_CONFIG_GLOBALCONFIG: join(this.root, "npm-global"), NPM_CONFIG_OFFLINE: "true", NPM_CONFIG_CACHE: join(this.root, "cache"),
+      GIT_CONFIG_GLOBAL: join(this.root, "gitconfig"), GIT_CONFIG_NOSYSTEM: "1", GIT_OPTIONAL_LOCKS: "0",
+      NODE_ENV: "test", NODE_OPTIONS: `--require=${join(this.root, "inert.cjs")}`,
+      PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1", PI_TELEMETRY: "0", PI_CODING_AGENT_DIR: join(this.root, "agent"), PI_WEB_HOME: join(this.root, "web"), PI_WEB_CWD: join(this.root, "workspace"),
+      PI_WEB_DEV: "0", PI_WEB_MOCK: "0", HOST: "127.0.0.1", PORT: "0", PI_WEB_AUTH_MODE: "external", PI_WEB_AUTH_TRUSTED_HEADER: "x-scripted-fixture-user",
+      PI_WEB_AUTH_STORE: join(this.root, "auth/store.json"), PI_WEB_SETTINGS_FILE: join(this.root, "settings/web.json"), PI_WEB_SESSION_UI_STATE_FILE: join(this.root, "ui/state.json"), PI_WEB_PUSH_FILE: join(this.root, "push/state.json"),
+      PI_WEB_SCRIPTED_PROVIDER: "owned-fixture-v1", PI_WEB_SCRIPTED_ROOT: this.control.root, PI_WEB_SCRIPTED_NONCE: this.control.nonce,
+      PI_WEB_SCRIPTED_DEV: String(this.control.identity.dev), PI_WEB_SCRIPTED_INO: String(this.control.identity.ino), PI_WEB_SCRIPTED_UID: String(this.control.identity.uid),
+    };
+    let resolveExit: () => void = () => undefined;
+    let resolveClose: (receipt: { code: number | null; signal: NodeJS.Signals | null }) => void = () => undefined;
+    let finishReady: (error?: Error, receipt?: OwnedListenerReceipt, reason?: StartupReason, phase?: StartupFailureMetadata["phase"]) => void = () => undefined;
+    let readyTimer: ReturnType<typeof setTimeout> | undefined; let readyFinished = false;
+    // Pure deferred setup is PRE-spawn. No post-spawn Promise executor can skip observer installation.
+    this.exited = new Promise(resolve => { resolveExit = resolve; });
+    this.closed = new Promise(resolve => { resolveClose = resolve; });
+    this.ready = new Promise((resolve, reject) => {
+      finishReady = (error, receipt, reason = "READINESS_REJECTED", phase = "ready-observer") => {
+        if (readyFinished) return;
+        this.observeStartupClassification(() => this.startupClassifier.flush()); // one settlement boundary, including owned kernel-listener success
+        if (!error && !receipt && phase === "ready-classifier") {
+          error = new Error("CLI setup failed before owned listener readiness"); reason = "CLI_SETUP_FAILED";
+        }
+        if (!error && (this.classifierUnknown || this.registrationFailure || this.failures.length)) {
+          error = new Error("CLI setup failed before readiness; not a capability RED"); reason = "CLI_SETUP_FAILED";
+        }
+        readyFinished = true;
+        if (readyTimer) clearTimeout(readyTimer);
+        if (error) {
+          try { this.markStartupFailure(reason, phase); }
+          catch (cause) { this.failures.push(new Error("Startup metadata observation UNKNOWN", { cause })); }
+          reject(error); // diagnostics cannot prevent settlement of the original readiness failure
+        } else if (receipt) resolve(receipt);
+      };
+    });
+    void this.ready.catch(() => undefined); // real failure is retained/awaited; prevent a detached rejection
+    this.cancelReady = () => finishReady(new Error("Readiness observation closed by lifecycle owner"));
+    const observers: ScriptedChildObservers = {
+      error: cause => {
+        this.admission.fail();
+        const error = new Error("Owned child process error", { cause }); this.failures.push(error); finishReady(error);
+      },
+      exit: (code, signal) => {
+        this.exitObserved = true; this.admission.exited(); // pending AND installed candidates revoked before I/O
+        try { if (!this.rootMatches()) throw new Error("Role identity changed"); privateFile(join(this.root, "process-exit.json"), JSON.stringify({ version: 1, pid: this.child.pid, code, signal })); }
+        catch (cause) { this.failures.push(new Error("Exit receipt failed; role root retained", { cause })); }
+        resolveExit(); finishReady(new Error("Owned child exited before readiness"));
+      },
+      close: (code, signal) => {
+        this.closeObserved = true;
+        try { if (!this.rootMatches()) throw new Error("Role identity changed"); privateFile(join(this.root, "process-close.json"), JSON.stringify({ version: 1, pid: this.child.pid, code, signal })); }
+        catch (cause) { this.failures.push(new Error("Close receipt failed; role root retained", { cause })); }
+        resolveClose({ code, signal }); finishReady(new Error("Owned child pipes closed before readiness"));
+      },
+      message: () => { const error = new Error("Unexpected child message; no IPC readiness contract"); this.failures.push(error); finishReady(error); },
+    };
+    const observe = (chunk: Buffer, stdout: boolean) => {
+      this.startupDiagnostics.observe(stdout ? "stdout" : "stderr", chunk); // existing raw-byte capture unchanged
+      this.diagnosticsBytes = Math.min(Number.MAX_SAFE_INTEGER, this.diagnosticsBytes + chunk.length);
+      this.observeStartupClassification(() => this.startupClassifier.feed(stdout ? "stdout" : "stderr", chunk));
+      this.scheduleStartupCheck();
+    };
+    this.tryStartup = () => {
+      if (readyFinished || !this.owner || !this.listenerObserved) return;
+      try {
+        const receipt = this.ownedListener();
+        this.observeStartupClassification(() => this.startupClassifier.flush());
+        const loaded = this.control.loadedSessions(); this.startupLoadedCount = loaded.length;
+        if (this.classifierUnknown || this.registrationFailure || this.failures.length || loaded.length !== 1 || loaded[0]?.extensionPath !== this.extensionPath
+          || (this.startupAttemptCount = this.control.attempts().length) !== 0) throw new Error("Strict loaded/source/attempt startup guards failed");
+        this.owned.add(sessionKey(loaded[0].sessionId)); // actual strict loaded SDK session, even if later authenticated bootstrap fails
+        finishReady(undefined, receipt);
+      } catch (cause) { finishReady(new Error("Owned listener/provider startup verification failed", { cause }), undefined, "CLI_SETUP_FAILED", "ready-classifier"); }
+    };
+    verifyExecutable(this.node, budget.workDeadline);
+    budget.remaining("work");
+    this.child = spawn("/usr/bin/env", ["-i", ...Object.entries(env).map(([key, value]) => `${key}=${value}`), this.node.path, "--import", join(scriptedProjectRoot, "node_modules/tsx/dist/loader.mjs"), join(scriptedProjectRoot, "server.ts")], {
+      cwd: scriptedProjectRoot, env: {}, detached: true, stdio: ["ignore", "pipe", "pipe"],
+    });
+    attachScriptedChildObservers(this.child, observers); // FIRST post-spawn operation: unconditional ownership observers
+    this.child.stdout?.on("data", (chunk: Buffer) => observe(chunk, true)); this.child.stderr?.on("data", (chunk: Buffer) => observe(chunk, false));
+    this.pipeObserversInstalled = this.child.stdout !== null && this.child.stderr !== null;
+    try {
+      readyTimer = setTimeout(() => finishReady(undefined, undefined, "READINESS_REJECTED", "ready-classifier"), budget.remaining("work", 15_000));
+    } catch (cause) {
+      this.admission.fail();
+      const error = new Error("Readiness budget setup failed; child retained", { cause }); this.failures.push(error); finishReady(error, undefined, "READINESS_BUDGET_FAILED");
+    }
+  }
+  private observeStartupClassification(observe: () => void): void {
+    if (this.classifierUnknown) return;
+    try { observe(); }
+    catch (cause) { this.classifierUnknown = true; this.failures.push(new Error("Startup line classification UNKNOWN", { cause })); }
+    this.listenerObserved = this.startupClassifier.listenerObserved; this.registrationFailure = this.startupClassifier.registrationFailure;
+  }
+  private markStartupFailure(reason: StartupReason, phase: StartupFailureMetadata["phase"]): void {
+    if (this.startupFailure) return;
+    const metadata: StartupFailureMetadata = { reason, phase, observedFailureAt: new Date().toISOString(),
+      listenerObserved: this.pipeObserversInstalled && !this.classifierUnknown ? this.listenerObserved : "unknown",
+      registrationFailure: this.pipeObserversInstalled && !this.classifierUnknown ? this.registrationFailure : "unknown",
+      diagnosticBoundExceeded: this.diagnosticsBytes > 256 * 1024, loadedReceiptsCount: this.startupLoadedCount, attemptsCount: this.startupAttemptCount,
+      pidIdentityStatus: this.owner ? "admitted" : "unknown", exitObserved: this.exitObserved, closeObserved: this.closeObserved };
+    this.startupFailure = Object.freeze(metadata);
+  }
+  private captureStartupFailure(primary: unknown): unknown {
+    this.markStartupFailure("STARTUP_CATCH", "startup-catch");
+    if (!this.startupFailure) return new AggregateError([primary, new Error("Startup metadata UNKNOWN")], "Startup failure and private capture unavailable");
+    return captureScriptedStartupDiagnostics(primary, this.roleRoot, this.startupDiagnostics, this.startupFailure, this.budget, this.owner !== undefined);
+  }
+  private async admit(): Promise<void> {
+    if (this.failures.length) { this.admission.fail(); return; }
+    try {
+      this.budget.remaining("work");
+      privateFile(join(this.root, "process-spawn.json"), JSON.stringify({ version: 1, pid: this.child.pid ?? null, roleRoot: this.roleRoot, startIdentity: "unobserved" }));
+      const identity = this.processIdentity(this.child.pid ?? -1, "work");
+      if (!identity || identity.uid !== this.roleRoot.uid || identity.ppid !== process.pid || identity.pgid !== identity.pid) throw new Error("Owned process start identity unavailable");
+      if (!this.groupMembers(identity.pgid, "work").includes(identity.pid)) throw new Error("Owned detached group not observed");
+      const candidate = new ScriptedChildOwner(identity, this.child, { current: pid => this.processIdentity(pid, "cleanup"), rootMatches: () => this.rootMatches(), signal: (pgid, signal) => process.kill(-pgid, signal) });
+      await this.admission.publish(candidate, () => {
+        if (!this.rootMatches()) throw new Error("Role identity changed before admission publication");
+        privateFile(join(this.root, "process-admission.json"), JSON.stringify({ version: 1, ...identity, roleRoot: this.roleRoot }));
+        this.budget.remaining("work");
+      });
+      this.budget.remaining("work"); this.scheduleStartupCheck();
+    } catch (cause) {
+      this.admission.fail();
+      this.failures.push(new Error("Process admission uncertain; root quarantined, no signal authority", { cause }));
+    }
+  }
+  static async start(expectedSourceDigest?: string, expectedNodeSha?: string): Promise<ScriptedProviderHostApp> {
+    const budget = new ScriptedLifecycleBudget();
+    const before = captureScriptedSource(expectedSourceDigest, budget.workDeadline); let app: ScriptedProviderHostApp | undefined;
+    try {
+      app = new ScriptedProviderHostApp(before, budget, expectedNodeSha);
+      await app.admit();
+      if (!app.owner || app.failures.length) throw new Error("Owned child admission failed");
+      const ready = await app.ready; app.observedListener = ready; app.origin = ready.origin;
+      const state = await app.get("/api/state"); const id = sessionKey(String(state.sessionId)); app.owned.add(id);
+      await app.control.waitMarker(id, 1, "loaded");
+      if (app.control.attempts().length !== 0) throw new Error("Unexpected startup provider invocation");
+      return app;
+    } catch (primary) {
+      const errors: unknown[] = [primary];
+      if (app) {
+        try { errors[0] = app.captureStartupFailure(primary); } // synchronous private publication; NEVER revokes an admitted owner
+        catch (cause) { errors.push(new Error("Private startup capture UNKNOWN; cleanup still required", { cause })); }
+        try { await app.close(); } catch (cleanup) { errors.push(cleanup); }
+      } else { try { assertScriptedSourceUnchanged(before, budget.fenceDeadline()); } catch (cleanup) { errors.push(cleanup); } }
+      if (errors.length > 1) throw new AggregateError(errors, "CLI startup and cleanup failures"); throw errors[0];
+    }
+  }
+  private scheduleStartupCheck(): void {
+    if (this.startupCheckQueued || !this.tryStartup || !this.owner || !this.listenerObserved) return;
+    this.startupCheckQueued = true;
+    // One event-driven check after observed progress; no polling, port guesses or sleep loop.
+    setImmediate(() => { this.startupCheckQueued = false; this.tryStartup?.(); });
+  }
+  private ownedListener(): OwnedListenerReceipt {
+    const owner = this.owner;
+    if (!owner || owner.signalRevoked || this.exitObserved) throw new Error("No live admitted listener actor");
+    assertLiveListenerActor(owner.admitted, this.processIdentity(owner.admitted.pid, "work"), this.child, this.rootMatches());
+    const receipt = parseOwnedListener(this.probe("lsof", ["-nP", "-a", "-p", String(owner.admitted.pid), "-iTCP", "-sTCP:LISTEN", "-F0pftPnT"], "work"), owner.admitted.pid);
+    assertLiveListenerActor(owner.admitted, this.processIdentity(owner.admitted.pid, "work"), this.child, this.rootMatches());
+    if (owner.signalRevoked || this.exitObserved || this.owner !== owner) throw new Error("Listener actor exited/revoked during observation");
+    privateFile(join(this.root, "owned-listener.json"), JSON.stringify({ version: 1, capturedAt: new Date().toISOString(), actor: owner.admitted, roleRoot: this.roleRoot, ...receipt }));
+    return receipt;
+  }
+  private rootMatches(): boolean {
+    try { const stat = lstatSync(this.root); return realpathSync(this.root) === this.roleRoot.path && stat.isDirectory() && stat.dev === this.roleRoot.dev && stat.ino === this.roleRoot.ino && stat.uid === this.roleRoot.uid && (stat.mode & 0o7777) === this.roleRoot.mode; } catch { return false; }
+  }
+  private probe(tool: ObserverTool, args: string[], phase: BudgetPhase): ObserverResult {
+    const deadline = Date.now() + this.budget.remaining(phase, 2000); const executable = this.tools[tool];
+    if (!this.rootMatches()) throw new Error("Observer role identity changed");
+    verifyExecutable(executable, deadline);
+    const timeout = Math.min(this.budget.remaining(phase, 2000), deadline - Date.now());
+    if (timeout <= 0) throw new Error("Observer call budget exhausted before invocation");
+    const result = spawnSync("/usr/bin/env", ["-i", ...Object.entries(this.observerEnv).map(([key, value]) => `${key}=${value}`), executable.path, ...args],
+      { cwd: scriptedProjectRoot, env: {}, encoding: "utf8", timeout, maxBuffer: 16_384, stdio: ["ignore", "pipe", "pipe"] });
+    this.budget.remaining(phase); checkpoint(deadline); return result;
+  }
+  private processIdentity(pid: number, phase: BudgetPhase): (ProcessStartIdentity & { ppid: number }) | undefined {
+    if (!numericPid(pid) || (pid !== process.pid && pid !== this.child?.pid)) throw new Error("Identity observer requires current or owned child PID");
+    return parseKernelIdentity(this.probe("python", ["-I", "-S", "-B", "-c", IDENTITY_SCRIPT, String(pid)], phase), pid, this.platform);
+  }
+  private groupMembers(pgid: number, phase: BudgetPhase): number[] {
+    return parseGroupObservation(this.probe("pgrep", groupObserverArguments(this.platform, pgid), phase));
+  }
+  private rootHandles(phase: BudgetPhase) {
+    return parseRootHandles(this.probe("lsof", ["-nP", "-a", "+D", this.root, "-F", "p"], phase));
+  }
+  private preflightObservers(): void {
+    const self = this.processIdentity(process.pid, "work");
+    if (!self || self.ppid !== process.ppid || self.uid !== process.getuid?.() || self.uid !== process.geteuid?.()) throw new Error("Current process kernel identity unavailable");
+    if (!this.groupMembers(self.pgid, "work").includes(process.pid)) throw new Error("Current group observability unavailable");
+    this.groupObservable = true;
+    const sentinel = join(this.root, "observer-sentinel"); privateFile(sentinel, "owned FD sentinel\n");
+    const fd = openSync(sentinel, constants.O_RDONLY | constants.O_NOFOLLOW); const errors: unknown[] = [];
+    try {
+      const opened = fstatSync(fd); const leaf = lstatSync(sentinel);
+      if (!opened.isFile() || !leaf.isFile() || opened.dev !== this.roleRoot.dev || opened.dev !== leaf.dev || opened.ino !== leaf.ino || opened.uid !== this.roleRoot.uid
+        || (opened.mode & 0o7777) !== 0o600 || opened.nlink !== 1) throw new Error("Owned FD sentinel identity/mode mismatch");
+      const positive = this.rootHandles("work");
+      if (positive.empty || !positive.files.some(file => file.pid === process.pid && file.fd === String(fd))) throw new Error("Known current-PID FD not observed");
+    } catch (cause) { errors.push(cause); }
+    finally { try { closeSync(fd); } catch (cause) { errors.push(cause); } }
+    if (errors.length) throw new AggregateError(errors, "Owned FD positive preflight/close failed");
+    if (!this.rootHandles("work").empty) throw new Error("Owned FD negative preflight not empty");
+    this.fdObservable = true;
+    privateFile(join(this.root, "observer-preflight.json"), JSON.stringify({ version: 1, self, groupObservable: true, knownFdPositive: true, exactNegative: true, contract: "cooperative-known-root-point-in-time" }));
+  }
+  private async observeWithin(observation: Promise<unknown>, cap: number): Promise<boolean> {
+    const remaining = this.budget.remaining("cleanup", cap);
+    // Timeout is only an observation boundary. It does not cancel or retire the underlying owner.
+    return new Promise(resolve => { const timer = setTimeout(() => resolve(false), remaining); void observation.then(() => { clearTimeout(timer); resolve(true); }, () => { clearTimeout(timer); resolve(false); }); });
+  }
+  async request(path: string, body?: Record<string, unknown>, expectedStatus = 200, phase: BudgetPhase = "work"): Promise<Record<string, unknown>> {
+    if (!this.origin || !path.startsWith("/api/") || path.length > 512) throw new Error("HTTP scope not ready");
+    if (body) {
+      const entries = Object.entries(body);
+      if (entries.length > 12 || entries.some(([key, value]) => key.length > 64 || typeof value !== "string" || value.length > 2048)) throw new Error("HTTP request value bound");
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.budget.remaining(phase));
+    try {
+    const response = await fetch(`${this.origin}${path}`, { method: body ? "POST" : "GET", headers: { Origin: this.origin, "x-pi-web-client-id": "scripted-fixture-client", "x-scripted-fixture-user": "synthetic-owner", ...(body ? { "Content-Type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: controller.signal, redirect: "error" });
+    if (response.status !== expectedStatus) {
+      const primary = new Error(`Normal API unexpected status ${response.status}; expected ${expectedStatus}`);
+      try { await response.body?.cancel(); } catch (cleanup) { throw new AggregateError([primary, cleanup], "HTTP status/body cleanup failures"); }
+      throw primary;
+    }
+    if (!response.body) throw new Error("Missing HTTP body");
+    const reader = response.body.getReader(); const chunks: Uint8Array[] = []; let bytes = 0;
+    const bodyErrors: unknown[] = [];
+    try { for (;;) { const next = await reader.read(); if (next.done) break; bytes += next.value.length; if (bytes > 2 * 1024 * 1024) throw new Error("HTTP body bound"); chunks.push(next.value); } } catch (primary) { bodyErrors.push(primary); }
+    try { await reader.cancel(); } catch (cleanup) { bodyErrors.push(cleanup); }
+    if (bodyErrors.length) throw new AggregateError(bodyErrors, "HTTP read/body cleanup failures");
+    this.budget.remaining(phase);
+    return record(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+    } finally { clearTimeout(timer); }
+  }
+  get(path: string): Promise<Record<string, unknown>> { return this.request(path); }
+  state(id: string): Promise<Record<string, unknown>> { return this.get(`/api/state?sessionId=${sessionKey(id)}`); }
+  messages(id: string): Promise<Record<string, unknown>> { return this.get(`/api/messages?sessionId=${sessionKey(id)}`); }
+  async create(scenario: Scenario, role?: RoleName): Promise<Binding> {
+    if (this.owned.size >= 8) throw new Error("Owned fixture session bound exceeded");
+    const created = await this.request("/api/sessions/new", { cwd: join(this.root, "workspace") });
+    const id = sessionKey(String(created.sessionId)); this.owned.add(id);
+    return this.prepare(id, scenario, role);
+  }
+  /** Independently bind the sole startup SDK receipt, never a session-list/default guess. */
+  async prepareInitial(scenario: Scenario, role?: RoleName): Promise<Binding> {
+    const loaded = this.control.loadedSessions();
+    if (loaded.length !== 1 || this.control.attempts().length !== 0 || this.owned.size !== 1) throw new Error("Initial SDK root no longer sole/unprompted");
+    const id = sessionKey(loaded[0]!.sessionId);
+    if (!this.owned.has(id) || (await this.get("/api/state")).sessionId !== id) throw new Error("Unscoped default differs from startup SDK root");
+    return this.prepare(id, scenario, role);
+  }
+  async prepareRuntimeRoles(scenario: RuntimeScenario): Promise<Readonly<{ current: Binding; older: Binding }>> {
+    if (!isRuntimeScenario(scenario)) throw new Error("Unknown finite runtime-role scenario");
+    const current = await this.prepareInitial(scenario, "current");
+    await this.seedHistory(current);
+    const older = await this.create("routingOlder", "older");
+    if (older.sessionId === current.sessionId) throw new Error("Runtime roles must be distinct actual allocations");
+    await this.seedHistory(older);
+    return Object.freeze({ current, older });
+  }
+  async prepareStreamFollow(): Promise<Binding> {
+    const binding = await this.create("streamFollow");
+    await this.seedHistory(binding); // Actual settled SDK history, before browser navigation.
+    return binding;
+  }
+  private async seedHistory(binding: Binding): Promise<void> {
+    const admitted = await this.prompt(binding);
+    if (admitted.ok !== true || admitted.admission !== "confirmed") throw new Error("History setup not admitted");
+    await this.control.waitMarker(binding.sessionId, 1, "done");
+    await this.idle(binding.sessionId, true);
+    const items = rows((await this.messages(binding.sessionId)).messages);
+    const users = items.filter(item => item.role === "user"); const assistants = items.filter(item => item.role === "assistant");
+    const final = seededPlan(binding.scenario)?.seedFinal ?? plans[binding.scenario].final;
+    if (users.length !== 1 || users[0]?.text !== inputForRequest(binding.scenario, 1) || assistants.length !== 1
+      || assistants[0]?.text !== final || record(assistants[0]?.raw).stopReason !== "stop") throw new Error("Actual settled SDK history setup mismatch");
+  }
+  private async prepare(id: string, scenario: Scenario, role?: RoleName): Promise<Binding> {
+    const binding = this.control.bind(id, scenario, role);
+    // Exactly one naming authority, normal API, before any model prompt (including bundled auto-name).
+    await this.request("/api/session/name", { sessionId: id, name: binding.name });
+    await this.control.waitMarker(id, 1, "loaded");
+    const models = await this.get(`/api/models?sessionId=${id}`);
+    if (!rows(models.models).some(model => model.provider === PROVIDER && model.id === MODEL)) throw new Error("Synthetic model unavailable; no prompt permitted");
+    await this.request("/api/model", { sessionId: id, provider: PROVIDER, id: MODEL, thinkingLevel: "off" });
+    await this.preflight(binding); return binding;
+  }
+  private async preflight(binding: Binding): Promise<void> {
+    const id = binding.sessionId; const canonical = this.control.binding(id);
+    if (canonical.nonce !== binding.nonce || canonical.scenario !== binding.scenario || canonical.name !== binding.name || canonical.role !== binding.role) throw new Error("Canonical immutable binding mismatch");
+    const state = await this.state(id); const model = record(state.model);
+    if (state.sessionId !== id || state.sessionName !== binding.name || model.provider !== PROVIDER || model.id !== MODEL) throw new Error("Canonical scoped model/name mismatch");
+    const context = await this.get(`/api/session/context?sessionId=${id}`); const resources = record(context.resources); const tools = record(context.tools);
+    const active = tools.activeNames;
+    if (context.sessionId !== id || !Array.isArray(active) || active.length !== TOOLS.length || !TOOLS.every(tool => active.includes(tool))) throw new Error("Actual active tools mismatch");
+    if (!rows(resources.extensions).some(extension => extension.path === this.extensionPath || extension.resolvedPath === this.extensionPath)
+      || !Array.isArray(resources.diagnostics) || resources.diagnostics.length !== 0 || !this.control.has(id, 1, "loaded")) throw new Error("Provider extension diagnostics failed; no prompt permitted");
+    // ModelDto deliberately has no API field. Verify the session_start public SDK observation,
+    // frozen source/registration and canonical HTTP selection together; don't invent a DTO alias.
+    const loaded = this.control.loaded(id);
+    if (loaded.api !== API || loaded.model !== MODEL || loaded.provider !== PROVIDER || loaded.extensionPath !== this.extensionPath) throw new Error("Loaded SDK model/API/source identity mismatch");
+  }
+  async observePrefix(binding: Binding): Promise<{ prefix(): Promise<{ sessionId: string; text: string; deltas: number; cumulativePartial: false }> }> {
+    await this.preflight(binding);
+    const ticket = await this.request("/api/ws-ticket", {}, 201);
+    if (typeof ticket.ticket !== "string" || ticket.ticket.length > 512) throw new Error("Invalid normal WS ticket");
+    const url = new URL("/ws", this.origin); url.protocol = "ws:";
+    url.searchParams.set("ticket", ticket.ticket); url.searchParams.set("sessionId", binding.sessionId); url.searchParams.set("clientId", "scripted-fixture-client");
+    const socket = new WebSocket(url, { headers: { Origin: this.origin, "x-pi-web-client-id": "scripted-fixture-client", "x-scripted-fixture-user": "synthetic-owner" }, maxPayload: 128 * 1024, handshakeTimeout: this.budget.remaining("work") });
+    let closed = false; let hello = false; let failure: Error | undefined; let text = ""; let deltas = 0; let count = 0;
+    let prefix: { sessionId: string; text: string; deltas: number; cumulativePartial: false } | undefined;
+    const changed = new Set<() => void>();
+    const notify = () => { for (const listener of changed) listener(); };
+    const close = new Promise<void>(resolve => socket.once("close", () => { closed = true; notify(); resolve(); }));
+    this.sockets.push({ socket, closed: close, isClosed: () => closed, failure: () => failure });
+    socket.on("error", () => { failure ??= new Error("Owned WS transport failed"); notify(); });
+    socket.on("message", (data, binary) => {
+      try {
+        this.budget.remaining(this.closePromise ? "cleanup" : "work");
+        if (binary || !Buffer.isBuffer(data) || data.length > 128 * 1024 || ++count > 512) throw new Error("Owned WS receipt bound exceeded");
+        const wire = record(JSON.parse(data.toString("utf8")));
+        if (wire.type === "hello") { if (wire.sessionId !== binding.sessionId) throw new Error("Wrong actual-session hello"); hello = true; notify(); return; }
+        if (!hello || wire.type !== "agent_event" || wire.sessionId !== binding.sessionId) return;
+        const event = record(wire.event);
+        if (event.type !== "message_update") return;
+        const delta = record(event.assistantMessageEvent);
+        if (delta.type !== "text_delta") return;
+        if (Object.hasOwn(delta, "partial") || typeof delta.delta !== "string" || delta.delta.length + text.length > 512) throw new Error("Unexpected Main mapped delta shape");
+        text += delta.delta; deltas++;
+        if (text === "Prefix — ") prefix = { sessionId: binding.sessionId, text, deltas, cumulativePartial: false };
+        notify();
+      } catch { failure ??= new Error("Owned actual wire observation failed"); notify(); }
+    });
+    const until = (condition: () => boolean): Promise<void> => {
+      const remaining = this.budget.remaining("work");
+      return new Promise((resolve, reject) => {
+        const finish = (error?: Error) => { clearTimeout(timer); changed.delete(inspect); error ? reject(error) : resolve(); };
+        const inspect = () => { if (failure) finish(failure); else if (condition()) finish(); else if (closed) finish(new Error("Owned WS closed before checkpoint")); };
+        const timer = setTimeout(() => finish(new Error("Actual wire checkpoint deadline exceeded")), remaining);
+        changed.add(inspect); inspect();
+      });
+    };
+    await until(() => hello); // normal authenticated subscription is established BEFORE any prompt
+    return { prefix: async () => { await until(() => prefix !== undefined); if (!prefix) throw new Error("Missing actual prefix receipt"); return prefix; } };
+  }
+  /** Check input-hook admissions while initial gate is still CLOSED, not delivery. */
+  requireQueueInputs(binding: Binding): readonly QueueInputReceipt[] {
+    const canonical = this.control.binding(binding.sessionId);
+    if (!isQueueScenario(canonical.scenario) || canonical.scenario !== binding.scenario || canonical.nonce !== binding.nonce || canonical.name !== binding.name
+      || existsSync(join(this.control.root, `${sessionKey(binding.sessionId)}.1.model.release.json`))
+      || !this.control.has(binding.sessionId, 1, "held") || this.control.has(binding.sessionId, 1, "done")
+      || this.control.has(binding.sessionId, 1, "error") || this.control.has(binding.sessionId, 1, "aborted")) throw new Error("Queue initial request not held");
+    const inputs = this.control.queueInputs(binding.sessionId);
+    if (inputs.length !== queuePlans[canonical.scenario].inputs.length) throw new Error("Incomplete finite queued admissions");
+    return inputs;
+  }
+  /** Supplemental natural completion after old UI oracles; NEVER abort/clearQueue. */
+  async queueDrain(binding: Binding): Promise<{ requests: number; inputs: readonly QueueInputReceipt[]; pendingMessageCount: 0 }> {
+    await this.preflight(binding);
+    if (!isQueueScenario(binding.scenario)) throw new Error("Not a finite queue plan");
+    const plan = queuePlans[binding.scenario]; const requests = plan.inputs.length + 1;
+    await this.control.waitMarker(binding.sessionId, requests, "done");
+    const state = await this.idle(binding.sessionId, true); const queue = record(state.queue);
+    if (!Array.isArray(queue.steering) || !Array.isArray(queue.followUp) || queue.steering.length !== 0 || queue.followUp.length !== 0) throw new Error("SDK queue did not naturally drain");
+    const inputs = this.control.queueInputs(binding.sessionId);
+    if (inputs.length !== plan.inputs.length) throw new Error("Incomplete queued admissions after drain");
+    const attempts = this.control.attempts();
+    if (attempts.length !== requests || attempts.some((item, index) => item.sessionId !== binding.sessionId || item.attempt !== index + 1 || item.admitted !== index + 1 || item.outcome !== "done")) throw new Error("Unexpected natural queue attempts");
+    for (let request = 1; request <= requests; request++) {
+      if (!this.control.has(binding.sessionId, request, "request") || !this.control.has(binding.sessionId, request, "done")
+        || this.control.has(binding.sessionId, request, "error") || this.control.has(binding.sessionId, request, "aborted")
+        || (request > 1 && !this.control.has(binding.sessionId, request, "context"))) throw new Error("Incomplete natural queue context/completion");
+    }
+    const messages = rows((await this.messages(binding.sessionId)).messages);
+    const turns = messages.filter(item => item.role === "user" || item.role === "assistant");
+    if (turns.length !== requests * 2) throw new Error("Unexpected stored queue history length");
+    for (let index = 0; index < turns.length; index++) {
+      const item = turns[index]!;
+      if (index % 2 === 0) {
+        if (item.role !== "user" || item.text !== inputForRequest(binding.scenario, index / 2 + 1)) throw new Error("Unexpected stored queue user order");
+      } else {
+        const raw = record(item.raw);
+        if (item.role !== "assistant" || item.text !== plans[binding.scenario].final || raw.stopReason !== "stop"
+          || raw.provider !== PROVIDER || raw.model !== MODEL || raw.api !== API) throw new Error("Unexpected stored queue assistant");
+      }
+    }
+    // Public scoped queue arrays are empty and settled idle additionally covers
+    // the SDK pending-count runtime predicate; this is not an abort receipt.
+    return { requests, inputs, pendingMessageCount: 0 };
+  }
+  async prompt(binding: Binding, second = false): Promise<Record<string, unknown>> {
+    await this.preflight(binding);
+    return this.request("/api/prompt", { sessionId: binding.sessionId, message: inputForRequest(binding.scenario, second ? 2 : 1), waitFor: "admission" });
+  }
+  async idle(id: string, requireSettlement = false): Promise<Record<string, unknown>> {
+    const deadline = Date.now() + this.budget.remaining("work");
+    do {
+      const state = await this.state(id);
+      if (state.isStreaming === false && state.isRetrying === false && state.isCompacting === false) {
+        if (!requireSettlement) return state;
+        const status = await this.get(`/api/sessions/${sessionKey(id)}/status`);
+        if (status.sessionId !== id) throw new Error("Wrong actual-session settlement receipt");
+        if (status.state === "idle" && status.settled === true && status.pendingWakeups === 0) return state;
+      }
+      await nextImmediate();
+    } while (Date.now() < deadline);
+    throw new Error("Normal API idle deadline exceeded");
+  }
+  abort(id: string, phase: BudgetPhase = "work"): Promise<Record<string, unknown>> { return this.request("/api/abort", { sessionId: sessionKey(id), waitFor: "idle" }, 200, phase); }
+  close(): Promise<void> { return this.closePromise ??= this.dispose(); }
+  private async dispose(): Promise<void> {
+    this.cancelReady?.();
+    const errors: unknown[] = [...this.failures];
+    // Close every admitted browser context BEFORE SDK drain and process retirement.
+    // A rejected idempotent close remains a cleanup failure, never a certified fence.
+    const browsers = await Promise.allSettled(this.browserClients.map(client => settleScriptedClient(client)));
+    for (const browser of browsers) if (browser.status === "rejected") errors.push(browser.reason);
+    // Concurrent independent aborts share ONE remaining budget. Fetch cancellation is not SDK idle.
+    const drains = await Promise.allSettled([...this.owned].map(async id => {
+      if (!this.origin || this.exitObserved) throw new Error("Owned SDK drain unobserved; quarantine");
+      const reply = await this.abort(id, "cleanup");
+      if (reply.idle !== true || reply.pendingMessageCount !== 0) throw new Error("Owned SDK idle drain not confirmed");
+    }));
+    for (const drain of drains) if (drain.status === "rejected") errors.push(drain.reason);
+    const socketClosures = await Promise.allSettled(this.sockets.map(async owned => {
+      if (!owned.isClosed()) owned.socket.close();
+      if (!owned.isClosed() && !await this.observeWithin(owned.closed, 2000)) {
+        owned.socket.terminate(); // only this fixture's client socket; failure, not graceful closure
+        if (!await this.observeWithin(owned.closed, 1000)) throw new Error("Owned WS handle drain UNKNOWN");
+        throw new Error("Owned WS required forced closure");
+      }
+    }));
+    for (const closure of socketClosures) if (closure.status === "rejected") errors.push(closure.reason);
+    const socketFailures: Error[] = [];
+    for (const owned of this.sockets) { const failure = owned.failure(); if (failure) socketFailures.push(failure); }
+    errors.push(...socketFailures); // capture once; preserve the same actual Error objects through retirement
+    try {
+      const owner = this.owner; // stable reference; admission.fail/exit also irrevocably revoke this capability
+      if (!owner) throw new Error("No admitted process identity; root quarantined without signals");
+      if (!this.exitObserved) {
+        this.budget.remaining("cleanup"); owner.signal("SIGTERM"); this.terminationRequested = true;
+        try { privateFile(join(this.root, "controlled-termination.json"), JSON.stringify({ version: 1, pid: owner.admitted.pid, requested: "SIGTERM", mode: "controlled-termination-not-disposal" })); }
+        catch (cause) { errors.push(new Error("Controlled termination receipt failed", { cause })); }
+        if (!await this.observeWithin(this.exited, 5000) && !this.exitObserved) {
+          owner.signal("SIGKILL"); this.forcedTermination = true; errors.push(new Error("Forced owned process retirement; not controlled SIGTERM"));
+        }
+      }
+      // No signalling is allowed after exit, including when inherited pipes keep close pending.
+      if (!this.closeObserved && !await this.observeWithin(this.closed, 5000)) throw new Error("Owned close/drain UNKNOWN; retained role root");
+    } catch (error) { errors.push(error); }
+    let controlled = false;
+    if (this.closeObserved) {
+      const exit = await this.closed;
+      controlled = controlledTerminationConfirmed(this.terminationRequested, this.forcedTermination, exit.code, exit.signal);
+      if (!controlled) errors.push(new Error("Owned CLI did not complete requested controlled SIGTERM termination"));
+    }
+    try {
+      if (!controlled || drains.some(item => item.status === "rejected") || !clientSettlementConfirmed([...browsers, ...socketClosures], socketFailures)) throw new Error("Controlled termination/API/client settlement unconfirmed; no final source fence");
+      if (!this.owner || !this.exitObserved || !this.closeObserved || !this.rootMatches()) throw new Error("Writer retirement UNKNOWN; no final source fence");
+      if (!this.groupObservable || !this.fdObservable) throw new Error("Retirement observers not calibrated; UNKNOWN");
+      const group = this.groupMembers(this.owner.admitted.pgid, "cleanup");
+      const handles = this.rootHandles("cleanup");
+      if (!retirementConfirmed({ exited: this.exitObserved, closed: this.closeObserved && this.sockets.every(owned => owned.isClosed()), groupEmpty: group.length === 0, roleHandlesEmpty: handles.empty, rootMatches: this.rootMatches() })) throw new Error("Exact owned group/role handles not confirmed empty; quarantine");
+      this.retirement = "confirmed";
+      this.sourceAfter = assertScriptedSourceUnchanged(this.sourceBefore, this.budget.fenceDeadline());
+      this.budget.remaining("cleanup"); this.fence = "complete";
+    } catch (error) { errors.push(error); }
+    // Unknown retirement/fence is a failed standalone case. Parent may later observe the retained root.
+    if (this.retirement !== "confirmed" || this.fence !== "complete") errors.push(new Error(`Quarantine: retirement=${this.retirement}, sourceFence=${this.fence}; role root retained`));
+    for (const failure of this.failures) if (!errors.includes(failure)) errors.push(failure);
+    if (errors.length) throw new AggregateError(errors, `Fixture cleanup/source failures; retained owned root ${this.root}`);
+  }
+}
+
+export async function withScriptedHost<T>(run: (app: ScriptedProviderHostApp) => Promise<T>): Promise<T> {
+  const app = await ScriptedProviderHostApp.start(); let result: { value: T } | undefined; const errors: unknown[] = [];
+  try { const value = await run(app); app.budget.remaining("work"); result = { value }; } catch (error) { errors.push(error); }
+  try { await app.close(); } catch (error) { errors.push(error); }
+  if (errors.length) throw new AggregateError(errors, "Fixture behavior/cleanup failures");
+  if (!result) throw new Error("Fixture callback produced no outcome");
+  return result.value;
+}

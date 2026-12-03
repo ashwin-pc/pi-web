@@ -1,0 +1,48 @@
+# Scripted-provider SDK baseline
+
+These additive tests exercise the normal Main CLI, Pi session factory, ModelRuntime and public SDK. Public `registerProvider`/`streamSimple` supplies finite model-transport responses; the SDK owns agent execution, tool invocation/results, cancellation, context and session entries. No AgentSession/factory replacement or raw stream override is used.
+
+## Running and prerequisites
+
+The fixture targets macOS/Linux with Node24+, POSIX UID/mode/process-group support and these admitted public tools:
+
+- Git at `/usr/bin/git`.
+- macOS: Command Line Tools framework Python3 (the supported3.9 executable or canonical Current alias), `/usr/bin/pgrep` and `/usr/sbin/lsof`.
+- Linux: `/usr/bin/python3`, `/usr/bin/pgrep` and `/usr/bin/lsof`.
+
+Executable identity and supported observer output are checked; missing, denied or unsupported prerequisites fail closed rather than install tools or skip assertions. Unix ownership checks are not a Windows ACL/process implementation. Supported targets do not imply every platform/interpreter combination has been runtime-certified.
+
+```sh
+npm run typecheck
+npm run test:unit -- tests/scripted-model-provider.test.ts
+npm run test:unit -- tests/session-scripted-provider-http.test.ts
+npm test
+```
+
+Canonical typecheck checks the application and `tests/tsconfig.sdk-baseline.json`. The full runner keeps typecheck and build parallel, then unit, package-startup, the viewport/auth queue and finally isolated E2E. Its npm tasks use the caller-selected absolute npm CLI through the current Node with `shell:false`; direct runner invocation without `npm_execpath` retains ordinary platform npm lookup. This adds no global installation directory to PATH and does not independently authenticate a caller-selected CLI.
+
+## Transport and admission
+
+One immutable synthetic definition supplies both fresh owned agent `models.json` and public provider registration. Early metadata permits intended initial model selection; it is not proof the extension loaded or transport ran. The unique custom API, `.invalid` base URL and literal inert key do not select a real provider. Zero fixture usage/cost is synthetic data, not measured billing.
+
+Before every prompt, normal APIs and actual SDK callback receipts must agree on the owned session, source, model/API, active pure fixture tools, finite scenario binding and explicitly assigned name. Input refusal returns handled rather than relying on a thrown hook error. Attempts, admitted ordinals and terminal outcomes are independently bounded and correlated; title/retry/foreign calls are not silently ignored.
+
+The immutable scenario plans cover plain output, held Unicode/Markdown streaming, echo-tool partial/final results, a thrown tool error, provider error, Stop and two-turn context. They are not arbitrary runtime payloads. The provider supplies model protocol only. Tool results and SDK lifecycle events are observed, never inserted by the driver.
+
+## Owned CLI and isolation
+
+Each host gets fresh private role directories/configuration and the measured current Node executable, exposed through a private Node-only bin rather than an added installation directory. Optional source/executable pins are equality assertions against actual measurements, not substitutes for them. Known repository context is admitted explicitly; unknown context ancestors/resources refuse admission. No original credentials, profiles or model-engine CLI are required; public OS metadata tools are separate prerequisites.
+
+Main binds PORT0 normally. Listening progress is only a trigger: a bounded exact-live-PID TCP LISTEN observation, checked against kernel identity before and after, supplies the one literal loopback origin. An authenticated normal API request independently checks that endpoint. Ambiguous listeners, unsupported observations and identity changes fail closed. This uses no production ready IPC or new exit policy. Same-host synthetic trusted-external coverage is not passkey, browser or exact configured-origin parity.
+
+Process/root/source checks are cooperative observations, not an OS race-free lease, universal same-UID isolation or global filesystem sandbox. Any stronger controller write-denial policy has its own scope and evidence. Fixed observation and lifecycle budgets do not preempt stalled synchronous system calls.
+
+## Settlement and evidence limits
+
+Every owned SDK session is drained through normal abort/wait-idle APIs, requiring `idle:true` and numeric `pendingMessageCount:0`. Owned clients must close without captured transport errors. The host then requests controlled SIGTERM and requires actual exit/close in that expected mode, closed client sockets, scoped group and calibrated role-FD emptiness, stable role identity and sufficient budget for a final source fence. A fulfilled socket close cannot erase a retained wire error. Forced, spontaneous, wrong-mode or uncertain retirement fails and retains the role. No signal authority survives leader exit.
+
+Controlled termination is not graceful application disposal, `session_shutdown`-hook success, queued settings/UI flush, cold persistence or arbitrary active/native/remote work completion. Session-entry attribution and independent storage assertions have separate responsibilities.
+
+Startup diagnostics retain bounded raw head/tail bytes and classification buffers. Failure-only diagnostic files are private, exclusive and capped at32KiB; retained raw channels are capped at16KiB. Base64 is not redaction: raw output must not be exported as safe metadata. Diagnostic failure preserves primary causes without restoring or revoking an unrelated valid process capability. Callback phase markers distinguish entry/model/tool checks; they are not loaded-success, request-count or model-dispatch substitutes.
+
+Fixture units, actual SDK HTTP/WS scenarios, browser rendering and legacy assertion equivalence are distinct evidence tiers. These tests do not automatically replace domain, component, wire, fault-injection or legacy simulator coverage. Per-case migration must preserve original assertions, negatives, helpers and variants. Validation results, platform qualifications and review-only evidence belong in separate retained reports or PR descriptions, not this maintained contract.

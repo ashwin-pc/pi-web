@@ -1,0 +1,356 @@
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { createAssistantMessageEventStream, getCurrentTools, Type, type AssistantMessage, type Model, type Api, type TranscriptContext, type SimpleStreamOptions, type ToolCall } from "@earendil-works/pi-ai";
+import { defineTool, type ExtensionAPI, type ExtensionContext, type InputEvent, type InputEventResult, type ProviderConfig } from "@earendil-works/pi-coding-agent";
+import { API, MODEL, PROVIDER, TOOLS, scriptedProviderMetadataConfig, ScriptedControl, verifyScriptedControlOwner, checkSignal, plans, seededPlan, inputForRequest, isQueueScenario, streamFollowSeed, sessionKey, type Scenario, type AttemptReceipt } from "./scriptedProviderControl.js";
+
+export function fixtureModelState(model: Pick<Model<Api>, "id" | "provider" | "api"> | undefined): "absent" | "expected" | "unexpected" {
+  return !model ? "absent" : model.id === MODEL && model.provider === PROVIDER && model.api === API ? "expected" : "unexpected";
+}
+export function assertFixtureModel(model: Pick<Model<Api>, "id" | "provider" | "api"> | undefined): void {
+  const state = fixtureModelState(model);
+  if (state !== "expected") throw new Error(state === "absent" ? "Wrong fixture model/API: absent-model" : "Wrong fixture model/API: unexpected-model");
+}
+export function assertFixtureTools(names: readonly string[]): void {
+  if (names.length !== TOOLS.length || TOOLS.some(name => !names.includes(name))) throw new Error("Wrong fixture active tools");
+}
+function message(model: Model<Api>): AssistantMessage {
+  return { role: "assistant", api: model.api, provider: model.provider, model: model.id, timestamp: Date.now(), content: [], stopReason: "pending",
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+}
+function text(content: string | readonly { type: string; text?: string }[]): string {
+  if (typeof content === "string") { if (content.length > 100_000) throw new Error("Context text bound"); return content; }
+  if (content.length > 64) throw new Error("Context block bound");
+  let result = "";
+  for (const block of content) { if (block.type === "text" && block.text) { if (block.text.length + result.length > 100_000) throw new Error("Context text bound"); result += block.text; } }
+  return result;
+}
+export function assertRoutingContext(messages: TranscriptContext["messages"], request: number): void {
+  assertSeededContext(messages, request, "routingRoot");
+}
+export function assertSeededContext(messages: TranscriptContext["messages"], request: number, scenario: Scenario): void {
+  const plan = seededPlan(scenario); if (!plan) throw new Error("Not a finite seeded plan");
+  const users = messages.filter(item => item.role === "user");
+  const assistants = messages.filter(item => item.role === "assistant");
+  if (request === 1) {
+    if (users.length !== 1 || text(users[0]!.content) !== plan.seedInput || assistants.length !== 0) throw new Error("Unexpected routing seed context");
+  } else if (request === 2) {
+    const seed = assistants[0];
+    if (users.length !== 2 || text(users[0]!.content) !== plan.seedInput
+      || text(users[1]!.content) !== plan.bodyInput || assistants.length !== 1
+      || !seed || seed.stopReason !== "stop" || text(seed.content) !== plan.seedFinal
+      || seed.provider !== PROVIDER || seed.model !== MODEL || seed.api !== API) throw new Error("Retained routing seed context missing");
+  } else throw new Error("Unexpected routing context ordinal");
+}
+export function assertQueuedContext(messages: TranscriptContext["messages"], request: number, scenario: Scenario): void {
+  if (!isQueueScenario(scenario)) throw new Error("Not a finite queue plan");
+  inputForRequest(scenario, request); // Per-plan2/4 bound, never a global ordinal widening.
+  const turns = messages.filter(item => item.role !== "system");
+  if (turns.length !== request * 2 - 1) throw new Error("Unexpected queued context length");
+  for (let index = 0; index < turns.length; index++) {
+    const item = turns[index]!;
+    if (index % 2 === 0) {
+      if (item.role !== "user" || text(item.content) !== inputForRequest(scenario, index / 2 + 1)) throw new Error("Unexpected queued user order");
+    } else if (item.role !== "assistant" || item.stopReason !== "stop" || text(item.content) !== plans[scenario].final
+      || item.provider !== PROVIDER || item.model !== MODEL || item.api !== API) throw new Error("Missing completed queued assistant context");
+  }
+}
+function payloadText(value: unknown, maximum = 512): string {
+  if (typeof value !== "object" || value === null || !("text" in value) || typeof value.text !== "string" || value.text.length > maximum) throw new Error("Unsupported fixture payload replacement");
+  return value.text;
+}
+
+async function payloadHook(options: SimpleStreamOptions | undefined, payload: { text: string }, model: Model<Api>, remaining: number): Promise<unknown> {
+  checkSignal(options?.signal);
+  if (!options?.onPayload) return undefined;
+  return new Promise((resolve, reject) => {
+    const signal = options.signal;
+    let finished = false;
+    const finish = (failed: boolean, value: unknown) => { if (finished) return; finished = true; clearTimeout(timer); signal?.removeEventListener("abort", abort); failed ? reject(value) : resolve(value); };
+    const abort = () => finish(true, new Error("fixture aborted"));
+    const timer = setTimeout(() => finish(true, new Error("Fixture hook deadline exceeded")), remaining);
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) { abort(); return; }
+    try { Promise.resolve(options.onPayload?.(payload, model)).then(value => finish(false, value), error => finish(true, error)); }
+    catch (error) { finish(true, error); }
+  });
+}
+
+/** Unit-callable provider transport. This function is NOT an agent/session implementation. */
+export function makeScriptedStream(control: ScriptedControl) {
+  return (model: Model<Api>, context: TranscriptContext, options?: SimpleStreamOptions) => {
+    const stream = createAssistantMessageEventStream(); const output = message(model);
+    let lease: ReturnType<ScriptedControl["acquire"]> | undefined;
+    let sessionId: string | undefined;
+    let setupError: unknown;
+    let textOpen = false; let thinkingOpen = false;
+    let attempt: AttemptReceipt | undefined;
+    try {
+      attempt = control.beginAttempt(options?.sessionId); // Invocation observation precedes all request admission guards.
+      checkSignal(options?.signal); assertFixtureModel(model);
+      sessionId = sessionKey(options?.sessionId ?? "");
+      if (context.messages.length > 128) throw new Error("Context message bound");
+      for (const item of context.messages) {
+        if (item.role === "system" && ((item.toolsAdded?.length ?? 0) > 32 || (item.toolsRemoved?.length ?? 0) > 32)) throw new Error("Context tool declaration bound");
+      }
+      assertFixtureTools(getCurrentTools(context.messages).map(tool => tool.name));
+      lease = control.acquire(sessionId); // Synchronous, including exclusive durable key, before hook/await.
+    } catch (error) { setupError = error; }
+    const run = async () => {
+      try {
+        if (setupError) throw setupError;
+        if (!lease || !sessionId) throw new Error("Missing request lease");
+        const { request } = lease; const binding = control.binding(sessionId); const plan = plans[binding.scenario];
+        if (!control.has(sessionId, 1, "input")) throw new Error("No public input admission");
+        const users = context.messages.filter(item => item.role === "user");
+        const lastUser = users.at(-1);
+        const expected = inputForRequest(binding.scenario, request);
+        if (!lastUser || text(lastUser.content) !== expected) throw new Error("Unexpected context marker");
+        if (isQueueScenario(binding.scenario)) {
+          assertQueuedContext(context.messages, request, binding.scenario);
+          if (request > 1) {
+            if (control.queueInputs(sessionId).length < request - 1) throw new Error("Missing queued input admission");
+            control.mark(sessionId, request, "context");
+          }
+        }
+        let finalText: string = plan.final;
+        const seeded = seededPlan(binding.scenario);
+        if (seeded) {
+          assertSeededContext(context.messages, request, binding.scenario);
+          finalText = request === 1 ? seeded.seedFinal : seeded.bodyFinal;
+          if (request === 2) {
+            if (!control.has(sessionId, 2, "input") || !control.has(sessionId, 1, "done")) throw new Error("Routing seed not completed/admitted");
+            control.mark(sessionId, request, "context");
+          }
+        }
+        if (binding.scenario === "twoTurn" && request === 2) {
+          if (!control.has(sessionId, 2, "input") || users.length !== 2 || text(users[0]!.content) !== plans.twoTurn.input
+            || !context.messages.some(item => item.role === "assistant" && item.stopReason === "stop" && text(item.content) === plans.twoTurn.final)) throw new Error("Retained SDK context missing");
+          control.mark(sessionId, request, "context"); finalText = "Second retained context verified.";
+        }
+        if ((binding.scenario === "tool" || binding.scenario === "toolError") && request === 2) {
+          const toolName = binding.scenario === "tool" ? "fixture_echo" : "fixture_fail";
+          const results = context.messages.filter(item => item.role === "toolResult");
+          const result = results.at(-1);
+          if (results.length !== 1 || !result || result.toolCallId !== `fixture-${sessionId}` || result.toolName !== toolName
+            || result.isError !== (binding.scenario === "toolError") || text(result.content) !== (binding.scenario === "tool" ? "Echo: synthetic" : "fixture tool failure")) throw new Error("Actual SDK tool result mismatch");
+          control.mark(sessionId, request, "tool-result");
+        }
+        checkSignal(options?.signal);
+        const payload = { text: finalText };
+        const replacement = await payloadHook(options, payload, model, control.remaining());
+        finalText = payloadText(replacement === undefined ? payload : replacement,
+          binding.scenario === "streamFollow" && request === 1 ? streamFollowSeed.final.length : 512);
+        checkSignal(options?.signal);
+        // There is no HTTP response; do not fabricate an onResponse callback.
+        if (binding.scenario === "providerError") throw new Error("fixture provider failure");
+        stream.push({ type: "start", partial: output });
+        if (binding.scenario === "quietRuntime" || (isQueueScenario(binding.scenario) && request === 1) || (seeded?.gate === "before-final" && request === 2)) {
+          control.mark(sessionId, request, "held");
+          await control.waitGate(sessionId, request, "model", options?.signal); checkSignal(options?.signal);
+        }
+        if (binding.scenario === "thinkingCard") {
+          const thought = { type: "thinking" as const, thinking: "" }; output.content.push(thought);
+          thinkingOpen = true; stream.push({ type: "thinking_start", contentIndex: 0, partial: output });
+          thought.thinking = plans.thinkingCard.heading;
+          stream.push({ type: "thinking_delta", contentIndex: 0, delta: plans.thinkingCard.heading, partial: output });
+          thought.thinking += plans.thinkingCard.body;
+          stream.push({ type: "thinking_delta", contentIndex: 0, delta: plans.thinkingCard.body, partial: output });
+          control.mark(sessionId, request, "thinking-prefix");
+          await control.waitGate(sessionId, request, "model", options?.signal); checkSignal(options?.signal);
+          stream.push({ type: "thinking_end", contentIndex: 0, content: thought.thinking, partial: output }); thinkingOpen = false;
+        }
+        if ((binding.scenario === "tool" || binding.scenario === "toolError") && request === 1) {
+          const toolCall: ToolCall = { type: "toolCall", id: `fixture-${sessionId}`, name: binding.scenario === "tool" ? "fixture_echo" : "fixture_fail", arguments: {} };
+          output.content.push(toolCall); stream.push({ type: "toolcall_start", contentIndex: 0, partial: output });
+          toolCall.arguments = { value: "synthetic" };
+          stream.push({ type: "toolcall_delta", contentIndex: 0, delta: '{"value":"synthetic"}', partial: output });
+          stream.push({ type: "toolcall_end", contentIndex: 0, toolCall, partial: output });
+          output.stopReason = "toolUse";
+        } else {
+          const contentIndex = output.content.length;
+          const block = { type: "text" as const, text: "" }; output.content.push(block);
+          textOpen = true; stream.push({ type: "text_start", contentIndex, partial: output });
+          if (["stream", "abort", "legacyAbort", "slowTask"].includes(binding.scenario) || (binding.scenario === "routingRoot" && request === 2)) {
+            block.text = "Prefix — "; stream.push({ type: "text_delta", contentIndex, delta: block.text, partial: output });
+            control.mark(sessionId, request, "prefix"); await control.waitGate(sessionId, request, "model", options?.signal); checkSignal(options?.signal);
+            if (!finalText.startsWith(block.text)) throw new Error("Replacement does not preserve held prefix");
+            const tail = finalText.slice(block.text.length); block.text += tail;
+            stream.push({ type: "text_delta", contentIndex, delta: tail, partial: output });
+          } else { block.text = finalText; stream.push({ type: "text_delta", contentIndex, delta: finalText, partial: output }); }
+          stream.push({ type: "text_end", contentIndex, content: block.text, partial: output }); textOpen = false;
+          if (binding.scenario === "streamFollow" && request === 2) {
+            control.mark(sessionId, request, "prefix"); // Full text ended, but the actual SDK run is STILL live.
+            await control.waitGate(sessionId, request, "finish", options?.signal); checkSignal(options?.signal);
+          }
+          output.stopReason = "stop";
+        }
+        checkSignal(options?.signal); control.mark(sessionId, request, "done");
+
+      } catch (error) {
+        const block = output.content.at(-1);
+        if (textOpen && block?.type === "text") { stream.push({ type: "text_end", contentIndex: output.content.length - 1, content: block.text, partial: output }); textOpen = false; }
+        const thought = output.content[0];
+        if (thinkingOpen && thought?.type === "thinking") { stream.push({ type: "thinking_end", contentIndex: 0, content: thought.thinking, partial: output }); thinkingOpen = false; }
+        output.stopReason = options?.signal?.aborted ? "aborted" : "error";
+        // Never export arbitrary thrown data (which could contain input/hook secrets).
+        output.errorMessage = output.stopReason === "aborted" ? "fixture aborted" : error instanceof Error && error.message === "fixture provider failure" ? error.message : "fixture request refused";
+        if (lease && sessionId) {
+          try { control.mark(sessionId, lease.request, output.stopReason); }
+          catch { output.errorMessage += "; receipt cleanup failed"; }
+        }
+      } finally {
+        try {
+          if (attempt) control.finishAttempt(attempt, output.stopReason === "stop" || output.stopReason === "toolUse" ? "done" : output.stopReason === "aborted" ? "aborted" : lease ? "error" : "refused", lease?.request);
+        } catch { output.stopReason = "error"; output.errorMessage = "fixture attempt receipt failed"; }
+        if (output.stopReason === "stop" || output.stopReason === "toolUse") stream.push({ type: "done", reason: output.stopReason, message: output });
+        else { output.stopReason = output.stopReason === "aborted" ? "aborted" : "error"; stream.push({ type: "error", reason: output.stopReason, error: output }); }
+        lease?.release(); stream.end();
+      }
+    };
+    void run(); return stream;
+  };
+}
+
+export function fixtureInputGuard(
+  pi: Pick<ExtensionAPI, "getActiveTools" | "getSessionName">,
+  control: ScriptedControl,
+  event: InputEvent,
+  ctx: Pick<ExtensionContext, "model" | "isIdle"> & { sessionManager: Pick<ExtensionContext["sessionManager"], "getSessionId"> },
+): InputEventResult {
+  try {
+    const id = ctx.sessionManager.getSessionId();
+    assertFixtureModel(ctx.model); assertFixtureTools(pi.getActiveTools());
+    const binding = control.binding(id);
+    if (pi.getSessionName() !== binding.name || event.images?.length) return { action: "handled" };
+    if (isQueueScenario(binding.scenario)) {
+      if (event.streamingBehavior !== undefined) {
+        if (ctx.isIdle()) return { action: "handled" };
+        control.admitQueueInput(id, event.text, event.streamingBehavior);
+      } else {
+        if (control.busy(id) || !ctx.isIdle() || control.has(id, 1, "input") || event.text !== plans[binding.scenario].input) return { action: "handled" };
+        control.mark(id, 1, "input");
+      }
+      return { action: "continue" };
+    }
+    if (control.busy(id) || !ctx.isIdle()) return { action: "handled" };
+    const seeded = seededPlan(binding.scenario);
+    const request = (binding.scenario === "twoTurn" || seeded !== undefined) && control.has(id, 1, "input") ? 2 : 1;
+    if (seeded && request === 2
+      && (!control.has(id, 1, "done") || control.has(id, 1, "error") || control.has(id, 1, "aborted"))) return { action: "handled" };
+    const expected = inputForRequest(binding.scenario, request);
+    if (event.text !== expected) return { action: "handled" };
+    control.mark(id, request, "input"); return { action: "continue" };
+  } catch {
+    // SDK input-handler exceptions are reported then CONTINUE. Always return handled on refusal.
+    return { action: "handled" };
+  }
+}
+
+export type ScriptedRegistrationAPI = Pick<ExtensionAPI, "registerTool" | "on" | "setActiveTools" | "getActiveTools" | "getSessionName"> & {
+  registerProvider(name: string, config: ProviderConfig): void;
+};
+export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: ScriptedControl): void {
+  pi.registerProvider(PROVIDER, { ...scriptedProviderMetadataConfig(), streamSimple: makeScriptedStream(control) });
+  const parameters = Type.Object({ value: Type.Literal("synthetic") }, { additionalProperties: false });
+  pi.registerTool(defineTool({ name: "fixture_echo", label: "Fixture echo", description: "Pure synthetic echo", parameters,
+    async execute(toolCallId, args, signal, onUpdate, ctx) {
+      checkSignal(signal); const id = ctx.sessionManager.getSessionId(); const binding = control.binding(id);
+      if (binding.scenario !== "tool" || toolCallId !== `fixture-${id}` || args.value !== "synthetic" || !control.has(id, 1, "done")) throw new Error("fixture tool refused");
+      onUpdate?.({ content: [{ type: "text", text: "Echo pending" }], details: undefined }); control.mark(id, 1, "tool-partial");
+      try { await control.waitGate(id, 1, "tool", signal); checkSignal(signal); control.mark(id, 1, "tool-final"); }
+      catch (primary) {
+        try { control.mark(id, 1, signal?.aborted ? "aborted" : "error"); }
+        catch (cleanup) { throw new AggregateError([primary, cleanup], "Fixture tool/receipt failure"); }
+        throw primary;
+      }
+      return { content: [{ type: "text", text: "Echo: synthetic" }], details: undefined };
+    } }));
+  pi.registerTool(defineTool({ name: "fixture_fail", label: "Fixture failure", description: "Pure synthetic failure", parameters,
+    async execute(toolCallId, args, signal, _onUpdate, ctx) {
+      checkSignal(signal); const id = ctx.sessionManager.getSessionId();
+      if (control.binding(id).scenario !== "toolError" || toolCallId !== `fixture-${id}` || args.value !== "synthetic") throw new Error("fixture tool refused");
+      throw new Error("fixture tool failure");
+    } }));
+  pi.on("tool_execution_start", (event, ctx) => {
+    const id = ctx.sessionManager.getSessionId();
+    if (event.toolCallId === `fixture-${id}` && TOOLS.some(name => name === event.toolName)) control.mark(id, 1, "sdk-tool-start");
+  });
+  pi.on("tool_execution_update", (event, ctx) => {
+    const id = ctx.sessionManager.getSessionId();
+    if (event.toolCallId === `fixture-${id}` && event.toolName === "fixture_echo" && text(event.partialResult.content) === "Echo pending") control.mark(id, 1, "sdk-tool-update");
+  });
+  pi.on("tool_execution_end", (event, ctx) => {
+    const id = ctx.sessionManager.getSessionId(); const binding = control.binding(id);
+    if (event.toolCallId === `fixture-${id}` && TOOLS.some(name => name === event.toolName) && event.isError === (binding.scenario === "toolError")) control.mark(id, 1, "sdk-tool-end");
+  });
+  pi.on("session_start", (_event, ctx) => {
+    const id = ctx.sessionManager.getSessionId(); control.mark(id, 1, "session-start-entered");
+    const model = ctx.model; control.mark(id, 1, `startup-model-${fixtureModelState(model)}`);
+    pi.setActiveTools([...TOOLS]); assertFixtureTools(pi.getActiveTools()); control.mark(id, 1, "startup-tools-verified"); assertFixtureModel(ctx.model);
+    control.loaded(id, realpathSync(fileURLToPath(import.meta.url)));
+    control.mark(id, 1, "loaded");
+  });
+  pi.on("input", (event, ctx) => fixtureInputGuard(pi, control, event, ctx));
+}
+
+const CONTROL_SLOT = Symbol.for("pi-web.owned-scripted-control.v1");
+const CONTROL_PROTOCOL = "owned-scripted-control-v1";
+interface ControlSlot {
+  readonly version: typeof CONTROL_PROTOCOL;
+  readonly root: string;
+  readonly nonce: string;
+  readonly dev: number;
+  readonly ino: number;
+  readonly uid: number;
+  readonly deadline: number;
+  readonly owner: unknown;
+}
+function objectRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function registrySlot(value: unknown): ControlSlot {
+  if (!objectRecord(value) || !Object.isFrozen(value)
+    || Object.values(Object.getOwnPropertyDescriptors(value)).some(descriptor => !("value" in descriptor))
+    || Reflect.ownKeys(value).length !== 8 || !["version", "root", "nonce", "dev", "ino", "uid", "deadline", "owner"].every(key => Object.hasOwn(value, key))
+    || value.version !== CONTROL_PROTOCOL || typeof value.root !== "string" || typeof value.nonce !== "string"
+    || typeof value.dev !== "number" || typeof value.ino !== "number" || typeof value.uid !== "number" || typeof value.deadline !== "number") throw new Error("Unknown scripted control registry slot");
+  return value as unknown as ControlSlot;
+}
+/** Injectable HOST only for pure-unit isolation; production always uses globalThis. */
+export function createScriptedControlLookup(host: object): () => ScriptedControl {
+  return () => lookupScriptedControl(host);
+}
+function lookupScriptedControl(host: object): ScriptedControl {
+  if (process.env.PI_WEB_SCRIPTED_PROVIDER !== "owned-fixture-v1") throw new Error("Fixture opt-in missing");
+  const root = process.env.PI_WEB_SCRIPTED_ROOT; const nonce = process.env.PI_WEB_SCRIPTED_NONCE;
+  const dev = Number(process.env.PI_WEB_SCRIPTED_DEV); const ino = Number(process.env.PI_WEB_SCRIPTED_INO); const uid = Number(process.env.PI_WEB_SCRIPTED_UID);
+  if (!root || root.length > 512 || /[\p{Cc}]/u.test(root) || !nonce || !/^[a-f0-9-]{36}$/.test(nonce)
+    || ![dev, ino, uid].every(Number.isSafeInteger) || dev < 0 || ino <= 0 || uid < 0) throw new Error("Fixture control identity missing");
+  const descriptor = Object.getOwnPropertyDescriptor(host, CONTROL_SLOT);
+  if (descriptor) {
+    if (!("value" in descriptor) || descriptor.writable !== false || descriptor.configurable !== false || descriptor.enumerable !== false) {
+      throw new Error("Unknown scripted control registry descriptor");
+    }
+    const value: unknown = descriptor.value;
+    const slot = registrySlot(value);
+    if (slot.root !== root || slot.nonce !== nonce || slot.dev !== dev || slot.ino !== ino || slot.uid !== uid) throw new Error("Scripted control registry identity mismatch");
+    const owner = verifyScriptedControlOwner(slot.owner); // own-data/constructor protocol FIRST; revalidates admission
+    if (owner.root !== root || owner.nonce !== nonce || owner.identity.dev !== dev || owner.identity.ino !== ino
+      || owner.identity.uid !== uid || owner.deadline !== slot.deadline) throw new Error("Scripted control registry owner identity mismatch");
+    return owner; // EXACT original owner: next/active/sessions/attemptedCalls, never copied/reset/adopted
+  }
+  if (CONTROL_SLOT in host) throw new Error("Unknown inherited scripted control registry slot");
+  const owner = new ScriptedControl(root, nonce, { dev, ino, uid });
+  verifyScriptedControlOwner(owner);
+  const slot: ControlSlot = Object.freeze({ version: CONTROL_PROTOCOL, root, nonce, dev, ino, uid, deadline: owner.deadline, owner });
+  Object.defineProperty(host, CONTROL_SLOT, { value: slot, writable: false, configurable: false, enumerable: false });
+  return owner;
+}
+export function scriptedControlFromEnvironment(): ScriptedControl {
+  return lookupScriptedControl(globalThis);
+}
+
+export default function scriptedModelProvider(pi: ExtensionAPI): void {
+  registerScriptedProvider(pi, scriptedControlFromEnvironment());
+}

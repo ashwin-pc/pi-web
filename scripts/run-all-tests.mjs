@@ -2,11 +2,20 @@
 import { spawn } from "node:child_process";
 import process from "node:process";
 import { mkdtemp, rm } from "node:fs/promises";
+import { statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 const isWin = process.platform === "win32";
 const bin = (name) => `node_modules/.bin/${name}${isWin ? ".cmd" : ""}`;
+
+// Reuse the caller-selected npm CLI, not its installation directory on PATH.
+function npmTask(script) {
+  const cli = process.env.npm_execpath;
+  if (cli === undefined) return { command: isWin ? "npm.cmd" : "npm", args: ["run", script] };
+  if (!cli || !isAbsolute(cli) || cli.includes("\0") || !statSync(cli).isFile()) throw new Error("npm_execpath must name an absolute npm CLI file");
+  return { command: process.execPath, args: [cli, "run", script], shell: false };
+}
 
 const e2eOnly = process.argv.includes("--e2e-only");
 const skipBuild = process.argv.includes("--skip-build");
@@ -49,16 +58,16 @@ const isolatedE2eTask = {
 
 // Packaging requires completed dist assets. Running this beside Vite in the
 // preflight phase can pack a half-built tree (or no dist on a clean CI runner).
-const packedStartupTask = { name: "package-startup", command: isWin ? "npm.cmd" : "npm", args: ["run", "test:package"], kind: "static" };
+const packedStartupTask = { name: "package-startup", ...npmTask("test:package"), kind: "static" };
 
 const preflightTasks = [
-  { name: "typecheck", command: bin("tsc"), args: ["--noEmit"], kind: "static" },
+  { name: "typecheck", ...npmTask("typecheck"), kind: "static" },
   { name: "unit", command: bin("vitest"), args: ["run"], env: { PI_WEB_UNIT_WORKERS: process.env.PI_WEB_UNIT_WORKERS || "1" }, kind: "unit" },
   // Match the production server even when the caller is a development shell.
   // NODE_ENV=development would otherwise compile out SW activation reloads.
   // Include the public extension runtime, not just browser assets:
   // the package-startup check needs dist/extensions.js.
-  { name: "build", command: isWin ? "npm.cmd" : "npm", args: ["run", "build"], env: { NODE_ENV: "production", PI_WEB_DEV: "0" }, kind: "static" },
+  { name: "build", ...npmTask("build"), env: { NODE_ENV: "production", PI_WEB_DEV: "0" }, kind: "static" },
 ];
 
 const colors = ["\x1b[36m", "\x1b[35m", "\x1b[32m", "\x1b[34m", "\x1b[33m", "\x1b[95m"];
@@ -127,7 +136,7 @@ async function runPhase(tasks, colorOffset = 0) {
       cwd: process.cwd(),
       env: taskEnv(task),
       stdio: ["ignore", "pipe", "pipe"],
-      shell: isWin,
+      shell: task.shell ?? isWin,
     });
     children.set(task.name, child);
     prefixLines(child.stdout, task.name, color);

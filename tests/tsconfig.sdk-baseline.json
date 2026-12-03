@@ -1,0 +1,25 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "incremental": false
+  },
+  "include": [
+    "fixtures/scripted-model-provider.ts",
+    "fixtures/scriptedProviderControl.ts",
+    "fixtures/scriptedProviderHostApp.ts",
+    "fixtures/scriptedProviderSourceEvidence.ts",
+    "scripted-model-provider.test.ts",
+    "scripted-provider-wait-completion.test.ts",
+    "session-scripted-provider-http.test.ts",
+    "session-scripted-provider-bindings.test.ts",
+    "e2e/sdk-provider-bindings.spec.ts",
+    "e2e/sdk-html-preview-bindings.spec.ts",
+    "e2e/sdk-mermaid-copy-bindings.spec.ts",
+    "e2e/sdk-composer-runtime-bindings.spec.ts",
+    "e2e/sdk-session-runtime-bindings.spec.ts",
+    "e2e/sdk-pending-input-bindings.spec.ts",
+    "e2e/sdk-stream-follow-bindings.spec.ts"
+  ],
+  "exclude": []
+}

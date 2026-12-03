@@ -45,7 +45,7 @@
     "website:preview": "astro preview --root website",
     "start": "node --import tsx server.ts",
     "start:supervised": "node --import tsx supervisor.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tests/tsconfig.sdk-baseline.json",
     "test": "node scripts/run-all-tests.mjs",
     "test:serial": "npm run typecheck && vitest run && playwright test",
     "test:e2e:parallel": "node scripts/run-all-tests.mjs --e2e-only",
