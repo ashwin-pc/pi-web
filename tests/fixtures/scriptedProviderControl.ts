@@ -3,6 +3,8 @@ import { constants, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, open
 import { join } from "node:path";
 import { attachmentFence, serializeAttachmentMarkup, type QuoteReplyMessageAttachment } from "../../server/shared/attachments.js";
 
+import { isMarkdownScenario, markdownPlans, streamingMarkdownFixtureBlocks } from "./scriptedProviderMarkdown.js";
+
 export const PROVIDER = "pi-web-scripted-baseline";
 export const MODEL = "finite-v1";
 export const API = "pi-web-scripted-baseline-v1";
@@ -52,6 +54,9 @@ export const plans = Object.freeze({
   quoteEditor: Object.freeze({ input: "Can you add image attachments?", final: "Mock response." }),
   quoteCollapsed: Object.freeze({ input: "Can you add image attachments?", final: "Mock response." }),
   quotePairs: Object.freeze({ input: "Can you add image attachments?", final: "Mock response." }),
+  markdownCorePaced: Object.freeze({ input: markdownPlans.markdownCorePaced.input, final: streamingMarkdownFixtureBlocks[1] }),
+  markdownCoreBursty: Object.freeze({ input: markdownPlans.markdownCoreBursty.input, final: streamingMarkdownFixtureBlocks[1] }),
+  markdownSelectionPaced: Object.freeze({ input: markdownPlans.markdownSelectionPaced.input, final: streamingMarkdownFixtureBlocks[1] }),
   markdownAdjacent: Object.freeze({ input: "streaming markdown adjacent indexes", final: "## Adjacent block zero\n\nFirst independent buffer.\n\n## Adjacent block one\n\nSecond independent buffer." }),
 });
 export type Scenario = keyof typeof plans;
@@ -127,6 +132,10 @@ export function seededPlan(scenario: Scenario): SeededPlan | undefined {
   return undefined;
 }
 export function inputForRequest(scenario: Scenario, request: number): string {
+  if (isMarkdownScenario(scenario)) {
+    if (request !== 1 && request !== 2 && request !== 3) throw new Error("Invalid Markdown request ordinal");
+    return request === 1 ? streamFollowSeed.input : markdownPlans[scenario].wireInput; // Callback3 continues the SAME user input2.
+  }
   if (isQuoteScenario(scenario)) {
     if (request === 1) return streamFollowSeed.input;
     if (scenario === "quotePairs" && request === 2) return "Create another response";
@@ -140,7 +149,7 @@ export function inputForRequest(scenario: Scenario, request: number): string {
   const seeded = seededPlan(scenario);
   return seeded ? request === 1 ? seeded.seedInput : seeded.bodyInput : scenario === "twoTurn" && request === 2 ? "fixture:second" : plans[scenario].input;
 }
-const markers = ["loaded", "input", "request", "prefix", "held", "thinking-prefix", "tool-partial", "tool-final", "tool-result", "context", "done", "error", "aborted", "refused", "sdk-tool-start", "sdk-tool-update", "sdk-tool-end", "session-start-entered", "startup-model-absent", "startup-model-expected", "startup-model-unexpected", "startup-tools-verified"] as const;
+const markers = ["loaded", "input", "request", "prefix", "held", "thinking-prefix", "tool-partial", "tool-final", "tool-result", "context", "done", "error", "aborted", "refused", "sdk-tool-start", "sdk-tool-update", "sdk-tool-end", "read-admitted", "read-boundary", "session-start-entered", "startup-model-absent", "startup-model-expected", "startup-model-unexpected", "startup-tools-verified"] as const;
 export type Marker = typeof markers[number];
 export type Gate = "model" | "tool" | "finish";
 export interface RootIdentity { readonly dev: number; readonly ino: number; readonly uid: number }
@@ -159,11 +168,11 @@ export function sessionKey(value: string): string {
 export function isScenario(value: unknown): value is Scenario { return typeof value === "string" && Object.hasOwn(plans, value); }
 function object(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null && !Array.isArray(value); }
 export function maximumRequests(scenario: Scenario): number {
-  return isQueueScenario(scenario) ? queuePlans[scenario].inputs.length + 1 : isQuoteScenario(scenario) ? quotePlans[scenario].requests
+  return isMarkdownScenario(scenario) ? 3 : isQueueScenario(scenario) ? queuePlans[scenario].inputs.length + 1 : isQuoteScenario(scenario) ? quotePlans[scenario].requests
     : ["tool", "toolError", "twoTurn"].includes(scenario) || seededPlan(scenario) ? 2 : 1;
 }
 export function requestOrdinalForScenario(scenario: Scenario, request: number): number {
-  if (request === 1 || request === 2 || ((request === 3 || request === 4) && scenario === "queueThree") || (request === 3 && scenario === "quotePairs")) return request;
+  if (request === 1 || request === 2 || ((request === 3 || request === 4) && scenario === "queueThree") || (request === 3 && (scenario === "quotePairs" || isMarkdownScenario(scenario)))) return request;
   throw new Error("Invalid scenario request ordinal");
 }
 function ordinal(value: number): number { if (value !== 1 && value !== 2) throw new Error("Invalid request ordinal"); return value; }

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import WebSocket from "ws";
 import { dirname, isAbsolute, join } from "node:path";
 import { setImmediate as nextImmediate } from "node:timers/promises";
+import { isMarkdownScenario, markdownRead, markdownToolCallId, streamingMarkdownFixtureBlocks, type MarkdownScenario } from "./scriptedProviderMarkdown.js";
 import { API, MODEL, PROVIDER, TOOLS, scriptedModelsConfig, ScriptedControl, plans, seededPlan, inputForRequest, isRuntimeScenario, isQueueScenario, isQuoteScenario, quotePlans, quoteAttachments, quoteSelectionFromSnapshot, assertQuoteInput, streamFollowSeed, queuePlans, sessionKey, type QuoteScenario, type QuoteSelection, type QueueInputReceipt, type Binding, type Scenario, type RoleName, type RuntimeScenario } from "./scriptedProviderControl.js";
 import { assertScriptedSourceUnchanged, captureScriptedSource, scriptedProjectRoot, type SourceSnapshot } from "./scriptedProviderSourceEvidence.js";
 
@@ -873,6 +874,75 @@ export class ScriptedProviderHostApp {
     await this.seedHistory(older);
     return Object.freeze({ current, older });
   }
+  private markdownFile?: { readonly dev: number; readonly ino: number; readonly uid: number };
+  async prepareMarkdown(scenario: MarkdownScenario): Promise<Binding> {
+    if (!isMarkdownScenario(scenario) || this.markdownFile || !this.rootMatches()) throw new Error("Owned Markdown preparation refused");
+    const binding = await this.create(scenario);
+    const workspace = join(this.root, "workspace"); const src = join(workspace, "src");
+    mkdirSync(src, { mode: 0o700 }); // Exclusive fixed child; never adopt an existing directory.
+    const parent = lstatSync(workspace); const directory = lstatSync(src);
+    if (!this.rootMatches() || !directory.isDirectory() || directory.isSymbolicLink() || realpathSync(src) !== src
+      || directory.uid !== parent.uid || directory.dev !== parent.dev || (directory.mode & 0o777) !== 0o700) throw new Error("Owned Markdown directory refused");
+    // Explicit old /benchmark/reference.md -> owned src/demo.ts mapping. Exact old result bytes, NO newline.
+    privateFile(join(workspace, markdownRead.path), markdownRead.contents);
+    const file = lstatSync(join(workspace, markdownRead.path));
+    this.markdownFile = Object.freeze({ dev: file.dev, ino: file.ino, uid: file.uid });
+    this.verifyMarkdownFile();
+    await this.seedHistory(binding);
+    return binding;
+  }
+  private verifyMarkdownFile(): void {
+    const expected = this.markdownFile; const workspace = join(this.root, "workspace"); const src = join(workspace, "src");
+    if (!expected || !this.rootMatches()) throw new Error("Owned Markdown file unavailable");
+    const directory = lstatSync(src);
+    if (!directory.isDirectory() || directory.isSymbolicLink() || directory.uid !== expected.uid || directory.dev !== expected.dev
+      || (directory.mode & 0o777) !== 0o700 || realpathSync(src) !== src) throw new Error("Owned Markdown directory changed");
+    const file = join(workspace, markdownRead.path); const before = lstatSync(file);
+    const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const opened = fstatSync(fd);
+      if (!opened.isFile() || before.isSymbolicLink() || opened.dev !== expected.dev || opened.ino !== expected.ino || opened.uid !== expected.uid
+        || before.dev !== opened.dev || before.ino !== opened.ino || opened.nlink !== 1 || (opened.mode & 0o777) !== 0o600
+        || opened.size !== Buffer.byteLength(markdownRead.contents)) throw new Error("Owned Markdown file changed");
+      const bytes = Buffer.alloc(opened.size); let offset = 0;
+      while (offset < bytes.length) { const count = readSync(fd, bytes, offset, bytes.length - offset, offset); if (!count) throw new Error("Truncated Markdown file"); offset += count; }
+      const after = fstatSync(fd);
+      if (bytes.toString("utf8") !== markdownRead.contents || after.size !== opened.size || after.mtimeMs !== opened.mtimeMs || after.ctimeMs !== opened.ctimeMs) throw new Error("Owned Markdown bytes changed");
+    } finally { closeSync(fd); }
+  }
+  async markdownDrain(binding: Binding): Promise<void> {
+    if (!isMarkdownScenario(binding.scenario)) throw new Error("Not a finite rich Markdown plan");
+    await this.control.waitMarker(binding.sessionId, 3, "done"); await this.preflight(binding);
+    const state = await this.idle(binding.sessionId, true); this.verifyMarkdownFile();
+    const queue = record(state.queue);
+    if (!Array.isArray(queue.steering) || !Array.isArray(queue.followUp) || queue.steering.length || queue.followUp.length) throw new Error("Markdown unexpectedly queued");
+    const attempts = this.control.attempts();
+    if (attempts.length !== 3 || attempts.some((item, index) => item.sessionId !== binding.sessionId || item.admitted !== index + 1 || item.outcome !== "done")) throw new Error("Unexpected Markdown callback accounting");
+    for (const request of [1, 2, 3]) {
+      if (!this.control.has(binding.sessionId, request, "done") || (request > 1 && !this.control.has(binding.sessionId, request, "context"))) throw new Error("Missing Markdown context/completion");
+    }
+    if (!this.control.has(binding.sessionId, 1, "input") || !this.control.has(binding.sessionId, 2, "input") || this.control.has(binding.sessionId, 3, "input")
+      || !this.control.has(binding.sessionId, 2, "sdk-tool-start") || !this.control.has(binding.sessionId, 2, "sdk-tool-end")
+      || !this.control.has(binding.sessionId, 2, "read-admitted") || !this.control.has(binding.sessionId, 2, "read-boundary")) throw new Error("Missing actual native read path");
+    const messages = rows((await this.messages(binding.sessionId)).messages).filter(item => item.role !== "system");
+    if (messages.length !== 6 || messages.map(item => item.role).join(",") !== "user,assistant,user,assistant,toolResult,assistant"
+      || messages[0]?.text !== streamFollowSeed.input || messages[1]?.text !== streamFollowSeed.final
+      || messages[2]?.text !== inputForRequest(binding.scenario, 2)) throw new Error("Unexpected stored Markdown history");
+    const id = markdownToolCallId(binding.sessionId);
+    const expectedContent = [
+      [{ type: "text", text: streamFollowSeed.final }],
+      [{ type: "text", text: streamingMarkdownFixtureBlocks[0] }, { type: "toolCall", id, name: "read", arguments: { path: markdownRead.path } }],
+      [{ type: "text", text: streamingMarkdownFixtureBlocks[1] }],
+    ];
+    for (const [index, position] of [1, 3, 5].entries()) {
+      const raw = record(messages[position]?.raw);
+      if (raw.provider !== PROVIDER || raw.model !== MODEL || raw.api !== API || raw.stopReason !== (index === 1 ? "toolUse" : "stop")
+        || JSON.stringify(raw.content) !== JSON.stringify(expectedContent[index])) throw new Error("Stored genuine Markdown assistant mismatch");
+    }
+    const result = record(messages[4]?.raw);
+    if (result.toolCallId !== id || result.toolName !== "read" || result.isError !== false
+      || JSON.stringify(result.content) !== JSON.stringify([{ type: "text", text: markdownRead.contents }])) throw new Error("Stored genuine read result mismatch");
+  }
   async prepareStreamFollow(): Promise<Binding> {
     const binding = await this.create("streamFollow");
     await this.seedHistory(binding); // Actual settled SDK history, before browser navigation.
@@ -943,7 +1013,7 @@ export class ScriptedProviderHostApp {
     await this.idle(binding.sessionId, true);
     const items = rows((await this.messages(binding.sessionId)).messages);
     const users = items.filter(item => item.role === "user"); const assistants = items.filter(item => item.role === "assistant");
-    const final = isQuoteScenario(binding.scenario) ? streamFollowSeed.final : seededPlan(binding.scenario)?.seedFinal ?? plans[binding.scenario].final;
+    const final = isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) ? streamFollowSeed.final : seededPlan(binding.scenario)?.seedFinal ?? plans[binding.scenario].final;
     if (users.length !== 1 || users[0]?.text !== inputForRequest(binding.scenario, 1) || assistants.length !== 1
       || assistants[0]?.text !== final || record(assistants[0]?.raw).stopReason !== "stop") throw new Error("Actual settled SDK history setup mismatch");
   }
@@ -964,7 +1034,12 @@ export class ScriptedProviderHostApp {
     if (state.sessionId !== id || state.sessionName !== binding.name || model.provider !== PROVIDER || model.id !== MODEL) throw new Error("Canonical scoped model/name mismatch");
     const context = await this.get(`/api/session/context?sessionId=${id}`); const resources = record(context.resources); const tools = record(context.tools);
     const active = tools.activeNames;
-    if (context.sessionId !== id || !Array.isArray(active) || active.length !== TOOLS.length || !TOOLS.every(tool => active.includes(tool))) throw new Error("Actual active tools mismatch");
+    const expectedTools = isMarkdownScenario(binding.scenario) && this.control.has(id, 2, "input") ? ["read"] : [...TOOLS];
+    if (context.sessionId !== id || !Array.isArray(active) || active.length !== expectedTools.length || !expectedTools.every(tool => active.includes(tool))) throw new Error("Actual active tools mismatch");
+    if (isMarkdownScenario(binding.scenario) && this.control.has(id, 2, "input")) {
+      const read = rows(tools.configured).filter(tool => tool.name === "read");
+      if (read.length !== 1 || record(read[0]?.sourceInfo).source !== "builtin" || record(read[0]?.sourceInfo).path !== "<builtin:read>") throw new Error("Actual builtin read provenance mismatch");
+    }
     if (!rows(resources.extensions).some(extension => extension.path === this.extensionPath || extension.resolvedPath === this.extensionPath)
       || !Array.isArray(resources.diagnostics) || resources.diagnostics.length !== 0 || !this.control.has(id, 1, "loaded")) throw new Error("Provider extension diagnostics failed; no prompt permitted");
     // ModelDto deliberately has no API field. Verify the session_start public SDK observation,

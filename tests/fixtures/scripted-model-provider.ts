@@ -1,8 +1,11 @@
-import { realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAssistantMessageEventStream, getCurrentTools, Type, type AssistantMessage, type Model, type Api, type TranscriptContext, type SimpleStreamOptions, type ToolCall } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI, type ExtensionContext, type InputEvent, type InputEventResult, type ProviderConfig } from "@earendil-works/pi-coding-agent";
 import { API, MODEL, PROVIDER, TOOLS, scriptedProviderMetadataConfig, ScriptedControl, verifyScriptedControlOwner, checkSignal, plans, seededPlan, inputForRequest, isQueueScenario, isQuoteScenario, quotePlans, adjacentTextParts, streamFollowSeed, sessionKey, type Scenario, type AttemptReceipt } from "./scriptedProviderControl.js";
+
+import { isMarkdownScenario, streamingMarkdownFixtureBlocks, markdownRead, markdownToolCallId, markdownChunks, markdownChunkDelay, markdownBoundaryDelay, assertBuiltinReadTools, assertMarkdownReadCall, assertMarkdownReadPhase } from "./scriptedProviderMarkdown.js";
 
 export function fixtureModelState(model: Pick<Model<Api>, "id" | "provider" | "api"> | undefined): "absent" | "expected" | "unexpected" {
   return !model ? "absent" : model.id === MODEL && model.provider === PROVIDER && model.api === API ? "expected" : "unexpected";
@@ -68,6 +71,35 @@ export function assertQuotedContext(messages: TranscriptContext["messages"], sce
       || text(item.content) !== (index === 1 ? streamFollowSeed.final : "Mock response.")) throw new Error("Missing actual completed quote history");
   }
 }
+export function assertMarkdownContext(messages: TranscriptContext["messages"], request: number, scenario: Scenario, sessionId: string): void {
+  if (!isMarkdownScenario(scenario) || ![1, 2, 3].includes(request)) throw new Error("Invalid Markdown context plan");
+  const turns = messages.filter(item => item.role !== "system");
+  if (turns.length !== (request === 1 ? 1 : request === 2 ? 3 : 5)
+    || turns[0]?.role !== "user" || text(turns[0].content) !== streamFollowSeed.input) throw new Error("Wrong Markdown seed context");
+  if (request === 1) return;
+  const seed = turns[1]; const user = turns[2];
+  if (seed?.role !== "assistant" || seed.stopReason !== "stop" || seed.provider !== PROVIDER || seed.model !== MODEL || seed.api !== API
+    || text(seed.content) !== streamFollowSeed.final || user?.role !== "user" || text(user.content) !== inputForRequest(scenario, 2)) throw new Error("Missing actual Markdown seed/user");
+  if (request === 2) return;
+  const prior = turns[3]; const result = turns[4];
+  if (prior?.role !== "assistant" || prior.stopReason !== "toolUse" || prior.provider !== PROVIDER || prior.model !== MODEL || prior.api !== API
+    || prior.content.length !== 2 || prior.content[0]?.type !== "text" || prior.content[0].text !== streamingMarkdownFixtureBlocks[0]
+    || prior.content[1]?.type !== "toolCall") throw new Error("Missing actual pre-read assistant");
+  assertMarkdownReadCall(scenario, sessionId, prior.content[1].name, prior.content[1].id, prior.content[1].arguments);
+  if (result?.role !== "toolResult" || result.toolName !== "read" || result.toolCallId !== markdownToolCallId(sessionId) || result.isError !== false
+    || result.content.length !== 1 || result.content[0]?.type !== "text" || result.content[0].text !== markdownRead.contents) throw new Error("Actual builtin read result mismatch");
+}
+/** Chunk waits use ONLY the provider's real supplied signal; no fabricated signal. */
+async function markdownWait(milliseconds: number, control: ScriptedControl, signal?: AbortSignal): Promise<void> {
+  checkSignal(signal); if (control.remaining() < milliseconds) throw new Error("Markdown fixed budget exhausted");
+  if (!milliseconds) return;
+  await new Promise<void>((resolve, reject) => {
+    const abort = () => { clearTimeout(timer); signal?.removeEventListener("abort", abort); reject(new Error("fixture aborted")); };
+    const timer = setTimeout(() => { signal?.removeEventListener("abort", abort); resolve(); }, milliseconds);
+    signal?.addEventListener("abort", abort, { once: true }); if (signal?.aborted) abort();
+  });
+  checkSignal(signal); control.remaining();
+}
 function payloadText(value: unknown, maximum = 512): string {
   if (typeof value !== "object" || value === null || !("text" in value) || typeof value.text !== "string" || value.text.length > maximum) throw new Error("Unsupported fixture payload replacement");
   return value.text;
@@ -106,7 +138,10 @@ export function makeScriptedStream(control: ScriptedControl) {
       for (const item of context.messages) {
         if (item.role === "system" && ((item.toolsAdded?.length ?? 0) > 32 || (item.toolsRemoved?.length ?? 0) > 32)) throw new Error("Context tool declaration bound");
       }
-      assertFixtureTools(getCurrentTools(context.messages).map(tool => tool.name));
+      const names = getCurrentTools(context.messages).map(tool => tool.name);
+      if (isMarkdownScenario(control.binding(sessionId).scenario) && control.has(sessionId, 2, "input")) {
+        if (names.length !== 1 || names[0] !== "read") throw new Error("Wrong Markdown model tools");
+      } else assertFixtureTools(names);
       lease = control.acquire(sessionId); // Synchronous, including exclusive durable key, before hook/await.
     } catch (error) { setupError = error; }
     const run = async () => {
@@ -128,7 +163,16 @@ export function makeScriptedStream(control: ScriptedControl) {
         }
         if (isQuoteScenario(binding.scenario)) assertQuotedContext(context.messages, binding.scenario,
           Array.from({ length: request }, (_, index) => control.expectedInput(sessionId!, index + 1)));
-        let finalText: string = isQuoteScenario(binding.scenario) && request === 1 ? streamFollowSeed.final : plan.final;
+        if (isMarkdownScenario(binding.scenario)) {
+          assertMarkdownContext(context.messages, request, binding.scenario, sessionId);
+          if (request > 1) {
+            if (!control.has(sessionId, 2, "input") || !control.has(sessionId, 1, "done")) throw new Error("Missing Markdown body admission");
+            if (request === 3 && (!control.has(sessionId, 2, "sdk-tool-end") || !control.has(sessionId, 2, "read-boundary"))) throw new Error("Missing native read observations");
+            control.mark(sessionId, request, "context");
+          }
+        }
+        let finalText: string = (isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final
+          : isMarkdownScenario(binding.scenario) ? streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1] : plan.final;
         if (isQuoteScenario(binding.scenario) && request > 1) control.mark(sessionId, request, "context");
         const seeded = seededPlan(binding.scenario);
         if (seeded) {
@@ -156,7 +200,9 @@ export function makeScriptedStream(control: ScriptedControl) {
         const payload = { text: finalText };
         const replacement = await payloadHook(options, payload, model, control.remaining());
         finalText = payloadText(replacement === undefined ? payload : replacement,
-          (binding.scenario === "streamFollow" || isQuoteScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final.length : 512);
+          (binding.scenario === "streamFollow" || isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final.length
+            : isMarkdownScenario(binding.scenario) ? streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1].length : 512);
+        if (isMarkdownScenario(binding.scenario) && finalText !== (request === 1 ? streamFollowSeed.final : streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1])) throw new Error("Rich immutable payload replacement refused");
         checkSignal(options?.signal);
         // There is no HTTP response; do not fabricate an onResponse callback.
         if (binding.scenario === "providerError") throw new Error("fixture provider failure");
@@ -176,7 +222,25 @@ export function makeScriptedStream(control: ScriptedControl) {
           await control.waitGate(sessionId, request, "model", options?.signal); checkSignal(options?.signal);
           stream.push({ type: "thinking_end", contentIndex: 0, content: thought.thinking, partial: output }); thinkingOpen = false;
         }
-        if (binding.scenario === "markdownAdjacent") {
+        if (isMarkdownScenario(binding.scenario) && request > 1) {
+          const blockIndex = request === 2 ? 0 : 1;
+          const block = { type: "text" as const, text: "" }; output.content.push(block); textOpen = true;
+          stream.push({ type: "text_start", contentIndex: 0, partial: output });
+          for (const [index, delta] of markdownChunks(blockIndex).entries()) {
+            checkSignal(options?.signal); control.remaining(); block.text += delta;
+            stream.push({ type: "text_delta", contentIndex: 0, delta, partial: output });
+            const delay = markdownChunkDelay(binding.scenario, blockIndex, index);
+            if (delay) await markdownWait(delay, control, options?.signal);
+          }
+          stream.push({ type: "text_end", contentIndex: 0, content: block.text, partial: output }); textOpen = false;
+          if (request === 2) {
+            const toolCall: ToolCall = { type: "toolCall", id: markdownToolCallId(sessionId), name: "read", arguments: {} };
+            output.content.push(toolCall); stream.push({ type: "toolcall_start", contentIndex: 1, partial: output });
+            toolCall.arguments = { path: markdownRead.path };
+            stream.push({ type: "toolcall_delta", contentIndex: 1, delta: JSON.stringify(toolCall.arguments), partial: output });
+            stream.push({ type: "toolcall_end", contentIndex: 1, toolCall, partial: output }); output.stopReason = "toolUse";
+          } else output.stopReason = "stop";
+        } else if (binding.scenario === "markdownAdjacent") {
           if (finalText !== adjacentTextParts.join("\n\n")) throw new Error("Adjacent immutable text replacement refused");
           for (const [contentIndex, value] of adjacentTextParts.entries()) {
             const block = { type: "text" as const, text: "" }; output.content.push(block);
@@ -238,16 +302,29 @@ export function makeScriptedStream(control: ScriptedControl) {
 }
 
 export function fixtureInputGuard(
-  pi: Pick<ExtensionAPI, "getActiveTools" | "getSessionName">,
+  pi: Pick<ExtensionAPI, "getActiveTools" | "getSessionName"> & Partial<Pick<ExtensionAPI, "setActiveTools" | "getAllTools">>,
   control: ScriptedControl,
   event: InputEvent,
   ctx: Pick<ExtensionContext, "model" | "isIdle"> & { sessionManager: Pick<ExtensionContext["sessionManager"], "getSessionId"> },
 ): InputEventResult {
   try {
     const id = ctx.sessionManager.getSessionId();
-    assertFixtureModel(ctx.model); assertFixtureTools(pi.getActiveTools());
+    assertFixtureModel(ctx.model);
     const binding = control.binding(id);
     if (pi.getSessionName() !== binding.name || event.images?.length) return { action: "handled" };
+    if (isMarkdownScenario(binding.scenario)) {
+      if (event.streamingBehavior !== undefined || control.busy(id) || !ctx.isIdle() || control.has(id, 2, "input")) return { action: "handled" };
+      assertFixtureTools(pi.getActiveTools());
+      const request = control.has(id, 1, "input") ? 2 : 1;
+      if (event.text !== inputForRequest(binding.scenario, request)) return { action: "handled" };
+      if (request === 2) {
+        if (!control.has(id, 1, "done") || control.has(id, 1, "error") || control.has(id, 1, "aborted") || !pi.getAllTools || !pi.setActiveTools) return { action: "handled" };
+        assertBuiltinReadTools(["read"], pi.getAllTools()); // Validate registered builtin BEFORE changing the loadout.
+        pi.setActiveTools(["read"]); assertBuiltinReadTools(pi.getActiveTools(), pi.getAllTools());
+      }
+      control.mark(id, request, "input"); return { action: "continue" };
+    }
+    assertFixtureTools(pi.getActiveTools());
     if (isQuoteScenario(binding.scenario)) {
       if (event.streamingBehavior !== undefined || control.busy(id) || !ctx.isIdle()) return { action: "handled" };
       control.admitQuotedInput(id, event.text); return { action: "continue" };
@@ -276,7 +353,7 @@ export function fixtureInputGuard(
   }
 }
 
-export type ScriptedRegistrationAPI = Pick<ExtensionAPI, "registerTool" | "on" | "setActiveTools" | "getActiveTools" | "getSessionName"> & {
+export type ScriptedRegistrationAPI = Pick<ExtensionAPI, "registerTool" | "on" | "setActiveTools" | "getActiveTools" | "getSessionName"> & Partial<Pick<ExtensionAPI, "getAllTools">> & {
   registerProvider(name: string, config: ProviderConfig): void;
 };
 export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: ScriptedControl): void {
@@ -301,9 +378,32 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
       if (control.binding(id).scenario !== "toolError" || toolCallId !== `fixture-${id}` || args.value !== "synthetic") throw new Error("fixture tool refused");
       throw new Error("fixture tool failure");
     } }));
+  pi.on("tool_call", async (event, ctx) => {
+    const id = ctx.sessionManager.getSessionId(); const binding = control.binding(id);
+    if (!isMarkdownScenario(binding.scenario)) return;
+    assertFixtureModel(ctx.model); assertBuiltinReadTools(pi.getActiveTools(), pi.getAllTools?.() ?? []);
+    assertMarkdownReadCall(binding.scenario, id, event.toolName, event.toolCallId, event.input);
+    const workspace = join(dirname(control.root), "workspace");
+    const directory = lstatSync(join(workspace, "src")); const file = lstatSync(join(workspace, markdownRead.path));
+    if (ctx.cwd !== workspace || realpathSync(workspace) !== workspace || realpathSync(join(workspace, "src")) !== join(workspace, "src")
+      || !directory.isDirectory() || directory.isSymbolicLink() || directory.uid !== control.identity.uid || (directory.mode & 0o777) !== 0o700
+      || !file.isFile() || file.isSymbolicLink() || file.uid !== control.identity.uid || file.dev !== directory.dev || file.nlink !== 1
+      || (file.mode & 0o777) !== 0o600 || file.size !== Buffer.byteLength(markdownRead.contents)) throw new Error("Owned native read file/cwd refused");
+    if (pi.getSessionName() !== binding.name) throw new Error("Native read name refused");
+    assertMarkdownReadPhase({ input: control.has(id, 2, "input"), done: control.has(id, 2, "done"),
+      claimed: control.has(id, 2, "read-admitted"), error: control.has(id, 2, "error"), aborted: control.has(id, 2, "aborted") });
+    control.mark(id, 2, "read-admitted"); // One immutable claim BEFORE await; NOT a tool result.
+    // Public tool_call exposes no AbortSignal. This fixed original boundary wait is bounded, NOT claimed preemptible.
+    await markdownWait(markdownBoundaryDelay(binding.scenario), control);
+    control.mark(id, 2, "read-boundary"); // SDK proceeds to its untouched builtin implementation.
+  });
   pi.on("tool_execution_start", (event, ctx) => {
     const id = ctx.sessionManager.getSessionId();
-    if (event.toolCallId === `fixture-${id}` && TOOLS.some(name => name === event.toolName)) control.mark(id, 1, "sdk-tool-start");
+    const binding = control.binding(id);
+    if (isMarkdownScenario(binding.scenario)) {
+      assertMarkdownReadCall(binding.scenario, id, event.toolName, event.toolCallId, event.args);
+      control.mark(id, 2, "sdk-tool-start");
+    } else if (event.toolCallId === `fixture-${id}` && TOOLS.some(name => name === event.toolName)) control.mark(id, 1, "sdk-tool-start");
   });
   pi.on("tool_execution_update", (event, ctx) => {
     const id = ctx.sessionManager.getSessionId();
@@ -311,7 +411,11 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
   });
   pi.on("tool_execution_end", (event, ctx) => {
     const id = ctx.sessionManager.getSessionId(); const binding = control.binding(id);
-    if (event.toolCallId === `fixture-${id}` && TOOLS.some(name => name === event.toolName) && event.isError === (binding.scenario === "toolError")) control.mark(id, 1, "sdk-tool-end");
+    if (isMarkdownScenario(binding.scenario)) {
+      if (event.toolName !== "read" || event.toolCallId !== markdownToolCallId(id) || event.isError || event.result.content.length !== 1
+        || event.result.content[0]?.type !== "text" || event.result.content[0].text !== markdownRead.contents || !control.has(id, 2, "read-boundary")) throw new Error("Actual native read end refused");
+      control.mark(id, 2, "sdk-tool-end");
+    } else if (event.toolCallId === `fixture-${id}` && TOOLS.some(name => name === event.toolName) && event.isError === (binding.scenario === "toolError")) control.mark(id, 1, "sdk-tool-end");
   });
   pi.on("session_start", (_event, ctx) => {
     const id = ctx.sessionManager.getSessionId(); control.mark(id, 1, "session-start-entered");
