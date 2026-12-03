@@ -7,7 +7,9 @@ import { isMarkdownScenario, type MarkdownScenario } from "../../fixtures/script
 
 import { isRevealScenario, assertRevealMappedEvents, type RevealScenario } from "../../fixtures/scriptedProviderReveal.js";
 
-export type LegacyBrowserSettings = "stop" | "markdown" | "reset-only" | "quotes";
+import { attachmentPlans, isAttachmentScenario, type AttachmentBrowserScenario } from "../../fixtures/scriptedProviderAttachments.js";
+
+export type LegacyBrowserSettings = "stop" | "markdown" | "reset-only" | "quotes" | "attachment-preview";
 
 /** Normal browser APIs only: inherited context retains the maintained project's device/SW settings. */
 export class ScriptedProviderPage {
@@ -39,6 +41,33 @@ export class ScriptedProviderPage {
 
   static async open(app: ScriptedProviderHostApp, page: Page, scenario: Scenario, settings: LegacyBrowserSettings): Promise<ScriptedProviderPage> {
     return this.openWith(app, page, settings, async () => ({ binding: scenario === "streamFollow" ? await app.prepareStreamFollow() : await app.create(scenario) }));
+  }
+
+  static async openAttachments(app: ScriptedProviderHostApp, page: Page, scenario: AttachmentBrowserScenario): Promise<{
+    owner: ScriptedProviderPage; binding: Binding; drainAndVerify(): Promise<void>;
+  }> {
+    if (!isAttachmentScenario(scenario) || scenario === ("attachmentApiInvalidPng" as string)) throw new Error("Unknown browser attachment profile");
+    const uploads: unknown[] = []; const pending: Promise<void>[] = []; const errors: unknown[] = [];
+    const owner = await this.openWith(app, page, attachmentPlans[scenario].title ? "markdown" : "attachment-preview", async () => ({
+      binding: await app.prepareAttachments(scenario), beforeNavigate: async (current: ScriptedProviderPage) => {
+        page.on("response", response => {
+          const url = new URL(response.url());
+          if (url.origin !== app.listenerReceipt.origin || url.pathname !== "/api/attachments" || response.request().method() !== "POST" || url.searchParams.get("sessionId") !== current.binding.sessionId) return;
+          if (pending.length >= (scenario === "attachmentOnly" ? 2 : 1)) { errors.push(new Error("Finite upload response count exceeded")); return; }
+          // Passive response observation, never awaited by original upload/Send/second-Send observers.
+          const slot = uploads.length; uploads.push(undefined);
+          pending.push((async () => { if (response.status() !== 201) throw new Error("Actual upload was not201"); uploads[slot] = record(await response.json()).attachment; })().catch(error => { errors.push(error); }));
+        });
+      },
+    }));
+    if (attachmentPlans[scenario].title) {
+      await expect(page.locator("#statusTitle")).toHaveText("Current mock session");
+      await expect(page.locator("#connectionStatus")).toBeHidden();
+    }
+    return { owner, binding: owner.binding, drainAndVerify: async () => {
+      await Promise.all(pending); if (errors.length) throw new AggregateError(errors, "Actual upload observation failed");
+      await app.attachmentBrowserDrain(owner.binding, uploads);
+    } };
   }
 
   static async openReveal(app: ScriptedProviderHostApp, page: Page, scenario: RevealScenario): Promise<{

@@ -11,6 +11,7 @@
     "fixtures/scriptedProviderSourceEvidence.ts",
     "fixtures/scriptedProviderMarkdown.ts",
     "fixtures/scriptedProviderReveal.ts",
+    "fixtures/scriptedProviderAttachments.ts",
     "scripted-model-provider.test.ts",
     "scripted-provider-wait-completion.test.ts",
     "scripted-provider-resource-policy.test.ts",
@@ -18,6 +19,8 @@
     "scripted-provider-markdown-protocol.test.ts",
     "scripted-provider-tree-protocol.test.ts",
     "scripted-provider-reveal-protocol.test.ts",
+    "scripted-provider-attachment-protocol.test.ts",
+    "session-sdk-attachment-bindings.test.ts",
     "helpers/supervisorReadinessDiagnostics.ts",
     "supervisor-readiness-diagnostics.test.ts",
     "session-scripted-provider-http.test.ts",
@@ -34,7 +37,8 @@
     "e2e/sdk-streaming-markdown-core-bindings.spec.ts",
     "e2e/sdk-provider-error-tree-bindings.spec.ts",
     "e2e/sdk-tree-message-actions-bindings.spec.ts",
-    "e2e/sdk-streaming-reveal-bindings.spec.ts"
+    "e2e/sdk-streaming-reveal-bindings.spec.ts",
+    "e2e/sdk-attachment-bindings.spec.ts"
   ],
   "exclude": []
 }
