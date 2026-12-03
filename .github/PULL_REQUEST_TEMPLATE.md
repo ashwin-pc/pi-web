@@ -13,6 +13,7 @@ Otherwise explain each change in plain language, so a reader understands it with
 - Running clients: what happens to open tabs, extensions and scripts still on the previous version.
 - Limits and errors: new limits, or errors handled differently.
 Delete the rows that do not apply.
+When an impact happens in steps over time (upgrade, migration, rollback) or involves several parties on different versions (open tabs, extensions, the server), add a small Mermaid diagram below the table. Show what exists before the upgrade, what changes it, and any step that cannot be undone. A diagram is not needed for "None" or for simple one-line rows.
 -->
 
 | Area | What changes |
