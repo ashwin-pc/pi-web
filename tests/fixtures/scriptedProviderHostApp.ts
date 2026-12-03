@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { constants, openSync, closeSync, fstatSync, readSync, readlinkSync, type BigIntStats, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import WebSocket from "ws";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { setImmediate as nextImmediate } from "node:timers/promises";
 import { API, MODEL, PROVIDER, TOOLS, scriptedModelsConfig, ScriptedControl, plans, seededPlan, inputForRequest, isRuntimeScenario, isQueueScenario, queuePlans, sessionKey, type QueueInputReceipt, type Binding, type Scenario, type RoleName, type RuntimeScenario } from "./scriptedProviderControl.js";
 import { assertScriptedSourceUnchanged, captureScriptedSource, scriptedProjectRoot, type SourceSnapshot } from "./scriptedProviderSourceEvidence.js";
@@ -53,7 +53,7 @@ export function scriptedTempParent(): string {
   if ((process.platform !== "darwin" && process.platform !== "linux") || !process.getuid || !process.geteuid || process.getuid() !== process.geteuid()) throw new Error("POSIX macOS/Linux identity required");
   const parent = realpathSync(tmpdir()); const value = lstatSync(parent);
   if (!value.isDirectory() || value.isSymbolicLink()) throw new Error("Canonical temp parent refused");
-  ancestors(parent, { root: scriptedProjectRoot }); return parent;
+  assertScriptedContextAncestors(parent, { root: scriptedProjectRoot }); return parent;
 }
 type ObserverPlatform = "darwin" | "linux";
 export interface ObserverResult { readonly status: number | null; readonly signal: NodeJS.Signals | null; readonly stdout: string; readonly stderr: string; readonly error?: Error }
@@ -258,16 +258,31 @@ export function record(value: unknown): Record<string, unknown> {
 export function rows(value: unknown): Record<string, unknown>[] {
   if (!Array.isArray(value) || value.length > 512) throw new Error("Expected bounded HTTP array"); return value.map(record);
 }
-function ancestors(path: string, source: Pick<SourceSnapshot, "root">): void {
-  for (let current = path;; current = dirname(current)) {
+/** SAME fail-closed scanner for actual runtime discovery paths; callback is a rootless unit seam. */
+export function assertScriptedContextAncestors(path: string, source: Pick<SourceSnapshot, "root">, exists: (path: string) => boolean = existsSync): void {
+  let depth = 0;
+  for (let current = path;; current = dirname(current), depth++) {
     for (const name of ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD", ".agents", ".pi"]) {
       const candidate = join(current, name);
-      if (!existsSync(candidate)) continue;
+      if (!exists(candidate)) continue;
       if (current === source.root && (name === ".pi" || name === "AGENTS.md" || name === "AGENTS.MD")) continue;
-      throw new Error("Unknown context/resource ancestor; refusing app allocation");
+      throw new Error(`Unknown context/resource ancestor; refusing app allocation (${name}; depth=${depth})`);
     }
     if (dirname(current) === current) break;
   }
+}
+export function scriptedHostLaunchPaths(sourceRoot: string, role: RoleRootReceipt, workspace: RoleRootReceipt,
+  physical: Readonly<{ canonicalPath: string; isDirectory: boolean; isSymbolicLink: boolean }>): Readonly<{ cwd: string; server: string; loader: string; tsconfig: string }> {
+  if (sourceRoot !== scriptedProjectRoot || !isAbsolute(role.path) || !isAbsolute(workspace.path) || workspace.path !== join(role.path, "workspace") || workspace.mode !== 0o700 || role.mode !== 0o700
+    || !physical || physical.isDirectory !== true || physical.isSymbolicLink !== false || physical.canonicalPath !== workspace.path
+    || workspace.uid !== role.uid || workspace.dev !== role.dev || workspace.ino <= 0 || role.ino <= 0
+    || ![role.dev, role.ino, role.uid, workspace.dev, workspace.ino, workspace.uid].every(value => Number.isSafeInteger(value) && value >= 0)) throw new Error("Owned workspace launch identity refused");
+  return Object.freeze({ cwd: workspace.path, server: join(sourceRoot, "server.ts"), loader: join(sourceRoot, "node_modules/tsx/dist/loader.mjs"), tsconfig: join(sourceRoot, "tsconfig.json") });
+}
+export function assertScriptedBundledResources(source: SourceSnapshot, extensionNames: readonly string[]): void {
+  const known = new Map([["AGENTS.md", "d1f334f3a45e27d49b1d0d72a9d2e1032f48f00ceada451d6a361dd1397bfd0e"], [".pi/extensions/auto-session-name.ts", "a06a1f5f652288307214d7b01b36588b6647b988ca9ad434832f2070e0edbff6"]]);
+  for (const [path, digest] of known) if (source.entries.find(entry => entry.path === path)?.sha256 !== digest) throw new Error("Known source instruction/extension admission changed");
+  if (source.entries.some(entry => entry.path.startsWith(".pi/") && !known.has(entry.path)) || extensionNames.join("\0") !== "auto-session-name.ts") throw new Error("Unexpected bundled source resource");
 }
 function privateFile(path: string, contents: string): void { if (contents.length > 16_384) throw new Error("Role file bound"); writeFileSync(path, contents, { flag: "wx", mode: 0o600 }); }
 
@@ -556,10 +571,8 @@ export class ScriptedProviderHostApp {
   private fdObservable = false;
   private groupObservable = false;
   private constructor(readonly sourceBefore: SourceSnapshot, readonly budget: ScriptedLifecycleBudget, expectedNodeSha?: string) {
-    budget.remaining("work"); const tempParent = scriptedTempParent(); ancestors(scriptedProjectRoot, sourceBefore);
-    const known = new Map([["AGENTS.md", "d1f334f3a45e27d49b1d0d72a9d2e1032f48f00ceada451d6a361dd1397bfd0e"], [".pi/extensions/auto-session-name.ts", "a06a1f5f652288307214d7b01b36588b6647b988ca9ad434832f2070e0edbff6"]]);
-    for (const [path, digest] of known) if (sourceBefore.entries.find(entry => entry.path === path)?.sha256 !== digest) throw new Error("Known source instruction/extension admission changed");
-    if (sourceBefore.entries.some(entry => entry.path.startsWith(".pi/") && !known.has(entry.path)) || readdirSync(join(scriptedProjectRoot, ".pi/extensions")).join("\0") !== "auto-session-name.ts") throw new Error("Unexpected bundled source resource");
+    budget.remaining("work"); const tempParent = scriptedTempParent();
+    assertScriptedBundledResources(sourceBefore, readdirSync(join(scriptedProjectRoot, ".pi/extensions")));
     this.node = measureCurrentNode(expectedNodeSha, budget.workDeadline); this.platform = observerPlatform();
     budget.remaining("work");
     this.root = realpathSync(mkdtempSync(join(tempParent, "spf-")));
@@ -661,8 +674,17 @@ export class ScriptedProviderHostApp {
     };
     verifyExecutable(this.node, budget.workDeadline);
     budget.remaining("work");
-    this.child = spawn("/usr/bin/env", ["-i", ...Object.entries(env).map(([key, value]) => `${key}=${value}`), this.node.path, "--import", join(scriptedProjectRoot, "node_modules/tsx/dist/loader.mjs"), join(scriptedProjectRoot, "server.ts")], {
-      cwd: scriptedProjectRoot, env: {}, detached: true, stdio: ["ignore", "pipe", "pipe"],
+    const workspacePath = join(this.root, "workspace"); const workspaceStat = lstatSync(workspacePath);
+    if (!this.rootMatches()) throw new Error("Owned role directory changed before spawn");
+    const launch = scriptedHostLaunchPaths(scriptedProjectRoot, this.roleRoot, { path: workspacePath, dev: workspaceStat.dev, ino: workspaceStat.ino, uid: workspaceStat.uid, mode: workspaceStat.mode & 0o7777 },
+      { canonicalPath: realpathSync(workspacePath), isDirectory: workspaceStat.isDirectory(), isSymbolicLink: workspaceStat.isSymbolicLink() });
+    assertScriptedContextAncestors(launch.cwd, sourceBefore);
+    assertScriptedContextAncestors(join(this.root, "agent"), sourceBefore);
+    // tsx otherwise discovers its config from cwd. Pin the same trusted source
+    // config explicitly while executing from the owned resource workspace.
+    env.TSX_TSCONFIG_PATH = launch.tsconfig;
+    this.child = spawn("/usr/bin/env", ["-i", ...Object.entries(env).map(([key, value]) => `${key}=${value}`), this.node.path, "--import", launch.loader, launch.server], {
+      cwd: launch.cwd, env: {}, detached: true, stdio: ["ignore", "pipe", "pipe"],
     });
     attachScriptedChildObservers(this.child, observers); // FIRST post-spawn operation: unconditional ownership observers
     this.child.stdout?.on("data", (chunk: Buffer) => observe(chunk, true)); this.child.stderr?.on("data", (chunk: Buffer) => observe(chunk, false));
