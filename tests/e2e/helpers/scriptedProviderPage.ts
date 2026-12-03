@@ -8,6 +8,7 @@ import { isMarkdownScenario, type MarkdownScenario } from "../../fixtures/script
 import { isRevealScenario, assertRevealMappedEvents, type RevealScenario } from "../../fixtures/scriptedProviderReveal.js";
 
 import { attachmentPlans, isAttachmentScenario, type AttachmentBrowserScenario } from "../../fixtures/scriptedProviderAttachments.js";
+import { isNextFourScenario, type NextFourScenario } from "../../fixtures/scriptedProviderNextFour.js";
 
 export type LegacyBrowserSettings = "stop" | "markdown" | "reset-only" | "quotes" | "attachment-preview";
 
@@ -41,6 +42,17 @@ export class ScriptedProviderPage {
 
   static async open(app: ScriptedProviderHostApp, page: Page, scenario: Scenario, settings: LegacyBrowserSettings): Promise<ScriptedProviderPage> {
     return this.openWith(app, page, settings, async () => ({ binding: scenario === "streamFollow" ? await app.prepareStreamFollow() : await app.create(scenario) }));
+  }
+
+  static async openNextFour(app: ScriptedProviderHostApp, page: Page, scenario: NextFourScenario): Promise<{
+    owner: ScriptedProviderPage; binding: Binding; drainAndVerify(): Promise<void>;
+  }> {
+    if (!isNextFourScenario(scenario)) throw new Error("Unknown finite next-four profile");
+    const settings = scenario === "whitespaceReload" || scenario === "whitespaceShell" ? "markdown" : "reset-only";
+    // prepareNextFour owns the empty SDK session and closed preprompt resource
+    // guard. No prompt route or settlement observer supersedes the old bodies.
+    const owner = await this.openWith(app, page, settings, async () => ({ binding: await app.prepareNextFour(scenario) }));
+    return { owner, binding: owner.binding, drainAndVerify: () => app.nextFourDrain(owner.binding) };
   }
 
   static async openAttachments(app: ScriptedProviderHostApp, page: Page, scenario: AttachmentBrowserScenario): Promise<{

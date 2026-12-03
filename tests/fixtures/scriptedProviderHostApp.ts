@@ -7,6 +7,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { setImmediate as nextImmediate } from "node:timers/promises";
 import { isRevealScenario, revealPlans, revealFinal } from "./scriptedProviderReveal.js";
 import { isMarkdownScenario, markdownRead, markdownToolCallId, streamingMarkdownFixtureBlocks, type MarkdownScenario } from "./scriptedProviderMarkdown.js";
+import { isNextFourScenario, nextFourPlans, nextFourRead, nextFourText, nextFourToolCallId, assertNextFourResourceClosure, type NextFourScenario } from "./scriptedProviderNextFour.js";
 import { attachmentPlans, isAttachmentScenario, attachmentBytes, attachmentReport, attachmentReportOutput, assertAttachmentDescriptor, type AttachmentBrowserScenario } from "./scriptedProviderAttachments.js";
 import { inspectOwnedAttachment } from "./scriptedProviderControl.js";
 import type { FileMessageAttachment } from "../../server/shared/attachments.js";
@@ -1079,6 +1080,63 @@ export class ScriptedProviderHostApp {
       || node.isCurrentLeaf !== true || node.isOnActivePath !== true || typeof node.preview !== "string" || !node.preview.includes("The usage limit has been reached")
       || !nodes.some(item => item.id === user.entryId && item.isOnActivePath === true)) throw new Error("Actual SDK provider error tree attribution mismatch");
   }
+  private nextFourFile?: { readonly dev: number; readonly ino: number; readonly uid: number };
+  async prepareNextFour(scenario: NextFourScenario): Promise<Binding> {
+    if (!isNextFourScenario(scenario) || this.nextFourFile || !this.rootMatches()) throw new Error("Next-four preparation refused");
+    const binding = await this.create(scenario); // Empty actual SDK session: no seeded prompt/history.
+    const read = nextFourRead(scenario);
+    if (read) {
+      const workspace = join(this.root, "workspace"); const src = join(workspace, "src");
+      mkdirSync(src, { mode: 0o700 });
+      const parent = lstatSync(workspace); const directory = lstatSync(src);
+      if (!directory.isDirectory() || directory.isSymbolicLink() || realpathSync(src) !== src || directory.uid !== parent.uid
+        || directory.dev !== parent.dev || (directory.mode & 0o777) !== 0o700) throw new Error("Next-four owned read directory refused");
+      privateFile(join(workspace, read.path), read.contents);
+      const file = lstatSync(join(workspace, read.path));
+      this.nextFourFile = Object.freeze({ dev: file.dev, ino: file.ino, uid: file.uid });
+      this.verifyOwnedReadFile(read, this.nextFourFile);
+    }
+    await this.preflight(binding); // Public commands/resources closed BEFORE browser navigation/Send.
+    if (rows((await this.messages(binding.sessionId)).messages).length !== 0 || this.control.attempts().length !== 0) throw new Error("Next-four session was not empty");
+    return binding;
+  }
+  async nextFourDrain(binding: Binding): Promise<void> {
+    if (!isNextFourScenario(binding.scenario)) throw new Error("Not a next-four binding");
+    const scenario = binding.scenario; const count = nextFourPlans[scenario].requests;
+    await this.control.waitMarker(binding.sessionId, count, "done"); await this.preflight(binding);
+    const state = await this.idle(binding.sessionId, true); const queue = record(state.queue);
+    if (!Array.isArray(queue.steering) || !Array.isArray(queue.followUp) || queue.steering.length || queue.followUp.length) throw new Error("Next-four unexpectedly queued");
+    const attempts = this.control.attempts();
+    if (attempts.length !== count || attempts.some((item, index) => item.sessionId !== binding.sessionId || item.admitted !== index + 1 || item.outcome !== "done")) throw new Error("Unexpected next-four callback accounting");
+    if (!this.control.has(binding.sessionId, 1, "input") || this.control.has(binding.sessionId, 2, "input")) throw new Error("Next-four input/continuation admission mismatch");
+    for (let request = 1; request <= count; request++) {
+      if (!this.control.has(binding.sessionId, request, "context") || !this.control.has(binding.sessionId, request, "done")) throw new Error("Missing next-four actual context/completion");
+    }
+    const messages = rows((await this.messages(binding.sessionId)).messages).filter(item => item.role !== "system");
+    const read = nextFourRead(scenario);
+    if (messages.map(item => item.role).join(",") !== (read ? "user,assistant,toolResult,assistant" : "user,assistant")
+      || messages[0]?.text !== nextFourPlans[scenario].wireInput) throw new Error("Unexpected next-four stored history");
+    const entries = messages.map(item => item.entryId);
+    if (entries.some(id => typeof id !== "string" || !/^[a-zA-Z0-9-]{1,128}$/.test(id)) || new Set(entries).size !== messages.length) throw new Error("Missing next-four public history entry identity");
+    const rawUser = record(messages[0]?.raw);
+    if (JSON.stringify(rawUser.content) !== JSON.stringify([{ type: "text", text: nextFourPlans[scenario].wireInput }])) throw new Error("Next-four stored user source mismatch");
+    for (let request = 1; request <= count; request++) {
+      const assistant = messages[read && request === 2 ? 3 : 1]; const raw = record(assistant?.raw);
+      const expectedContent: unknown[] = [{ type: "text", text: nextFourText(scenario, request) }];
+      if (read && request === 1) expectedContent.push({ type: "toolCall", id: nextFourToolCallId(binding.sessionId), name: "read", arguments: { path: read.path } });
+      if (raw.role !== "assistant" || raw.provider !== PROVIDER || raw.model !== MODEL || raw.api !== API
+        || raw.stopReason !== (read && request === 1 ? "toolUse" : "stop") || JSON.stringify(raw.content) !== JSON.stringify(expectedContent)) throw new Error("Actual next-four assistant/context mismatch");
+    }
+    if (read) {
+      this.verifyOwnedReadFile(read, this.nextFourFile);
+      for (const marker of ["read-admitted", "read-boundary", "sdk-tool-start", "sdk-tool-end"] as const) {
+        if (!this.control.has(binding.sessionId, 1, marker)) throw new Error("Missing next-four builtin read lifecycle");
+      }
+      const result = record(messages[2]?.raw);
+      if (result.toolName !== "read" || result.toolCallId !== nextFourToolCallId(binding.sessionId) || result.isError !== false
+        || JSON.stringify(result.content) !== JSON.stringify([{ type: "text", text: read.contents }])) throw new Error("Stored next-four native result mismatch");
+    }
+  }
   private markdownFile?: { readonly dev: number; readonly ino: number; readonly uid: number };
   async prepareMarkdown(scenario: MarkdownScenario): Promise<Binding> {
     if (!isMarkdownScenario(scenario) || this.markdownFile || !this.rootMatches()) throw new Error("Owned Markdown preparation refused");
@@ -1096,23 +1154,24 @@ export class ScriptedProviderHostApp {
     await this.seedHistory(binding);
     return binding;
   }
-  private verifyMarkdownFile(): void {
-    const expected = this.markdownFile; const workspace = join(this.root, "workspace"); const src = join(workspace, "src");
+  private verifyMarkdownFile(): void { this.verifyOwnedReadFile(markdownRead, this.markdownFile); }
+  private verifyOwnedReadFile(read: { path: string; contents: string }, expected: { readonly dev: number; readonly ino: number; readonly uid: number } | undefined): void {
+    const workspace = join(this.root, "workspace"); const src = join(workspace, "src");
     if (!expected || !this.rootMatches()) throw new Error("Owned Markdown file unavailable");
     const directory = lstatSync(src);
     if (!directory.isDirectory() || directory.isSymbolicLink() || directory.uid !== expected.uid || directory.dev !== expected.dev
       || (directory.mode & 0o777) !== 0o700 || realpathSync(src) !== src) throw new Error("Owned Markdown directory changed");
-    const file = join(workspace, markdownRead.path); const before = lstatSync(file);
+    const file = join(workspace, read.path); const before = lstatSync(file);
     const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
       const opened = fstatSync(fd);
       if (!opened.isFile() || before.isSymbolicLink() || opened.dev !== expected.dev || opened.ino !== expected.ino || opened.uid !== expected.uid
         || before.dev !== opened.dev || before.ino !== opened.ino || opened.nlink !== 1 || (opened.mode & 0o777) !== 0o600
-        || opened.size !== Buffer.byteLength(markdownRead.contents)) throw new Error("Owned Markdown file changed");
+        || opened.size !== Buffer.byteLength(read.contents)) throw new Error("Owned Markdown file changed");
       const bytes = Buffer.alloc(opened.size); let offset = 0;
       while (offset < bytes.length) { const count = readSync(fd, bytes, offset, bytes.length - offset, offset); if (!count) throw new Error("Truncated Markdown file"); offset += count; }
       const after = fstatSync(fd);
-      if (bytes.toString("utf8") !== markdownRead.contents || after.size !== opened.size || after.mtimeMs !== opened.mtimeMs || after.ctimeMs !== opened.ctimeMs) throw new Error("Owned Markdown bytes changed");
+      if (bytes.toString("utf8") !== read.contents || after.size !== opened.size || after.mtimeMs !== opened.mtimeMs || after.ctimeMs !== opened.ctimeMs) throw new Error("Owned Markdown bytes changed");
     } finally { closeSync(fd); }
   }
   async markdownDrain(binding: Binding): Promise<void> {
@@ -1239,9 +1298,10 @@ export class ScriptedProviderHostApp {
     if (state.sessionId !== id || state.sessionName !== binding.name || model.provider !== PROVIDER || model.id !== MODEL) throw new Error("Canonical scoped model/name mismatch");
     const context = await this.get(`/api/session/context?sessionId=${id}`); const resources = record(context.resources); const tools = record(context.tools);
     const active = tools.activeNames;
-    const expectedTools = isMarkdownScenario(binding.scenario) && this.control.has(id, 2, "input") ? ["read"] : [...TOOLS];
+    const nextRead = isNextFourScenario(binding.scenario) ? nextFourRead(binding.scenario) : undefined;
+    const expectedTools = (isMarkdownScenario(binding.scenario) && this.control.has(id, 2, "input")) || (nextRead && this.control.has(id, 1, "input")) ? ["read"] : [...TOOLS];
     if (context.sessionId !== id || !Array.isArray(active) || active.length !== expectedTools.length || !expectedTools.every(tool => active.includes(tool))) throw new Error("Actual active tools mismatch");
-    if (isMarkdownScenario(binding.scenario) && this.control.has(id, 2, "input")) {
+    if ((isMarkdownScenario(binding.scenario) && this.control.has(id, 2, "input")) || nextRead) {
       const read = rows(tools.configured).filter(tool => tool.name === "read");
       if (read.length !== 1 || record(read[0]?.sourceInfo).source !== "builtin" || record(read[0]?.sourceInfo).path !== "<builtin:read>") throw new Error("Actual builtin read provenance mismatch");
     }
@@ -1251,6 +1311,11 @@ export class ScriptedProviderHostApp {
     // frozen source/registration and canonical HTTP selection together; don't invent a DTO alias.
     const loaded = this.control.loaded(id);
     if (loaded.api !== API || loaded.model !== MODEL || loaded.provider !== PROVIDER || loaded.extensionPath !== this.extensionPath) throw new Error("Loaded SDK model/API/source identity mismatch");
+    if (isNextFourScenario(binding.scenario)) {
+      this.control.requireStartupCommands(id);
+      const commands = await this.get(`/api/commands?sessionId=${id}`);
+      assertNextFourResourceClosure(resources, commands, { provider: this.extensionPath, bundled: join(scriptedProjectRoot, ".pi/extensions/auto-session-name.ts") });
+    }
   }
   async observePrefix(binding: Binding): Promise<{ prefix(): Promise<{ sessionId: string; text: string; deltas: number; cumulativePartial: false }> }> {
     await this.preflight(binding);

@@ -1,0 +1,124 @@
+import type { TranscriptContext } from "@earendil-works/pi-ai";
+import { markdownChunks, markdownRead, streamingMarkdownFixtureBlocks } from "./scriptedProviderMarkdown.js";
+
+export const nextFourPlans = Object.freeze({
+  collapsePaced: Object.freeze({ uiInput: "streaming markdown benchmark paced", wireInput: "streaming markdown benchmark paced", input: "streaming markdown benchmark paced", final: streamingMarkdownFixtureBlocks[1], requests: 2 }),
+  interleavingRead: Object.freeze({ uiInput: "interleaving test with tool", wireInput: "interleaving test with tool", input: "interleaving test with tool", final: "Done reading.", requests: 2 }),
+  whitespaceReload: Object.freeze({ uiInput: " /reload", wireInput: "/reload", input: "/reload", final: "Mock response.", requests: 1 }),
+  whitespaceShell: Object.freeze({ uiInput: " !echo hi", wireInput: "!echo hi", input: "!echo hi", final: "Mock response.", requests: 1 }),
+});
+export type NextFourScenario = keyof typeof nextFourPlans;
+export function isNextFourScenario(value: unknown): value is NextFourScenario { return typeof value === "string" && Object.hasOwn(nextFourPlans, value); }
+export const interleavingRead = Object.freeze({ path: "src/interleaving.txt", contents: "file contents here" });
+export const interleavingPrefix = "Let me check that for you. ";
+export function nextFourRead(scenario: NextFourScenario) {
+  return scenario === "collapsePaced" ? markdownRead : scenario === "interleavingRead" ? interleavingRead : undefined;
+}
+export function nextFourRequest(scenario: NextFourScenario, request: number): number {
+  if (!isNextFourScenario(scenario) || !Number.isSafeInteger(request) || request < 1 || request > nextFourPlans[scenario].requests) throw new Error("Invalid next-four ordinal");
+  return request;
+}
+export function nextFourText(scenario: NextFourScenario, request: number): string {
+  nextFourRequest(scenario, request);
+  return scenario === "collapsePaced" ? streamingMarkdownFixtureBlocks[request - 1]!
+    : scenario === "interleavingRead" && request === 1 ? interleavingPrefix : nextFourPlans[scenario].final;
+}
+export function nextFourChunks(scenario: NextFourScenario, request: number): readonly string[] {
+  nextFourRequest(scenario, request);
+  return scenario === "collapsePaced" ? markdownChunks(request - 1) : Object.freeze([nextFourText(scenario, request)]);
+}
+export function nextFourChunkDelay(scenario: NextFourScenario, request: number, index: number): number {
+  if (!Number.isSafeInteger(index) || index < 0 || index >= nextFourChunks(scenario, request).length) throw new Error("Invalid next-four chunk");
+  return scenario === "collapsePaced" ? 4 : scenario === "interleavingRead" ? 80 : 0;
+}
+export function nextFourReadDelay(scenario: NextFourScenario): number {
+  if (!nextFourRead(scenario)) throw new Error("Not a next-four read profile");
+  return scenario === "collapsePaced" ? 40 : 150;
+}
+export function assertNextFourSignal(signal?: AbortSignal): void {
+  if (signal !== undefined && !(signal instanceof AbortSignal)) throw new Error("Non-native next-four signal");
+  signal?.throwIfAborted();
+}
+export function assertEmptyPublicCommands(commands: unknown): void {
+  if (!Array.isArray(commands) || commands.length !== 0) throw new Error("Public SDK command set not closed");
+}
+export function assertNextFourStartupCommands(value: unknown, nonce: string, sessionId: string): void {
+  if (!object(value) || Object.keys(value).sort().join(",") !== "available,empty,nonce,sessionId,source,version"
+    || value.version !== 1 || value.nonce !== nonce || value.sessionId !== sessionId || value.source !== "session_start:getCommands"
+    || value.available !== true || value.empty !== true) throw new Error("Public startup command closure missing");
+}
+function object(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === "object" && !Array.isArray(value); }
+export function nextFourToolCallId(sessionId: string): string {
+  if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sessionId)) throw new Error("Invalid next-four session");
+  return `next-four-read-${sessionId}`;
+}
+export function assertNextFourReadCall(scenario: NextFourScenario, sessionId: string, name: string, callId: string, args: unknown): void {
+  const read = nextFourRead(scenario);
+  if (!read || name !== "read" || callId !== nextFourToolCallId(sessionId) || !object(args)
+    || Object.keys(args).length !== 1 || args.path !== read.path) throw new Error("Finite next-four builtin read refused");
+}
+export function assertNextFourReadPhase(state: { input: boolean; done: boolean; claimed: boolean; error: boolean; aborted: boolean }): void {
+  if (!state.input || !state.done || state.claimed || state.error || state.aborted) throw new Error("Next-four read phase refused");
+}
+export function assertNextFourInput(scenario: NextFourScenario, text: string): void {
+  if (!isNextFourScenario(scenario) || text !== nextFourPlans[scenario].wireInput) throw new Error("Exact next-four input required");
+}
+type Identity = { provider: string; model: string; api: string };
+export function assertNextFourContext(messages: TranscriptContext["messages"], scenario: NextFourScenario, request: number, sessionId: string, identity: Identity): void {
+  nextFourRequest(scenario, request);
+  const turns = messages.filter(item => item.role !== "system");
+  const user = turns[0];
+  if (turns.length !== (request === 1 ? 1 : 3) || user?.role !== "user"
+    || (typeof user.content === "string" ? user.content !== nextFourPlans[scenario].wireInput
+      : user.content.length !== 1 || user.content[0]?.type !== "text" || user.content[0].text !== nextFourPlans[scenario].wireInput)) throw new Error("Unexpected next-four user/context");
+  if (request === 1) return;
+  const prior = turns[1]; const result = turns[2]; const read = nextFourRead(scenario);
+  if (!read || prior?.role !== "assistant" || prior.provider !== identity.provider || prior.model !== identity.model || prior.api !== identity.api
+    || prior.stopReason !== "toolUse" || prior.content.length !== 2 || prior.content[0]?.type !== "text"
+    || prior.content[0].text !== nextFourText(scenario, 1) || prior.content[1]?.type !== "toolCall") throw new Error("Missing next-four completed tool-use assistant");
+  assertNextFourReadCall(scenario, sessionId, prior.content[1].name, prior.content[1].id, prior.content[1].arguments);
+  if (result?.role !== "toolResult" || result.toolName !== "read" || result.toolCallId !== nextFourToolCallId(sessionId) || result.isError !== false
+    || result.content.length !== 1 || result.content[0]?.type !== "text" || result.content[0].text !== read.contents) throw new Error("Actual next-four builtin result mismatch");
+}
+
+// Existing server/session/service.ts public web catalog; these are NOT SDK extension commands.
+export const nextFourWebCommands = Object.freeze(([
+  ["help", "Show slash command help"], ["commands", "List available web, extension, prompt, and skill commands"],
+  ["reload", "Reload pi resources, extensions, skills, prompts, and models"], ["model", "List models or switch with /model <provider/model-id>"],
+  ["models", "List available models"], ["thinking", "Show or set reasoning level"], ["new", "Start a new session"],
+  ["clear", "Release this session to history and start fresh in the same tab"], ["compact", "Compact conversation context; optional instructions after the command"],
+  ["abort", "Stop the current response"], ["stop", "Stop the current response"], ["logout", "Clear the web UI token in this browser"],
+] as const).map(([name, description]) => Object.freeze({ name, description })));
+function exactKeys(value: Record<string, unknown>, keys: string[]): boolean { return Object.keys(value).sort().join(",") === keys.sort().join(","); }
+export function assertNextFourResourceClosure(resources: unknown, commandResponse: unknown, paths: { provider: string; bundled: string }): void {
+  if (!object(resources) || !Array.isArray(resources.extensions) || !Array.isArray(resources.skills) || resources.skills.length !== 0
+    || !Array.isArray(resources.diagnostics) || resources.diagnostics.length !== 0 || resources.extensions.length < 1 || resources.extensions.length > 2) throw new Error("Next-four resources not closed");
+  const seen = new Set<string>();
+  for (const extension of resources.extensions) {
+    if (!object(extension) || !exactKeys(extension, ["path", "resolvedPath", "sourceInfo", "contributions", ...(Object.hasOwn(extension, "hidden") ? ["hidden"] : [])])
+      || typeof extension.path !== "string" || seen.has(extension.path) || extension.resolvedPath !== extension.path
+      || (extension.hidden !== undefined && extension.hidden !== false) || !object(extension.sourceInfo) || !object(extension.contributions)) throw new Error("Next-four extension identity refused");
+    const provider = extension.path === paths.provider;
+    if (!provider && extension.path !== paths.bundled) throw new Error("Unexpected next-four extension");
+    seen.add(extension.path);
+    const info = extension.sourceInfo;
+    if (!exactKeys(info, ["path", "source", "scope", "origin"]) || info.path !== extension.path || info.source !== (provider ? "local" : "cli")
+      || info.scope !== (provider ? "user" : "temporary") || info.origin !== "top-level") throw new Error("Next-four extension provenance refused");
+    const contributions = extension.contributions;
+    if (!exactKeys(contributions, ["tools", "commands", "handlers", "renderers", "flags", "shortcuts"])
+      || contributions.tools !== (provider ? 2 : 0) || contributions.commands !== 0 || contributions.handlers !== (provider ? 6 : 1)
+      || contributions.renderers !== 0 || contributions.flags !== 0 || contributions.shortcuts !== 0) throw new Error("Unexpected next-four extension contribution");
+  }
+  if (!seen.has(paths.provider)) throw new Error("Missing next-four provider extension");
+  // context DTO has no prompts list. This existing endpoint projects actual
+  // public SDK promptTemplates, extension commands and skills after discovery.
+  if (!object(commandResponse) || !exactKeys(commandResponse, ["ok", "commands"]) || commandResponse.ok !== true || !Array.isArray(commandResponse.commands)
+    || commandResponse.commands.length !== nextFourWebCommands.length) throw new Error("Next-four public command catalog not closed");
+  for (const [index, command] of commandResponse.commands.entries()) {
+    const expected = nextFourWebCommands[index]!;
+    if (!object(command) || !exactKeys(command, ["name", "description", "source", "sourceInfo"]) || command.name !== expected.name
+      || command.description !== expected.description || command.source !== "web" || !object(command.sourceInfo)
+      || !exactKeys(command.sourceInfo, ["path", "source", "scope", "origin"]) || command.sourceInfo.path !== "<pi-web>"
+      || command.sourceInfo.source !== "pi-web" || command.sourceInfo.scope !== "temporary" || command.sourceInfo.origin !== "top-level") throw new Error("Unexpected SDK command/template/skill or web catalog provenance");
+  }
+}

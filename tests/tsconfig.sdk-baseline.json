@@ -20,6 +20,7 @@
     "scripted-provider-tree-protocol.test.ts",
     "scripted-provider-reveal-protocol.test.ts",
     "scripted-provider-attachment-protocol.test.ts",
+    "scripted-provider-next-four-protocol.test.ts",
     "session-sdk-attachment-bindings.test.ts",
     "helpers/supervisorReadinessDiagnostics.ts",
     "supervisor-readiness-diagnostics.test.ts",
@@ -41,6 +42,7 @@
     "e2e/sdk-tree-message-actions-bindings.spec.ts",
     "e2e/sdk-streaming-reveal-bindings.spec.ts",
     "e2e/sdk-attachment-bindings.spec.ts",
+    "e2e/sdk-next-four-bindings.spec.ts",
     "e2e/quote-history-retention.spec.ts",
     "e2e/system-info-lifecycle.spec.ts"
   ],

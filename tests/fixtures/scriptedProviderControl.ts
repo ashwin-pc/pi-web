@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { attachmentFence, serializeAttachmentMarkup, type QuoteReplyMessageAttachment } from "../../server/shared/attachments.js";
 
 import { isMarkdownScenario, markdownPlans, streamingMarkdownFixtureBlocks } from "./scriptedProviderMarkdown.js";
+import { isNextFourScenario, nextFourPlans, nextFourRequest, assertNextFourStartupCommands } from "./scriptedProviderNextFour.js";
 
 import { revealPlans, revealFinal, isRevealScenario } from "./scriptedProviderReveal.js";
 
@@ -54,6 +55,7 @@ export function scriptedModelsConfig() { return { providers: { [syntheticProvide
 export const providerTreeError = 'Codex error: {"type":"error","error":{"type":"usage_limit_reached","message":"The usage limit has been reached","resets_in_seconds":120},"status_code":429}';
 export const TOOLS = ["fixture_echo", "fixture_fail"] as const;
 export const plans = Object.freeze({
+  ...nextFourPlans,
   plain: Object.freeze({ input: "fixture:plain", final: "Plain fixture complete." }),
   legacyAbort: Object.freeze({ input: "slow background task", final: "Prefix — **雪🙂**\nTail complete." }),
   routingRoot: Object.freeze({ input: "Can you add image attachments?", final: "Current routing setup complete.", secondInput: "slow background task", secondFinal: "Prefix — **雪🙂**\nTail complete." }),
@@ -178,6 +180,7 @@ export function seededPlan(scenario: Scenario): SeededPlan | undefined {
   return undefined;
 }
 export function inputForRequest(scenario: Scenario, request: number): string {
+  if (isNextFourScenario(scenario)) { nextFourRequest(scenario, request); return nextFourPlans[scenario].wireInput; }
   if (isAttachmentScenario(scenario)) {
     if (request === 2 && attachmentPlans[scenario].requests === 2) return attachmentReportInput;
     throw new Error("Attachment first input requires actual owned pointer authority");
@@ -213,6 +216,7 @@ export type Gate = "model" | "tool" | "finish";
 export interface RootIdentity { readonly dev: number; readonly ino: number; readonly uid: number }
 export interface Binding { readonly version: 1; readonly nonce: string; readonly sessionId: string; readonly scenario: Scenario; readonly name: string; readonly role?: RoleName }
 export interface LoadedReceipt { readonly version: 1; readonly nonce: string; readonly sessionId: string; readonly provider: string; readonly model: string; readonly api: string; readonly extensionPath: string }
+interface StartupCommandReceipt { readonly version: 1; readonly nonce: string; readonly sessionId: string; readonly source: "session_start:getCommands"; readonly available: boolean; readonly empty: boolean }
 export type AttemptOutcome = "started" | "done" | "error" | "aborted" | "refused";
 export interface AttemptReceipt { readonly version: 1; readonly nonce: string; readonly attempt: number; readonly sessionId: string | null; readonly outcome: AttemptOutcome; readonly admitted: number | null }
 function attemptNumber(value: number): number { if (!Number.isSafeInteger(value) || value < 1 || value > 64) throw new Error("Attempt receipt bound"); return value; }
@@ -226,7 +230,7 @@ export function sessionKey(value: string): string {
 export function isScenario(value: unknown): value is Scenario { return typeof value === "string" && Object.hasOwn(plans, value); }
 function object(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null && !Array.isArray(value); }
 export function maximumRequests(scenario: Scenario): number {
-  return isAttachmentScenario(scenario) ? attachmentPlans[scenario].requests : isMarkdownScenario(scenario) ? 3 : isQueueScenario(scenario) ? queuePlans[scenario].inputs.length + 1 : isQuoteScenario(scenario) ? quotePlans[scenario].requests
+  return isNextFourScenario(scenario) ? nextFourPlans[scenario].requests : isAttachmentScenario(scenario) ? attachmentPlans[scenario].requests : isMarkdownScenario(scenario) ? 3 : isQueueScenario(scenario) ? queuePlans[scenario].inputs.length + 1 : isQuoteScenario(scenario) ? quotePlans[scenario].requests
     : isMessageActionsScenario(scenario) || ["tool", "toolError", "twoTurn"].includes(scenario) || seededPlan(scenario) ? 2 : 1;
 }
 export function requestOrdinalForScenario(scenario: Scenario, request: number): number {
@@ -547,7 +551,7 @@ export class ScriptedControl {
       return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     } finally { closeSync(fd); }
   }
-  private write(key: string, value: Binding | LoadedReceipt | AttemptReceipt | QueueInputReceipt | QuoteSourceReceipt | QuoteSelectionReceipt | QuoteInputReceipt | AttachmentInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
+  private write(key: string, value: Binding | LoadedReceipt | StartupCommandReceipt | AttemptReceipt | QueueInputReceipt | QuoteSourceReceipt | QuoteSelectionReceipt | QuoteInputReceipt | AttachmentInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
     // Every variable-length field is bounded BEFORE JSON serialization.
     if (value.nonce !== this.nonce || ("name" in value && (value.name.length > 100 || value.sessionId.length > 36 || !isScenario(value.scenario)))
       || ("extensionPath" in value && (value.extensionPath.length > 512 || /[\p{Cc}]/u.test(value.extensionPath) || value.provider !== PROVIDER || value.model !== MODEL || value.api !== API))) throw new Error("Invalid control value");
@@ -612,6 +616,15 @@ export class ScriptedControl {
     const value = this.read(`${sessionId}.loaded.json`);
     if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || value.provider !== PROVIDER || value.model !== MODEL || value.api !== API || typeof value.extensionPath !== "string" || value.extensionPath.length > 512) throw new Error("Invalid loaded-provider receipt");
     return Object.freeze({ version: 1, nonce: this.nonce, sessionId, provider: PROVIDER, model: MODEL, api: API, extensionPath: value.extensionPath });
+  }
+  recordStartupCommands(sessionId: string, commands: unknown): void {
+    this.admitSession(sessionId);
+    this.write(`${sessionId}.startup-commands.json`, { version: 1, nonce: this.nonce, sessionId,
+      source: "session_start:getCommands", available: Array.isArray(commands), empty: Array.isArray(commands) && commands.length === 0 });
+  }
+  requireStartupCommands(sessionId: string): void {
+    if (!isNextFourScenario(this.binding(sessionId).scenario)) throw new Error("Not a next-four command closure");
+    assertNextFourStartupCommands(this.read(`${sessionId}.startup-commands.json`), this.nonce, sessionId);
   }
   loadedSessions(): readonly LoadedReceipt[] {
     this.assertRoot(); const directory = opendirSync(this.root); const result: LoadedReceipt[] = []; let count = 0;
