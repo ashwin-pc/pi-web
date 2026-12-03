@@ -9,6 +9,9 @@ import { isMarkdownScenario, streamingMarkdownFixtureBlocks, markdownRead, markd
 
 import { isRevealScenario, revealPlans, revealFinal, revealChunk } from "./scriptedProviderReveal.js";
 
+import { isAttachmentScenario, attachmentPlans, attachmentReportOutput } from "./scriptedProviderAttachments.js";
+import { inspectOwnedAttachment } from "./scriptedProviderControl.js";
+
 export function fixtureModelState(model: Pick<Model<Api>, "id" | "provider" | "api"> | undefined): "absent" | "expected" | "unexpected" {
   return !model ? "absent" : model.id === MODEL && model.provider === PROVIDER && model.api === API ? "expected" : "unexpected";
 }
@@ -71,6 +74,20 @@ export function assertQuotedContext(messages: TranscriptContext["messages"], sce
       if (item.role !== "user" || text(item.content) !== expectedInputs[index / 2]) throw new Error("Unexpected quote user context");
     } else if (item.role !== "assistant" || item.stopReason !== "stop" || item.provider !== PROVIDER || item.api !== API || item.model !== MODEL
       || text(item.content) !== (index === 1 ? streamFollowSeed.final : "Mock response.")) throw new Error("Missing actual completed quote history");
+  }
+}
+export function assertAttachmentContext(messages: TranscriptContext["messages"], scenario: Scenario, request: number, firstText: string): void {
+  if (!isAttachmentScenario(scenario) || (request !== 1 && !(request === 2 && attachmentPlans[scenario].requests === 2))) throw new Error("Invalid pointer context ordinal");
+  const turns = messages.filter(item => item.role !== "system");
+  const user = (index: number, expected: string) => {
+    const item = turns[index]; return item?.role === "user" && (typeof item.content === "string" ? item.content === expected
+      : item.content.length === 1 && item.content[0]?.type === "text" && item.content[0].text === expected);
+  };
+  if (turns.length !== (request === 1 ? 1 : 3) || !user(0, firstText)) throw new Error("Actual pointer user context mismatch");
+  if (request === 2) {
+    const prior = turns[1];
+    if (prior?.role !== "assistant" || prior.stopReason !== "stop" || prior.provider !== PROVIDER || prior.api !== API || prior.model !== MODEL
+      || prior.content.length !== 1 || prior.content[0]?.type !== "text" || prior.content[0].text !== "Mock response." || !user(2, inputForRequest(scenario, 2))) throw new Error("Actual report continuation context mismatch");
   }
 }
 export function assertRevealContext(messages: TranscriptContext["messages"], scenario: Scenario, request: number): void {
@@ -193,6 +210,13 @@ export function makeScriptedStream(control: ScriptedControl) {
         }
         if (isQuoteScenario(binding.scenario)) assertQuotedContext(context.messages, binding.scenario,
           Array.from({ length: request }, (_, index) => control.expectedInput(sessionId!, index + 1)));
+        if (isAttachmentScenario(binding.scenario)) {
+          const receipt = control.attachmentInputReceipt(sessionId, 1);
+          if (!receipt.file || !receipt.physical) throw new Error("Missing actual owned pointer");
+          inspectOwnedAttachment(join(dirname(control.root), "workspace"), control.identity.uid, binding.scenario, receipt.file, receipt.physical);
+          assertAttachmentContext(context.messages, binding.scenario, request, receipt.text);
+          control.mark(sessionId, request, "context");
+        }
         if (isRevealScenario(binding.scenario)) { assertRevealContext(context.messages, binding.scenario, request); control.mark(sessionId, 1, "context"); }
         if (binding.scenario === "providerErrorTree" || isMessageActionsScenario(binding.scenario)) {
           assertTreeProfileContext(context.messages, binding.scenario, request);
@@ -210,7 +234,8 @@ export function makeScriptedStream(control: ScriptedControl) {
           }
         }
         let finalText: string = (isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final
-          : isMarkdownScenario(binding.scenario) ? streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1] : plan.final;
+          : isMarkdownScenario(binding.scenario) ? streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1]
+          : isAttachmentScenario(binding.scenario) && request === 2 ? attachmentReportOutput : plan.final;
         if (isQuoteScenario(binding.scenario) && request > 1) control.mark(sessionId, request, "context");
         const seeded = seededPlan(binding.scenario);
         if (seeded) {
@@ -241,12 +266,14 @@ export function makeScriptedStream(control: ScriptedControl) {
           (binding.scenario === "streamFollow" || isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final.length
             : isMarkdownScenario(binding.scenario) ? streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1].length : 512);
         if (isMarkdownScenario(binding.scenario) && finalText !== (request === 1 ? streamFollowSeed.final : streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1])) throw new Error("Rich immutable payload replacement refused");
+        if (isAttachmentScenario(binding.scenario) && finalText !== (request === 2 ? attachmentReportOutput : "Mock response.")) throw new Error("Finite pointer payload replacement refused");
         if (isRevealScenario(binding.scenario) && finalText !== revealFinal(binding.scenario)) throw new Error("Finite reveal payload replacement refused");
         checkSignal(options?.signal);
         // There is no HTTP response; do not fabricate an onResponse callback.
         if (binding.scenario === "providerError") throw new Error("fixture provider failure");
         if (binding.scenario === "providerErrorTree") { finiteTreeError = true; throw new Error("finite provider tree presentation error"); }
         stream.push({ type: "start", partial: output });
+        if (binding.scenario === "attachmentCorrelation") await markdownWait(750, control, options?.signal);
         if (binding.scenario === "quietRuntime" || (isQueueScenario(binding.scenario) && request === 1) || (seeded?.gate === "before-final" && request === 2)) {
           control.mark(sessionId, request, "held");
           await control.waitGate(sessionId, request, "model", options?.signal); checkSignal(options?.signal);
@@ -357,7 +384,7 @@ export function fixtureInputGuard(
   pi: Pick<ExtensionAPI, "getActiveTools" | "getSessionName"> & Partial<Pick<ExtensionAPI, "setActiveTools" | "getAllTools">>,
   control: ScriptedControl,
   event: InputEvent,
-  ctx: Pick<ExtensionContext, "model" | "isIdle"> & { sessionManager: Pick<ExtensionContext["sessionManager"], "getSessionId"> },
+  ctx: Pick<ExtensionContext, "model" | "isIdle"> & { cwd?: string; sessionManager: Pick<ExtensionContext["sessionManager"], "getSessionId"> },
 ): InputEventResult {
   try {
     const id = ctx.sessionManager.getSessionId();
@@ -380,6 +407,10 @@ export function fixtureInputGuard(
     if (isQuoteScenario(binding.scenario)) {
       if (event.streamingBehavior !== undefined || control.busy(id) || !ctx.isIdle()) return { action: "handled" };
       control.admitQuotedInput(id, event.text); return { action: "continue" };
+    }
+    if (isAttachmentScenario(binding.scenario)) {
+      if (ctx.cwd !== join(dirname(control.root), "workspace")) return { action: "handled" };
+      control.admitAttachmentInput(id, event.text, event.streamingBehavior, ctx.isIdle()); return { action: "continue" };
     }
     if (isRevealScenario(binding.scenario) && (event.streamingBehavior !== undefined || control.has(id, 1, "input"))) return { action: "handled" };
     if (isMessageActionsScenario(binding.scenario)) {

@@ -7,6 +7,9 @@ import { dirname, isAbsolute, join } from "node:path";
 import { setImmediate as nextImmediate } from "node:timers/promises";
 import { isRevealScenario, revealPlans, revealFinal } from "./scriptedProviderReveal.js";
 import { isMarkdownScenario, markdownRead, markdownToolCallId, streamingMarkdownFixtureBlocks, type MarkdownScenario } from "./scriptedProviderMarkdown.js";
+import { attachmentPlans, isAttachmentScenario, attachmentBytes, attachmentReport, attachmentReportOutput, assertAttachmentDescriptor, type AttachmentBrowserScenario } from "./scriptedProviderAttachments.js";
+import { inspectOwnedAttachment } from "./scriptedProviderControl.js";
+import type { FileMessageAttachment } from "../../server/shared/attachments.js";
 import { API, MODEL, PROVIDER, TOOLS, scriptedModelsConfig, ScriptedControl, plans, seededPlan, inputForRequest, isRuntimeScenario, isQueueScenario, isQuoteScenario, quotePlans, quoteAttachments, quoteSelectionFromSnapshot, assertQuoteInput, streamFollowSeed, queuePlans, sessionKey, providerTreeError, isMessageActionsScenario, type MessageActionsScenario, type QuoteScenario, type QuoteSelection, type QueueInputReceipt, type Binding, type Scenario, type RoleName, type RuntimeScenario } from "./scriptedProviderControl.js";
 import { assertScriptedSourceUnchanged, captureScriptedSource, scriptedProjectRoot, type SourceSnapshot } from "./scriptedProviderSourceEvidence.js";
 
@@ -874,6 +877,114 @@ export class ScriptedProviderHostApp {
     if (older.sessionId === current.sessionId) throw new Error("Runtime roles must be distinct actual allocations");
     await this.seedHistory(older);
     return Object.freeze({ current, older });
+  }
+  private readonly attachmentReports = new Map<string, { readonly dev: number; readonly ino: number }>();
+  private attachmentApiState?: { sessionId: string; stage: number; file?: FileMessageAttachment; authorizedDelete: boolean };
+  async prepareAttachmentApi(): Promise<Binding> {
+    if (this.attachmentApiState) throw new Error("One finite attachment API case only");
+    const binding = await this.create("attachmentApiInvalidPng");
+    this.attachmentApiState = { sessionId: binding.sessionId, stage: 0, authorizedDelete: false }; return binding;
+  }
+  async prepareAttachments(scenario: AttachmentBrowserScenario): Promise<Binding> {
+    if (!isAttachmentScenario(scenario) || scenario === ("attachmentApiInvalidPng" as string)) throw new Error("Unknown browser pointer profile");
+    const binding = await this.create(scenario);
+    if (attachmentPlans[scenario].requests === 2) {
+      // Authorized runtime web DATA, after allocation/resource preflight. Startup ancestor guards unchanged.
+      const workspace = join(this.root, "workspace"); const artifacts = join(workspace, ".pi/web/artifacts");
+      mkdirSync(artifacts, { recursive: true, mode: 0o700 });
+      for (const path of [join(workspace, ".pi"), join(workspace, ".pi/web"), artifacts]) {
+        const info = lstatSync(path);
+        if (!this.rootMatches() || !info.isDirectory() || info.isSymbolicLink() || info.uid !== this.control.identity.uid || realpathSync(path) !== path) throw new Error("Owned report directory refused");
+      }
+      privateFile(join(artifacts, "report.md"), attachmentReport);
+      const report = lstatSync(join(artifacts, "report.md"));
+      this.attachmentReports.set(binding.sessionId, Object.freeze({ dev: report.dev, ino: report.ino }));
+    }
+    return binding;
+  }
+  async attachmentApiFetch(binding: Binding, path: string, init: RequestInit = {}): Promise<Response> {
+    const state = this.attachmentApiState;
+    if (binding.scenario !== "attachmentApiInvalidPng" || !state || state.sessionId !== binding.sessionId || !this.rootMatches()) throw new Error("Finite attachment API owner refused");
+    const canonical = this.control.binding(binding.sessionId);
+    if (canonical.nonce !== binding.nonce || canonical.scenario !== binding.scenario || canonical.name !== binding.name) throw new Error("Canonical API binding changed");
+    const target = new URL(path, this.listenerReceipt.origin); const method = init.method ?? "GET";
+    if (Object.keys(init).some(key => !["method", "headers", "body"].includes(key)) || target.origin !== this.listenerReceipt.origin || target.hash || init.signal) throw new Error("Finite attachment API scope refused");
+    let body = init.body;
+    if (state.stage === 0) {
+      if (path !== "/api/attachments?name=tiny.png&mediaType=image%2Fpng" || method !== "POST" || !Buffer.isBuffer(body) || !body.equals(attachmentBytes("attachmentApiInvalidPng"))) throw new Error("Exact invalid PNG upload required");
+      target.searchParams.set("sessionId", binding.sessionId);
+    } else if (state.stage === 1) {
+      if (path !== "/api/prompt" || method !== "POST" || typeof body !== "string") throw new Error("Exact pointer prompt required");
+      const value = record(JSON.parse(body));
+      if (Object.keys(value).sort().join(",") !== "attachments,message" || value.message !== "describe this" || !Array.isArray(value.attachments) || value.attachments.length !== 1) throw new Error("Finite pointer API body refused");
+      const file = value.attachments[0]; assertAttachmentDescriptor("attachmentApiInvalidPng", join(this.root, "workspace"), file);
+      state.file = file; body = JSON.stringify({ ...value, sessionId: binding.sessionId }); // No waitFor/admission inserted.
+    } else if (state.stage === 2) {
+      if (path !== "/api/messages" || method !== "GET" || body !== undefined) throw new Error("Original immediate messages GET required");
+      target.searchParams.set("sessionId", binding.sessionId);
+    } else if (state.stage === 3 || state.stage === 4) {
+      if (!state.file || path !== state.file.contentUrl || method !== "GET" || body !== undefined || (state.stage === 4 && !state.authorizedDelete)) throw new Error("Exact uploaded content URL required");
+    } else throw new Error("Finite attachment API request count exceeded");
+    state.stage++;
+    const headers = new Headers(init.headers);
+    headers.set("Origin", this.listenerReceipt.origin); headers.set("x-pi-web-client-id", "scripted-fixture-client");
+    headers.set("x-scripted-fixture-user", "synthetic-owner"); headers.set("x-pi-web-test-client-intent", "api-test");
+    // RAW normal Response: no body consumption, status substitution, delay, preflight/idle or admission wait.
+    return fetch(target, { ...init, method, headers, body, redirect: "error", signal: AbortSignal.timeout(this.remainingWork()) });
+  }
+  async assertOwnedUploadDirectory(binding: Binding, value: unknown): Promise<void> {
+    const state = this.attachmentApiState;
+    if (binding.scenario !== "attachmentApiInvalidPng" || !state || state.sessionId !== binding.sessionId || state.stage !== 4 || state.authorizedDelete) throw new Error("Intentional deletion phase refused");
+    assertAttachmentDescriptor("attachmentApiInvalidPng", join(this.root, "workspace"), value);
+    const receipt = this.control.attachmentInputReceipt(binding.sessionId, 1);
+    if (!receipt.file || !receipt.physical || JSON.stringify(value) !== JSON.stringify(receipt.file) || JSON.stringify(value) !== JSON.stringify(state.file)) throw new Error("Actual upload descriptor changed");
+    inspectOwnedAttachment(join(this.root, "workspace"), this.control.identity.uid, "attachmentApiInvalidPng", value, receipt.physical);
+    const names = readdirSync(dirname(value.path));
+    if (names.length !== 1 || names[0] !== value.name || !this.rootMatches()) throw new Error("Only the actual single-upload UUID directory may be removed");
+    state.authorizedDelete = true; // Caller performs original bounded rm; NOT role/retention cleanup.
+  }
+  async attachmentApiDrain(binding: Binding): Promise<void> {
+    const state = this.attachmentApiState;
+    if (!state || state.sessionId !== binding.sessionId || state.stage !== 5 || !state.authorizedDelete || !state.file || existsSync(dirname(state.file.path))) throw new Error("Original upload deletion/410 sequence incomplete");
+    await this.drainAttachments(binding, true);
+  }
+  async attachmentBrowserDrain(binding: Binding, uploads: readonly unknown[]): Promise<void> {
+    if (!isAttachmentScenario(binding.scenario) || binding.scenario === "attachmentApiInvalidPng") throw new Error("Not a browser pointer profile");
+    if (uploads.length !== (binding.scenario === "attachmentOnly" ? 2 : 1)) throw new Error("Unexpected actual upload response count");
+    for (const value of uploads) { assertAttachmentDescriptor(binding.scenario, join(this.root, "workspace"), value); inspectOwnedAttachment(join(this.root, "workspace"), this.control.identity.uid, binding.scenario, value); }
+    const receipt = this.control.attachmentInputReceipt(binding.sessionId, 1);
+    if (JSON.stringify(receipt.file) !== JSON.stringify(uploads.at(-1))) throw new Error("Actual 201 upload/prompt correlation mismatch");
+    await this.drainAttachments(binding, false);
+  }
+  private async drainAttachments(binding: Binding, deleted: boolean): Promise<void> {
+    if (!isAttachmentScenario(binding.scenario)) throw new Error("Not a finite pointer profile");
+    const count = attachmentPlans[binding.scenario].requests;
+    await this.control.waitMarker(binding.sessionId, count, "done"); await this.preflight(binding);
+    const state = await this.idle(binding.sessionId, true); const queue = record(state.queue);
+    if (!Array.isArray(queue.steering) || !Array.isArray(queue.followUp) || queue.steering.length || queue.followUp.length) throw new Error("Pointer queue not naturally drained");
+    const attempts = this.control.attempts();
+    if (attempts.length !== count || attempts.some((item, index) => item.sessionId !== binding.sessionId || item.admitted !== index + 1 || item.outcome !== "done")) throw new Error("Unexpected pointer SDK callback accounting");
+    const first = this.control.attachmentInputReceipt(binding.sessionId, 1);
+    if (!first.file || !first.physical) throw new Error("Missing independently authenticated pointer");
+    if (!deleted) inspectOwnedAttachment(join(this.root, "workspace"), this.control.identity.uid, binding.scenario, first.file, first.physical);
+    const messages = rows((await this.messages(binding.sessionId)).messages).filter(item => item.role !== "system");
+    if (messages.length !== count * 2) throw new Error("Unexpected pointer history count");
+    for (let request = 1; request <= count; request++) {
+      const input = this.control.attachmentInputReceipt(binding.sessionId, request); const user = messages[(request - 1) * 2]; const assistant = messages[(request - 1) * 2 + 1];
+      const raw = record(user?.raw); const content = raw.content;
+      const exact = typeof content === "string" ? content : Array.isArray(content) && content.length === 1 && record(content[0]).type === "text" ? record(content[0]).text : undefined;
+      const output = record(assistant?.raw); const expected = request === 1 ? "Mock response." : attachmentReportOutput;
+      if (user?.role !== "user" || assistant?.role !== "assistant" || exact !== input.text || user.text !== (request === 1 ? attachmentPlans[binding.scenario].input : "show markdown artifact")
+        || JSON.stringify(user.attachments ?? []) !== JSON.stringify(request === 1 ? [first.file] : []) || output.stopReason !== "stop" || output.provider !== PROVIDER || output.model !== MODEL || output.api !== API
+        || JSON.stringify(output.content) !== JSON.stringify([{ type: "text", text: expected }]) || !this.control.has(binding.sessionId, request, "input") || !this.control.has(binding.sessionId, request, "context")) throw new Error("Actual SDK canonical pointer/privacy/history mismatch");
+    }
+    if (count === 2) {
+      const path = join(this.root, "workspace/.pi/web/artifacts/report.md"); const expected = this.attachmentReports.get(binding.sessionId); const file = lstatSync(path);
+      if (!expected || !file.isFile() || file.isSymbolicLink() || realpathSync(path) !== path || file.dev !== expected.dev || file.ino !== expected.ino
+        || file.uid !== this.control.identity.uid || file.nlink !== 1 || (file.mode & 0o777) !== 0o600 || file.size !== Buffer.byteLength(attachmentReport) || !this.rootMatches()) throw new Error("Original owned report source changed");
+      const response = await fetch(`${this.listenerReceipt.origin}/api/session-artifacts/${binding.sessionId}/report.md`, { headers: { ...this.browserHeaders }, signal: AbortSignal.timeout(this.remainingWork()) });
+      if (response.status !== 200 || await response.text() !== attachmentReport) throw new Error("Actual owned report serving/source mismatch");
+    }
   }
   async revealDrain(binding: Binding): Promise<void> {
     if (!isRevealScenario(binding.scenario)) throw new Error("Not a finite reveal profile");

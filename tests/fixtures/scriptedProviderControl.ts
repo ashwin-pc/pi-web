@@ -1,11 +1,38 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { constants, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, opendirSync, readSync, realpathSync, writeFileSync, linkSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { attachmentFence, serializeAttachmentMarkup, type QuoteReplyMessageAttachment } from "../../server/shared/attachments.js";
 
 import { isMarkdownScenario, markdownPlans, streamingMarkdownFixtureBlocks } from "./scriptedProviderMarkdown.js";
 
 import { revealPlans, revealFinal, isRevealScenario } from "./scriptedProviderReveal.js";
+
+import { attachmentPlans, isAttachmentScenario, parseAttachmentInput, assertAttachmentDescriptor, attachmentBytes, attachmentReportInput, assertAttachmentAdmission, type AttachmentScenario, type AttachmentFileIdentity, type AttachmentInputReceipt } from "./scriptedProviderAttachments.js";
+import type { FileMessageAttachment } from "../../server/shared/attachments.js";
+
+export function inspectOwnedAttachment(workspace: string, uid: number, scenario: AttachmentScenario, file: FileMessageAttachment, expected?: AttachmentFileIdentity): AttachmentFileIdentity {
+  assertAttachmentDescriptor(scenario, workspace, file);
+  const parent = lstatSync(workspace);
+  if (!parent.isDirectory() || parent.isSymbolicLink() || parent.uid !== uid || (parent.mode & 0o777) !== 0o700 || realpathSync(workspace) !== workspace) throw new Error("Owned upload workspace refused");
+  for (const path of [join(workspace, ".pi"), join(workspace, ".pi/web"), join(workspace, ".pi/web/attachments"), dirname(file.path)]) {
+    const info = lstatSync(path);
+    if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== uid || info.dev !== parent.dev || realpathSync(path) !== path) throw new Error("Owned upload ancestor refused");
+  }
+  const directory = lstatSync(dirname(file.path)); const before = lstatSync(file.path);
+  const fd = openSync(file.path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const opened = fstatSync(fd);
+    if (!opened.isFile() || before.isSymbolicLink() || opened.uid !== uid || opened.dev !== parent.dev || opened.nlink !== 1
+      || opened.ino !== before.ino || opened.dev !== before.dev || opened.size !== attachmentBytes(scenario).length) throw new Error("Owned upload file refused");
+    const bytes = Buffer.alloc(opened.size); let offset = 0;
+    while (offset < bytes.length) { const count = readSync(fd, bytes, offset, bytes.length - offset, offset); if (!count) throw new Error("Truncated upload"); offset += count; }
+    const after = fstatSync(fd);
+    if (!bytes.equals(attachmentBytes(scenario)) || after.size !== opened.size || after.mtimeMs !== opened.mtimeMs || after.ctimeMs !== opened.ctimeMs) throw new Error("Owned upload bytes changed");
+    const result = Object.freeze({ dev: opened.dev, ino: opened.ino, uid, size: opened.size, sha256: createHash("sha256").update(bytes).digest("hex"), directoryDev: directory.dev, directoryIno: directory.ino });
+    if (expected && JSON.stringify(result) !== JSON.stringify(expected)) throw new Error("Original upload identity changed");
+    return result;
+  } finally { closeSync(fd); }
+}
 
 export const PROVIDER = "pi-web-scripted-baseline";
 export const MODEL = "finite-v1";
@@ -60,6 +87,13 @@ export const plans = Object.freeze({
   quoteEditor: Object.freeze({ input: "Can you add image attachments?", final: "Mock response." }),
   quoteCollapsed: Object.freeze({ input: "Can you add image attachments?", final: "Mock response." }),
   quotePairs: Object.freeze({ input: "Can you add image attachments?", final: "Mock response." }),
+  attachmentApiInvalidPng: Object.freeze({ input: attachmentPlans.attachmentApiInvalidPng.input, final: "Mock response." }),
+  attachmentPreviewHi: Object.freeze({ input: attachmentPlans.attachmentPreviewHi.input, final: "Mock response." }),
+  attachmentPreviewPhoto: Object.freeze({ input: attachmentPlans.attachmentPreviewPhoto.input, final: "Mock response." }),
+  attachmentDrop: Object.freeze({ input: attachmentPlans.attachmentDrop.input, final: "Mock response." }),
+  attachmentCorrelation: Object.freeze({ input: attachmentPlans.attachmentCorrelation.input, final: "Mock response." }),
+  attachmentOnly: Object.freeze({ input: attachmentPlans.attachmentOnly.input, final: "Mock response." }),
+  attachmentNavigation: Object.freeze({ input: attachmentPlans.attachmentNavigation.input, final: "Mock response." }),
   revealFade: Object.freeze({ input: revealPlans.revealFade.input, final: revealFinal("revealFade") }),
   revealRapid: Object.freeze({ input: revealPlans.revealRapid.input, final: revealFinal("revealRapid") }),
   revealDuplicate: Object.freeze({ input: revealPlans.revealDuplicate.input, final: revealFinal("revealDuplicate") }),
@@ -144,6 +178,10 @@ export function seededPlan(scenario: Scenario): SeededPlan | undefined {
   return undefined;
 }
 export function inputForRequest(scenario: Scenario, request: number): string {
+  if (isAttachmentScenario(scenario)) {
+    if (request === 2 && attachmentPlans[scenario].requests === 2) return attachmentReportInput;
+    throw new Error("Attachment first input requires actual owned pointer authority");
+  }
   if (isRevealScenario(scenario)) {
     if (request !== 1) throw new Error("Invalid finite reveal request ordinal");
     return revealPlans[scenario].input;
@@ -188,7 +226,7 @@ export function sessionKey(value: string): string {
 export function isScenario(value: unknown): value is Scenario { return typeof value === "string" && Object.hasOwn(plans, value); }
 function object(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null && !Array.isArray(value); }
 export function maximumRequests(scenario: Scenario): number {
-  return isMarkdownScenario(scenario) ? 3 : isQueueScenario(scenario) ? queuePlans[scenario].inputs.length + 1 : isQuoteScenario(scenario) ? quotePlans[scenario].requests
+  return isAttachmentScenario(scenario) ? attachmentPlans[scenario].requests : isMarkdownScenario(scenario) ? 3 : isQueueScenario(scenario) ? queuePlans[scenario].inputs.length + 1 : isQuoteScenario(scenario) ? quotePlans[scenario].requests
     : isMessageActionsScenario(scenario) || ["tool", "toolError", "twoTurn"].includes(scenario) || seededPlan(scenario) ? 2 : 1;
 }
 export function requestOrdinalForScenario(scenario: Scenario, request: number): number {
@@ -509,7 +547,7 @@ export class ScriptedControl {
       return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     } finally { closeSync(fd); }
   }
-  private write(key: string, value: Binding | LoadedReceipt | AttemptReceipt | QueueInputReceipt | QuoteSourceReceipt | QuoteSelectionReceipt | QuoteInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
+  private write(key: string, value: Binding | LoadedReceipt | AttemptReceipt | QueueInputReceipt | QuoteSourceReceipt | QuoteSelectionReceipt | QuoteInputReceipt | AttachmentInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
     // Every variable-length field is bounded BEFORE JSON serialization.
     if (value.nonce !== this.nonce || ("name" in value && (value.name.length > 100 || value.sessionId.length > 36 || !isScenario(value.scenario)))
       || ("extensionPath" in value && (value.extensionPath.length > 512 || /[\p{Cc}]/u.test(value.extensionPath) || value.provider !== PROVIDER || value.model !== MODEL || value.api !== API))) throw new Error("Invalid control value");
@@ -565,7 +603,7 @@ export class ScriptedControl {
   bind(sessionId: string, scenario: Scenario, role?: RoleName): Binding {
     this.admitSession(sessionId); if (!isScenario(scenario)) throw new Error("Unknown scenario");
     if (role !== undefined && !isRoleName(role)) throw new Error("Unknown finite role");
-    const value: Binding = Object.freeze({ version: 1, nonce: this.nonce, sessionId, scenario, name: role === undefined ? `Fixture ${scenario}` : roleNames[role], ...(role === undefined ? {} : { role }) });
+    const value: Binding = Object.freeze({ version: 1, nonce: this.nonce, sessionId, scenario, name: isAttachmentScenario(scenario) && attachmentPlans[scenario].title ? "Current mock session" : role === undefined ? `Fixture ${scenario}` : roleNames[role], ...(role === undefined ? {} : { role }) });
     this.write(`${sessionId}.binding.json`, value); return value;
   }
   loaded(sessionId: string, extensionPath?: string): LoadedReceipt {
@@ -593,7 +631,7 @@ export class ScriptedControl {
     const value = this.read(`${this.admitSession(sessionId)}.binding.json`);
     if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || !isScenario(value.scenario)
       || (value.role !== undefined && !isRoleName(value.role)) || typeof value.name !== "string"
-      || value.name !== (value.role === undefined ? `Fixture ${value.scenario}` : roleNames[value.role as RoleName])) throw new Error("Invalid session binding");
+      || value.name !== (isAttachmentScenario(value.scenario) && attachmentPlans[value.scenario].title ? "Current mock session" : value.role === undefined ? `Fixture ${value.scenario}` : roleNames[value.role as RoleName])) throw new Error("Invalid session binding");
     return Object.freeze({ version: 1, nonce: this.nonce, sessionId, scenario: value.scenario, name: value.name, ...(isRoleName(value.role) ? { role: value.role } : {}) });
   }
   quoteSources(sessionId: string): readonly QuoteSource[] {
@@ -636,8 +674,40 @@ export class ScriptedControl {
     quoteAttachments(binding.scenario, sessionId, this.quoteSources(sessionId), selections);
     return Object.freeze(selections);
   }
+  attachmentInputReceipt(sessionId: string, request: number): AttachmentInputReceipt {
+    const binding = this.binding(sessionId);
+    if (!isAttachmentScenario(binding.scenario) || (request !== 1 && !(request === 2 && attachmentPlans[binding.scenario].requests === 2))) throw new Error("Invalid attachment receipt ordinal");
+    const value = this.read(`${sessionId}.attachment-input-${request}.json`);
+    if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || value.request !== request
+      || typeof value.text !== "string" || (value.mode !== "idle" && value.mode !== "steer")) throw new Error("Invalid attachment input receipt");
+    if (request === 1) {
+      const file = parseAttachmentInput(binding.scenario, join(dirname(this.root), "workspace"), value.text);
+      if (value.mode !== "idle" || JSON.stringify(value.file) !== JSON.stringify(file) || !object(value.physical)
+        || ![value.physical.dev, value.physical.ino, value.physical.uid, value.physical.size, value.physical.directoryDev, value.physical.directoryIno].every(item => Number.isSafeInteger(item) && Number(item) >= 0)
+        || typeof value.physical.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(value.physical.sha256)) throw new Error("Invalid owned pointer receipt");
+    } else if (value.text !== attachmentReportInput || value.file !== undefined || value.physical !== undefined) throw new Error("Invalid report admission receipt");
+    return value as unknown as AttachmentInputReceipt;
+  }
+  admitAttachmentInput(sessionId: string, text: string, mode: unknown, idle: boolean): void {
+    const binding = this.binding(sessionId);
+    if (!isAttachmentScenario(binding.scenario)) throw new Error("Not a finite pointer profile");
+    const request = this.has(sessionId, 1, "input") ? 2 : 1;
+    if (request > attachmentPlans[binding.scenario].requests || this.has(sessionId, request, "input")) throw new Error("Duplicate attachment admission");
+    assertAttachmentAdmission(binding.scenario, request, mode, idle, this.busy(sessionId), request === 2 && this.has(sessionId, 1, "done"));
+    let file: FileMessageAttachment | undefined; let physical: AttachmentFileIdentity | undefined;
+    if (request === 1) {
+      file = parseAttachmentInput(binding.scenario, join(dirname(this.root), "workspace"), text);
+      physical = inspectOwnedAttachment(join(dirname(this.root), "workspace"), this.identity.uid, binding.scenario, file);
+    } else {
+      this.attachmentInputReceipt(sessionId, 1);
+      if (text !== attachmentReportInput) throw new Error("Finite report text refused");
+    }
+    this.write(`${sessionId}.attachment-input-${request}.json`, { version: 1, nonce: this.nonce, sessionId, request, text, mode: mode === "steer" ? "steer" : "idle", ...(file && physical ? { file, physical } : {}) });
+    this.mark(sessionId, request, "input");
+  }
   expectedInput(sessionId: string, request: number): string {
     const binding = this.binding(sessionId);
+    if (isAttachmentScenario(binding.scenario)) return this.attachmentInputReceipt(sessionId, request).text;
     if (isQuoteScenario(binding.scenario) && request === quotePlans[binding.scenario].requests)
       return quoteInputText(binding.scenario, sessionId, this.quoteSources(sessionId), this.quoteSelections(sessionId));
     return inputForRequest(binding.scenario, request);
