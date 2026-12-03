@@ -35,8 +35,6 @@ const routes: Readonly<Record<string, PiWebHttpScope>> = Object.freeze({
   "POST /api/session-ui-state/read": "sessions.write",
   "POST /api/sessions/delete": "sessions.delete",
 });
-const statusTarget = (path: string) => /^\/api\/sessions\/([a-zA-Z0-9_-]{1,256})\/status$/.exec(path)?.[1];
-const routeScope = (method: string, path: string) => routes[`${method} ${path}`] || (method === "GET" && statusTarget(path) ? "sessions.read" : undefined);
 const hash = (secret: string) => createHash("sha256").update(secret).digest("hex");
 const validId = (id: unknown): id is string => typeof id === "string" && !!id && id.length <= 256 && id.trim() === id;
 
@@ -116,12 +114,12 @@ export class ExtensionHttpRegistry {
         this.sweep();
         if (!this.live(client)) throw new Error("Extension API client has been disposed");
         const url = relativeUrl(path);
-        const scope = routeScope(method, url.pathname);
+        const scope = routes[`${method} ${url.pathname}`];
         if (!scope || !client.scopes.has(scope)) throw new Error("Extension API scope does not permit this route");
         const body = input?.body === undefined ? {} : JSON.parse(JSON.stringify(input.body)) as Record<string, unknown>;
         if (method === "GET") {
           if (input?.body !== undefined) throw new TypeError("GET requests cannot have a body");
-          if (!url.searchParams.has("sessionId")) url.searchParams.set("sessionId", statusTarget(url.pathname) || ownerSessionId);
+          if (!url.searchParams.has("sessionId")) url.searchParams.set("sessionId", ownerSessionId);
         } else if (body.sessionId === undefined) body.sessionId = ownerSessionId;
         this.validateTarget(client, method, url, body);
         if (!credential || credential.expiresAt - this.now() < 30_000) {
@@ -169,8 +167,6 @@ export class ExtensionHttpRegistry {
     const ids = url.searchParams.getAll("sessionId");
     const id = method === "GET" ? ids[0] : value.sessionId;
     if ((method === "GET" && ids.length !== 1) || (method === "POST" && ids.length) || !validId(id) || value.id && url.pathname === "/api/sessions/delete") throw new Error("Unambiguous sessionId is required");
-    const embedded = statusTarget(url.pathname);
-    if (embedded && embedded !== id) throw new Error("Status path and sessionId must agree");
     if (client.targets !== "all" && !client.targets.has(id)) throw new Error("Session is outside this extension client's targets");
     if (value.origin !== undefined) {
       const origin = value.origin as Record<string, unknown>;
@@ -187,7 +183,7 @@ export class ExtensionHttpRegistry {
     if (!credential || !this.live(credential.client)) return { ok: false };
     try {
       const url = relativeUrl(req.url || "");
-      const scope = routeScope(req.method || "", url.pathname);
+      const scope = routes[`${req.method} ${url.pathname}`];
       if (!scope || !credential.client.scopes.has(scope)) return { ok: false, status: 403 };
       if (scope === "sessions.create" && credential.client.targets !== "all" && credential.client.targets.size >= 4096) {
         // Static diagnostic: never log credentials, request data or untrusted labels.

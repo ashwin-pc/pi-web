@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 export type CompletionMessage = { customType: string; content: string | Array<{ type: "text"; text: string }>; display: boolean; details: Record<string, unknown> };
 export type CompletionInput = { deliveryId: string; message: CompletionMessage };
 export type ParentIdentity = { sessionId: string; sessionFile?: string };
-export type Receipt = { state: "saved" | "pending"; entryId?: string; reason?: string; read?: boolean };
+export type Receipt = { state: "saved" | "pending"; entryId?: string; reason?: string };
 type SavedProof = Receipt | { state: "absent" };
 
 function canonical(value: unknown): string {
@@ -89,7 +89,6 @@ export class SavedReceiptReader {
     try { header = JSON.parse(lines.shift() || ""); } catch { return { state: "pending", reason: "Invalid session header" }; }
     if (header.type !== "session" || header.id !== parent.sessionId || header.version !== 3) return { state: "pending", reason: "Session identity uncertain" };
     let result: Receipt | { state: "absent" } | undefined;
-    let read = false;
     for (const line of lines) {
       let entry: any;
       try { entry = JSON.parse(line); } catch { complete = false; continue; }
@@ -99,14 +98,12 @@ export class SavedReceiptReader {
       if (entry.type === "message" && (!entry.message || typeof entry.message.role !== "string")) {
         complete = false; continue;
       }
-      if (input.message.customType === "agent-message" && entry.type === "custom" && entry.customType === "agent-message-read" && Array.isArray(entry.data?.deliveryIds) && entry.data.deliveryIds.includes(input.deliveryId)) read = true;
       const message = entry.type === "custom_message" ? entry : entry.type === "message" && entry.message?.role === "custom" ? entry.message : undefined;
       if (message?.details?.deliveryId !== input.deliveryId) continue;
       const saved = { customType: message.customType, content: message.content, display: message.display, details: message.details };
       if (signature(saved) !== signature(input.message)) throw new Error("Immutable delivery payload mismatch on disk");
       result = { state: "saved", entryId: entry.id };
     }
-    if (result?.state === "saved" && read) result = { ...result, read: true };
     result ??= complete ? { state: "absent" } : { state: "pending", reason: "Incomplete or malformed parent JSONL; saved absence unknown" };
     if (this.cachedStamp !== currentStamp) this.cached.clear();
     this.cachedStamp = currentStamp;
@@ -122,10 +119,6 @@ export class SubmissionNotAttempted extends Error {}
 
 export class CompletionDelivery {
   constructor(private readonly reader = new SavedReceiptReader()) {}
-  /** Only unattempted extension-owned intents may be replaced. */
-  submitted(identity: ParentIdentity, deliveryId: string): boolean {
-    return registry.claims.has(key(identity, deliveryId));
-  }
   async deliver(identity: ParentIdentity, request: CompletionInput, send: (message: CompletionMessage) => unknown, active: () => boolean): Promise<Receipt> {
     const parent = { ...identity };
     // Snapshot exactly the JSON payload the fsync'd journal can replay, before

@@ -378,7 +378,7 @@ describe("generic prompt admission and settled interruption", () => {
     const { raw, service } = await fixture();
     let finish!: () => void;
     raw.sendCustomMessage = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
-    const result = await service.sendAgentMessage(raw.sessionId, "authenticated-sender", { deliveryId: "test-id", kind: "question", message: "/literal", wake: true });
+    const result = await service.sendAgentMessage(raw.sessionId, "authenticated-sender", { deliveryId: "test-id", label: "question", message: "/literal", wake: true });
     expect(result).toMatchObject({ state: "queued", messageId: "test-id" });
     expect(raw.sendCustomMessage).toHaveBeenCalledWith(expect.objectContaining({ customType: "agent-message", details: expect.objectContaining({ senderSessionId: "authenticated-sender" }) }), { triggerTurn: true, deliverAs: "followUp" });
     finish();
@@ -388,7 +388,7 @@ describe("generic prompt admission and settled interruption", () => {
     const { raw, service } = await fixture();
     raw.isCompacting = true;
     raw.sendCustomMessage = vi.fn(async () => {});
-    await expect(service.sendAgentMessage(raw.sessionId, "sender", { deliveryId: "test-id", kind: "notice", message: "text", wake: false })).rejects.toMatchObject({ status: 409 });
+    await expect(service.sendAgentMessage(raw.sessionId, "sender", { deliveryId: "test-id", label: "notice", message: "text", wake: false })).rejects.toMatchObject({ status: 409 });
     expect(raw.sendCustomMessage).not.toHaveBeenCalled();
     raw.isCompacting = false;
   });

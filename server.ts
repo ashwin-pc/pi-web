@@ -1487,11 +1487,11 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         if (!sender) return sendJson(res, 403, { ok: false, error: "Typed agent messages require an authenticated extension client" });
         const body = parseAgentMessageRequest(await readBody(req));
         if (!body) {
-          return sendJson(res, 400, { ok: false, error: "Expected sessionId, deliveryId, kind, literal message (1–100000 characters) and wake; no additional fields" });
+          return sendJson(res, 400, { ok: false, error: "Expected sessionId, deliveryId, label, literal message (1–100000 characters) and wake; no additional fields" });
         }
         try {
           return sendJson(res, 202, { ok: true, ...await sessionService.sendAgentMessage(body.sessionId, sender, {
-            deliveryId: body.deliveryId, kind: body.kind, message: body.message, wake: body.wake,
+            deliveryId: body.deliveryId, label: body.label, message: body.message, wake: body.wake,
           }) });
         } catch (error) {
           // These service rejections occur before SDK invocation. No generic

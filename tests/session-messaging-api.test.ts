@@ -39,7 +39,7 @@ describe("typed peer-message HTTP integration", () => {
           try {
             client = ctx.ui.web.createApiClient({ name: "test-probe", scopes: ["sessions.message"] });
             const response = await client.request("POST", "/api/session/message", { body: {
-              deliveryId: "12345678-1234-1234-1234-123456789abc", kind: "notice", message: "/literal heads-up", wake: false
+              deliveryId: "12345678-1234-1234-1234-123456789abc", label: "notice", message: "/literal heads-up", wake: false
             } });
             writeFileSync(process.env.PEER_PROBE_RESULT, JSON.stringify({ status: response.status, body: await response.json() }));
           } catch (error) { writeFileSync(process.env.PEER_PROBE_RESULT, JSON.stringify({ error: String(error) })); }
@@ -76,7 +76,7 @@ describe("typed peer-message HTTP integration", () => {
   });
 
   it("ordinary API-token callers cannot impersonate agents", async () => {
-    const response = await request("/api/session/message", { sessionId, deliveryId: "12345678-1234-1234-1234-123456789abc", kind: "notice", message: "forged", wake: false, senderSessionId: "another-agent" });
+    const response = await request("/api/session/message", { sessionId, deliveryId: "12345678-1234-1234-1234-123456789abc", label: "notice", message: "forged", wake: false, senderSessionId: "another-agent" });
     expect(response.status).toBe(403);
   });
 

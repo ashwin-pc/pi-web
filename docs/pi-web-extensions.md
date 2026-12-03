@@ -716,43 +716,35 @@ mapping stays private to the config and the spawn tool resolves it fail-closed.
 
 ### Typed peer messages
 
-Use `sessions_send({ id, kind, message, replace? })` for attributed peer text.
-Only `kind:"task"` creates a completion watch. Questions, answers and handoffs
-wake idle recipients without reverse watches; notices never start a turn.
-Human steering precedes actionable SDK follow-ups. Notices received during a busy
-turn are appended together at its turn-end checkpoint without extra model turns.
-A worker's default `sessions_status` also shows its parent and that parent's
-currently tracked peers; these are dependencies, not a replacement for spawn
-navigation lineage.
+Use `sessions_send({ id, kind, message })` for attributed peer text. Only
+`kind:"task"` creates a completion watch. Questions, answers and handoffs wake
+idle recipients without reverse watches; notices never start a turn. The kind
+vocabulary and watch/wake policy belong entirely to this extension. Core sees
+only an opaque label, authenticated sender, literal text and wake flag.
 
 The initial receipt is **queued**, with a message ID. Intent is fsync-journaled
-before any HTTP send. Existing saved-record verification advances it to
-**delivered**; a saved host observation of final SDK-context inclusion advances it
-to **read**. `sessions_status({ messageIds:[id] })` reports these states. Read is
-not proof of successful remote processing or comprehension; payload-rewriting
-plugins can leave it unknown. Persistent recipient sessions are required.
+before HTTP submission. Existing saved-record verification advances it to
+**delivered**. The extension records that receipt in the sender's session ledger
+and removes the saved message from its pending journal and poller immediately,
+regardless of whether the recipient ever runs again. `sessions_status` can inspect
+queued receipts and delivery entries in the sender's current branch. Persistent
+recipient sessions are required. Neither state claims the model read the text.
 
-Replacement is deliberately limited: `replace` accepts an **unsubmitted** queued
-message of the same kind and target. Once SDK handoff has been attempted, an
-opaque queue cannot safely be recalled. Status reports `replaceable:false` even
-if its state is still queued. No human queue is cleared. This is narrower than
-replacement of every SDK-queued instruction. Follow-ups can wait until the
-recipient's current tool chain naturally stops; this is not immediate steering.
+Human steering precedes actionable SDK follow-ups. Notices received during a
+busy turn are appended at its turn-end checkpoint without extra model turns.
+Actionable follow-ups can wait until the current tool chain naturally stops;
+use existing controller steering for urgent redirection. No read receipts,
+queued replacement or automatic peer discovery are implemented. Use explicit
+session IDs to inspect or message parents and peers.
 
-Up to 256 unread messages and 32 completed/replaced receipt-history entries are
-retained. Status defaults to the newest ten receipts; explicit message IDs can
-retrieve older retained ones. Capacity rejects new intent instead of discarding unread messages.
-The extension polls without model turns, bounds concurrent recipient groups to
-four, and preserves per-recipient order. It uses the same process-global attempted
-claims and restart-only ambiguity recovery described below. An explicit host
-`submitted:false` rejection before SDK invocation is not an ambiguous SDK attempt
-and can be retried; an arbitrary error cannot release a claim. Read receipts can
-keep a journal present after its task watches have resolved.
+Pending sends reuse the same process-global claims and restart-only ambiguity
+recovery described below. Only an explicit host `submitted:false` rejection
+before SDK invocation permits a retry; an arbitrary error cannot release a claim.
 
 The existing `sessions_spawn` and `sessions_prompt` paths remain compatible task/
 steering operations, including interrupt-and-redirect. They are not silently
 converted to informational sends. New typed tasks require their actual typed
-entry, authenticated sender and kind in the active lineage; ordinary user text
+entry, authenticated sender and task label in the active lineage; ordinary user text
 cannot forge that boundary. There is no new question/wait protocol: a worker turn
 can still end while asking for help, and a controller must explicitly resume or
 reassign its work when appropriate.

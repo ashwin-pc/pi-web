@@ -24,8 +24,6 @@ export interface PiWebSession {
   messages: unknown[];
   agent: {
     state: { messages: unknown[]; streamingMessage?: unknown };
-    transformContext?: AgentSession["agent"]["transformContext"];
-    streamFunction?: AgentSession["agent"]["streamFunction"];
     hasQueuedMessages?: AgentSession["agent"]["hasQueuedMessages"];
   };
   sessionName?: string;
@@ -43,7 +41,6 @@ export interface PiWebSession {
     branch?(entryId: string): void;
     resetLeaf?(): void;
     appendLabelChange?(targetId: string, label: string | undefined): string;
-    appendCustomEntry?(customType: string, data?: unknown): string;
   };
   modelRuntime: {
     getAvailableSnapshot(): readonly PiWebModel[];
@@ -51,7 +48,6 @@ export interface PiWebSession {
   };
   extensionRunner?: {
     getRegisteredCommands?(): unknown[];
-    hasHandlers?(event: string): boolean;
   };
   promptTemplates?: unknown[];
   resourceLoader?: {

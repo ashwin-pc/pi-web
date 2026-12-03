@@ -104,25 +104,19 @@ the session's default model. Never guess model ids; pass a category **name**.
 
 ## Steering and reviewing
 
-- `sessions_send { id, kind, message, replace? }` — literal, attributed peer
-  messages. Choose `question`, `answer`, `handoff` or `notice` to avoid creating
-  a completion watch. Only `task` creates one. Notices never start a turn;
-  actionable messages wake idle recipients and follow human steering when busy.
-  Follow-ups can wait until the current tool chain ends; use the existing
-  controller steering/interrupt operation for urgent redirection.
-  The receipt says **queued**, not delivered/read. Do not resend. The extension
-  journals intent and verifies complete saved delivery using the existing
-  restart-only ambiguity rules. Only an explicit host acknowledgement that no
-  SDK submission occurred permits an automatic retry after rejection.
-  `replace` works only before SDK submission,
-  for the same kind and target. `replaceable:false` means never clear queues
-  or resend to force a replacement. Up to 256 unread messages are retained;
-  capacity rejects new intent rather than losing existing messages.
-- `sessions_status` — quick glance (running/idle, cost), including parent and
-  currently tracked peers when running as a worker. Pass `messageIds:[id]` to
-  inspect **queued**, **delivered** (saved) or **read** (saved observation of
-  SDK-context inclusion). Read is not model comprehension or remote success;
-  provider-payload rewriting can leave it unknown. Fine occasionally, not in a loop.
+- `sessions_send { id, kind, message }` — literal, attributed peer text. Only
+  `task` creates a completion watch; `question`, `answer`, `handoff` and `notice`
+  do not. Notices never start a turn. Actionable sends wake idle recipients and
+  follow human steering when busy; use existing steering/interrupt for urgent
+  redirection. Peer requests never override human instructions.
+  The initial receipt says **queued**, not saved or read. Do not resend an
+  uncertain attempt. Saved-record verification produces **delivered** and ends
+  background tracking, without waiting for the recipient to run. Only an explicit
+  host acknowledgement that no SDK submission occurred permits automatic retry.
+- `sessions_status` — inspect explicit session IDs or tracked workers. Pass
+  `messageIds:[id]` for queued or saved-delivery receipts from the sender's current
+  branch. Neither state proves reading or completion. There is no queued
+  replacement or automatic peer discovery. Fine occasionally, not in a loop.
 - `sessions_read { id, tail }` — core transcript reader, available without the
   orchestrator. `id` accepts a session ID or a copied session/message link.
   Use it to review evidence; keep tails small rather than importing a worker's

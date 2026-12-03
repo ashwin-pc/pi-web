@@ -1553,16 +1553,20 @@ describe("typed peer messaging integration", () => {
     await activate(makeCtx({ worker: true }));
     recipient();
     const result = await tools.get("sessions_send").execute("peer", { id: "peer", kind, message: "/literal peer message" });
-    expect(result.details).toMatchObject({ state: "queued", replaceable: true });
+    expect(result.details).toEqual({ messageId: expect.any(String), state: "queued" });
     expect(readJournal().watches).toHaveLength(0);
     expect(calls.some(call => call.path === "/api/session/message")).toBe(false);
     await vi.advanceTimersByTimeAsync(2500);
     const sent = calls.filter(call => call.path === "/api/session/message");
     expect(sent).toHaveLength(1);
     expect(sent[0].body).toMatchObject({ message: "/literal peer message", wake: kind !== "notice" });
-    expect(readJournal().watches).toHaveLength(0);
+    expect(existsSync(join(stateDir, "parent-1.json"))).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
     expect(saved.size).toBe(0);
     expect(resultText(await tools.get("sessions_status").execute("status", { messageIds: [result.details.messageId] }))).toContain("delivered");
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(calls.filter(call => call.path === "/api/session/message")).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("creates a typed task watch atomically and ignores a forged user marker", async () => {
@@ -1582,31 +1586,12 @@ describe("typed peer messaging integration", () => {
     expect([...saved.values()][0].message.content).not.toContain("unrelated old reply");
   });
 
-  it("a worker can inspect its parent and currently tracked peers without adding watches", async () => {
-    const ctx = makeCtx({ worker: true });
-    ctx.sessionManager.getSessionId = () => "child-1";
-    await activate(ctx);
-    const previous = globalThis.fetch;
-    globalThis.fetch = (async (url: any, init: any) => {
-      if (String(url) === "/api/sessions/parent-1/status") return { ok: true, json: async () => ({ trackedWorkers: [{ id: "child-1" }, { id: "sibling-2" }] }) };
-      return previous(url, init);
-    }) as any;
-    const result = resultText(await tools.get("sessions_status").execute("peers", {}));
+  it("uses explicit peer IDs without automatic discovery or new watches", async () => {
+    await activate(makeCtx({ worker: true }));
+    const result = resultText(await tools.get("sessions_status").execute("peers", { ids: ["parent-1", "sibling-2"] }));
     expect(result).toContain("parent-1");
     expect(result).toContain("sibling-2");
-    expect(result).not.toContain("child-1");
-    expect(existsSync(join(stateDir, "child-1.json"))).toBe(false);
-    expect(ctx.ui.web.reportSettlementDependencies).toHaveBeenLastCalledWith({ sessionIds: [] });
-  });
-
-  it("replacing a queued task renews its watch without dispatching the old task", async () => {
-    vi.useFakeTimers();
-    await activate(makeCtx()); recipient();
-    const first = await tools.get("sessions_send").execute("old", { id: "peer", kind: "task", message: "obsolete" });
-    const next = await tools.get("sessions_send").execute("new", { id: "peer", kind: "task", message: "current", replace: first.details.messageId });
-    expect(readJournal().watches).toHaveLength(1);
-    expect(readJournal().watches[0].dispatchId).toBe(next.details.messageId);
-    await vi.advanceTimersByTimeAsync(2500);
-    expect(calls.filter(call => call.path === "/api/session/message").map(call => call.body.message)).toEqual(["current"]);
+    expect(calls.some(call => call.path.includes("/status"))).toBe(false);
+    expect(existsSync(join(stateDir, "parent-1.json"))).toBe(false);
   });
 });

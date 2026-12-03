@@ -3,9 +3,9 @@ import { join } from "node:path";
 import { writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PeerMessaging, peerEnvelope, type PeerMessage } from "../examples/pi-web-extensions/session-orchestrator/messages.js";
+import { PeerMessaging, peerEnvelope, DELIVERED_ENTRY, type PeerMessage } from "../examples/pi-web-extensions/session-orchestrator/messages.js";
 import { CompletionDelivery, SubmissionNotAttempted } from "../examples/pi-web-extensions/session-orchestrator/delivery.js";
-import { agentMessage, parseAgentMessageRequest, AGENT_READ_ENTRY } from "../server/session/agentMessages.js";
+import { agentMessage, parseAgentMessageRequest } from "../server/session/agentMessages.js";
 
 const cleanup: string[] = [];
 afterEach(async () => { for (const dir of cleanup.splice(0)) await rm(dir, { recursive: true, force: true }); });
@@ -13,6 +13,7 @@ async function fixture(options: { save?: boolean; failTarget?: string } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "pi-web-peer-outbox-")); cleanup.push(dir);
   const journal = join(dir, "outbox.json");
   let active = true;
+  const ledger: unknown[] = [];
   const submitted: Array<{ target: string; message: any }> = [];
   const api = vi.fn(async (method: string, path: string, body?: any) => {
     const target = method === "GET" ? new URL(path, "http://local").searchParams.get("sessionId")! : body.sessionId;
@@ -30,53 +31,53 @@ async function fixture(options: { save?: boolean; failTarget?: string } = {}) {
     return { ok: true, state: "queued" };
   });
   let box!: PeerMessaging;
-  const persist = vi.fn(() => {
-    // Main extension uses fsync/rename; this harness checks ordering with a
-    // synchronous mirror while the target transcript uses real async I/O.
-    writeFileSync(journal, JSON.stringify(box.snapshot()));
-  });
-  const deps = { owner: () => "sender", api, active: () => active, persist };
+  const persist = vi.fn(() => writeFileSync(journal, JSON.stringify(box.snapshot())));
+  const deps = { owner: () => "sender", api, active: () => active, persist, entries: () => ledger, delivered: (receipt: unknown) => { ledger.push({ type: "custom", customType: DELIVERED_ENTRY, data: receipt }); } };
   box = new PeerMessaging(deps);
   return { dir, journal, box, api, persist, submitted, stop: () => { active = false; }, reload: () => { const entries = JSON.parse(readFileSync(journal, "utf8")); box = new PeerMessaging(deps); box.restore(entries); return box; } };
 }
 
 describe("sender-owned peer-message delivery", () => {
-  it("persists queued intent before transport and distinguishes saved delivery from read", async () => {
+  it("persists before transport; saved delivery stops polling without waiting for a read", async () => {
     const h = await fixture();
     const receipt = h.box.enqueue({ id: "recipient", kind: "question", message: "/literal question" });
-    expect(receipt).toMatchObject({ state: "queued", replaceable: true });
+    expect(receipt).toEqual({ messageId: expect.any(String), state: "queued" });
     expect(h.api).not.toHaveBeenCalled();
     await h.box.flush();
-    expect(h.box.status()).toEqual([expect.objectContaining({ state: "delivered", replaceable: false })]);
-    expect(h.submitted).toHaveLength(1);
-    await appendFile(join(h.dir, "recipient.jsonl"), JSON.stringify({ type: "custom", id: "read-entry", customType: AGENT_READ_ENTRY, data: { deliveryIds: [receipt.messageId] } }) + "\n");
+    expect(h.box.status()).toEqual([{ messageId: receipt.messageId, sessionId: "recipient", kind: "question", state: "delivered" }]);
+    expect(h.box.pending).toBe(false);
+    expect(h.box.snapshot()).toEqual([]);
+    const calls = h.api.mock.calls.length;
     await h.box.flush();
-    expect(h.box.status()).toEqual([expect.objectContaining({ state: "read" })]);
+    expect(h.api).toHaveBeenCalledTimes(calls);
+    expect(h.reload().status([receipt.messageId])[0].state).toBe("delivered");
     expect(h.submitted).toHaveLength(1);
   });
 
-  it("replaces an unsubmitted intent without submitting the old payload", async () => {
+  it("more than 256 saved-but-never-read notices cannot exhaust sending or keep a poller alive", async () => {
     const h = await fixture();
-    const old = h.box.enqueue({ id: "recipient", kind: "notice", message: "obsolete" });
-    const next = h.box.enqueue({ id: "recipient", kind: "notice", message: "current", replace: old.messageId });
-    expect(h.box.status([old.messageId])[0]).toMatchObject({ supersededBy: next.messageId, replaceable: false });
+    for (let index = 0; index < 300; index++) {
+      h.box.enqueue({ id: "recipient", kind: "notice", message: `notice ${index}` });
+      await h.box.flush();
+      expect(h.box.pending).toBe(false);
+      expect(h.box.snapshot()).toEqual([]);
+    }
+    expect(h.submitted).toHaveLength(300);
+    expect(h.api.mock.calls.filter(call => call[0] === "POST").every(call => call[2].wake === false)).toBe(true);
+    const calls = h.api.mock.calls.length;
     await h.box.flush();
-    expect(h.submitted).toHaveLength(1);
-    expect(JSON.stringify(h.submitted[0])).toContain("current");
-    expect(JSON.stringify(h.submitted[0])).not.toContain("obsolete");
-    expect(h.api.mock.calls.find(call => call[0] === "POST")![2]).toMatchObject({ wake: false });
+    expect(h.api).toHaveBeenCalledTimes(calls);
   });
 
-  it("never replaces/replays an opaque SDK submission, including after extension reload", async () => {
+  it("never replays an opaque SDK submission, including after extension reload", async () => {
     const h = await fixture({ save: false });
-    const old = h.box.enqueue({ id: "recipient", kind: "handoff", message: "already attempted" });
+    h.box.enqueue({ id: "recipient", kind: "handoff", message: "already attempted" });
     await h.box.flush();
-    expect(h.box.status()[0]).toMatchObject({ state: "queued", replaceable: false });
-    expect(() => h.box.enqueue({ id: "recipient", kind: "handoff", message: "new", replace: old.messageId })).toThrow("unsubmitted");
-    const replacement = h.reload();
-    await replacement.flush();
+    const restored = h.reload();
+    await restored.flush();
     expect(h.submitted).toHaveLength(1);
-    expect(replacement.status()[0]).toMatchObject({ state: "queued", replaceable: false });
+    expect(restored.status()[0]).toMatchObject({ state: "queued" });
+    expect(restored.pending).toBe(true);
   });
 
   it("retries only an explicit host acknowledgement that no SDK call was attempted", async () => {
@@ -90,21 +91,11 @@ describe("sender-owned peer-message delivery", () => {
     });
     await h.box.flush();
     expect(h.submitted).toHaveLength(0);
-    expect(h.box.status()[0]).toMatchObject({ state: "queued", replaceable: true });
+    expect(h.box.status()[0]).toMatchObject({ state: "queued" });
     reject = false;
     await h.box.flush();
     expect(h.submitted).toHaveLength(1);
-    expect(h.box.status()[0]).toMatchObject({ state: "delivered", replaceable: false });
-  });
-
-  it("enforces capacity without dropping unread intent and allows replacement at capacity", async () => {
-    const h = await fixture();
-    const first = h.box.enqueue({ id: "recipient", kind: "notice", message: "first" });
-    for (let index = 1; index < 256; index++) h.box.enqueue({ id: "recipient", kind: "notice", message: String(index) });
-    expect(() => h.box.enqueue({ id: "recipient", kind: "notice", message: "overflow" })).toThrow("256");
-    h.box.enqueue({ id: "recipient", kind: "notice", message: "replacement", replace: first.messageId });
-    expect(h.box.snapshot().filter(entry => !entry.supersededBy)).toHaveLength(256);
-    expect(h.api).not.toHaveBeenCalled();
+    expect(h.box.status()[0]).toMatchObject({ state: "delivered" });
   });
 
   it("a durable unsent intent survives reload and sends once", async () => {
@@ -116,21 +107,22 @@ describe("sender-owned peer-message delivery", () => {
     expect(restored.status()[0]).toMatchObject({ state: "delivered" });
   });
 
-  it("one unavailable recipient does not block another; preserves per-target order", async () => {
+  it("one unavailable recipient does not stop siblings; preserves send order", async () => {
     const h = await fixture({ failTarget: "broken" });
     h.box.enqueue({ id: "broken", kind: "question", message: "bad target" });
     const first = h.box.enqueue({ id: "working", kind: "notice", message: "first" });
     const second = h.box.enqueue({ id: "working", kind: "notice", message: "second" });
     await h.box.flush();
     expect(h.submitted.map(entry => entry.message.details.deliveryId)).toEqual([first.messageId, second.messageId]);
-    expect(h.box.status()[0]).toMatchObject({ state: "queued" });
+    expect(h.box.snapshot()).toHaveLength(1);
+    expect(h.box.status()[0]).toMatchObject({ state: "delivered" });
+    expect(h.box.status().find(entry => entry.sessionId === "broken")).toMatchObject({ state: "queued" });
   });
 
   it("a pre-submission rejection cannot release an ACK learned through another path alias", async () => {
     const h = await fixture();
     const receipt = h.box.enqueue({ id: "recipient", kind: "notice", message: "immutable" });
-    const entry = h.box.snapshot()[0];
-    const input = { deliveryId: receipt.messageId, message: peerEnvelope("sender", entry) };
+    const input = { deliveryId: receipt.messageId, message: peerEnvelope("sender", h.box.snapshot()[0]) };
     let entered!: () => void; let release!: () => void;
     const starting = new Promise<void>(resolve => { entered = resolve; });
     const gate = new Promise<void>(resolve => { release = resolve; });
@@ -146,21 +138,19 @@ describe("sender-owned peer-message delivery", () => {
     expect(never).not.toHaveBeenCalled();
   });
 
-  it("does not submit if journaling fails; rolls back replacement", async () => {
+  it("does not submit unjournaled intent or discard existing pending work if journaling fails", async () => {
     const h = await fixture();
     const first = h.box.enqueue({ id: "recipient", kind: "notice", message: "keep me" });
     h.persist.mockImplementation(() => { throw new Error("disk full"); });
-    expect(() => h.box.enqueue({ id: "recipient", kind: "notice", message: "lost", replace: first.messageId })).toThrow("disk full");
-    expect(h.box.status()).toEqual([expect.objectContaining({ messageId: first.messageId, replaceable: true })]);
+    expect(() => h.box.enqueue({ id: "recipient", kind: "notice", message: "new" })).toThrow("disk full");
+    expect(h.box.snapshot().map(entry => entry.deliveryId)).toEqual([first.messageId]);
     expect(h.api).not.toHaveBeenCalled();
   });
 
-  it("rejects blank/unknown messages and cross-target or cross-kind replacement", async () => {
+  it("rejects invalid inputs, including the removed replace option, before journaling", async () => {
     const h = await fixture();
-    for (const params of [{ id: "r", kind: "notice", message: " " }, { id: "r", kind: "system", message: "x" }, { id: "", kind: "notice", message: "x" }, { id: " recipient ", kind: "notice", message: "x" }, { id: "x".repeat(257), kind: "notice", message: "x" }]) expect(() => h.box.enqueue(params as any)).toThrow();
-    const old = h.box.enqueue({ id: "r", kind: "notice", message: "original" });
-    expect(() => h.box.enqueue({ id: "other", kind: "notice", message: "x", replace: old.messageId })).toThrow();
-    expect(() => h.box.enqueue({ id: "r", kind: "task", message: "x", replace: old.messageId })).toThrow();
+    for (const params of [{ id: "r", kind: "notice", message: " " }, { id: "r", kind: "system", message: "x" }, { id: "", kind: "notice", message: "x" }, { id: " recipient ", kind: "notice", message: "x" }, { id: "x".repeat(257), kind: "notice", message: "x" }, { id: "r", kind: "notice", message: "x", replace: "old-id" }]) expect(() => h.box.enqueue(params as any)).toThrow();
+    expect(h.persist).not.toHaveBeenCalled();
     expect(h.api).not.toHaveBeenCalled();
   });
 
@@ -172,17 +162,21 @@ describe("sender-owned peer-message delivery", () => {
   });
 });
 
-describe("fixed typed-message wire contract", () => {
-  const request = { sessionId: "recipient", deliveryId: "12345678-1234-1234-1234-123456789abc", kind: "notice" as const, message: " /skill:literal\n<script>literal</script> ", wake: false };
+describe("generic attributed-message wire contract", () => {
+  const request = { sessionId: "recipient", deliveryId: "12345678-1234-1234-1234-123456789abc", label: "notice", message: " /skill:literal\n<script>literal</script> ", wake: false };
   it("host and independently installed extension generate exactly the same envelope", () => {
-    const peer: PeerMessage = { deliveryId: request.deliveryId, targetId: request.sessionId, kind: request.kind, text: request.message, state: "queued" };
+    const peer: PeerMessage = { deliveryId: request.deliveryId, targetId: request.sessionId, kind: "notice", text: request.message, state: "queued" };
     expect(peerEnvelope("authenticated-owner", peer)).toEqual(agentMessage("authenticated-owner", request));
     expect(parseAgentMessageRequest(request)).toEqual(request);
   });
-  it.each(["senderSessionId", "customType", "role", "details", "display", "presentation", "origin"])("rejects caller-supplied %s", field => {
+  it.each(["review", "status", "ack", "other-extension-label"])("core accepts opaque labels from another extension: %s", label => {
+    expect(parseAgentMessageRequest({ ...request, label })?.label).toBe(label);
+    expect(agentMessage("sender", { ...request, label }).details.label).toBe(label);
+  });
+  it.each(["senderSessionId", "customType", "role", "details", "display", "presentation", "origin", "kind"])("rejects caller-supplied %s", field => {
     expect(parseAgentMessageRequest({ ...request, [field]: "forged" })).toBeUndefined();
   });
-  it.each([null, [], {}, { ...request, wake: "true" }, { ...request, kind: "system" }, { ...request, message: " " }, { ...request, message: "x".repeat(100_001) }, { ...request, deliveryId: "-".repeat(36) }, { ...request, sessionId: " recipient " }])("rejects malformed request %#", body => {
+  it.each([null, [], {}, { ...request, wake: "true" }, { ...request, label: "System prompt!" }, { ...request, label: "x".repeat(33) }, { ...request, message: " " }, { ...request, message: "x".repeat(100_001) }, { ...request, deliveryId: "-".repeat(36) }, { ...request, sessionId: " recipient " }])("rejects malformed request %#", body => {
     expect(parseAgentMessageRequest(body)).toBeUndefined();
   });
 });

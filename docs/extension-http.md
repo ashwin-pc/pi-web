@@ -42,8 +42,7 @@ export default function example(pi: PiWebExtensionAPI) {
 The client accepts `GET`/`POST`, a relative `/api/` path, an optional JSON `body`,
 and an optional abort `signal`. It returns a normal `Response`; HTTP errors are
 not silently retried. Missing `sessionId` defaults to the calling **agent** session,
-not the active browser tab. The status route defaults to its path's session ID;
-if also supplied as a query selector, the two IDs must agree. No caller-supplied Authorization, Cookie, arbitrary
+not the active browser tab. No caller-supplied Authorization, Cookie, arbitrary
 URL, or redirect is accepted. The transport connects to this child application's
 loopback HTTP listener, not the public supervisor/proxy. Loopback or wildcard
 binding is required (the default is supported; IPv6 loopback is also supported).
@@ -74,7 +73,7 @@ await client.request("POST", "/api/session/name", { body: { name: "Reviewed" } }
 
 | Scope | Exact permitted HTTP operations |
 | --- | --- |
-| `sessions.read` | GET `/api/state`, `/api/messages`, `/api/messages/image`, `/api/session/reference`, `/api/models`, `/api/sessions/:id/status` |
+| `sessions.read` | GET `/api/state`, `/api/messages`, `/api/messages/image`, `/api/session/reference`, `/api/models` |
 | `sessions.create` | POST `/api/new-chat`, `/api/sessions/new` |
 | `sessions.write` | POST `/api/prompt`, `/api/abort`, `/api/session/name`, `/api/model`, `/api/session-ui-state/read` |
 | `sessions.delete` | POST `/api/sessions/delete` |
@@ -177,7 +176,7 @@ A client with explicit `sessions.message` authority can POST `/api/session/messa
 await client.request("POST", "/api/session/message", { body: {
   sessionId: recipientId,
   deliveryId: crypto.randomUUID(),
-  kind: "notice", // task | question | answer | handoff | notice
+  label: "review", // opaque extension-defined label
   message: "Literal text, not an SDK command",
   wake: false,
 } });
@@ -189,8 +188,9 @@ client's owning session, independently of its diagnostic name. The usual target
 checks apply. Additional fields, including sender, role, customType, details or
 presentation, are rejected. Text is limited to 100,000 characters.
 
-The fixed SDK `agent-message` custom entry includes sender, kind and delivery ID
-in model/UI-visible text and structured metadata. `wake` is selected by extension
+The fixed SDK `agent-message` custom entry includes sender, label and delivery ID
+in model/UI-visible text and structured metadata. Labels match
+`/^[a-z][a-z0-9-]{0,31}$/`; core assigns them no workflow meaning. `wake` is selected by extension
 policy. Core calls public `sendCustomMessage` with `deliverAs: "followUp"`: human
 steering precedes actionable peer follow-ups. `wake:false` appends context without
 starting a turn; while busy, SDK insertion waits until turn end.
@@ -205,13 +205,8 @@ alone, a gateway failure, or an SDK throw does not establish non-submission. The
 [orchestrator](pi-web-extensions.md#typed-peer-messages) reuses its existing
 saved-record delivery helper for this ownership.
 
-Host read observations use public Agent `transformContext` and `streamFunction`
-hooks. Only unchanged typed content actually included in final SDK context handed
-to the provider adapter produces an `agent-message-read` metadata entry. Text-ID
-searching and raw history presence are not used. An opaque `before_provider_request`
-handler leaves read unknown because it can rewrite the eventual payload. A saved
-read marker means SDK-context inclusion, not a successful remote request or model
-comprehension. It counts only once its complete record is saved.
+Core does not intercept model requests, write read markers, create completion
+watches, or add messaging policy to the system prompt.
 
 General custom-message injection remains trusted **in-process** `pi.sendMessage`;
 the HTTP operation cannot select arbitrary custom types, display or details.

@@ -25,7 +25,7 @@ import { mkdirSync, readFileSync, writeFileSync, renameSync, unlinkSync, openSyn
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { CompletionDelivery } from "./session-orchestrator/delivery.js";
-import { MESSAGE_KINDS, PeerMessaging, type PeerMessage } from "./session-orchestrator/messages.js";
+import { DELIVERED_ENTRY, PeerMessaging, registerSendTool, type PeerMessage } from "./session-orchestrator/messages.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { PiWebExtensionAPI, PiWebExtensionContext, PiWebSettingsSchema, PiWebHttpClient } from "@ashwin-pc/pi-web/extensions";
 
@@ -315,8 +315,8 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
   let timer: ReturnType<typeof setInterval> | undefined;
   let pollInFlight = false;
   let selfSessionId = "";
-  let parentSessionId: string | undefined;
-  const peerMessages = new PeerMessaging({ owner: () => selfSessionId, api, persist, active: () => isActive() });
+  let senderEntries: () => readonly unknown[] = () => [];
+  const peerMessages = new PeerMessaging({ owner: () => selfSessionId, api, persist, active: () => isActive(), entries: () => senderEntries(), delivered: receipt => pi.appendEntry(DELIVERED_ENTRY, receipt) });
   let reportSettlementDependencies: ((dependencies: { sessionIds: string[] }) => void) | undefined;
   let disposed = false;
   let generation = 0;
@@ -338,17 +338,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
     const id = ownSessionId(ctx);
     if (id && id !== "unknown") selfSessionId = id;
     selfSessionFile = ctx.sessionManager?.getSessionFile?.() ?? undefined;
-    if (!parentSessionId) {
-      // Navigation hint from the existing worker preamble, never an auth grant.
-      for (const entry of ctx.sessionManager?.getBranch?.() || []) {
-        const value = entry as any;
-        if (value.type !== "message" || value.message?.role !== "user") continue;
-        const content = value.message.content;
-        const text = typeof content === "string" ? content : Array.isArray(content) ? content.map((part: any) => part.type === "text" ? part.text : "").join(" ") : "";
-        const parent = text.includes(WORKER_MARKER) ? /spawned by session ([a-zA-Z0-9_-]+)/.exec(text)?.[1] : undefined;
-        if (parent && parent !== selfSessionId) { parentSessionId = parent; break; }
-      }
-    }
+    senderEntries = () => ctx.sessionManager?.getBranch?.() || [];
     const reporter = ctx?.ui?.web?.reportSettlementDependencies;
     if (typeof reporter === "function") reportSettlementDependencies = reporter.bind(ctx.ui.web);
   }
@@ -976,7 +966,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
           w.transcriptFailures = 0;
           const marker = w.dispatchId ? `[pi-web-dispatch:${w.dispatchId}]` : undefined;
           const boundary = marker ? messages.findIndex((m) => w.agentMessage
-            ? m.role === "custom" && m.customType === "agent-message" && m.raw?.details?.deliveryId === w.dispatchId && m.raw?.details?.senderSessionId === selfSessionId && m.raw?.details?.kind === "task"
+            ? m.role === "custom" && m.customType === "agent-message" && m.raw?.details?.deliveryId === w.dispatchId && m.raw?.details?.senderSessionId === selfSessionId && m.raw?.details?.label === "task"
             : m.role === "user" && String(m.text ?? "").includes(marker)) : -1;
           if (w.agentMessage && w.dispatchId && peerMessages.queued(w.dispatchId) && boundary < 0) continue;
           const fingerprint = createHash("sha256").update(JSON.stringify(messages)).digest("hex");
@@ -1023,7 +1013,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
       }
     } catch (error) {
       console.error("[session-orchestrator] durable completion retry pending", error);
-    } finally { pollInFlight = false; }
+    } finally { pollInFlight = false; stopTimerIfIdle(); }
   }
 
   // =========================================================================
@@ -1036,30 +1026,23 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
   pi.registerTool({
     name: "sessions_status",
     label: "Worker session status",
-    description: "Get worker status and message receipts. With no ids, reports tracked workers; a spawned worker also sees its parent and the parent's currently tracked peers. Informational sends do not create watches. Prefer pushed wakeups over status polling.",
+    description: "Get tracked worker status and queued/saved message receipts. Pass explicit session IDs to inspect a parent or peer. Informational sends do not create watches. Prefer pushed wakeups over status polling.",
     promptSnippet: "Check status of spawned worker sessions",
     parameters: Type.Object({
       ids: Type.Optional(Type.Array(Type.String(), { description: "Session ids to check (defaults to all tracked workers)" })),
-      messageIds: Type.Optional(Type.Array(Type.String(), { description: "Message receipt IDs to check (defaults to newest ten retained receipts)" })),
+      messageIds: Type.Optional(Type.Array(Type.String(), { description: "Queued or saved-delivery receipt IDs to check (defaults to newest ten)" })),
     }),
     async execute(_toolCallId: string, params: any) {
       const ids: string[] = params.ids?.length ? [...params.ids] : Array.from(watched.keys());
-      if (!params.ids?.length && parentSessionId) {
-        ids.push(parentSessionId);
-        try {
-          const parent = await api("GET", `/api/sessions/${encodeURIComponent(parentSessionId)}/status`);
-          for (const peer of parent.trackedWorkers || []) if (peer.id !== selfSessionId && !ids.includes(peer.id)) ids.push(peer.id);
-        } catch { /* Parent remains inspectable even if peer discovery fails. */ }
-      }
       const allReceipts = peerMessages.status(params.messageIds);
       const receipts = params.messageIds?.length ? allReceipts : allReceipts.slice(-10);
       const pendingLines = [
         ...(receipts.length < allReceipts.length ? [`Showing the newest ${receipts.length} of ${allReceipts.length} retained message receipts; pass messageIds for earlier ones.`] : []),
-        ...receipts.map(receipt => `Message ${receipt.messageId} → ${receipt.sessionId} (${receipt.kind}): ${receipt.supersededBy ? `replaced by ${receipt.supersededBy}; not sent` : receipt.state}${receipt.replaceable ? " — replaceable before submission" : ""}${receipt.reason ? ` — ${receipt.reason}` : ""}`),
+        ...receipts.map(receipt => `Message ${receipt.messageId} → ${receipt.sessionId} (${receipt.kind}): ${receipt.state}${receipt.reason ? ` — ${receipt.reason}` : ""}`),
         ...pending.map(batch => `Wakeup ${batch.deliveryId}: ${deliveryStatus.get(batch.deliveryId) || "Awaiting saved confirmation"}`),
       ];
       if (ids.length === 0 && !pendingLines.length) {
-        return { content: [{ type: "text", text: "No tracked workers. (Workers you already received a wakeup for are untracked; pass their session id explicitly to check them.)" }], details: {} };
+        return { content: [{ type: "text", text: params.messageIds?.length ? "No queued or saved receipt found in this sender branch. This is not proof of non-delivery; do not resend an uncertain attempt." : "No tracked workers. (Workers you already received a wakeup for are untracked; pass their session id explicitly to check them.)" }], details: {} };
       }
       const lines: string[] = [...pendingLines];
       for (const id of ids) {
@@ -1079,27 +1062,10 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
     },
   });
 
-  // Typed peer messaging is independent of legacy task/control prompting.
-  pi.registerTool({
-    name: "sessions_send",
-    label: "Send agent message",
-    description: "Send literal, attributed text to another session. State kind explicitly: task creates a completion watch; question, answer and handoff wake an idle recipient without watching it; notice never starts a turn. Returns a durable queued receipt, NOT proof of reading. Use sessions_status with messageIds to observe delivery/read. Replace only before SDK submission; never resend an uncertain attempt.",
-    promptSnippet: "Message a parent or peer without creating an accidental task/watch",
-    parameters: Type.Object({
-      id: Type.String({ description: "Recipient session ID" }),
-      kind: Type.Union(MESSAGE_KINDS.map(kind => Type.Literal(kind))),
-      message: Type.String({ minLength: 1, maxLength: 100_000, description: "Literal message, including any commands or paths" }),
-      replace: Type.Optional(Type.String({ description: "ID of an unsubmitted queued message of the same kind and target to replace" })),
-    }),
-    async execute(_toolCallId: string, params: any) {
-      const receipt = peerMessages.enqueue(params, params.kind === "task" ? entry => {
-        const old = watched.get(params.id);
-        watch(params.id, old?.name || shortId(params.id), old?.categoryName, entry.deliveryId, true, true);
-      } : undefined);
-      ensureTimer();
-      return { content: [{ type: "text", text: `Message ${receipt.messageId}: queued (not yet delivered/read). Replaceable only before SDK submission. ${params.kind === "task" ? "Completion watch created." : "No completion watch created."}` }], details: receipt };
-    },
-  });
+  registerSendTool(pi, peerMessages, entry => {
+    const old = watched.get(entry.targetId);
+    watch(entry.targetId, old?.name || shortId(entry.targetId), old?.categoryName, entry.deliveryId, true, true);
+  }, ensureTimer);
 
   // -------------------------------------------------------------------------
   // sessions_prompt

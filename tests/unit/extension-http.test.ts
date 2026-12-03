@@ -78,18 +78,6 @@ describe("scoped extension HTTP credentials", () => {
     expect(h.registry.senderSessionId(req)).toBeUndefined();
   });
 
-  it("binds the existing settlement status path to its authorized target", async () => {
-    const h = harness();
-    await h.client.request("GET", "/api/sessions/parent/status");
-    expect(h.url).toContain("/api/sessions/parent/status?sessionId=parent");
-    expect((await h.registry.authenticate(request(h.auth, "/api/sessions/parent/status?sessionId=parent"))).ok).toBe(true);
-    for (const path of ["/api/sessions/other/status?sessionId=parent", "/api/sessions/parent/status?sessionId=other", "/api/sessions/other/status?sessionId=other"]) {
-      await expect(h.client.request("GET", path)).rejects.toThrow();
-      expect((await h.registry.authenticate(request(h.auth, path))).ok).toBe(false);
-    }
-    expect((await h.registry.authenticate(request(h.auth, "/api/sessions/parent/status", "POST"))).ok).toBe(false);
-  });
-
   it("permits generic branch reads only with read scope and authorized targets", async () => {
     const h = harness();
     const path = "/api/messages?scope=branch";
