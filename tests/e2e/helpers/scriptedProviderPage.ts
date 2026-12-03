@@ -179,26 +179,43 @@ export class ScriptedProviderPage {
       }, true);
     });
     const wires: Array<{ message: string; attachments: unknown }> = [];
+    const pending = new Set<Promise<void>>();
     await this.page.route(`${this.app.listenerReceipt.origin}/api/prompt`, async route => {
+      let finish!: () => void;
+      const observation = new Promise<void>(resolve => { finish = resolve; });
+      pending.add(observation); // Register synchronously, before any capture/metadata await.
       try {
-        const request = route.request(); const payload = record(request.postDataJSON());
-        if (request.method() !== "POST" || payload.sessionId !== this.binding.sessionId || typeof payload.message !== "string") throw new Error("Foreign quote request");
-        const attachments = payload.attachments;
-        if (Array.isArray(attachments) && attachments.length) {
-          const captured = await this.page.evaluate(() => (globalThis as unknown as { __scriptedQuoteCapture: { selections: unknown[]; invalid: boolean } }).__scriptedQuoteCapture);
-          if (!captured || captured.invalid) throw new Error("Original quote selection unavailable");
-          await this.app.prepareQuoteSubmission(this.binding, captured.selections);
-          const expected = quoteAttachments(profile, this.binding.sessionId, this.app.control.quoteSources(this.binding.sessionId), this.app.control.quoteSelections(this.binding.sessionId));
-          if (payload.message !== quotePlans[profile].wireMessage || JSON.stringify(attachments) !== JSON.stringify(expected)) throw new Error("Outgoing quote wire metadata mismatch");
-        } else if (profile !== "quotePairs" || wires.length !== 0 || payload.message !== "Create another response") throw new Error("Unexpected plain quote request");
-        if (wires.length >= quotePlans[profile].requests - 1) throw new Error("Repeated quote submission");
-        wires.push({ message: payload.message, attachments });
-      } catch { this.failures.push(new Error("Owned quote request/selection observation failed")); }
-      // Observation only: NEVER fulfill/replace/abort the actual normal request.
-      await route.continue();
+        try {
+          const request = route.request(); const payload = record(request.postDataJSON());
+          if (request.method() !== "POST" || payload.sessionId !== this.binding.sessionId || typeof payload.message !== "string") throw new Error("Foreign quote request");
+          const attachments = payload.attachments;
+          if (Array.isArray(attachments) && attachments.length) {
+            const captured = await this.page.evaluate(() => (globalThis as unknown as { __scriptedQuoteCapture: { selections: unknown[]; invalid: boolean } }).__scriptedQuoteCapture);
+            if (!captured || captured.invalid) throw new Error("Original quote selection unavailable");
+            await this.app.prepareQuoteSubmission(this.binding, captured.selections);
+            const expected = quoteAttachments(profile, this.binding.sessionId, this.app.control.quoteSources(this.binding.sessionId), this.app.control.quoteSelections(this.binding.sessionId));
+            if (payload.message !== quotePlans[profile].wireMessage || JSON.stringify(attachments) !== JSON.stringify(expected)) throw new Error("Outgoing quote wire metadata mismatch");
+          } else if (profile !== "quotePairs" || wires.length !== 0 || payload.message !== "Create another response") throw new Error("Unexpected plain quote request");
+          if (wires.length >= quotePlans[profile].requests - 1) throw new Error("Repeated quote submission");
+          wires.push({ message: payload.message, attachments });
+        } catch { this.failures.push(new Error("Owned quote request/selection observation failed")); }
+        // Observation only: NEVER fulfill/replace/abort the actual normal request.
+        try { await route.continue(); }
+        catch (error) { this.failures.push(new Error("Owned quote request continuation failed")); throw error; }
+      } finally {
+        // Capture/continuation failures are sticky before this work can be retired.
+        pending.delete(observation);
+        finish();
+      }
     });
     return async () => {
-      if (this.failures.length || wires.length !== quotePlans[profile].requests - 1) throw new Error("Quote wire observation incomplete");
+      // Called after the original UI oracles. Join only work already started;
+      // never poll for another request or manufacture an extra timing window.
+      const started = [...pending];
+      if (started.length) await Promise.all(started);
+      if (this.failures.length || wires.length !== quotePlans[profile].requests - 1) {
+        throw new Error(`Quote wire observation incomplete: failures=${this.failures.length}, wires=${wires.length}, pending=${pending.size}`);
+      }
       await this.app.quoteDrain(this.binding);
     };
   }
