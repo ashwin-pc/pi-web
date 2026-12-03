@@ -3,6 +3,8 @@ import { ScriptedProviderHostApp, record } from "../../fixtures/scriptedProvider
 import { quotePlans, quoteAttachments, type QuoteScenario, type Binding, type Scenario, type RuntimeScenario } from "../../fixtures/scriptedProviderControl.js";
 import { seedSessionUiState } from "./sessionUiState.js";
 
+import { isMarkdownScenario, type MarkdownScenario } from "../../fixtures/scriptedProviderMarkdown.js";
+
 export type LegacyBrowserSettings = "stop" | "markdown" | "reset-only" | "quotes";
 
 /** Normal browser APIs only: inherited context retains the maintained project's device/SW settings. */
@@ -35,6 +37,11 @@ export class ScriptedProviderPage {
 
   static async open(app: ScriptedProviderHostApp, page: Page, scenario: Scenario, settings: LegacyBrowserSettings): Promise<ScriptedProviderPage> {
     return this.openWith(app, page, settings, async () => ({ binding: scenario === "streamFollow" ? await app.prepareStreamFollow() : await app.create(scenario) }));
+  }
+
+  static async openMarkdown(app: ScriptedProviderHostApp, page: Page, scenario: MarkdownScenario): Promise<ScriptedProviderPage> {
+    if (!isMarkdownScenario(scenario)) throw new Error("Unknown finite rich Markdown profile");
+    return this.openWith(app, page, "reset-only", async () => ({ binding: await app.prepareMarkdown(scenario) }));
   }
 
   static async openQuotes(app: ScriptedProviderHostApp, page: Page, profile: QuoteScenario): Promise<{
