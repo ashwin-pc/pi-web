@@ -30,7 +30,8 @@ export type QuoteRepliesController = {
   prepareSubmission: (overallInstruction: string) => QuoteReplySubmission | undefined;
   commitSubmission: (submission: QuoteReplySubmission) => void;
   checkpoint: () => { restore: () => void };
-  clear: () => void;
+  clear: (retained?: ReadonlySet<HTMLElement>) => void;
+  retainTranscriptSources: (sessionId: string, retained: ReadonlySet<HTMLElement>) => void;
   restoreSubmittedReferences: (body?: HTMLElement) => void;
   renderSubmittedMessage: (body: HTMLElement, message: string, attachments: AttachedImage[]) => boolean;
 };
@@ -372,28 +373,64 @@ export function createQuoteReplies(options: {
     updateSummary();
   }
 
+  const liveQuoteOwnerSelector = ".artifactPreview, iframe, canvas, video, audio";
+  function restoreMark(body: HTMLElement, attachmentId: string, startOffset: number, endOffset: number, quote: string): HTMLElement | undefined {
+    const anchored = textRange(body, startOffset, endOffset);
+    const normalizedQuote = quote.replace(/\s+/g, " ").trim();
+    // Selection.toString() captures rendered separators and omits hidden controls,
+    // whereas Range.toString() is raw DOM text. For an existing carrier only,
+    // prove the SAME native leaf boundaries and the original rendered quote
+    // before reactivation; never reconstruct or reparent its live descendants.
+    const existingMark = body.querySelector<HTMLElement>(`.quoteReplyMark[data-quote-attachment-id="${CSS.escape(attachmentId)}"]`);
+    const candidates = [...(existingMark ? [existingMark] : []), ...body.querySelectorAll<HTMLElement>(".quoteReplyUnmarked")];
+    for (const wrapper of candidates) {
+      const ownedRange = textRange(wrapper, 0, wrapper.textContent?.length || 0);
+      if (!wrapper.isConnected || wrapper.tagName !== "MARK" || !anchored || anchored.collapsed || !ownedRange
+        || anchored.compareBoundaryPoints(Range.START_TO_START, ownedRange) !== 0
+        || anchored.compareBoundaryPoints(Range.END_TO_END, ownedRange) !== 0
+        || !normalizedQuote || (wrapper.innerText.replace(/\s+/g, " ").trim() !== normalizedQuote
+          && ownedRange.toString().replace(/\s+/g, " ").trim() !== normalizedQuote)) continue;
+      wrapper.className = "quoteReplyMark";
+      wrapper.dataset.quoteAttachmentId = attachmentId;
+      wrapper.removeAttribute("role");
+      wrapper.style.removeProperty("background-color");
+      wrapper.style.removeProperty("color");
+      return wrapper;
+    }
+    // A new mark still requires the original strict raw-text/unambiguous quote
+    // resolution. Rendered-text equivalence is NOT a general range fallback.
+    const range = quoteRange(body, startOffset, endOffset, quote);
+    if (!range || range.collapsed) return;
+    // Restoration must not extract/reparent a live owner if its previous anchor
+    // can no longer be matched. Leave the reference unresolved instead.
+    for (const owner of body.querySelectorAll(liveQuoteOwnerSelector)) {
+      const ownerRange = document.createRange(); ownerRange.selectNode(owner);
+      if (range.compareBoundaryPoints(Range.START_TO_START, ownerRange) <= 0
+        && range.compareBoundaryPoints(Range.END_TO_END, ownerRange) >= 0) return;
+    }
+    const mark = document.createElement("mark");
+    mark.className = "quoteReplyMark";
+    mark.dataset.quoteAttachmentId = attachmentId;
+    try { mark.append(range.extractContents()); range.insertNode(mark); } catch { return; }
+    return mark;
+  }
+
   function restoreSubmittedReference(attachment: AttachedImage, body: HTMLElement) {
     const source = attachment.source;
     if (!source || !attachment.quote || !attachment.question || !attachment.id) return;
     if (body.closest<HTMLElement>(".message.assistant")?.dataset.entryId !== source.messageId) return;
-    if (body.querySelector(`[data-quote-attachment-id="${CSS.escape(attachment.id)}"]`)) return;
-    const range = quoteRange(body, source.startOffset, source.endOffset, attachment.quote);
-    if (!range || range.collapsed || range.toString().replace(/\s+/g, " ").trim() !== attachment.quote.replace(/\s+/g, " ").trim()) return;
-
+    if (references.some(reference => reference.submitted && reference.sourceMessageId === source.messageId
+      && reference.mark.dataset.quoteAttachmentId === attachment.id && reference.mark.isConnected && body.contains(reference.mark))) return;
+    const mark = restoreMark(body, attachment.id, source.startOffset, source.endOffset, attachment.quote);
+    if (!mark) return;
     const number = attachment.label?.match(/\d+/)?.[0] || "•";
-    const mark = document.createElement("mark");
-    mark.className = "quoteReplyMark";
-    mark.dataset.quoteAttachmentId = attachment.id;
-    try {
-      mark.append(range.extractContents());
-      range.insertNode(mark);
-    } catch {
-      return;
-    }
 
-    const existing = references.find((reference) => reference.submitted && reference.sourceMessageId === source.messageId && reference.mark.dataset.quoteAttachmentId === attachment.id);
+    const existing = references.find((reference) => reference.sourceMessageId === source.messageId && reference.mark.dataset.quoteAttachmentId === attachment.id);
     if (existing) {
       existing.mark = mark;
+      // This renderer also handles optimistic user cards before fetch resolves.
+      // Only commitSubmission may promote an existing draft; rendering its
+      // attachment is not an acknowledgement and must not hide its summary.
       positioning.schedule();
       return;
     }
@@ -434,20 +471,11 @@ export function createQuoteReplies(options: {
   function restoreDraftReference(draft: StoredDraft, body: HTMLElement) {
     if (!draft.sourceMessageId || body.closest<HTMLElement>(".message.assistant")?.dataset.entryId !== draft.sourceMessageId) return;
     const attachmentId = `quote-reply-${draft.id}`;
-    if (body.querySelector(`[data-quote-attachment-id="${CSS.escape(attachmentId)}"]`)) return;
-    const range = quoteRange(body, draft.startOffset, draft.endOffset, draft.quote);
-    if (!range || range.collapsed || range.toString().replace(/\s+/g, " ").trim() !== draft.quote.replace(/\s+/g, " ").trim()) return;
-
-    const mark = document.createElement("mark");
-    mark.className = "quoteReplyMark";
+    if (references.some(reference => reference.id === draft.id && reference.sourceMessageId === draft.sourceMessageId
+      && reference.mark.isConnected && body.contains(reference.mark))) return;
+    const mark = restoreMark(body, attachmentId, draft.startOffset, draft.endOffset, draft.quote);
+    if (!mark) return;
     mark.dataset.quoteReference = String(draft.id);
-    mark.dataset.quoteAttachmentId = attachmentId;
-    try {
-      mark.append(range.extractContents());
-      range.insertNode(mark);
-    } catch {
-      return;
-    }
     const existing = references.find((reference) => reference.id === draft.id && reference.sourceMessageId === draft.sourceMessageId);
     if (existing) {
       existing.mark = mark;
@@ -635,6 +663,41 @@ export function createQuoteReplies(options: {
     }
   });
 
+  function clearTranscript(retained?: ReadonlySet<HTMLElement>) {
+    // Finish a same-session action before its draft is flushed and DOM removed.
+    // The captured session check rejects this action during a session switch.
+    pendingTransitionUpdate?.();
+    transcriptGeneration += 1;
+    transition?.skipTransition();
+    // Transcript teardown only clears rendered UI. Draft deletion is reserved
+    // for explicit submission/removal paths.
+    drafts.flush();
+    // Artifact owners may survive a non-append rebuild. Their old marks must not
+    // block restoration after references/pins are torn down. Never reparent a
+    // live artifact to unwrap a surrounding annotation: leave only an inert,
+    // unhighlighted presentation wrapper in that exceptional case.
+    for (const card of retained || []) {
+      for (const mark of card.querySelectorAll<HTMLElement>(".quoteReplyMark")) {
+        if (mark.querySelector(liveQuoteOwnerSelector)) {
+          mark.className = "quoteReplyUnmarked";
+          delete mark.dataset.quoteReference;
+          delete mark.dataset.quoteAttachmentId;
+          mark.setAttribute("role", "presentation");
+          mark.style.backgroundColor = "transparent";
+          mark.style.color = "inherit";
+        } else mark.replaceWith(...mark.childNodes);
+      }
+    }
+    references.forEach(positioning.remove);
+    references = [];
+    persistedReplies.clear();
+    pending = undefined;
+    nextId = 1;
+    toolbar.hidden = true;
+    summaryPopover.hidden = true;
+    updateSummary();
+  }
+
   return {
     hasReplyableSelection: () => Boolean(readQuoteSelection(messagesEl)),
     replyToSelection() {
@@ -695,23 +758,33 @@ export function createQuoteReplies(options: {
         updateSummary();
       } };
     },
-    clear() {
-      // Finish a same-session action before its draft is flushed and DOM removed.
-      // The captured session check rejects this action during a session switch.
+    clear: clearTranscript,
+    retainTranscriptSources(sessionId, retained) {
+      if (!sessionId || sessionId !== getSessionId()) { clearTranscript(retained); return; }
+      // The caller has proved an append-only authoritative history. Apply any
+      // already-requested same-session edit before deciding which sources survive;
+      // unlike teardown, do not reset its generation, transition, focus or IDs.
       pendingTransitionUpdate?.();
-      transcriptGeneration += 1;
-      transition?.skipTransition();
-      // Transcript teardown only clears rendered UI. Draft deletion is reserved
-      // for explicit submission/removal paths.
       drafts.flush();
-      references.forEach(positioning.remove);
-      references = [];
-      persistedReplies.clear();
-      pending = undefined;
-      nextId = 1;
-      toolbar.hidden = true;
-      summaryPopover.hidden = true;
-      updateSummary();
+      const retainedSources = new Map<string, HTMLElement[]>();
+      for (const card of retained) {
+        if (card.parentElement !== messagesEl || !card.matches(".message.assistant") || !card.dataset.entryId) continue;
+        const bodies = retainedSources.get(card.dataset.entryId) || [];
+        const body = card.querySelector<HTMLElement>(":scope > .body");
+        if (body) bodies.push(body);
+        retainedSources.set(card.dataset.entryId, bodies);
+      }
+      const owns = (sourceId: string | undefined, node: Node) => Boolean(sourceId && node.isConnected
+        && retainedSources.get(sourceId)?.some(body => body.contains(node)));
+      const previous = references;
+      references = references.filter(reference => {
+        if (owns(reference.sourceMessageId, reference.mark)) return true;
+        positioning.remove(reference); return false;
+      });
+      for (const sourceId of persistedReplies.keys()) if (!retainedSources.has(sourceId)) persistedReplies.delete(sourceId);
+      if (pending && (!owns(pending.sourceMessageId, pending.range.startContainer) || !owns(pending.sourceMessageId, pending.range.endContainer))) hideToolbar();
+      if (references.length !== previous.length) updateSummary();
+      else positioning.schedule();
     },
     restoreSubmittedReferences,
     renderSubmittedMessage(body, message, attachments) {

@@ -23,6 +23,8 @@
     "session-sdk-attachment-bindings.test.ts",
     "helpers/supervisorReadinessDiagnostics.ts",
     "supervisor-readiness-diagnostics.test.ts",
+    "artifact-owner-retention.test.ts",
+    "system-info-lifecycle.test.ts",
     "session-scripted-provider-http.test.ts",
     "session-scripted-provider-bindings.test.ts",
     "e2e/sdk-provider-bindings.spec.ts",
@@ -38,7 +40,9 @@
     "e2e/sdk-provider-error-tree-bindings.spec.ts",
     "e2e/sdk-tree-message-actions-bindings.spec.ts",
     "e2e/sdk-streaming-reveal-bindings.spec.ts",
-    "e2e/sdk-attachment-bindings.spec.ts"
+    "e2e/sdk-attachment-bindings.spec.ts",
+    "e2e/quote-history-retention.spec.ts",
+    "e2e/system-info-lifecycle.spec.ts"
   ],
   "exclude": []
 }
