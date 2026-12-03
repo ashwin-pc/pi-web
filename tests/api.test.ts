@@ -161,6 +161,19 @@ describe("pi-web mock API", () => {
     if (settingsDir) await rm(settingsDir, { recursive: true, force: true });
   });
 
+  it("serves one-shot per-session preview cuts without a second live channel or activation", async () => {
+    const before = await (await fetch(`${baseUrl}/api/mock/live-sessions`)).json();
+    const response = await fetch(`${baseUrl}/api/sessions/response-previews?id=mock-current&id=mock-older`);
+    expect(response.status).toBe(200); expect(Buffer.byteLength(await response.clone().text())).toBeLessThanOrEqual(1024 * 1024 + 16 * 1024);
+    const seeds = await response.json();
+    expect(seeds.previews["mock-current"].status).toBe("ready");
+    expect(Number.isSafeInteger(seeds.watermarks["mock-current"])).toBe(true);
+    expect(seeds.previews["mock-current"]).not.toHaveProperty("generation");
+    for (const query of ["", "id=../bad", "id=mock-current&id=mock-current", Array.from({ length: 33 }, (_, i) => `id=s${i}`).join("&")]) expect((await fetch(`${baseUrl}/api/sessions/response-previews?${query}`)).status).toBe(400);
+    const after = await (await fetch(`${baseUrl}/api/mock/live-sessions`)).json(); expect(after).toEqual(before);
+    expect((await fetch(`${baseUrl}/api/sessions/response-previews/subscription`, { method: "POST", body: "{}" })).status).toBe(404);
+  });
+
   it("returns state, models, messages, and sessions", async () => {
     const state = await (await fetch(`${baseUrl}/api/state`)).json();
     expect(state.sessionId).toBe("mock-current");

@@ -1,3 +1,4 @@
+import { isBuiltinLane, sessionLaneDefinitions } from "../../server/shared/sessionLanes.js";
 import { defaultSessionUiState, hasAnySessionUiState, sessionUiStateFromResponse, type SessionUiState, type SessionUiStateResponse } from "../app/types.js";
 
 type KeyedField = "lanes" | "sessionNotes" | "sessionMarkers" | "sessionUnreadStates" | "sessionOrigins";
@@ -5,6 +6,7 @@ type StringField = "pinnedFolders" | "favoriteFolders" | "allowedMarkerColors";
 type ScalarField = "selectedMarkerColor";
 type Entry = SessionUiState[KeyedField][number];
 export type UiIntent =
+  | { kind: "lane-definition"; field: "laneDefinitions"; id: string; operation: "create" | "rename" | "delete"; value?: SessionUiState["laneDefinitions"][number] }
   | { kind: "entry"; field: KeyedField; id: string; value?: Entry }
   | { kind: "string"; field: StringField; id: string; present: boolean }
   | { kind: "clear-strings"; field: StringField }
@@ -19,6 +21,7 @@ const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b
 function copyUiState(state: SessionUiState): SessionUiState {
   return {
     ...state,
+    laneDefinitions: state.laneDefinitions.map((entry) => ({ ...entry })),
     lanes: state.lanes.map((entry) => ({ ...entry })),
     sessionNotes: state.sessionNotes.map((entry) => ({ ...entry })),
     sessionMarkers: state.sessionMarkers.map((entry) => ({ ...entry })),
@@ -32,7 +35,22 @@ function copyUiState(state: SessionUiState): SessionUiState {
 
 /** Apply only the captured user operation, never its stale surrounding collection. */
 export function applyUiIntent(state: SessionUiState, intent: UiIntent): SessionUiState {
+  if (intent.kind === "lane-definition") {
+    if (isBuiltinLane(intent.id)) return state;
+    const exists = state.laneDefinitions.some((entry) => entry.id === intent.id);
+    if (intent.operation === "delete") return {
+      ...state, laneDefinitions: state.laneDefinitions.filter((entry) => entry.id !== intent.id),
+      lanes: state.lanes.filter((entry) => entry.lane !== intent.id),
+    };
+    if (!intent.value || (intent.operation === "create" ? exists || state.laneDefinitions.length >= 32 : !exists)) return state;
+    const laneDefinitions = intent.operation === "create" ? [...state.laneDefinitions, { ...intent.value }]
+      : state.laneDefinitions.map((entry) => entry.id === intent.id ? { ...intent.value! } : entry);
+    return { ...state, laneDefinitions: sessionLaneDefinitions(laneDefinitions) };
+  }
   if (intent.kind === "entry") {
+    // A move queued before a concurrent deletion must not resurrect that lane.
+    const targetLane = intent.value && "lane" in intent.value ? intent.value.lane : undefined;
+    if (intent.field === "lanes" && targetLane && !state.laneDefinitions.some((lane) => lane.id === targetLane)) return state;
     const entries = state[intent.field];
     const exists = entries.some((item) => item.sessionId === intent.id);
     return { ...state, [intent.field]: intent.value
@@ -68,6 +86,16 @@ export function applyUiIntent(state: SessionUiState, intent: UiIntent): SessionU
 /** Compare one gesture against the previous optimistic projection; additions do not reorder old IDs. */
 export function captureUiIntents(previous: SessionUiState, next: Partial<SessionUiState>): UiIntent[] {
   const intents: UiIntent[] = [];
+  if (next.laneDefinitions) {
+    const definitions = sessionLaneDefinitions(next.laneDefinitions);
+    for (const definition of definitions) {
+      const before = previous.laneDefinitions.find((entry) => entry.id === definition.id);
+      if (!equal(before, definition)) intents.push({ kind: "lane-definition", field: "laneDefinitions", id: definition.id, operation: before ? "rename" : "create", value: { ...definition } });
+    }
+    for (const definition of previous.laneDefinitions) if (!definitions.some((entry) => entry.id === definition.id)) {
+      intents.push({ kind: "lane-definition", field: "laneDefinitions", id: definition.id, operation: "delete" });
+    }
+  }
   for (const field of ["lanes", "sessionNotes", "sessionMarkers", "sessionUnreadStates", "sessionOrigins"] as const) {
     if (!next[field]) continue;
     const before = new Map(previous[field].map((entry) => [entryId(entry), entry]));
@@ -99,7 +127,7 @@ export function captureUiIntents(previous: SessionUiState, next: Partial<Session
 
 export type UiTransport = {
   read(): Promise<SessionUiState | undefined>;
-  patch(patch: Partial<SessionUiState> & { expectedRevision: number; initialize?: true }): Promise<{ status: number; state?: SessionUiState; error?: string }>;
+  patch(patch: Partial<SessionUiState> & { expectedRevision: number; initialize?: true; laneSchemaVersion?: 4 }): Promise<{ status: number; state?: SessionUiState; error?: string }>;
   postUnread(sessionId: string, unread: boolean): Promise<{ status: number; state?: SessionUiState; error?: string }>;
 };
 
@@ -195,7 +223,7 @@ export class SessionUiCoordinator {
     // Migration is a one-shot initialize attempt; a racing winner is authoritative.
     const write = async () => {
       if (this.failed) return;
-      const result = await this.transport.patch({ ...migration, expectedRevision: 0, initialize: true });
+      const result = await this.transport.patch({ ...migration, expectedRevision: 0, initialize: true, laneSchemaVersion: 4 });
       if (result.status === 200 && result.state) {
         // An already-dispatched initialize may have committed before read-only mode.
         this.migrationSeed = undefined;
@@ -260,6 +288,7 @@ export class SessionUiCoordinator {
         const patch = {
           ...Object.fromEntries(fields.map((field) => [field, updated[field]])),
           expectedRevision: this.canonical.revision,
+          laneSchemaVersion: 4,
         } as Partial<SessionUiState> & { expectedRevision: number };
         const response = await this.transport.patch(patch);
         if (response.status === 200 && response.state) {
@@ -270,6 +299,7 @@ export class SessionUiCoordinator {
           return true;
         }
         if (this.failed) return false;
+        if (response.status === 409 && response.error?.includes("lane_schema_upgrade_required")) throw new Error(response.error);
         if (response.status === 409) {
           const latest = await this.transport.read();
           if (this.failed) return false;

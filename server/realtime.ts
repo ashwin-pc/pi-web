@@ -48,6 +48,19 @@ export class RealtimeHub {
     return this.clients.size;
   }
 
+  /** Read-only consistency proof over the existing replay ring; no new log. */
+  sessionUnchangedSince(sessionId: string, start: number): "clean" | "changed" | "gap" {
+    const oldest = this.eventLog[0]?.seq ?? this.nextSeq;
+    if (!Number.isSafeInteger(start) || start < oldest - 1 || start > this.latestSeq) return "gap";
+    for (const event of this.eventLog) {
+      if (event.seq <= start) continue;
+      if (event.sessionId === sessionId) return "changed";
+      // Ambiguous unscoped transcript resets cannot prove a clean cold seed.
+      if (!event.sessionId && ["agent_event", "committed_message", "state_changed", "session_deleted", "session_shutdown"].includes(String(event.type))) return "changed";
+    }
+    return "clean";
+  }
+
   get latestSeq(): number {
     return this.nextSeq - 1;
   }

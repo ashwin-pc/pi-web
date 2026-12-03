@@ -172,6 +172,7 @@ describe("scoped extension HTTP credentials", () => {
     for (const path of ["/api/auth/tokens", "/api/auth/logout", "/api/ws-ticket", "/api/restart", "/api/settings", "/api/sessions/delete", "/api/mock/reset"]) {
       expect(await h.registry.authenticate(request(h.auth, path, "POST"))).toEqual({ ok: false, status: 403 });
     }
+    expect(await h.registry.authenticate(request(h.auth, "/api/sessions/response-previews?id=parent"))).toEqual({ ok: false, status: 403 });
     expect(await h.registry.authenticate(request(h.auth, "/api/state?sessionId=other"))).toEqual({ ok: false, status: 403 });
     expect((await h.registry.authenticate(request(h.auth, "/api/session/reference?sessionId=parent&entryId=entry-1"))).ok).toBe(true);
     expect(await h.registry.authenticate(request(h.auth, "/api/session/reference?sessionId=other&entryId=entry-1"))).toEqual({ ok: false, status: 403 });

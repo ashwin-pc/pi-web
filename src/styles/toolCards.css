@@ -430,7 +430,7 @@ details[open] > .toolCardSummary::before { content: "▼ "; }
   outline-offset: 2px;
 }
 
-:is(:root[data-density="compact"], :root[data-density="minimal"]) .toolCard {
+:is(:root[data-density="compact"], :root[data-density="minimal"], [data-transcript-density="minimal"]) .toolCard {
   font-size: 12px;
 }
 :is(:root[data-density="compact"], :root[data-density="minimal"]) .toolCard--folioEnter {
@@ -443,39 +443,39 @@ details[open] > .toolCardSummary::before { content: "▼ "; }
   74% { opacity: 1; transform: perspective(700px) rotateX(5deg); filter: none; }
   100% { opacity: 1; transform: perspective(700px) rotateX(0); filter: none; }
 }
-:is(:root[data-density="compact"], :root[data-density="minimal"]) .toolCardHeader {
+:is(:root[data-density="compact"], :root[data-density="minimal"], [data-transcript-density="minimal"]) .toolCardHeader {
   min-height: 29px;
   height: 29px;
   padding: 4px 10px;
   cursor: pointer;
   box-sizing: border-box;
 }
-:is(:root[data-density="compact"], :root[data-density="minimal"]) .toolCardExpandToggle {
+:is(:root[data-density="compact"], :root[data-density="minimal"], [data-transcript-density="minimal"]) .toolCardExpandToggle {
   display: inline-flex;
   width: 20px;
   height: 20px;
   font-size: 14px;
 }
-:is(:root[data-density="compact"], :root[data-density="minimal"]) .toolCardName {
+:is(:root[data-density="compact"], :root[data-density="minimal"], [data-transcript-density="minimal"]) .toolCardName {
   font-size: 12px;
 }
-:is(:root[data-density="compact"], :root[data-density="minimal"]) .toolCardSubtitle {
+:is(:root[data-density="compact"], :root[data-density="minimal"], [data-transcript-density="minimal"]) .toolCardSubtitle {
   font-size: 11px;
 }
-:is(:root[data-density="compact"], :root[data-density="minimal"]) .toolCardProgress {
+:is(:root[data-density="compact"], :root[data-density="minimal"], [data-transcript-density="minimal"]) .toolCardProgress {
   max-width: min(180px, 32vw);
   padding: 0 6px;
   font-size: 10px;
   line-height: 15px;
 }
-:is(:root[data-density="compact"], :root[data-density="minimal"]) .toolCardDetails {
+:is(:root[data-density="compact"], :root[data-density="minimal"], [data-transcript-density="minimal"]) .toolCardDetails {
   display: block;
 }
-:is(:root[data-density="compact"], :root[data-density="minimal"]) .toolCard.toolCard--compactCollapsed {
+:is(:root[data-density="compact"], :root[data-density="minimal"], [data-transcript-density="minimal"]) .toolCard.toolCard--compactCollapsed {
   height: 30px;
   box-sizing: border-box;
 }
-:is(:root[data-density="compact"], :root[data-density="minimal"]) .toolCard.toolCard--compactCollapsed > :not(.toolCardHeader) {
+:is(:root[data-density="compact"], :root[data-density="minimal"], [data-transcript-density="minimal"]) .toolCard.toolCard--compactCollapsed > :not(.toolCardHeader) {
   display: none;
 }
 
@@ -502,7 +502,7 @@ details[open] > .toolCardSummary::before { content: "▼ "; }
 .activitySummaryToggle { display: inline-flex; align-items: center; gap: 7px; flex: 0 0 auto; min-height: 28px; padding: 0; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 11px; text-align: left; cursor: pointer; }
 .activitySummaryToggle:hover { border: 0; color: var(--text); }
 .activitySummaryToggle::before { content: "▸"; }
-.activitySummaryToggle[aria-expanded="true"]::before { content: "▾"; }
+.activitySummary:not(.activitySummary--collapsed)>.activitySummaryHeader>.activitySummaryToggle::before { content: "▾"; }
 .activitySummaryStatus { color: #bba16e; font-size: 10px; }
 .activitySummaryStatus:empty { display: none; }
 .activitySummaryBody[hidden] { display: none; }
@@ -521,16 +521,16 @@ details[open] > .toolCardSummary::before { content: "▼ "; }
 /* Collapsed evidence belongs to the surrounding exchange, rather than forming a
    full-height transcript beat. Only prose between two summaries is de-emphasized;
    the final answer after the last summary keeps the normal text treatment. */
-:root[data-density="minimal"] .message.assistant:has(+ .activitySummary--collapsed) {
+:is(:root[data-density="minimal"], [data-transcript-density="minimal"]) .message.assistant:has(+ .activitySummary--collapsed) {
   padding-bottom: 6px;
 }
-:root[data-density="minimal"] .activitySummary--collapsed + .message.assistant {
+:is(:root[data-density="minimal"], [data-transcript-density="minimal"]) .activitySummary--collapsed + .message.assistant {
   padding-top: 6px;
 }
-:root[data-density="minimal"] .activitySummary--collapsed + .message.assistant:has(+ .activitySummary--collapsed) {
+:is(:root[data-density="minimal"], [data-transcript-density="minimal"]) .activitySummary--collapsed + .message.assistant:has(+ .activitySummary--collapsed) {
   color: color-mix(in srgb, var(--text) 68%, var(--muted));
 }
 .thinkingLivePreview { display: flex; overflow: hidden; min-width: 0; flex: 1; justify-content: flex-end; text-overflow: clip; }
 .thinkingLivePreview > span { display: block; flex: 0 0 auto; white-space: nowrap; }
-:root[data-density="minimal"] .toolCard--thinkingStreaming .toolCardLabel { display: flex; align-items: baseline; gap: 4px; }
-:root[data-density="minimal"] .toolCard--thinkingStreaming .toolCardName { flex-shrink: 0; }
+:is(:root[data-density="minimal"], [data-transcript-density="minimal"]) .toolCard--thinkingStreaming .toolCardLabel { display: flex; align-items: baseline; gap: 4px; }
+:is(:root[data-density="minimal"], [data-transcript-density="minimal"]) .toolCard--thinkingStreaming .toolCardName { flex-shrink: 0; }

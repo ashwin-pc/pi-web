@@ -17,6 +17,7 @@ import { CaptureUploadLimiter } from "./server/extensions/captureStore.js";
 import { WorkspaceExtensionTrust } from "./server/extensions/workspaceTrust.js";
 import { handleWorkspaceExtensionTrustRoute } from "./server/extensions/workspaceTrustRoute.js";
 import { HttpError } from "./server/shared/httpError.js";
+import { PreviewRequestError } from "./server/session/responsePreview.js";
 import { sendNegotiatedJson } from "./server/shared/jsonResponse.js";
 import { referenceTranscriptImages } from "./server/session/transcriptImages.js";
 import { resolveWebHomePath } from "./server/shared/webHome.js";
@@ -1144,6 +1145,24 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         return sendJson(res, 200, { ok: true, ...await sessionService.readSession({ sessionId, entryId }, 1) });
       }
 
+      if (method === "GET" && url.pathname === "/api/sessions/response-previews") {
+        if ([...url.searchParams.keys()].some(key => key !== "id")) throw new PreviewRequestError("Invalid preview query");
+        const controller = new AbortController();
+        const abort = () => controller.abort(); res.once("close", abort);
+        try {
+          const seeds = await sessionService.responsePreviews.read(url.searchParams.getAll("id"), {
+            latest: () => realtimeHub.latestSeq,
+            interval: (id, start) => realtimeHub.sessionUnchangedSince(id, start),
+            context: value => {
+              const runtime = sessionActivity.runtimeForPath(value.sessionFile);
+              return { streaming: runtime.isStreaming, retrying: runtime.isRetrying, settled: !runtime.isRunning };
+            },
+          }, controller.signal);
+          if (!res.destroyed) return sendJson(res, 200, { ok: true, ...seeds });
+          return;
+        } finally { res.off("close", abort); }
+      }
+
       if (method === "GET" && url.pathname === "/api/sessions") {
         const extraCwds = url.searchParams.getAll("cwd");
         const sessions = decorateSessionInfos(await sessionService.list(extraCwds));
@@ -1552,7 +1571,8 @@ const server = createServer(withAccessLog(async (req, res, url) => {
 
     serveStatic(req, res);
   } catch (error) {
-    const status = error instanceof SessionUiStateUnavailableError || error instanceof AuthStoreBusyError ? 503 : error instanceof SessionServiceError || error instanceof HttpError ? error.status : 500;
+    const status = error instanceof SessionUiStateUnavailableError || error instanceof AuthStoreBusyError ? 503 : error instanceof SessionServiceError || error instanceof HttpError || error instanceof PreviewRequestError ? error.status : 500;
+    if (status === 429) res.setHeader("retry-after", "1");
     sendJson(res, status, { ok: false, error: error instanceof Error ? error.message : String(error) });
   }
 }));

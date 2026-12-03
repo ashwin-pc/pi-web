@@ -16,6 +16,7 @@ import { resolveWebHomePath } from "../shared/webHome.js";
 import { EphemeralCaptureStore } from "../extensions/captureStore.js";
 import type { ResilientResourceLoader } from "../extensions/resilientLoader.js";
 import { mapPiEvent } from "./piEventMap.js";
+import { ResponsePreviewReader } from "./responsePreview.js";
 import { PiSessionHandle } from "./piHandle.js";
 import { PromptLifecycle, withSettleTimeout } from "./promptLifecycle.js";
 import { resolveRawTranscriptImage } from "./transcriptImages.js";
@@ -315,6 +316,10 @@ export class LocalSessionService implements SessionService {
   private readonly operationSettleTimeoutMs = Math.max(1, envMs("PI_WEB_OPERATION_SETTLE_TIMEOUT_MS", 10_000));
   private readonly captureStore = new EphemeralCaptureStore();
   private readonly webUiBridge;
+  readonly responsePreviews = new ResponsePreviewReader({
+    loaded: id => this.liveById.get(id),
+    locate: id => this.findSessionLocationById(id),
+  });
 
   constructor(private readonly deps: LocalSessionServiceDependencies) {
     this.knownSessionCwds.add(resolve(deps.globalCwd()));
@@ -392,6 +397,7 @@ export class LocalSessionService implements SessionService {
   }
 
   async disposeAll(reason: "reset" | "idle" = "reset") {
+    this.responsePreviews.dispose();
     await Promise.all(Array.from(this.liveSessions.keys()).map((key) => this.disposeLiveSession(key, reason, true)));
     await this.captureStore.dispose();
   }
@@ -1235,6 +1241,7 @@ export class LocalSessionService implements SessionService {
       for (const connection of lease.sockets) this.viewerConnections.delete(connection);
       lease.sockets.clear();
     }
+    this.responsePreviews.disposeSession(entry.session.sessionId);
     await entry.handle.dispose(reason);
     this.webUiBridge.releaseSessionSettings(value);
     this.liveSessions.delete(key);

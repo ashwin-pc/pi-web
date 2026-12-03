@@ -287,7 +287,7 @@ describe("session UI state causal sync", () => {
     });
     expect(result).toBe(true);
     expect(p.writes.map((write) => write.expectedRevision)).toEqual([1, 2]);
-    expect(Object.keys(p.writes[1]).sort()).toEqual(["expectedRevision", "favoriteFolders", "lanes", "sessionNotes"]);
+    expect(Object.keys(p.writes[1]).sort()).toEqual(["expectedRevision", "favoriteFolders", "laneSchemaVersion", "lanes", "sessionNotes"]);
     expect(p.server.lanes.map((entry) => entry.sessionId)).toEqual(["keep", "remote", "new"]);
     expect(p.server.sessionNotes.map((entry) => entry.sessionId)).toEqual(["remote", "keep"]);
     expect(p.server.favoriteFolders).toEqual(["/old", "/remote", "/mine"]);
@@ -413,7 +413,7 @@ describe("session UI state causal sync", () => {
   it("rejects malformed and future GET snapshots without writing a migration", async () => {
     const patch = vi.fn();
     for (const value of [{ revision: 0, initialized: false },
-      { ...state({ revision: 0, initialized: false }), version: 4 },
+      { ...state({ revision: 0, initialized: false }), version: 5 },
       { ...state({ revision: 0, initialized: false }), lanes: [{ sessionId: "bad", lane: "bogus" }] }]) {
       const read = async () => sessionUiStateFromResponse({ ok: true, status: 200, sessionUiState: value });
       const coordinator = new SessionUiCoordinator({ read, patch, postUnread: vi.fn() }, vi.fn(), vi.fn());

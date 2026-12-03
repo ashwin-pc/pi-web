@@ -5,7 +5,7 @@ it("round trips only local filters/layout/scroll preferences, never the main vie
   const store = new Map<string, string>();
   vi.stubGlobal("localStorage", { getItem: (key: string) => store.get(key), setItem: (key: string, value: string) => store.set(key, value) });
   const value = { lane: "pinned" as const, layout: "list" as const, showRead: false, search: "term", scrollTop: 99 };
-  writeOverviewPreferences(value); expect(readOverviewPreferences()).toEqual(value);
+  writeOverviewPreferences(value); expect(readOverviewPreferences()).toEqual({ ...value, cardSize: 1 });
   expect(JSON.parse(store.get(overviewPreferencesKey)!)).not.toHaveProperty("open");
   store.set(overviewPreferencesKey, JSON.stringify({ version: 1, open: true, lane: "x".repeat(200), search: "a".repeat(900), scrollTop: -5, bucket: "invalid" }));
   expect(readOverviewPreferences()).toMatchObject({ lane: "all", search: "a".repeat(512), scrollTop: 0, bucket: undefined });

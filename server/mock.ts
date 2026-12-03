@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { PiWebSession, PiWebSessionInfo } from "./types.js";
-import { simplifyMessage } from "./session/projection.js";
+import { projectCommittedMessage } from "./session/projection.js";
 import { mapPiEvent } from "./session/piEventMap.js";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import websiteWorkflowExtension from "./fixtures/websiteWorkflowExtension.js";
@@ -253,7 +253,7 @@ export function createMockHarness(options: MockSessionOptions) {
       if (!message) return;
       appendMockMessage({ role: "user", content: message, timestamp: new Date().toISOString() });
       broadcastQueueUpdate();
-      broadcastPiEvent({ type: "message_end", message: { role: "user", content: message } });
+      broadcastPiEvent({ type: "message_end", message: mockMessages.at(-1) });
     }
 
     function setRuntimeStartedAt(startedAt = new Date().toISOString(), lastActivityAt = startedAt) {
@@ -279,8 +279,29 @@ export function createMockHarness(options: MockSessionOptions) {
     function broadcastPiEvent(input: Record<string, unknown>, activityAt?: string | false) {
       const lastActivityAt = activityAt === false ? runtimeLastActivityAt : markRuntimeActivity(activityAt || new Date().toISOString());
       const event = lastActivityAt ? { ...input, lastActivityAt } : input;
+      // Mirror the SDK-owned in-flight message so opening overview mid-stream
+      // can seed its prefix without retaining a second global preview cache.
+      const agentState = mockSession.agent.state;
+      if (input.type === "message_start") agentState.streamingMessage = input.message;
+      if (input.type === "message_update") {
+        const update = input.assistantMessageEvent as { type?: string; delta?: string; content?: string; thinking?: string; contentIndex?: number; partial?: unknown } | undefined;
+        if (input.message || update?.partial) agentState.streamingMessage = input.message || update?.partial;
+        else if (update) {
+          const current = agentState.streamingMessage as { role?: string; content?: Array<Record<string, unknown>> } | undefined;
+          if (current?.role === "assistant") {
+            const index = update.contentIndex ?? 0; const thinking = update.type?.startsWith("thinking_");
+            const key = thinking ? "thinking" : "text";
+            if (Number.isSafeInteger(index) && index >= 0 && index < 64) {
+              current.content ??= []; const part = current.content[index] ??= { type: thinking ? "thinking" : "text", [key]: "" };
+              if (update.type?.endsWith("_delta")) part[key] = String(part[key] || "") + (update.delta || "");
+              if (update.type?.endsWith("_end")) part[key] = update.content ?? update.thinking ?? part[key];
+            }
+          }
+        }
+      }
+      if (input.type === "message_end" || input.type === "agent_settled") agentState.streamingMessage = undefined;
       const mapped = mapPiEvent(event as unknown as AgentSessionEvent);
-      const committedMessage = input.type === "message_end" ? simplifyMessage(input.message) : undefined;
+      const committedMessage = input.type === "message_end" ? projectCommittedMessage(mockSession, input.message) : undefined;
       if (mapped.kind === "event") broadcast({
         type: "agent_event",
         sessionId: mockSession.sessionId,
@@ -583,7 +604,7 @@ export function createMockHarness(options: MockSessionOptions) {
           return isCurrentMockRun() && Boolean(mockSession.isStreaming || mockSession.isRetrying || mockSession.isCompacting);
         };
         appendMockMessage({ role: "user", content: message, timestamp: new Date().toISOString() });
-        broadcastPiEvent({ type: "message_end", message: { role: "user", content: message } });
+        broadcastPiEvent({ type: "message_end", message: mockMessages.at(-1) });
         const withCompaction = /compact|compaction/i.test(message);
         if (withCompaction) {
           await runMockCompaction(undefined, /slow/i.test(message));

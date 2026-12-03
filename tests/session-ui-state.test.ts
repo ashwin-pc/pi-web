@@ -15,7 +15,7 @@ async function tempFile() { const dir = await mkdtemp(join(tmpdir(), "pi-web-ses
 describe("session UI state store", () => {
   it("never overwrites an unsupported future-version file", async () => {
     const file = await tempFile();
-    const future = { ...defaultSessionUiState, version: 4, futureMetadata: { keep: true } };
+    const future = { ...defaultSessionUiState, version: 5, futureMetadata: { keep: true } };
     await writeFile(file, JSON.stringify(future));
     const store = createSessionUiStateStore(file);
 
@@ -37,7 +37,7 @@ describe("session UI state store", () => {
 
     const store = createSessionUiStateStore(file);
     const state = await store.read();
-    expect(state.version).toBe(3);
+    expect(state.version).toBe(4);
     expect(state.lanes).toEqual([
       { sessionId: "a", lane: "pinned", cwd: "/tmp/a", since: "2025-01-01T00:00:00.000Z" },
       { sessionId: "b", lane: "parked", since: "2025-01-02T00:00:00.000Z" },
@@ -47,7 +47,7 @@ describe("session UI state store", () => {
     const patched = await store.patch({ expectedRevision: state.revision, pinnedFolders: ["/tmp/project"] });
     expect(patched.sessionNotes).toEqual(state.sessionNotes);
     expect(JSON.parse(await readFile(file, "utf8"))).toMatchObject({
-      version: 3,
+      version: 4,
       pinnedFolders: ["/tmp/project"],
       sessionNotes: [{ sessionId: "a", note: "Keep this note", updatedAt: expect.any(String) }],
     });

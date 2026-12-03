@@ -18,19 +18,15 @@ async function holdOlderOpen(page: Page, fail = false) {
 }
 test.beforeEach(async ({ page }) => {
   await page.request.post("/api/mock/reset");
-  await seedSessionUiState(page, { lanes: [{ sessionId: "mock-current", lane: "pinned", since: now }, { sessionId: "mock-older", lane: "parked", since: now }] });
+  await seedSessionUiState(page, { lanes: [{ sessionId: "mock-current", lane: "pinned", since: now }, { sessionId: "mock-older", lane: "pinned", since: now }] });
   await page.goto("/"); await openAllLaneOverview(page); await markUnread(page);
   await expect(page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"] .sessionLaneDrawerStatus')).toHaveText("Unread");
 });
-for (const lane of ["pinned", "bookmarks"] as const) test(`${lane} heading opens its selected session or stays in overview when empty`, async ({ page }) => {
+for (const lane of ["pinned", "bookmarks"] as const) test(`${lane} window selection never activates or reads a conversation`, async ({ page }) => {
   const read = reads(page); let opens = 0; page.on("request", request => { if (new URL(request.url()).pathname === "/api/sessions/open") opens++; });
+  await page.locator(`[role="tab"][data-lane="${lane}"]`).click();
   await page.locator(`.sessionLaneDrawerSection[data-lane="${lane}"] .sessionLaneDrawerHeading`).click();
-  if (lane === "pinned") {
-    await expect.poll(() => ids(page)).not.toContain("mock-current"); expect(read).toEqual(["mock-current"]); expect(opens).toBe(1);
-    await expect(page.locator("#statusTitle")).toHaveText("Current mock session");
-  } else {
-    await expect(page.locator(".sessionLaneDrawer")).toBeVisible(); expect(await ids(page)).toContain("mock-current"); expect(read).toEqual([]); expect(opens).toBe(0);
-  }
+  await expect(page.locator(".sessionLaneDrawer")).toBeVisible(); expect(await ids(page)).toContain("mock-current"); expect(read).toEqual([]); expect(opens).toBe(0);
 });
 test("Recents cover chain clears server unread and a remote tab after actual reveal", async ({ page, context }) => {
   const remote = await context.newPage();

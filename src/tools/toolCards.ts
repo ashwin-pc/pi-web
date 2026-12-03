@@ -1,3 +1,4 @@
+import { createActivityHeader, createToolPresentation, createRuntimePresentation } from "../messages/presentation.js";
 import hljs from "highlight.js/lib/common";
 import { renderEditDiff } from "../components/editDiff.js";
 import { textFromRawContent } from "../messages/content.js";
@@ -6,7 +7,8 @@ import { playToolCardEntry, playToolCardStateTransition } from "../messages/entr
 import type { ApiHeaders } from "../app/api.js";
 import { isCompactDensity } from "../app/appearance.js";
 import { activityCardVisibilityRestoredEvent, setActivityCardMetadata } from "../messages/activitySummary.js";
-import { normalizeErrorPresentation } from "../errors/errorPresentation.js";
+import { toolErrorPresentation as errorRowPresentation } from "../../server/shared/errorPresentation.js";
+export { toolErrorPresentation as errorRowPresentation } from "../../server/shared/errorPresentation.js";
 import { scopeArtifactUrl } from "../artifacts/url.js";
 import { fetchSameOriginAttachmentImage } from "../messages/attachmentImageFetch.js";
 
@@ -170,30 +172,12 @@ function addCardHeader(card: HTMLDivElement, title: string, subtitleText = "") {
   });
   densityObserver ??= new MutationObserver(() => {
     document.querySelectorAll<HTMLDivElement>(".toolCard").forEach((existing) => {
-      if (!detailsAreHidden(existing)) initializeCardDetails(existing);
+      if (pendingCardDetails.has(existing) && !detailsAreHidden(existing)) initializeCardDetails(existing);
     });
   });
   densityObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-density"] });
-  const header = document.createElement("div");
-  header.className = "toolCardHeader";
-
-  const statusIcon = document.createElement("span");
-  statusIcon.className = "toolCardIcon";
-  statusIcon.setAttribute("aria-hidden", "true");
-
-  const label = document.createElement("span");
-  label.className = "toolCardLabel";
-
-  const name = document.createElement("span");
-  name.className = "toolCardName";
-  name.textContent = title;
-  label.append(name);
-
+  const { header, label, toggle } = createActivityHeader(title, subtitleText);
   if (subtitleText) {
-    const subtitle = document.createElement("span");
-    subtitle.className = "toolCardSubtitle";
-    subtitle.textContent = subtitleText;
-    label.append(subtitle);
     label.addEventListener("click", (event) => {
       if (isCompactDensity()) return;
       event.stopPropagation();
@@ -201,9 +185,7 @@ function addCardHeader(card: HTMLDivElement, title: string, subtitleText = "") {
     });
   }
 
-  const expandToggle = document.createElement("button");
-  expandToggle.type = "button";
-  expandToggle.className = "toolCardExpandToggle";
+  const expandToggle = toggle!;
   updateCompactToggle(expandToggle, true);
   expandToggle.addEventListener("click", (event) => {
     event.stopPropagation();
@@ -216,9 +198,7 @@ function addCardHeader(card: HTMLDivElement, title: string, subtitleText = "") {
     setCompactCollapsed(card, !card.classList.contains("toolCard--compactCollapsed"));
   });
 
-  header.append(statusIcon, label, expandToggle);
   card.append(header);
-  setCompactCollapsed(card, true);
 }
 
 function addToolHeader(card: HTMLDivElement, toolName: string, args?: Record<string, unknown>) {
@@ -259,12 +239,6 @@ function setCardPresentation(card: HTMLDivElement, titleText: string, subtitleTe
   if (name) name.textContent = titleText;
   subtitle.textContent = subtitleText;
   subtitle.hidden = !subtitleText;
-}
-
-export function errorRowPresentation(result: unknown) {
-  const presentation = normalizeErrorPresentation(result);
-  const type = [presentation.type, presentation.code].filter(Boolean).join(" · ");
-  return { title: presentation.message, subtitle: presentation.suggestion || type, technicalDetails: presentation.technicalDetails };
 }
 
 function addErrorResult(card: HTMLDivElement, result: unknown) {
@@ -536,8 +510,7 @@ export function createToolCards(messagesEl: HTMLDivElement, scrollToBottom: () =
   }
 
   function addToolCard(toolName: string, args: Record<string, unknown>, startedAt?: string | number | Date): HTMLDivElement {
-    const card = document.createElement("div");
-    card.className = "toolCard toolCard--running";
+    const card = createToolPresentation("running");
     addToolHeader(card, toolName, args);
     if (toolName === "edit") renderWhenVisible(card, () => renderEditDiff(card, args));
     card.dataset.toolName = toolName;
@@ -577,8 +550,7 @@ export function createToolCards(messagesEl: HTMLDivElement, scrollToBottom: () =
   }
 
   function addToolHistoryCard(toolName: string, isError: boolean, result: unknown, args?: Record<string, unknown>) {
-    const card = document.createElement("div");
-    card.className = `toolCard ${isError ? "toolCard--error" : "toolCard--success"}`;
+    const card = createToolPresentation(isError ? "error" : "success");
     if (toolName === "bash") addBashHeader(card, result, args);
     else addToolHeader(card, toolName, args);
     if (isError) addErrorResult(card, result);
@@ -604,8 +576,7 @@ export function createToolCards(messagesEl: HTMLDivElement, scrollToBottom: () =
   }
 
   function addRuntimeErrorCard(presentation: RuntimeErrorPresentation) {
-    const card = document.createElement("div");
-    card.className = "toolCard toolCard--error runtimeErrorCard";
+    const card = createRuntimePresentation();
     addCardHeader(card, presentation.title, presentation.subtitle);
     // Realtime mutates/expands these small error cards directly; their body must
     // exist immediately so retries update it rather than leaving a stale callback.

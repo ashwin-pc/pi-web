@@ -1,3 +1,5 @@
+import { assistantParts, messagePresentation, retryGroupPresentation, transcriptRuntimeState } from "../../server/shared/transcriptPresentation.js";
+import { createMessagePresentation, createThinkingPresentation, renderThinkingBody } from "./presentation.js";
 import type { ApiHeaders } from "../app/api.js";
 import { iconElement, type IconName } from "../app/icons.js";
 import { sessionCitationFromHref, type AttachedImage, type Role, type SessionCitation } from "../app/types.js";
@@ -7,7 +9,7 @@ import type { MarkdownRenderer } from "../markdown/render.js";
 import { createActivitySummaries, liveThinkingPreview, setActivityCardMetadata } from "./activitySummary.js";
 import { isCompactDensity, isMinimalDensity } from "../app/appearance.js";
 import { renderCustomMessageReport, type CustomMessageReportInput } from "./customMessageReports.js";
-import { assistantErrorBody, cleanThinkingText, imageFileName, imagesFromRawContent, isRetryableAssistantError, messageText, normalizeAssistantError, shouldCollapseMessage, stripImagePathNote, thinkingTextSegments } from "./content.js";
+import { cleanThinkingText, imageFileName, imagesFromRawContent, messageText, shouldCollapseMessage, stripImagePathNote } from "./content.js";
 import { playToolCardEntry, playToolCardStateTransition } from "./entryAnimation.js";
 import { fetchSameOriginAttachmentImage } from "./attachmentImageFetch.js";
 import { createSessionRefChip, sessionRefsFromDetails } from "../app/sessionRefs.js";
@@ -43,23 +45,8 @@ export type TranscriptTerminalFailure = {
   attempts: number;
 };
 
-export type TranscriptIncomplete = {
-  reason: "toolResult" | "aborted";
-  text: string;
-  body: string;
-};
-
-export type TranscriptRuntimeState = {
-  terminalFailure?: TranscriptTerminalFailure;
-  incomplete?: TranscriptIncomplete;
-};
-
-type ToolCallSummary = {
-  id?: string;
-  toolName: string;
-  args: Record<string, unknown>;
-  startedAt?: string | number;
-};
+export type { TranscriptIncomplete, TranscriptRuntimeState } from "../../server/shared/transcriptPresentation.js";
+import type { TranscriptRuntimeState } from "../../server/shared/transcriptPresentation.js";
 
 export type MessageList = {
   addMessage: (role: Role, text: string, extraClass?: string, images?: AttachedImage[], metadata?: MessageMetadata) => HTMLDivElement;
@@ -146,148 +133,6 @@ function appendAttachedImage(container: HTMLElement, attachment: AttachedImage, 
 
 function rawContent(message: any) {
   return message?.raw?.content ?? message?.content;
-}
-
-function partText(part: unknown) {
-  if (!part || typeof part !== "object") return "";
-  const value = part as Record<string, unknown>;
-  return value.type === "text" && typeof value.text === "string" ? value.text : "";
-}
-
-function partThinkingText(part: unknown) {
-  if (!part || typeof part !== "object") return "";
-  const value = part as Record<string, unknown>;
-  if (value.type !== "thinking") return "";
-  if (typeof value.thinking === "string") return value.thinking.trim();
-  if (typeof value.text === "string") return value.text.trim();
-  if (typeof value.content === "string") return value.content.trim();
-  return "";
-}
-
-function toolCallFromPart(part: unknown): ToolCallSummary | undefined {
-  if (!part || typeof part !== "object") return undefined;
-  const value = part as Record<string, unknown>;
-  if (value.type !== "toolCall") return undefined;
-  const args = value.arguments && typeof value.arguments === "object"
-    ? value.arguments as Record<string, unknown>
-    : value.args && typeof value.args === "object"
-      ? value.args as Record<string, unknown>
-      : {};
-  return {
-    id: typeof value.id === "string" ? value.id : undefined,
-    toolName: typeof value.toolName === "string" ? value.toolName : typeof value.name === "string" ? value.name : "tool",
-    args,
-    startedAt: typeof value.startedAt === "string" || typeof value.startedAt === "number" ? value.startedAt : undefined,
-  };
-}
-
-function rawAssistantError(message: any) {
-  return String(message?.raw?.errorMessage || message?.errorMessage || "").trim();
-}
-
-function assistantStopReason(message: any) {
-  return String(message?.raw?.stopReason || message?.stopReason || "").trim();
-}
-
-function isAssistantMessage(message: any) {
-  return String(message?.raw?.role || message?.role || "") === "assistant";
-}
-
-function retryableAssistantErrorInfo(message: any) {
-  if (!isAssistantMessage(message)) return undefined;
-  const raw = rawAssistantError(message);
-  if (!raw || !isRetryableAssistantError(raw)) return undefined;
-  const text = normalizeAssistantError(raw) || messageText(message) || "Assistant error";
-  const body = distinctAssistantErrorBody(raw, text);
-  return { text, body, raw };
-}
-
-function distinctAssistantErrorBody(rawError: unknown, fallback = "") {
-  const body = assistantErrorBody(rawError, fallback).trim();
-  return body && body !== fallback.trim() ? body : "";
-}
-
-function retryableAssistantErrorGroup(messages: any[], startIndex: number) {
-  const group = [] as Array<{ message: any; text: string; body: string; raw: string }>;
-  for (let index = startIndex; index < messages.length; index += 1) {
-    const info = retryableAssistantErrorInfo(messages[index]);
-    if (!info) break;
-    group.push({ message: messages[index], ...info });
-  }
-  return group;
-}
-
-function retryErrorGroupBody(group: Array<{ text: string; body: string }>) {
-  const distinctTexts = Array.from(new Set(group.map((item) => item.text).filter(Boolean)));
-  const distinctBodies = Array.from(new Set(group.map((item) => item.body).filter((body) => body && !distinctTexts.includes(body))));
-  if (distinctBodies.length > 0) return distinctBodies.join("\n\n");
-  return distinctTexts.length > 1 ? `Earlier transient errors: ${distinctTexts.slice(0, -1).join(", ")}` : "";
-}
-
-function toolCallIndex(content: unknown, toolCallId: string) {
-  if (!Array.isArray(content)) return -1;
-  return content.findIndex((part) => toolCallFromPart(part)?.id === toolCallId);
-}
-
-function assistantHasTextAfterToolCall(message: any, toolCallId: string) {
-  const content = rawContent(message);
-  const index = toolCallIndex(content, toolCallId);
-  if (index < 0 || !Array.isArray(content)) return false;
-  return content.slice(index + 1).some((part) => partText(part).trim());
-}
-
-function trailingToolResultLooksIncomplete(messages: any[]) {
-  const last = messages[messages.length - 1];
-  if (last?.role !== "toolResult") return false;
-  const toolCallId = String(last.toolCallId || last.raw?.toolCallId || "");
-  if (!toolCallId) return true;
-  for (let index = messages.length - 2; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (!isAssistantMessage(message)) continue;
-    if (assistantHasTextAfterToolCall(message, toolCallId)) return false;
-    if (toolCallIndex(rawContent(message), toolCallId) >= 0) return true;
-  }
-  return true;
-}
-
-function transcriptRuntimeState(messages: any[], isStreaming?: boolean): TranscriptRuntimeState {
-  if (isStreaming || messages.length === 0) return {};
-  const last = messages[messages.length - 1];
-  if (trailingToolResultLooksIncomplete(messages)) {
-    const toolName = String(last.toolName || last.raw?.toolName || "tool");
-    return {
-      incomplete: {
-        reason: "toolResult",
-        text: "Response incomplete",
-        body: `The turn ended after the ${toolName} tool returned, before the assistant wrote a final response.`,
-      },
-    };
-  }
-  if (isAssistantMessage(last) && assistantStopReason(last) === "aborted") {
-    return {
-      incomplete: {
-        reason: "aborted",
-        text: "Response incomplete",
-        body: "The assistant response was interrupted before the turn completed.",
-      },
-    };
-  }
-
-  let firstTrailingRetryError = messages.length;
-  while (firstTrailingRetryError > 0 && retryableAssistantErrorInfo(messages[firstTrailingRetryError - 1])) firstTrailingRetryError -= 1;
-  const trailingGroup = messages.slice(firstTrailingRetryError).map((message) => retryableAssistantErrorInfo(message)).filter(Boolean) as Array<{ text: string; body: string; raw: string }>;
-  if (trailingGroup.length >= 2) {
-    const lastError = trailingGroup[trailingGroup.length - 1];
-    return {
-      terminalFailure: {
-        text: lastError.text,
-        body: retryErrorGroupBody(trailingGroup) || lastError.body,
-        raw: lastError.raw,
-        attempts: trailingGroup.length,
-      },
-    };
-  }
-  return {};
 }
 
 export function createMessageList(options: {
@@ -877,9 +722,8 @@ export function createMessageList(options: {
 
   function addMessage(role: Role, text: string, extraClass = "", images: AttachedImage[] = [], metadata: MessageMetadata = {}) {
     invalidatePendingRefreshes();
-    const div = document.createElement("div");
     const entryId = metadata.entryId?.trim();
-    if (entryId) div.dataset.entryId = entryId;
+    const { element: div, body } = createMessagePresentation(role, extraClass, entryId);
     if (role === "user") currentAssistantResponseKey = "";
     if (role === "assistant") {
       assignAssistantResponseKey(div, entryId, metadata.responseKey);
@@ -887,9 +731,6 @@ export function createMessageList(options: {
     const collapsible = shouldCollapseMessage(text);
     div.className = `message ${role} ${extraClass}${collapsible ? ` collapsible${role === "assistant" ? "" : " collapsed"}` : ""}`.trim();
     if (role === "assistant") assistantMessageText.set(div, text);
-    const body = document.createElement("div");
-    body.className = "body";
-
     const renderedQuoteReplies = role === "user" && quoteReplies?.renderSubmittedMessage(body, text, images);
     const standardAttachments = images.filter((attachment) => attachment.type !== "quote-reply");
     const renderUserText = (container: HTMLElement, value: string) => {
@@ -1082,20 +923,6 @@ export function createMessageList(options: {
     return div;
   }
 
-  function renderThinkingBody(body: HTMLElement, text: string) {
-    body.replaceChildren();
-    for (const segment of thinkingTextSegments(text)) {
-      if (segment.type === "heading") {
-        const heading = document.createElement("strong");
-        heading.className = "toolCardThinkingHeading";
-        heading.textContent = segment.text;
-        body.append(heading);
-      } else {
-        body.append(document.createTextNode(segment.text));
-      }
-    }
-  }
-
   function updateThinkingCardText(card: HTMLDivElement, text: string, streaming = false) {
     thinkingCardRawText.set(card, text);
     const displayText = cleanThinkingText(text);
@@ -1143,32 +970,9 @@ export function createMessageList(options: {
 
   function addThinkingCard(text: string, streaming = false) {
     invalidatePendingRefreshes();
-    const card = document.createElement("div");
-    card.className = `toolCard toolCard--thinking${streaming ? " toolCard--thinkingStreaming" : ""}`;
+    const { element: card, header, body, toggle } = createThinkingPresentation(text, streaming);
+    const expandToggle = toggle!;
     setActivityCardMetadata(card, { key: `thinking:${thinkingSerial++}` });
-
-    const header = document.createElement("div");
-    header.className = "toolCardHeader";
-
-    const icon = document.createElement("span");
-    icon.className = "toolCardIcon";
-    icon.setAttribute("aria-hidden", "true");
-
-    const label = document.createElement("span");
-    label.className = "toolCardLabel";
-
-    const name = document.createElement("span");
-    name.className = "toolCardName";
-    name.textContent = "thinking";
-
-    const subtitle = document.createElement("span");
-    subtitle.className = "toolCardSubtitle";
-
-    label.append(name, subtitle);
-
-    const expandToggle = document.createElement("button");
-    expandToggle.type = "button";
-    expandToggle.className = "toolCardExpandToggle";
     updateThinkingCompactToggle(expandToggle, true);
     expandToggle.addEventListener("click", (event) => {
       event.stopPropagation();
@@ -1181,13 +985,6 @@ export function createMessageList(options: {
       setThinkingCompactCollapsed(card, !card.classList.contains("toolCard--compactCollapsed"));
     });
 
-    header.append(icon, label, expandToggle);
-
-    const body = document.createElement("pre");
-    body.className = `toolCardBody${!streaming && (text.length > 1200 || text.split("\n").length > 16) ? " collapsed" : ""}`;
-
-    card.append(header, body);
-    setThinkingCompactCollapsed(card, true);
     updateThinkingCardText(card, text, streaming);
 
     if (body.classList.contains("collapsed")) {
@@ -1396,35 +1193,6 @@ export function createMessageList(options: {
     addToolHistoryCard(toolName, isError, message, argsOverride || message.toolArgs);
   }
 
-  type AssistantPart =
-    | { kind: "text"; key: string; text: string }
-    | { kind: "thinking"; text: string }
-    | { kind: "tool"; call: ToolCallSummary };
-
-  // One canonical part plan drives both retention selection and actual rendering.
-  function assistantParts(message: MessageDto): AssistantPart[] {
-    if (message.role !== "assistant" || message.isError) return [];
-    const content = rawContent(message);
-    const text = messageText(message);
-    if (!Array.isArray(content)) return text ? [{ kind: "text", key: "fallback", text }] : [];
-    const parts: AssistantPart[] = [];
-    content.forEach((part, index) => {
-      const thinking = partThinkingText(part);
-      const textPart = partText(part);
-      const call = toolCallFromPart(part);
-      if (thinking) parts.push({ kind: "thinking", text: thinking });
-      else if (textPart) parts.push({ kind: "text", key: `part:${index}`, text: textPart });
-      else if (call) parts.push({ kind: "tool", call });
-    });
-    const joined = content.map(partText).filter(Boolean).join("\n");
-    if (!parts.length && text) parts.push({ kind: "text", key: "fallback", text });
-    else if (text && joined && text !== joined && text.startsWith(joined)) {
-      const suffix = text.slice(joined.length).trim();
-      if (suffix) parts.push({ kind: "text", key: "suffix", text: suffix });
-    }
-    return parts;
-  }
-
   function renderAssistantMessageParts(message: Extract<MessageDto, { role: "assistant" }>, options: {
     addToolHistoryCard: AddToolHistoryCard;
     addPendingToolCard: AddPendingToolCard;
@@ -1437,13 +1205,8 @@ export function createMessageList(options: {
     const { addToolHistoryCard, addPendingToolCard, addRuntimeErrorCard, completedToolResults, renderedToolResultIds, isStreaming, renderText } = options;
     const text = messageText(message);
 
-    if (message.isError) {
-      const raw = message.raw && typeof message.raw === "object" ? message.raw as Record<string, unknown> : undefined;
-      const errorMessage = (message as unknown as Record<string, unknown>).errorMessage;
-      const rawError = typeof raw?.errorMessage === "string" ? raw.errorMessage : typeof errorMessage === "string" ? errorMessage : text;
-      addRuntimeErrorCard({ title: "assistant error", subtitle: text, technicalDetails: distinctAssistantErrorBody(rawError, text) });
-      return;
-    }
+    const plan = messagePresentation(message);
+    if (plan.kind === "runtime-error") { addRuntimeErrorCard(plan); return; }
 
     for (const part of assistantParts(message)) {
       if (part.kind === "thinking") {
@@ -1478,6 +1241,8 @@ export function createMessageList(options: {
     renderText?: (text: string, key: string) => void;
   }) {
     const { addToolHistoryCard, addPendingToolCard, addRuntimeErrorCard, completedToolResults, renderedToolResultIds, isStreaming, renderText } = options;
+    const presentation = messagePresentation(message);
+    if (presentation.kind === "hidden") return;
     switch (message.role) {
       case "toolResult": {
         const id = message.toolCallId;
@@ -1494,21 +1259,22 @@ export function createMessageList(options: {
         renderAssistantMessageParts(message, { addToolHistoryCard, addPendingToolCard, addRuntimeErrorCard, completedToolResults, renderedToolResultIds, isStreaming, renderText });
         return;
       case "user": {
-        const text = messageText(message);
+        if (presentation.kind !== "prose") return;
+        const text = presentation.text;
         const attachments = message.attachments || imagesFromRawContent(rawContent(message));
-        if (text || attachments.length) addMessage("user", text, message.isError ? "error" : "", attachments, { entryId: message.entryId, parentEntryId: message.parentEntryId, timestamp: message.timestamp });
+        if (text || attachments.length) addMessage("user", text, presentation.extraClass, attachments, { entryId: message.entryId, parentEntryId: message.parentEntryId, timestamp: message.timestamp });
         return;
       }
       case "system":
       case "unknown": {
         const text = messageText(message);
-        if (text) addMessage("system", text, message.isError ? "error" : "", [], { entryId: message.entryId });
+        if (text && presentation.kind === "prose") addMessage("system", presentation.text, presentation.extraClass, [], { entryId: message.entryId });
         return;
       }
       case "compactionSummary":
       case "branchSummary": {
         const text = messageText(message);
-        if (text) addMessage("system", text, message.role === "compactionSummary" ? "compaction" : "", [], { entryId: message.entryId });
+        if (text && presentation.kind === "prose") addMessage("system", presentation.text, presentation.extraClass, [], { entryId: message.entryId });
         return;
       }
       case "custom": {
@@ -1586,13 +1352,12 @@ export function createMessageList(options: {
       }
       for (let index = 0; index < allMessages.length; index += 1) {
         const message = allMessages[index];
-        const retryGroup = retryableAssistantErrorGroup(allMessages, index);
-        if (retryGroup.length >= 2) {
-          index += retryGroup.length - 1;
-          if (index === allMessages.length - 1) continue;
-          const lastError = retryGroup[retryGroup.length - 1];
+        const retryGroup = retryGroupPresentation(allMessages, index);
+        if (retryGroup) {
+          index += retryGroup.count - 1;
+          if (retryGroup.trailing) continue;
           const previousLast = messagesEl.lastElementChild;
-          addRuntimeErrorCard({ title: "assistant error", subtitle: `${lastError.text} · retried ${retryGroup.length} attempts`, technicalDetails: retryErrorGroupBody(retryGroup) });
+          addRuntimeErrorCard(retryGroup.presentation);
           let added = previousLast ? previousLast.nextElementSibling : messagesEl.firstElementChild;
           while (added) { if (added instanceof HTMLElement) orderedNodes.push(added); added = added.nextElementSibling; }
           continue;

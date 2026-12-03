@@ -1,6 +1,7 @@
+import { minimalActivityLabel, planMinimalActivity, type MinimalActivityItem } from "../../server/shared/minimalActivity.js";
 import { isMinimalDensity } from "../app/appearance.js";
 import { iconElement } from "../app/icons.js";
-import { createSessionRefChip, maxSessionRefs, type SessionRef } from "../app/sessionRefs.js";
+import { createSessionRefChip, createSessionRefPresentation, maxSessionRefs, type SessionRef } from "../app/sessionRefs.js";
 
 /** Explicit render metadata, not a parser for tool output or referenced-session state. */
 export type ActivityCardMetadata = { key?: string; refs?: readonly SessionRef[] };
@@ -31,6 +32,54 @@ export function activitySessionRefs(cards: readonly ActivityCardMetadata[]): Ses
     if (!refs.has(ref.sessionId) && refs.size < maxSessionRefs) refs.set(ref.sessionId, ref);
   }
   return [...refs.values()];
+}
+
+export function createActivitySessionRef(ref: SessionRef, readonly = true, openSession?: (sessionId: string) => void) {
+  const link = readonly ? createSessionRefPresentation(ref) : createSessionRefChip(ref, { openSession });
+  link.className = "activitySessionLink"; link.textContent = ref.name || ref.sessionId.slice(-8); link.dataset.status = ref.status || "referenced";
+  if (!readonly) { link.title = `Open session ${ref.name || ref.sessionId}${ref.status ? ` · ${ref.status}` : ""}`; link.setAttribute("aria-label", link.title); }
+  return link;
+}
+
+/** Shared minimal-mode structure; passive surfaces never install its controller. */
+export function createActivitySummaryPresentation(readonly = false) {
+  const element = document.createElement("div"); element.className = "activitySummary"; element.dataset.activityGroup = "true";
+  const header = document.createElement("div"); header.className = "activitySummaryHeader";
+  const toggle = document.createElement(readonly ? "span" : "button"); toggle.className = "activitySummaryToggle";
+  if (toggle instanceof HTMLButtonElement) toggle.type = "button";
+  const label = document.createElement("span");
+  const status = document.createElement("span"); status.className = "activitySummaryStatus";
+  const body = document.createElement("div"); body.className = "activitySummaryBody";
+  toggle.append(label, status); header.append(toggle); element.append(header, body);
+  return { element, header, toggle, label, status, body };
+}
+function minimalItem(node: HTMLElement): MinimalActivityItem {
+  return { kind: node.matches(".toolCard:not(.runtimeErrorCard)") ? node.classList.contains("toolCard--thinking") ? "thinking" : "tool" : "boundary", error: node.classList.contains("toolCard--error"), running: node.matches(".toolCard--running, .toolCard--thinkingStreaming"), ...(node.dataset.minimalActive !== undefined ? { defaultActive: node.dataset.minimalActive === "true" } : {}) };
+}
+export function activitySummaryLabel(cards: readonly HTMLElement[]) { return minimalActivityLabel(cards.map(minimalItem)); }
+
+/** Minimal presentation only: no listeners, observers, menus or disclosure state. */
+export function renderReadonlyActivitySummaries(surface: HTMLElement, streaming = false) {
+  const flat = Array.from(surface.children) as HTMLElement[];
+  const plan = planMinimalActivity(flat.map(minimalItem), streaming);
+  const runs = plan.map(group => flat.slice(group.start, group.end));
+  const summaries = new Map<HTMLElement, HTMLElement>();
+  const grouped = new Set(runs.flat());
+  for (let index = 0; index < runs.length; index++) {
+    const cards = runs[index]; const group = plan[index];
+    const view = createActivitySummaryPresentation(true);
+    view.label.textContent = group.label; view.status.textContent = group.active ? "running" : "";
+    const refs = activitySessionRefs(cards.map(card => metadata.get(card) || {}));
+    if (refs.length) {
+      const links = document.createElement("div"); links.className = "activitySessionRefs"; links.setAttribute("aria-label", "Referenced sessions"); links.append(iconElement("git-branch"));
+      for (const ref of refs) links.append(createActivitySessionRef(ref));
+      view.header.append(links);
+    }
+    view.element.classList.toggle("activitySummary--collapsed", !group.active);
+    view.body.hidden = !group.active; view.body.append(...cards);
+    summaries.set(cards[0], view.element);
+  }
+  surface.replaceChildren(...flat.flatMap(node => summaries.has(node) ? [summaries.get(node)!] : grouped.has(node) ? [] : [node]));
 }
 
 type Group = {
@@ -99,13 +148,7 @@ export function createActivitySummaries(options: {
   }
 
   function sessionLink(ref: SessionRef) {
-    const link = createSessionRefChip(ref, { openSession, className: "activitySessionLink" });
-    link.textContent = ref.name || ref.sessionId.slice(-8);
-    // A reference proves participation, not that the referenced session is running now.
-    link.dataset.status = ref.status || "referenced";
-    link.title = `Open session ${ref.name || ref.sessionId}${ref.status ? ` · ${ref.status}` : ""}`;
-    link.setAttribute("aria-label", link.title);
-    return link;
+    return createActivitySessionRef(ref, false, openSession) as HTMLAnchorElement;
   }
 
   function renderSessionRefs(group: Group) {
@@ -186,28 +229,16 @@ export function createActivitySummaries(options: {
   }
 
   function createGroup(): Group {
-    const element = document.createElement("div");
-    element.className = "activitySummary";
-    element.dataset.activityGroup = "true";
-    const header = document.createElement("div");
-    header.className = "activitySummaryHeader";
-    const toggle = document.createElement("button");
-    toggle.type = "button";
-    toggle.className = "activitySummaryToggle";
-    const label = document.createElement("span");
-    const status = document.createElement("span");
-    status.className = "activitySummaryStatus";
-    toggle.append(label, status);
+    const presentation = createActivitySummaryPresentation();
+    const { element, header, label, status, body } = presentation;
+    const toggle = presentation.toggle as HTMLButtonElement;
     const sessionRefs = document.createElement("div");
     sessionRefs.className = "activitySessionRefs";
     sessionRefs.setAttribute("role", "navigation");
     sessionRefs.setAttribute("aria-label", "Sessions referenced by these tools");
-    const body = document.createElement("div");
-    body.className = "activitySummaryBody";
     body.id = `activity-cards-${++nextId}`;
     toggle.setAttribute("aria-controls", body.id);
-    header.append(toggle, sessionRefs);
-    element.append(header, body);
+    header.append(sessionRefs);
     const group: Group = { element, header, toggle, label, status, sessionRefs, body, cards: [], refsKey: "" };
     toggle.addEventListener("click", () => {
       const open = toggle.getAttribute("aria-expanded") !== "true";
@@ -220,29 +251,24 @@ export function createActivitySummaries(options: {
     return group;
   }
 
-  function eligible(node: HTMLElement) {
-    return node.matches(".toolCard:not(.runtimeErrorCard):not(.toolCard--error)");
-  }
-
   function reconcile() {
     if (paused || (!isMinimalDensity() && groups.size === 0)) return;
     const flat = Array.from(messagesEl.children).flatMap(node => {
       const known = [...groups].find(group => group.element === node);
       return known ? Array.from(known.body.children) as HTMLElement[] : [node as HTMLElement];
     });
-    const runs = isMinimalDensity() ? consecutiveActivity(flat, eligible) : [];
+    const plan = isMinimalDensity() ? planMinimalActivity(flat.map(minimalItem), options.isStreaming()) : [];
+    const runs = plan.map(group => flat.slice(group.start, group.end));
     const desired = new Map<HTMLElement, Group>();
     const activeGroups = new Set<Group>();
-    for (const cards of runs) {
+    for (let index = 0; index < runs.length; index++) {
+      const cards = runs[index];
       const existing = [...groups].find(group => group.cards[0] === cards[0]);
       const group = existing || createGroup();
       group.cards = cards;
-      const thinking = cards.filter(card => card.classList.contains("toolCard--thinking")).length;
-      const tools = cards.length - thinking;
-      const label = [tools ? `${tools} tool${tools === 1 ? "" : "s"}` : "", thinking ? `${thinking} thinking` : ""].filter(Boolean).join(" · ");
+      const label = plan[index].label;
       if (group.label.textContent !== label) group.label.textContent = label;
-      const active = cards.some(card => card.matches(".toolCard--running, .toolCard--thinkingStreaming"))
-        || (options.isStreaming() && flat[flat.length - 1] === cards[cards.length - 1]);
+      const active = plan[index].active;
       const status = active ? "running" : "";
       if (group.status.textContent !== status) group.status.textContent = status;
       const choice = cards.map(key).map(id => id ? choices.get(id) : undefined).filter(Boolean)
