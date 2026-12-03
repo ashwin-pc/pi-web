@@ -8,6 +8,7 @@ import { API, MODEL, PROVIDER, TOOLS, scriptedProviderMetadataConfig, ScriptedCo
 import { isMarkdownScenario, streamingMarkdownFixtureBlocks, markdownRead, markdownToolCallId, markdownChunks, markdownChunkDelay, markdownBoundaryDelay, assertBuiltinReadTools, assertMarkdownReadCall, assertMarkdownReadPhase } from "./scriptedProviderMarkdown.js";
 
 import { isRevealScenario, revealPlans, revealFinal, revealChunk } from "./scriptedProviderReveal.js";
+import { isNextFourScenario, nextFourRead, nextFourText, nextFourChunks, nextFourChunkDelay, nextFourReadDelay, nextFourToolCallId, assertNextFourReadCall, assertNextFourReadPhase, assertNextFourContext, assertNextFourInput, assertNextFourSignal, assertEmptyPublicCommands } from "./scriptedProviderNextFour.js";
 
 import { isAttachmentScenario, attachmentPlans, attachmentReportOutput } from "./scriptedProviderAttachments.js";
 import { inspectOwnedAttachment } from "./scriptedProviderControl.js";
@@ -186,7 +187,8 @@ export function makeScriptedStream(control: ScriptedControl) {
         if (item.role === "system" && ((item.toolsAdded?.length ?? 0) > 32 || (item.toolsRemoved?.length ?? 0) > 32)) throw new Error("Context tool declaration bound");
       }
       const names = getCurrentTools(context.messages).map(tool => tool.name);
-      if (isMarkdownScenario(control.binding(sessionId).scenario) && control.has(sessionId, 2, "input")) {
+      const scenario = control.binding(sessionId).scenario;
+      if ((isMarkdownScenario(scenario) && control.has(sessionId, 2, "input")) || (isNextFourScenario(scenario) && nextFourRead(scenario))) {
         if (names.length !== 1 || names[0] !== "read") throw new Error("Wrong Markdown model tools");
       } else assertFixtureTools(names);
       lease = control.acquire(sessionId); // Synchronous, including exclusive durable key, before hook/await.
@@ -201,6 +203,12 @@ export function makeScriptedStream(control: ScriptedControl) {
         const lastUser = users.at(-1);
         const expected = control.expectedInput(sessionId, request);
         if (!lastUser || text(lastUser.content) !== expected) throw new Error("Unexpected context marker");
+        if (isNextFourScenario(binding.scenario)) {
+          assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
+          assertNextFourContext(context.messages, binding.scenario, request, sessionId, { provider: PROVIDER, model: MODEL, api: API });
+          if (request === 2 && (!control.has(sessionId, 1, "sdk-tool-end") || !control.has(sessionId, 1, "read-boundary"))) throw new Error("Missing actual next-four builtin read");
+          control.mark(sessionId, request, "context");
+        }
         if (isQueueScenario(binding.scenario)) {
           assertQueuedContext(context.messages, request, binding.scenario);
           if (request > 1) {
@@ -233,7 +241,8 @@ export function makeScriptedStream(control: ScriptedControl) {
             control.mark(sessionId, request, "context");
           }
         }
-        let finalText: string = (isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final
+        let finalText: string = isNextFourScenario(binding.scenario) ? nextFourText(binding.scenario, request)
+          : (isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final
           : isMarkdownScenario(binding.scenario) ? streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1]
           : isAttachmentScenario(binding.scenario) && request === 2 ? attachmentReportOutput : plan.final;
         if (isQuoteScenario(binding.scenario) && request > 1) control.mark(sessionId, request, "context");
@@ -263,8 +272,10 @@ export function makeScriptedStream(control: ScriptedControl) {
         const payload = { text: finalText };
         const replacement = await payloadHook(options, payload, model, control.remaining());
         finalText = payloadText(replacement === undefined ? payload : replacement,
-          (binding.scenario === "streamFollow" || isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final.length
+          isNextFourScenario(binding.scenario) ? nextFourText(binding.scenario, request).length
+            : (binding.scenario === "streamFollow" || isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final.length
             : isMarkdownScenario(binding.scenario) ? streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1].length : 512);
+        if (isNextFourScenario(binding.scenario) && finalText !== nextFourText(binding.scenario, request)) throw new Error("Next-four immutable payload replacement refused");
         if (isMarkdownScenario(binding.scenario) && finalText !== (request === 1 ? streamFollowSeed.final : streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1])) throw new Error("Rich immutable payload replacement refused");
         if (isAttachmentScenario(binding.scenario) && finalText !== (request === 2 ? attachmentReportOutput : "Mock response.")) throw new Error("Finite pointer payload replacement refused");
         if (isRevealScenario(binding.scenario) && finalText !== revealFinal(binding.scenario)) throw new Error("Finite reveal payload replacement refused");
@@ -289,7 +300,28 @@ export function makeScriptedStream(control: ScriptedControl) {
           await control.waitGate(sessionId, request, "model", options?.signal); checkSignal(options?.signal);
           stream.push({ type: "thinking_end", contentIndex: 0, content: thought.thinking, partial: output }); thinkingOpen = false;
         }
-        if (isRevealScenario(binding.scenario)) {
+        if (isNextFourScenario(binding.scenario)) {
+          if (binding.scenario === "interleavingRead" && request === 2) await markdownWait(nextFourChunkDelay(binding.scenario, request, 0), control, options?.signal);
+          const block = { type: "text" as const, text: "" }; output.content.push(block); textOpen = true;
+          stream.push({ type: "text_start", contentIndex: 0, partial: output });
+          const chunks = nextFourChunks(binding.scenario, request);
+          for (let index = 0; index < chunks.length; index++) {
+            const delta = chunks[index]!;
+            checkSignal(options?.signal); control.remaining(); block.text += delta;
+            stream.push({ type: "text_delta", contentIndex: 0, delta, partial: output });
+            if (binding.scenario === "collapsePaced") await markdownWait(nextFourChunkDelay(binding.scenario, request, index), control, options?.signal);
+          }
+          stream.push({ type: "text_end", contentIndex: 0, content: block.text, partial: output }); textOpen = false;
+          if (binding.scenario === "interleavingRead") await markdownWait(nextFourChunkDelay(binding.scenario, request, 0), control, options?.signal);
+          const read = nextFourRead(binding.scenario);
+          if (read && request === 1) {
+            const toolCall: ToolCall = { type: "toolCall", id: nextFourToolCallId(sessionId), name: "read", arguments: {} };
+            output.content.push(toolCall); stream.push({ type: "toolcall_start", contentIndex: 1, partial: output });
+            toolCall.arguments = { path: read.path };
+            stream.push({ type: "toolcall_delta", contentIndex: 1, delta: JSON.stringify(toolCall.arguments), partial: output });
+            stream.push({ type: "toolcall_end", contentIndex: 1, toolCall, partial: output }); output.stopReason = "toolUse";
+          } else output.stopReason = "stop";
+        } else if (isRevealScenario(binding.scenario)) {
           const block = { type: "text" as const, text: "" }; output.content.push(block); textOpen = true;
           stream.push({ type: "text_start", contentIndex: 0, partial: output });
           for (let index = 0; index < revealPlans[binding.scenario].chunks.length; index++) {
@@ -381,7 +413,7 @@ export function makeScriptedStream(control: ScriptedControl) {
 }
 
 export function fixtureInputGuard(
-  pi: Pick<ExtensionAPI, "getActiveTools" | "getSessionName"> & Partial<Pick<ExtensionAPI, "setActiveTools" | "getAllTools">>,
+  pi: Pick<ExtensionAPI, "getActiveTools" | "getSessionName"> & Partial<Pick<ExtensionAPI, "setActiveTools" | "getAllTools" | "getCommands">>,
   control: ScriptedControl,
   event: InputEvent,
   ctx: Pick<ExtensionContext, "model" | "isIdle"> & { cwd?: string; sessionManager: Pick<ExtensionContext["sessionManager"], "getSessionId"> },
@@ -391,6 +423,17 @@ export function fixtureInputGuard(
     assertFixtureModel(ctx.model);
     const binding = control.binding(id);
     if (pi.getSessionName() !== binding.name || event.images?.length) return { action: "handled" };
+    if (isNextFourScenario(binding.scenario)) {
+      if (event.source !== "interactive" || event.streamingBehavior !== undefined || control.busy(id) || !ctx.isIdle() || control.has(id, 1, "input")) return { action: "handled" };
+      control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.());
+      assertNextFourInput(binding.scenario, event.text); assertFixtureTools(pi.getActiveTools());
+      if (nextFourRead(binding.scenario)) {
+        if (!pi.getAllTools || !pi.setActiveTools) return { action: "handled" };
+        assertBuiltinReadTools(["read"], pi.getAllTools());
+        pi.setActiveTools(["read"]); assertBuiltinReadTools(pi.getActiveTools(), pi.getAllTools());
+      }
+      control.mark(id, 1, "input"); return { action: "continue" };
+    }
     if (isMarkdownScenario(binding.scenario)) {
       if (event.streamingBehavior !== undefined || control.busy(id) || !ctx.isIdle() || control.has(id, 2, "input")) return { action: "handled" };
       assertFixtureTools(pi.getActiveTools());
@@ -445,7 +488,7 @@ export function fixtureInputGuard(
   }
 }
 
-export type ScriptedRegistrationAPI = Pick<ExtensionAPI, "registerTool" | "on" | "setActiveTools" | "getActiveTools" | "getSessionName"> & Partial<Pick<ExtensionAPI, "getAllTools">> & {
+export type ScriptedRegistrationAPI = Pick<ExtensionAPI, "registerTool" | "on" | "setActiveTools" | "getActiveTools" | "getSessionName"> & Partial<Pick<ExtensionAPI, "getAllTools" | "getCommands">> & {
   registerProvider(name: string, config: ProviderConfig): void;
 };
 export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: ScriptedControl): void {
@@ -472,27 +515,38 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
     } }));
   pi.on("tool_call", async (event, ctx) => {
     const id = ctx.sessionManager.getSessionId(); const binding = control.binding(id);
-    if (!isMarkdownScenario(binding.scenario)) return;
+    const nextRead = isNextFourScenario(binding.scenario) ? nextFourRead(binding.scenario) : undefined;
+    if (!isMarkdownScenario(binding.scenario) && !nextRead) return;
     assertFixtureModel(ctx.model); assertBuiltinReadTools(pi.getActiveTools(), pi.getAllTools?.() ?? []);
-    assertMarkdownReadCall(binding.scenario, id, event.toolName, event.toolCallId, event.input);
+    const read = nextRead ?? markdownRead; const request = nextRead ? 1 : 2;
+    if (isNextFourScenario(binding.scenario)) assertNextFourReadCall(binding.scenario, id, event.toolName, event.toolCallId, event.input);
+    else assertMarkdownReadCall(binding.scenario, id, event.toolName, event.toolCallId, event.input);
     const workspace = join(dirname(control.root), "workspace");
-    const directory = lstatSync(join(workspace, "src")); const file = lstatSync(join(workspace, markdownRead.path));
+    const directory = lstatSync(join(workspace, "src")); const file = lstatSync(join(workspace, read.path));
     if (ctx.cwd !== workspace || realpathSync(workspace) !== workspace || realpathSync(join(workspace, "src")) !== join(workspace, "src")
       || !directory.isDirectory() || directory.isSymbolicLink() || directory.uid !== control.identity.uid || (directory.mode & 0o777) !== 0o700
       || !file.isFile() || file.isSymbolicLink() || file.uid !== control.identity.uid || file.dev !== directory.dev || file.nlink !== 1
-      || (file.mode & 0o777) !== 0o600 || file.size !== Buffer.byteLength(markdownRead.contents)) throw new Error("Owned native read file/cwd refused");
+      || (file.mode & 0o777) !== 0o600 || file.size !== Buffer.byteLength(read.contents)) throw new Error("Owned native read file/cwd refused");
     if (pi.getSessionName() !== binding.name) throw new Error("Native read name refused");
-    assertMarkdownReadPhase({ input: control.has(id, 2, "input"), done: control.has(id, 2, "done"),
-      claimed: control.has(id, 2, "read-admitted"), error: control.has(id, 2, "error"), aborted: control.has(id, 2, "aborted") });
-    control.mark(id, 2, "read-admitted"); // One immutable claim BEFORE await; NOT a tool result.
-    // Public tool_call exposes no AbortSignal. This fixed original boundary wait is bounded, NOT claimed preemptible.
-    await markdownWait(markdownBoundaryDelay(binding.scenario), control);
-    control.mark(id, 2, "read-boundary"); // SDK proceeds to its untouched builtin implementation.
+    const phase = { input: control.has(id, request, "input"), done: control.has(id, request, "done"),
+      claimed: control.has(id, request, "read-admitted"), error: control.has(id, request, "error"), aborted: control.has(id, request, "aborted") };
+    if (isNextFourScenario(binding.scenario)) assertNextFourReadPhase(phase); else assertMarkdownReadPhase(phase);
+    control.mark(id, request, "read-admitted"); // One immutable claim BEFORE await; NOT a tool result.
+    // Public tool_call exposes no AbortSignal. This fixed boundary is bounded, NOT claimed preemptible.
+    let delay: number;
+    if (isNextFourScenario(binding.scenario)) delay = nextFourReadDelay(binding.scenario);
+    else if (isMarkdownScenario(binding.scenario)) delay = markdownBoundaryDelay(binding.scenario);
+    else throw new Error("Unknown finite builtin read boundary");
+    await markdownWait(delay, control);
+    control.mark(id, request, "read-boundary"); // SDK proceeds to its untouched builtin implementation.
   });
   pi.on("tool_execution_start", (event, ctx) => {
     const id = ctx.sessionManager.getSessionId();
     const binding = control.binding(id);
-    if (isMarkdownScenario(binding.scenario)) {
+    if (isNextFourScenario(binding.scenario) && nextFourRead(binding.scenario)) {
+      assertNextFourReadCall(binding.scenario, id, event.toolName, event.toolCallId, event.args);
+      control.mark(id, 1, "sdk-tool-start");
+    } else if (isMarkdownScenario(binding.scenario)) {
       assertMarkdownReadCall(binding.scenario, id, event.toolName, event.toolCallId, event.args);
       control.mark(id, 2, "sdk-tool-start");
     } else if (event.toolCallId === `fixture-${id}` && TOOLS.some(name => name === event.toolName)) control.mark(id, 1, "sdk-tool-start");
@@ -503,7 +557,12 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
   });
   pi.on("tool_execution_end", (event, ctx) => {
     const id = ctx.sessionManager.getSessionId(); const binding = control.binding(id);
-    if (isMarkdownScenario(binding.scenario)) {
+    if (isNextFourScenario(binding.scenario) && nextFourRead(binding.scenario)) {
+      const read = nextFourRead(binding.scenario)!;
+      if (event.toolName !== "read" || event.toolCallId !== nextFourToolCallId(id) || event.isError || event.result.content.length !== 1
+        || event.result.content[0]?.type !== "text" || event.result.content[0].text !== read.contents || !control.has(id, 1, "read-boundary")) throw new Error("Actual next-four native read end refused");
+      control.mark(id, 1, "sdk-tool-end");
+    } else if (isMarkdownScenario(binding.scenario)) {
       if (event.toolName !== "read" || event.toolCallId !== markdownToolCallId(id) || event.isError || event.result.content.length !== 1
         || event.result.content[0]?.type !== "text" || event.result.content[0].text !== markdownRead.contents || !control.has(id, 2, "read-boundary")) throw new Error("Actual native read end refused");
       control.mark(id, 2, "sdk-tool-end");
@@ -511,6 +570,7 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
   });
   pi.on("session_start", (_event, ctx) => {
     const id = ctx.sessionManager.getSessionId(); control.mark(id, 1, "session-start-entered");
+    control.recordStartupCommands(id, pi.getCommands?.());
     const model = ctx.model; control.mark(id, 1, `startup-model-${fixtureModelState(model)}`);
     pi.setActiveTools([...TOOLS]); assertFixtureTools(pi.getActiveTools()); control.mark(id, 1, "startup-tools-verified"); assertFixtureModel(ctx.model);
     control.loaded(id, realpathSync(fileURLToPath(import.meta.url)));
