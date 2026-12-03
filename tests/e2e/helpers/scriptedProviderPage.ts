@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import { ScriptedProviderHostApp, record } from "../../fixtures/scriptedProviderHostApp.js";
-import { quotePlans, quoteAttachments, type QuoteScenario, type Binding, type Scenario, type RuntimeScenario } from "../../fixtures/scriptedProviderControl.js";
+import { quotePlans, quoteAttachments, type QuoteScenario, type Binding, type Scenario, type RuntimeScenario, type MessageActionsScenario } from "../../fixtures/scriptedProviderControl.js";
 import { seedSessionUiState } from "./sessionUiState.js";
 
 import { isMarkdownScenario, type MarkdownScenario } from "../../fixtures/scriptedProviderMarkdown.js";
@@ -37,6 +37,26 @@ export class ScriptedProviderPage {
 
   static async open(app: ScriptedProviderHostApp, page: Page, scenario: Scenario, settings: LegacyBrowserSettings): Promise<ScriptedProviderPage> {
     return this.openWith(app, page, settings, async () => ({ binding: scenario === "streamFollow" ? await app.prepareStreamFollow() : await app.create(scenario) }));
+  }
+
+  static async openProviderError(app: ScriptedProviderHostApp, page: Page, density: "compact" | "comfortable"): Promise<{
+    owner: ScriptedProviderPage; binding: Binding; drainAndVerify(): Promise<void>;
+  }> {
+    if (density !== "compact" && density !== "comfortable") throw new Error("Unknown provider error density");
+    const owner = await this.openWith(app, page, "markdown", async () => ({
+      binding: await app.create("providerErrorTree"),
+      beforeNavigate: async () => {
+        if (density === "compact") {
+          const response = await page.request.patch(`${app.listenerReceipt.origin}/api/settings`, { headers: app.mutationHeaders, data: { appearance: { density: "compact" } } });
+          expect(response.status()).toBe(200); await response.dispose();
+        }
+      },
+    }));
+    return { owner, binding: owner.binding, drainAndVerify: () => app.providerErrorTreeDrain(owner.binding) };
+  }
+  static async openMessageActions(app: ScriptedProviderHostApp, page: Page, scenario: MessageActionsScenario): Promise<{ owner: ScriptedProviderPage; binding: Binding }> {
+    const owner = await this.openWith(app, page, "markdown", async () => ({ binding: await app.prepareMessageActions(scenario) }));
+    return { owner, binding: owner.binding };
   }
 
   static async openMarkdown(app: ScriptedProviderHostApp, page: Page, scenario: MarkdownScenario): Promise<ScriptedProviderPage> {

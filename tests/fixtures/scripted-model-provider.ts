@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAssistantMessageEventStream, getCurrentTools, Type, type AssistantMessage, type Model, type Api, type TranscriptContext, type SimpleStreamOptions, type ToolCall } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI, type ExtensionContext, type InputEvent, type InputEventResult, type ProviderConfig } from "@earendil-works/pi-coding-agent";
-import { API, MODEL, PROVIDER, TOOLS, scriptedProviderMetadataConfig, ScriptedControl, verifyScriptedControlOwner, checkSignal, plans, seededPlan, inputForRequest, isQueueScenario, isQuoteScenario, quotePlans, adjacentTextParts, streamFollowSeed, sessionKey, type Scenario, type AttemptReceipt } from "./scriptedProviderControl.js";
+import { API, MODEL, PROVIDER, TOOLS, scriptedProviderMetadataConfig, ScriptedControl, verifyScriptedControlOwner, checkSignal, plans, seededPlan, inputForRequest, isQueueScenario, isQuoteScenario, quotePlans, adjacentTextParts, streamFollowSeed, providerTreeError, isMessageActionsScenario, sessionKey, type Scenario, type AttemptReceipt } from "./scriptedProviderControl.js";
 
 import { isMarkdownScenario, streamingMarkdownFixtureBlocks, markdownRead, markdownToolCallId, markdownChunks, markdownChunkDelay, markdownBoundaryDelay, assertBuiltinReadTools, assertMarkdownReadCall, assertMarkdownReadPhase } from "./scriptedProviderMarkdown.js";
 
@@ -71,6 +71,27 @@ export function assertQuotedContext(messages: TranscriptContext["messages"], sce
       || text(item.content) !== (index === 1 ? streamFollowSeed.final : "Mock response.")) throw new Error("Missing actual completed quote history");
   }
 }
+export function assertTreeProfileContext(messages: TranscriptContext["messages"], scenario: Scenario, request: number): void {
+  const turns = messages.filter(item => item.role !== "system");
+  const user = (index: number, expected: string) => {
+    const item = turns[index]; return item?.role === "user" && (typeof item.content === "string" ? item.content === expected
+      : item.content.length === 1 && item.content[0]?.type === "text" && item.content[0].text === expected);
+  };
+  if (scenario === "providerErrorTree") {
+    if (request !== 1 || turns.length !== 1 || !user(0, plans.providerErrorTree.input)) throw new Error("Unexpected provider error tree context");
+    return;
+  }
+  if (!isMessageActionsScenario(scenario) || (request !== 1 && request !== 2)) throw new Error("Invalid message action context plan");
+  if (request === 1 || scenario === "messageRerun") {
+    // Rerun's actual active branch starts before the selected user, NOT the old linear transcript.
+    if (turns.length !== 1 || !user(0, streamFollowSeed.input)) throw new Error("Unexpected actual rerun/seed branch");
+  } else {
+    const seed = turns[1];
+    if (turns.length !== 3 || !user(0, streamFollowSeed.input)
+      || seed?.role !== "assistant" || seed.stopReason !== "stop" || seed.provider !== PROVIDER || seed.api !== API || seed.model !== MODEL
+      || seed.content.length !== 1 || seed.content[0]?.type !== "text" || seed.content[0].text !== streamFollowSeed.final || !user(2, plans.messageContinue.input)) throw new Error("Unexpected actual continue branch");
+  }
+}
 export function assertMarkdownContext(messages: TranscriptContext["messages"], request: number, scenario: Scenario, sessionId: string): void {
   if (!isMarkdownScenario(scenario) || ![1, 2, 3].includes(request)) throw new Error("Invalid Markdown context plan");
   const turns = messages.filter(item => item.role !== "system");
@@ -128,7 +149,7 @@ export function makeScriptedStream(control: ScriptedControl) {
     let lease: ReturnType<ScriptedControl["acquire"]> | undefined;
     let sessionId: string | undefined;
     let setupError: unknown;
-    let textOpen = false; let thinkingOpen = false;
+    let textOpen = false; let thinkingOpen = false; let finiteTreeError = false;
     let attempt: AttemptReceipt | undefined;
     try {
       attempt = control.beginAttempt(options?.sessionId); // Invocation observation precedes all request admission guards.
@@ -163,6 +184,13 @@ export function makeScriptedStream(control: ScriptedControl) {
         }
         if (isQuoteScenario(binding.scenario)) assertQuotedContext(context.messages, binding.scenario,
           Array.from({ length: request }, (_, index) => control.expectedInput(sessionId!, index + 1)));
+        if (binding.scenario === "providerErrorTree" || isMessageActionsScenario(binding.scenario)) {
+          assertTreeProfileContext(context.messages, binding.scenario, request);
+          if (request === 2) {
+            if (!control.has(sessionId, 2, "input") || !control.has(sessionId, 1, "done")) throw new Error("Missing message action input/seed");
+            control.mark(sessionId, request, "context");
+          }
+        }
         if (isMarkdownScenario(binding.scenario)) {
           assertMarkdownContext(context.messages, request, binding.scenario, sessionId);
           if (request > 1) {
@@ -171,7 +199,7 @@ export function makeScriptedStream(control: ScriptedControl) {
             control.mark(sessionId, request, "context");
           }
         }
-        let finalText: string = (isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final
+        let finalText: string = (isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final
           : isMarkdownScenario(binding.scenario) ? streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1] : plan.final;
         if (isQuoteScenario(binding.scenario) && request > 1) control.mark(sessionId, request, "context");
         const seeded = seededPlan(binding.scenario);
@@ -200,12 +228,13 @@ export function makeScriptedStream(control: ScriptedControl) {
         const payload = { text: finalText };
         const replacement = await payloadHook(options, payload, model, control.remaining());
         finalText = payloadText(replacement === undefined ? payload : replacement,
-          (binding.scenario === "streamFollow" || isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final.length
+          (binding.scenario === "streamFollow" || isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final.length
             : isMarkdownScenario(binding.scenario) ? streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1].length : 512);
         if (isMarkdownScenario(binding.scenario) && finalText !== (request === 1 ? streamFollowSeed.final : streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1])) throw new Error("Rich immutable payload replacement refused");
         checkSignal(options?.signal);
         // There is no HTTP response; do not fabricate an onResponse callback.
         if (binding.scenario === "providerError") throw new Error("fixture provider failure");
+        if (binding.scenario === "providerErrorTree") { finiteTreeError = true; throw new Error("finite provider tree presentation error"); }
         stream.push({ type: "start", partial: output });
         if (binding.scenario === "quietRuntime" || (isQueueScenario(binding.scenario) && request === 1) || (seeded?.gate === "before-final" && request === 2)) {
           control.mark(sessionId, request, "held");
@@ -283,7 +312,7 @@ export function makeScriptedStream(control: ScriptedControl) {
         if (thinkingOpen && thought?.type === "thinking") { stream.push({ type: "thinking_end", contentIndex: 0, content: thought.thinking, partial: output }); thinkingOpen = false; }
         output.stopReason = options?.signal?.aborted ? "aborted" : "error";
         // Never export arbitrary thrown data (which could contain input/hook secrets).
-        output.errorMessage = output.stopReason === "aborted" ? "fixture aborted" : error instanceof Error && error.message === "fixture provider failure" ? error.message : "fixture request refused";
+        output.errorMessage = output.stopReason === "aborted" ? "fixture aborted" : finiteTreeError ? providerTreeError : error instanceof Error && error.message === "fixture provider failure" ? error.message : "fixture request refused";
         if (lease && sessionId) {
           try { control.mark(sessionId, lease.request, output.stopReason); }
           catch { output.errorMessage += "; receipt cleanup failed"; }
@@ -329,6 +358,14 @@ export function fixtureInputGuard(
       if (event.streamingBehavior !== undefined || control.busy(id) || !ctx.isIdle()) return { action: "handled" };
       control.admitQuotedInput(id, event.text); return { action: "continue" };
     }
+    if (isMessageActionsScenario(binding.scenario)) {
+      if (event.streamingBehavior !== undefined || control.busy(id) || !ctx.isIdle() || control.has(id, 2, "input")) return { action: "handled" };
+      const request = control.has(id, 1, "input") ? 2 : 1;
+      if (event.text !== inputForRequest(binding.scenario, request) || (request === 2 && (!control.has(id, 1, "done")
+        || control.has(id, 1, "error") || control.has(id, 1, "aborted")))) return { action: "handled" };
+      control.mark(id, request, "input"); return { action: "continue" };
+    }
+    if (binding.scenario === "providerErrorTree" && (event.streamingBehavior !== undefined || control.has(id, 1, "input"))) return { action: "handled" };
     if (isQueueScenario(binding.scenario)) {
       if (event.streamingBehavior !== undefined) {
         if (ctx.isIdle()) return { action: "handled" };
