@@ -4,7 +4,7 @@ import { simplifyMessage } from "../../server/session/projection.js";
 const deliveryId = "12345678-1234-1234-1234-123456789abc";
 const incoming = simplifyMessage({
   role: "custom",
-  ...agentMessage("build-worker", {
+  ...agentMessage("mock-older", {
     deliveryId,
     label: "question",
     message:
@@ -43,7 +43,7 @@ for (const density of ["minimal", "comfortable"])
             failure,
             {
               role: "user",
-              text: "[Agent build-worker · question · fake]\n\nOrdinary human message",
+              text: "[Agent mock-older · question · fake]\n\nOrdinary human message",
             },
           ],
         },
@@ -55,8 +55,8 @@ for (const density of ["minimal", "comfortable"])
       "Question",
     );
     const sender = card.locator(".customMessageReportSender");
-    await expect(sender).toHaveAttribute("href", "/?sessionId=build-worker");
-    await expect(sender).toHaveText("d-worker"); // readable fallback until a session name is known
+    await expect(sender).toHaveAttribute("href", "/?sessionId=mock-older");
+    await expect(sender).toHaveText("ck-older"); // exact id-suffix fallback before names are loaded
     await expect(card.locator(".customMessageReportPreview")).toHaveText(
       "Should I test main or the release branch? The release configuration is different.",
     );
@@ -82,7 +82,7 @@ for (const density of ["minimal", "comfortable"])
       deliveryId,
     );
     await expect(openSession).toBeVisible();
-    await expect(openSession).toHaveAttribute("href", "/?sessionId=build-worker");
+    await expect(openSession).toHaveAttribute("href", "/?sessionId=mock-older");
     await expect(sender).toBeVisible();
     const failed = page.locator(".custom--message-delivery");
     await expect(failed).toHaveClass(/customMessageReport--danger/);
@@ -101,6 +101,32 @@ for (const density of ["minimal", "comfortable"])
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     ).toBe(true);
+    const missingTargetResponse = await page.request.post("/api/sessions/open", {
+      data: { sessionId: "build-worker" },
+    });
+    expect(missingTargetResponse.status()).toBe(404);
+    expect(await missingTargetResponse.json()).toMatchObject({
+      ok: false,
+      error: "Session not found",
+    });
+    const openResponsePromise = page.waitForResponse((response) => {
+      const request = response.request();
+      if (
+        new URL(response.url()).pathname !== "/api/sessions/open" ||
+        request.method() !== "POST"
+      ) return false;
+      try {
+        return request.postDataJSON().sessionId === "mock-older";
+      } catch {
+        return false;
+      }
+    });
     await openSession.click();
-    await expect(page).toHaveURL(/sessionId=build-worker(?:&|$)/);
+    const openResponse = await openResponsePromise;
+    expect(openResponse.status()).toBe(200);
+    expect(await openResponse.json()).toMatchObject({
+      ok: true,
+      sessionId: "mock-older",
+    });
+    await expect(page).toHaveURL((url) => url.searchParams.get("sessionId") === "mock-older");
   });
