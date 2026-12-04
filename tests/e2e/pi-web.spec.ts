@@ -807,6 +807,42 @@ test.describe("composer layout", () => {
     await expect(page.locator(".modelPicker [role=status]")).toContainText("No favorites yet");
   });
 
+  test("model picker has one scroll owner and exposes every row and pagination", async ({ page }) => {
+    const models = Array.from({ length: 81 }, (_, i) => ({ provider: "mock", id: `model-${String(i).padStart(3, "0")}`, name: `Model ${i}` }));
+    await page.route("**/api/models**", route => route.fulfill({
+      json: { current: models[0], models, thinkingLevel: "off", thinkingLevels: ["off"] },
+    }));
+    for (const viewport of [{ width: 390, height: 568 }, { width: 1440, height: 600 }, { width: 1440, height: 1000 }]) {
+      await page.setViewportSize(viewport);
+      await page.goto("/");
+      await page.locator("#modelSettingsButton").click();
+      const popup = page.locator("#modelSettingsPopover");
+      await expect(popup).toBeVisible();
+      await expect(page.locator(".modelPickerChoice")).toHaveCount(40);
+      const scrollOwners = await popup.evaluate(root => [root, ...root.querySelectorAll("*")]
+        .filter(el => /auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight)
+        .map(el => el.className));
+      expect(scrollOwners).toEqual(["modelSettingsPopover"]);
+      const bounds = (await popup.boundingBox())!;
+      expect(bounds.y).toBeGreaterThanOrEqual(0);
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual(viewport.height);
+      // Wheel over the list must reach its last row and then the footer,
+      // rather than being trapped in a nested, overscroll-contained list.
+      await page.locator(".modelPickerChoice").first().hover();
+      await page.mouse.wheel(0, 10000);
+      await expect.poll(() => popup.evaluate(el => el.scrollTop + el.clientHeight >= el.scrollHeight - 2)).toBe(true);
+      await expect(page.locator(".modelPickerChoice").last()).toBeInViewport();
+      const next = page.getByRole("button", { name: "Next", exact: true });
+      await expect(next).toBeInViewport();
+      await next.click();
+      await expect(page.locator(".modelPickerPagination")).toContainText("41–80 of 81");
+      await expect(page.locator(".modelPickerChoice").first()).toBeFocused();
+      await next.click();
+      await expect(page.locator(".modelPickerChoice")).toHaveCount(1);
+      await expect(page.locator(".modelPickerChoice")).toContainText("mock/model-080");
+    }
+  });
+
   test("desktop model picker uses a readable list without overlapping the right panel", async ({ page }) => {
     const models = ["one", "two", "three"].map(id => ({ provider: "mock", id, name: `Model ${id}` }));
     await page.route("**/api/models**", route => route.fulfill({

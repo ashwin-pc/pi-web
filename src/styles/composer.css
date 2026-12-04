@@ -574,7 +574,9 @@ html[data-model-transition] .jumpToLatestButton { visibility: hidden; }
 }
 .modelSettingsPopover {
   max-height: calc(100dvh - 120px);
+  /* Keep settings, model rows, and pagination in one scrollable surface. */
   overflow-y: auto;
+  overscroll-behavior: contain;
   opacity: 1;
   translate: 0 0;
   scale: 1;
@@ -683,7 +685,6 @@ html[data-model-transition-direction="closing"]::view-transition-group(model-pic
   background: var(--panel-2); color: var(--text); font: inherit;
 }
 .modelPickerList {
-  max-height: min(420px, 48dvh); overflow-y: auto; overscroll-behavior: contain;
   padding: 6px; border-radius: 10px;
   background: var(--bg);
 }
@@ -1020,7 +1021,6 @@ button:disabled:hover { border-color: var(--border); }
 }
 @media (min-width: 1025px) {
   .modelSettingsPopover { padding: 18px; gap: 12px; }
-  .modelPickerList { max-height: min(600px, 58dvh); }
   .modelPickerChoice { display: flex; align-items: center; gap: 16px; }
   .modelPickerChoice strong { flex: 0 0 min(40%, 320px); }
   .modelPickerChoice small { flex: 1; text-align: left; }
