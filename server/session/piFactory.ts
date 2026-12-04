@@ -44,6 +44,16 @@ function envMs(name: string, fallback: number) {
 }
 const execFileAsync = promisify(execFile);
 
+/** pi 1.5.1 changed the `cacheWarming` default from "streaming" to "idle": paid
+ * cache refreshes for up to 30 minutes after every run. pi-web keeps many
+ * sessions open, most of them finished, and does not show that spend, so idle
+ * warming stays opt-in here: set `"cacheWarming": "idle"` in pi's global
+ * settings.json to turn it on. */
+function keepIdleCacheWarmingOptIn(settings: SettingsManager) {
+  const configured = settings.getCacheWarmingMode.bind(settings);
+  settings.getCacheWarmingMode = () => settings.getGlobalSettings().cacheWarming === undefined ? "streaming" : configured();
+}
+
 type ProductionFactoryOptions = {
   noSession: boolean;
   modelRuntime: ModelRuntime;
@@ -79,6 +89,7 @@ export class PiSessionFactory implements LocalSessionFactory<LocalSessionInfo> {
     await this.ensureStorage(resolvedCwd);
     const agentDir = getAgentDir();
     const settingsManager = SettingsManager.create(resolvedCwd, agentDir, { projectTrusted: false });
+    keepIdleCacheWarmingOptIn(settingsManager);
     const projectTrust = new WorkspaceExtensionTrust(agentDir);
     const contextPath = fileURLToPath(new URL("../../contexts/web-ui.md", import.meta.url));
     const appDir = dirname(dirname(contextPath));
