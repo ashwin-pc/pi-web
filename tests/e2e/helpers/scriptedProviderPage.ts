@@ -9,7 +9,7 @@ import { isRevealScenario, assertRevealMappedEvents, type RevealScenario } from 
 
 import { attachmentPlans, isAttachmentScenario, type AttachmentBrowserScenario } from "../../fixtures/scriptedProviderAttachments.js";
 import { isNextFourScenario, type NextFourScenario } from "../../fixtures/scriptedProviderNextFour.js";
-import { assertImageArtifactResponse, assertReportArtifactResponse, assertReportFamilyResources, assertReportFamilyMember, reportArtifactRouteFacts, assertLongReportArtifactResponse, longReportArtifactRouteFacts, assertHtmlArtifactResponse, htmlArtifactRouteFacts, type ReportFamilyMode, type ReportFamilyProofPolicy, type ReportFamilyResource, type ReportArtifactResources } from "../../fixtures/scriptedProviderImageArtifact.js";
+import { assertImageArtifactResponse, assertReportArtifactResponse, assertReportFamilyResources, assertReportFamilyMember, reportFamilyResponseLimit, reportArtifactRouteFacts, assertLongReportArtifactResponse, longReportArtifactRouteFacts, assertHtmlArtifactResponse, htmlArtifactRouteFacts, type ReportFamilyMode, type ReportFamilyProofPolicy, type ReportFamilyResource, type ReportArtifactResources } from "../../fixtures/scriptedProviderImageArtifact.js";
 import type { SessionDefaultsScenario } from "../../fixtures/scriptedProviderSessionDefaults.js";
 
 export type LegacyBrowserSettings = "stop" | "markdown" | "reset-only" | "quotes" | "attachment-preview" | "session-defaults";
@@ -23,7 +23,7 @@ interface ReportReceiveRow {
 }
 interface ReportReceiveLedger {
   phase: "observing" | "host-drain" | "resource-check" | "body-read" | "byte-check" | "header-check" | "done";
-  observedCapped9: number; overflow: boolean; currentAwait: number | null; lastCompleted: number | null;
+  observedCapped: number; responseLimit: number; overflow: boolean; currentAwait: number | null; lastCompleted: number | null;
   rows: ReportReceiveRow[];
 }
 const reportReceiveLedgers = new WeakMap<Page, ReportReceiveLedger>();
@@ -131,6 +131,12 @@ export class ScriptedProviderPage {
     return this.openReportFamily(app, page, expectedResources);
   }
 
+  static async openReportHistoryArtifact(app: ScriptedProviderHostApp, page: Page): Promise<{
+    owner: ScriptedProviderPage; binding: Binding; drainAndVerify(): Promise<void>;
+  }> {
+    return this.openReportFamily(app, page, "report-history");
+  }
+
   static async openLongReportArtifact(app: ScriptedProviderHostApp, page: Page): Promise<{
     owner: ScriptedProviderPage; binding: Binding; drainAndVerify(): Promise<void>;
   }> {
@@ -146,9 +152,9 @@ export class ScriptedProviderPage {
   private static async openReportFamily(app: ScriptedProviderHostApp, page: Page, expectedResources: ReportFamilyMode): Promise<{
     owner: ScriptedProviderPage; binding: Binding; drainAndVerify(): Promise<void>;
   }> {
-    if (expectedResources !== "report" && expectedResources !== "report-and-html" && expectedResources !== "long-report" && expectedResources !== "html-artifact") throw new Error("Unknown finite report family");
+    const responseLimit = reportFamilyResponseLimit(expectedResources);
     const responses: Array<{ resource: ReportFamilyResource; response: Response; row: ReportReceiveRow }> = []; let overflow = false;
-    const ledger: ReportReceiveLedger = { phase: "observing", observedCapped9: 0, overflow: false, currentAwait: null, lastCompleted: null, rows: [] };
+    const ledger: ReportReceiveLedger = { phase: "observing", observedCapped: 0, responseLimit, overflow: false, currentAwait: null, lastCompleted: null, rows: [] };
     reportReceiveLedgers.set(page, ledger);
     const requests = new WeakMap<Request, ReportReceiveRow>();
     const owner = await this.openWith(app, page, "markdown", async () => {
@@ -163,8 +169,8 @@ export class ScriptedProviderPage {
             : url.pathname.endsWith("/preview.html") ? (expectedResources === "html-artifact" ? "inline-html"
               : expectedResources === "report-and-html" || expectedResources === "long-report" ? "html" : undefined) : undefined;
           if (!resource) return;
-          ledger.observedCapped9 = Math.min(9, ledger.observedCapped9 + 1);
-          if (responses.length >= 8) { overflow = true; ledger.overflow = true; return; }
+          ledger.observedCapped = Math.min(responseLimit + 1, ledger.observedCapped + 1);
+          if (responses.length >= responseLimit) { overflow = true; ledger.overflow = true; return; }
           const media = (response.headers()["content-type"] ?? "").split(";")[0]?.trim().toLowerCase();
           const status = response.status(); const request = response.request();
           const route = resource === "inline-html" ? htmlArtifactRouteFacts(app.listenerReceipt.origin, binding.sessionId, response.url())

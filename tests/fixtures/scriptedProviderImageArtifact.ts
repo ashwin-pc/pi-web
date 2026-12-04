@@ -150,10 +150,11 @@ export function assertArtifactContext(scenario: ArtifactScenario, messages: read
 export type ReportArtifactResources = "report" | "report-and-html";
 export type ReportArtifactResource = "report" | "html";
 export type ReportFamilyResource = ReportArtifactResource | "long-report" | "inline-html";
-export type ReportFamilyMode = ReportArtifactResources | "long-report" | "html-artifact";
+export type ReportFamilyMode = ReportArtifactResources | "long-report" | "html-artifact" | "report-history";
 export type ReportFamilyProofPolicy = ReportArtifactProofPolicy | "ActualSessionScopedLongReportBody" | "ActualSessionScopedHtmlBody";
 const reportFamilyMembers: Readonly<Record<ReportFamilyMode, readonly ReportFamilyResource[]>> = Object.freeze({
   report: Object.freeze(["report"] as const),
+  "report-history": Object.freeze(["report"] as const),
   "report-and-html": Object.freeze(["report", "html"] as const),
   "long-report": Object.freeze(["long-report"] as const),
   "html-artifact": Object.freeze(["inline-html"] as const),
@@ -161,6 +162,12 @@ const reportFamilyMembers: Readonly<Record<ReportFamilyMode, readonly ReportFami
 function reportFamilyExpected(mode: ReportFamilyMode): readonly ReportFamilyResource[] {
   if (!Object.hasOwn(reportFamilyMembers, mode)) throw new Error("Unknown finite report family");
   return reportFamilyMembers[mode];
+}
+/** Operational handle budget, not an assertion about the exact number of native fetches.
+ * The longer history flow has its own ceiling; existing modes retain their limits. */
+export function reportFamilyResponseLimit(mode: ReportFamilyMode): number {
+  reportFamilyExpected(mode);
+  return mode === "report-history" ? 32 : 8;
 }
 /** Same closed eligibility rule for initial observations AND live per-row consumption. */
 export function assertReportFamilyMember(mode: ReportFamilyMode, resource: ReportFamilyResource): void {
