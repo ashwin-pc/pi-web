@@ -152,13 +152,35 @@ export function assertReportArtifactResources(expected: ReportArtifactResources,
   if (!received.includes("report") || (expected === "report-and-html" && !received.includes("html"))
     || received.some(resource => resource !== "report" && !(expected === "report-and-html" && resource === "html"))) throw new Error("Actual report resource observation incomplete/foreign");
 }
-export function assertReportArtifactResponse(resource: ReportArtifactResource, origin: string, sessionId: string, url: string, status: number, mediaType: string, bytes: Uint8Array): void {
+export type ReportArtifactProofPolicy = "ActualSessionScopedReportBody" | "AppWorkspaceUnscopedHtmlHeaders";
+interface ReportArtifactHeaders { readonly url: string; readonly method: string; readonly status: number; readonly mediaType: string }
+export type ReportArtifactResponseProof = ReportArtifactHeaders & (
+  { readonly policy: "ActualSessionScopedReportBody"; readonly bytes: Uint8Array }
+  | { readonly policy: "AppWorkspaceUnscopedHtmlHeaders"; readonly bytes?: never }
+);
+/** Closed policy and scalar route facts; never an arbitrary skip-body option. */
+export function reportArtifactRouteFacts(resource: ReportArtifactResource, origin: string, sessionId: string, url: string): {
+  policy: ReportArtifactProofPolicy; actualSessionScoped: boolean; appWorkspaceUnscoped: boolean; routeMatches: boolean;
+} {
   if (resource !== "report" && resource !== "html") throw new Error("Unknown finite report resource");
-  const filename = resource === "report" ? "report.md" : "preview.html";
-  const expected = resource === "report" ? attachmentReport : previewHtml;
+  const actualSessionScoped = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sessionId)
+    && url === `${origin}/api/session-artifacts/${encodeURIComponent(sessionId)}/${resource === "report" ? "report.md" : "preview.html"}`;
+  const appWorkspaceUnscoped = resource === "html" && url === `${origin}/api/artifacts/preview.html`;
+  return resource === "report"
+    ? { policy: "ActualSessionScopedReportBody", actualSessionScoped, appWorkspaceUnscoped, routeMatches: actualSessionScoped }
+    : { policy: "AppWorkspaceUnscopedHtmlHeaders", actualSessionScoped, appWorkspaceUnscoped, routeMatches: appWorkspaceUnscoped };
+}
+/** HTML proves headers/route only, paired by the Page with unchanged Host owned8file drain.
+ * It does NOT prove completed HTML wire bytes or the server's opened FD identity. */
+export function assertReportArtifactResponse(origin: string, sessionId: string, proof: ReportArtifactResponseProof): void {
+  if (proof.policy !== "ActualSessionScopedReportBody" && proof.policy !== "AppWorkspaceUnscopedHtmlHeaders") throw new Error("Unknown finite report proof policy");
+  const resource = proof.policy === "ActualSessionScopedReportBody" ? "report" : "html";
+  const route = reportArtifactRouteFacts(resource, origin, sessionId, proof.url);
   const mime = resource === "report" ? "text/markdown" : "text/html";
-  if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sessionId) || url !== `${origin}/api/session-artifacts/${encodeURIComponent(sessionId)}/${filename}`
-    || status !== 200 || mediaType.split(";")[0]?.trim().toLowerCase() !== mime || !Buffer.from(bytes).equals(Buffer.from(expected))) throw new Error("Actual owned scoped report resource mismatch");
+  if (!route.routeMatches || proof.method !== "GET" || proof.status !== 200 || proof.mediaType.split(";")[0]?.trim().toLowerCase() !== mime) throw new Error("Actual report proof route/headers mismatch");
+  if (proof.policy === "ActualSessionScopedReportBody") {
+    if (!(proof.bytes instanceof Uint8Array) || !Buffer.from(proof.bytes).equals(Buffer.from(attachmentReport))) throw new Error("Actual scoped report bytes mismatch");
+  } else if (Object.hasOwn(proof, "bytes")) throw new Error("HTML body is not part of the approved headers-only proof");
 }
 export function assertImageArtifactResponse(origin: string, sessionId: string, url: string, status: number, mediaType: string, bytes: Uint8Array): void {
   if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sessionId) || url !== `${origin}/api/session-artifacts/${encodeURIComponent(sessionId)}/e2e-test.png`
