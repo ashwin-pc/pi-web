@@ -1,6 +1,7 @@
 import { expect, type Page, type Response, type Request } from "@playwright/test";
 import { ScriptedProviderHostApp, record } from "../../fixtures/scriptedProviderHostApp.js";
 import { quotePlans, quoteAttachments, type QuoteScenario, type Binding, type Scenario, type RuntimeScenario, type MessageActionsScenario } from "../../fixtures/scriptedProviderControl.js";
+import { assertGalleryResources } from "../../fixtures/scriptedProviderGallery.js";
 import { seedSessionUiState } from "./sessionUiState.js";
 
 import { isMarkdownScenario, type MarkdownScenario } from "../../fixtures/scriptedProviderMarkdown.js";
@@ -99,6 +100,62 @@ export class ScriptedProviderPage {
     } };
   }
 
+  static async openGallery(app: ScriptedProviderHostApp, page: Page, kind: "composer" | "panning"): Promise<{
+    owner: ScriptedProviderPage; binding: Binding; drainAndVerify(): Promise<void>;
+  }> {
+    if (kind !== "composer" && kind !== "panning") throw new Error("Unknown finite gallery profile");
+    const responses: Array<{ resource: "png" | "report"; response: Response }> = []; const uploads: Response[] = []; let overflow = false; let failed = false;
+    const owner = await this.openWith(app, page, "markdown", async () => ({
+      binding: await app.prepareGallery(kind === "composer" ? "galleryComposer" : "galleryPanning"), beforeNavigate: async () => {
+        page.on("requestfailed", request => {
+          const path = new URL(request.url()).pathname;
+          if (path.endsWith("/e2e-test.png") || path.endsWith("/report.md") || path === "/api/attachments" && request.method() === "POST") failed = true;
+        });
+        page.on("response", response => {
+          const url = new URL(response.url());
+          if (url.pathname === "/api/attachments" && response.request().method() === "POST") {
+            if (uploads.length >= 1) { overflow = true; return; }
+            uploads.push(response); return; // Actual upload, never synthesized or sent to the model.
+          }
+          const resource = url.pathname.endsWith("/e2e-test.png") ? "png" : url.pathname.endsWith("/report.md") ? "report" : undefined;
+          if (!resource) return; // Empty WEBM: DOM/navigation oracle only; no media-transfer claim.
+          if (responses.length >= 8) { overflow = true; return; }
+          responses.push({ resource, response }); // Retain every native match, including repeats.
+        });
+      },
+    }));
+    return { owner, binding: owner.binding, drainAndVerify: async () => {
+      if (overflow || failed || owner.failures.length || uploads.length !== (kind === "composer" ? 1 : 0)) throw new Error("Gallery receive/upload bound failed");
+      const uploaded: unknown[] = [];
+      for (const response of uploads) {
+        const url = new URL(response.url()); const request = response.request();
+        if (url.origin !== app.listenerReceipt.origin || url.pathname !== "/api/attachments" || url.hash || response.status() !== 201 || request.method() !== "POST"
+          || [...url.searchParams.keys()].sort().join(",") !== "mediaType,name,sessionId" || url.searchParams.get("sessionId") !== owner.binding.sessionId
+          || url.searchParams.get("name") !== "composer.png" || url.searchParams.get("mediaType") !== "image/png") throw new Error("Gallery native upload route/source refused");
+        uploaded.push(record(await response.json()).attachment);
+      }
+      await app.galleryDrain(owner.binding, uploaded);
+      const assertMembers = () => {
+        if (overflow || failed) throw new Error("Gallery native resource overflow/failure");
+        assertGalleryResources(kind === "composer" ? "galleryComposer" : "galleryPanning", responses.map(item => item.resource));
+      };
+      assertMembers();
+      for (const { resource, response } of responses) {
+        assertMembers();
+        if (response.request().method() !== "GET") throw new Error("Gallery artifacts require native GET");
+        const url = new URL(response.url()); const filename = resource === "png" ? "e2e-test.png" : "report.md";
+        if (url.origin !== app.listenerReceipt.origin || url.search || url.hash || url.pathname !== `/api/session-artifacts/${owner.binding.sessionId}/${filename}`) throw new Error("Gallery native scoped resource route refused");
+        const media = (response.headers()["content-type"] ?? "").split(";")[0]?.trim().toLowerCase();
+        if (response.status() !== 200 || media !== (resource === "png" ? "image/png" : "text/markdown")) throw new Error("Gallery native artifact headers refused");
+        const bytes = await response.body();
+        if (resource === "png") assertImageArtifactResponse(app.listenerReceipt.origin, owner.binding.sessionId, response.url(), response.status(), response.headers()["content-type"] ?? "", bytes);
+        else assertReportArtifactResponse(app.listenerReceipt.origin, owner.binding.sessionId, { policy: "ActualSessionScopedReportBody", method: "GET", url: response.url(), status: response.status(), mediaType: response.headers()["content-type"] ?? "", bytes });
+        assertMembers();
+      }
+      if (overflow || failed || owner.failures.length || uploads.length !== uploaded.length) throw new Error("Gallery live receive ledger changed");
+      assertMembers();
+    } };
+  }
   static async openImageArtifact(app: ScriptedProviderHostApp, page: Page): Promise<{
     owner: ScriptedProviderPage; binding: Binding; drainAndVerify(): Promise<void>;
   }> {

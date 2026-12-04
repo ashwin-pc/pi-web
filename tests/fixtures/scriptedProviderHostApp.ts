@@ -1,4 +1,5 @@
 import type { TranscriptContext } from "@earendil-works/pi-ai";
+import { isGalleryScenario, galleryContextReply, assertGalleryAssistant, type GalleryScenario } from "./scriptedProviderGallery.js";
 import { visualInputs, visualQueuedInputs, isVisualScenario, assertVisualContext, type VisualScenario } from "./scriptedProviderVisual.js";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -13,7 +14,7 @@ import { isMarkdownScenario, markdownRead, markdownToolCallId, streamingMarkdown
 import { isNextFourScenario, nextFourPlans, nextFourRead, nextFourText, nextFourToolCallId, assertNextFourResourceClosure, type NextFourScenario } from "./scriptedProviderNextFour.js";
 import { isSessionDefaultsScenario, sessionDefaultsPlans, sessionDefaultsMember, assertSessionDefaultsName, assertSessionDefaultsResponse, assertSessionDefaultsHistory, type SessionDefaultsScenario, type SessionDefaultsRegistry } from "./scriptedProviderSessionDefaults.js";
 import { attachmentPlans, isAttachmentScenario, attachmentBytes, attachmentReport, attachmentReportOutput, assertAttachmentDescriptor, type AttachmentBrowserScenario } from "./scriptedProviderAttachments.js";
-import { inspectOwnedAttachment } from "./scriptedProviderControl.js";
+import { inspectOwnedAttachment, inspectGalleryUpload } from "./scriptedProviderControl.js";
 import type { FileMessageAttachment } from "../../server/shared/attachments.js";
 import { API, MODEL, PROVIDER, TOOLS, isClosedCommandScenario, scriptedModelsConfig, ScriptedControl, plans, seededPlan, inputForRequest, isRuntimeScenario, isQueueScenario, isQuoteScenario, quotePlans, quoteAttachments, quoteSelectionFromSnapshot, assertQuoteInput, streamFollowSeed, queuePlans, sessionKey, providerTreeError, isMessageActionsScenario, type MessageActionsScenario, type QuoteScenario, type QuoteSelection, type QueueInputReceipt, type Binding, type Scenario, type RoleName, type RuntimeScenario } from "./scriptedProviderControl.js";
 import { scriptedProjectRoot } from "./scriptedProviderSourceEvidence.js";
@@ -1277,16 +1278,20 @@ export class ScriptedProviderHostApp {
       || !nodes.some(item => item.id === user.entryId && item.isOnActivePath === true)) throw new Error("Actual SDK provider error tree attribution mismatch");
   }
   private nextFourFile?: { readonly dev: number; readonly ino: number; readonly uid: number };
-  private artifactPreparation?: Readonly<{ scenario: ArtifactScenario; sessionId: string; ownership: ImageArtifactOwnership }>;
+  private artifactPreparation?: Readonly<{ scenario: ArtifactScenario | GalleryScenario; sessionId: string; ownership: ImageArtifactOwnership }>;
   prepareImageArtifact(): Promise<Binding> { return this.prepareArtifact("imageArtifact"); }
   prepareReportArtifact(): Promise<Binding> { return this.prepareArtifact("reportArtifact"); }
   prepareLongReportArtifact(): Promise<Binding> { return this.prepareArtifact("longReportArtifact"); }
   prepareHtmlArtifact(): Promise<Binding> { return this.prepareArtifact("htmlArtifact"); }
-  private async prepareArtifact(scenario: ArtifactScenario): Promise<Binding> {
-    artifactPlan(scenario); // Closed discriminator, not caller-supplied text/files.
+  prepareGallery(scenario: GalleryScenario): Promise<Binding> {
+    if (!isGalleryScenario(scenario)) throw new Error("Unknown finite gallery");
+    return this.prepareArtifact(scenario);
+  }
+  private async prepareArtifact(scenario: ArtifactScenario | GalleryScenario): Promise<Binding> {
+    if (!isGalleryScenario(scenario)) artifactPlan(scenario); // Closed discriminator, not caller-supplied text/files.
     if (this.artifactPreparation || !this.rootMatches()) throw new Error("Finite artifact preparation refused");
     const binding = await this.create(scenario, "current");
-    const ownership = prepareImageArtifacts(join(this.root, "workspace"), this.roleRoot.uid);
+    const ownership = prepareImageArtifacts(join(this.root, "workspace"), this.roleRoot.uid, scenario === "galleryComposer" ? "gallery-composer" : "image");
     this.artifactPreparation = Object.freeze({ scenario, sessionId: binding.sessionId, ownership });
     await this.preflight(binding);
     inspectImageArtifacts(join(this.root, "workspace"), this.roleRoot.uid, ownership);
@@ -1294,6 +1299,53 @@ export class ScriptedProviderHostApp {
     messages.filter(item => item.role === "system").forEach(item => assertImageArtifactSystem(item.raw));
     if (messages.some(item => item.role !== "system") || this.control.attempts().length) throw new Error("Finite artifact session not empty");
     return binding;
+  }
+  async galleryDrain(binding: Binding, uploads: readonly unknown[]): Promise<void> {
+    const prepared = this.artifactPreparation;
+    if (!isGalleryScenario(binding.scenario) || binding.role !== "current" || !prepared || prepared.scenario !== binding.scenario || prepared.sessionId !== binding.sessionId || !this.rootMatches()) throw new Error("Gallery canonical ownership refused");
+    const scenario = binding.scenario; const workspace = join(this.root, "workspace");
+    if (uploads.length !== (scenario === "galleryComposer" ? 1 : 0)) throw new Error("Gallery upload cardinality refused");
+    const uploadIdentity = uploads.length ? inspectGalleryUpload(workspace, this.roleRoot.uid, uploads[0]) : undefined;
+    // Post-oracle drain follows the actual first context receipt, never forces
+    // two callbacks when native early steering already produced one combined reply.
+    await this.control.waitMarker(binding.sessionId, 2, "input"); await this.control.waitMarker(binding.sessionId, 1, "done");
+    const first = this.control.galleryReply(binding.sessionId, 1); const count = first === "combined" ? 1 : 2;
+    if (count === 2) await this.control.waitMarker(binding.sessionId, 2, "done");
+    await this.preflight(binding); const state = await this.idle(binding.sessionId, true); const queue = record(state.queue);
+    if (!Array.isArray(queue.steering) || queue.steering.length || !Array.isArray(queue.followUp) || queue.followUp.length) throw new Error("Gallery queues not drained");
+    const inputs = this.control.galleryInputs(binding.sessionId);
+    const attempts = this.control.attempts();
+    if (inputs.length !== 2 || attempts.length !== count || attempts.some((item, index) => item.sessionId !== binding.sessionId || item.admitted !== index + 1 || item.outcome !== "done")) throw new Error("Gallery actual admission/callback accounting refused");
+    for (const sequence of [1, 2]) if (!this.control.has(binding.sessionId, sequence, "input")) throw new Error("Gallery input hook receipt missing");
+    const all = rows((await this.messages(binding.sessionId)).messages); all.filter(item => item.role === "system").forEach(item => assertImageArtifactSystem(item.raw));
+    const messages = all.filter(item => item.role !== "system"); const raw = messages.map(item => record(item.raw));
+    if (messages.map(item => item.role).join(",") !== (first === "combined" ? "user,user,assistant" : "user,assistant,user,assistant")) throw new Error("Unapproved gallery complete history");
+    let request = 0;
+    for (const [index, item] of raw.entries()) if (item.role === "assistant") {
+      request++;
+      const kind = galleryContextReply(raw.slice(0, index) as unknown as TranscriptContext["messages"], scenario, request, inputs, { provider: PROVIDER, model: MODEL, api: API });
+      if (this.control.galleryReply(binding.sessionId, request) !== kind || !this.control.has(binding.sessionId, request, "context") || !this.control.has(binding.sessionId, request, "done")) throw new Error("Gallery stored context/reply receipt mismatch");
+      assertGalleryAssistant(item, scenario, kind, { provider: PROVIDER, model: MODEL, api: API });
+    }
+    const users = raw.filter(item => item.role === "user");
+    if (request !== count || users.length !== 2 || users.some((item, index) => JSON.stringify(item.content) !== JSON.stringify([{ type: "text", text: inputs[index]!.text }]))) throw new Error("Gallery raw conversational source mismatch");
+    const entries = messages.map(item => item.entryId);
+    if (entries.some(id => typeof id !== "string" || !/^[a-zA-Z0-9-]{1,128}$/.test(id)) || new Set(entries).size !== messages.length) throw new Error("Gallery public entry identity missing");
+    const tree = await this.get(`/api/session/tree?sessionId=${binding.sessionId}`); const nodes = rows(tree.nodes);
+    if (tree.sessionId !== binding.sessionId || tree.leafId !== entries.at(-1)) throw new Error("Gallery actual tree leaf refused");
+    for (let index = 1; index < messages.length; index++) {
+      const node = nodes.find(value => value.id === entries[index]);
+      if (!node || node.parentId !== messages[index]!.parentEntryId) throw new Error("Gallery public parent receipt mismatch");
+      let parent = node.parentId; const visited = new Set<unknown>();
+      while (parent !== entries[index - 1]) {
+        if (typeof parent !== "string" || visited.has(parent) || visited.size >= all.length) throw new Error("Gallery conversational ancestry missing");
+        visited.add(parent); const system = all.find(item => item.entryId === parent && item.role === "system"); const ancestor = nodes.find(item => item.id === parent);
+        if (!system || !ancestor || ancestor.parentId !== system.parentEntryId) throw new Error("Gallery non-system ancestry refused");
+        parent = ancestor.parentId;
+      }
+    }
+    inspectImageArtifacts(workspace, this.roleRoot.uid, prepared.ownership);
+    if (uploadIdentity) inspectGalleryUpload(workspace, this.roleRoot.uid, uploads[0], uploadIdentity);
   }
   imageArtifactDrain(binding: Binding): Promise<void> { return this.artifactDrain("imageArtifact", binding); }
   reportArtifactDrain(binding: Binding): Promise<void> { return this.artifactDrain("reportArtifact", binding); }
