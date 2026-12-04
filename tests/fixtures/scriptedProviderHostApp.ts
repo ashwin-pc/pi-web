@@ -1,3 +1,4 @@
+import { assertCustomMessageHistory } from "./scriptedProviderCustomMessage.js";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { isGalleryScenario, galleryContextReply, assertGalleryAssistant, type GalleryScenario } from "./scriptedProviderGallery.js";
 import { visualInputs, visualQueuedInputs, isVisualScenario, assertVisualContext, type VisualScenario } from "./scriptedProviderVisual.js";
@@ -1283,6 +1284,38 @@ export class ScriptedProviderHostApp {
   prepareReportArtifact(): Promise<Binding> { return this.prepareArtifact("reportArtifact"); }
   prepareLongReportArtifact(): Promise<Binding> { return this.prepareArtifact("longReportArtifact"); }
   prepareHtmlArtifact(): Promise<Binding> { return this.prepareArtifact("htmlArtifact"); }
+  async customMessageDrain(binding: Binding): Promise<void> {
+    if (binding.scenario !== "customMessageCard" || !this.owned.has(binding.sessionId)) throw new Error("Custom actual session ownership refused");
+    await this.preflight(binding);
+    const state = await this.idle(binding.sessionId, true); const queue = record(state.queue);
+    if (!Array.isArray(queue.steering) || queue.steering.length || !Array.isArray(queue.followUp) || queue.followUp.length) throw new Error("Custom queues not empty");
+    for (const marker of ["input", "custom-hook-entered", "custom-hook-returned", "custom-sdk-aborted"] as const) {
+      if (!this.control.has(binding.sessionId, 1, marker)) throw new Error("Custom genuine hook or native SDK cancellation receipt missing");
+    }
+    const attempts = this.control.attempts();
+    if (attempts.length > 1 || this.control.has(binding.sessionId, 2, "input") || this.control.has(binding.sessionId, 1, "done") || this.control.has(binding.sessionId, 1, "error")) throw new Error("Custom unexpected completion or extra input");
+    const callback = attempts.length === 1;
+    if (callback && (attempts[0]?.sessionId !== binding.sessionId || attempts[0].admitted !== 1 || attempts[0].outcome !== "aborted"
+      || !this.control.has(binding.sessionId, 1, "context") || !this.control.has(binding.sessionId, 1, "custom-model-aborted") || !this.control.has(binding.sessionId, 1, "aborted"))) throw new Error("Custom callback started without genuine signal abort/context proof");
+    if (!callback && this.control.has(binding.sessionId, 1, "request")) throw new Error("Custom callback admission without actual invocation");
+    const all = rows((await this.messages(binding.sessionId)).messages);
+    assertCustomMessageHistory(all, { provider: PROVIDER, model: MODEL, api: API }, callback);
+    const turns = all.filter(item => item.role !== "system"); const tree = await this.get(`/api/session/tree?sessionId=${binding.sessionId}`); const nodes = rows(tree.nodes);
+    if (tree.sessionId !== binding.sessionId || tree.leafId !== turns.at(-1)?.entryId) throw new Error("Custom actual tree leaf mismatch");
+    for (let index = 1; index < turns.length; index++) {
+      const current = turns[index]!; const node = nodes.find(item => item.id === current.entryId);
+      if (!node || node.parentId !== current.parentEntryId) throw new Error("Custom actual SDK parent mismatch");
+      let parent = node.parentId; const visited = new Set<unknown>();
+      while (parent !== turns[index - 1]!.entryId) {
+        if (typeof parent !== "string" || visited.has(parent) || visited.size >= all.length) throw new Error("Custom SDK ancestry missing");
+        visited.add(parent);
+        const system = all.find(item => item.role === "system" && item.entryId === parent); const ancestor = nodes.find(item => item.id === parent);
+        if (!system || !ancestor || ancestor.parentId !== system.parentEntryId) throw new Error("Custom non-system ancestry refused");
+        parent = ancestor.parentId;
+      }
+    }
+    if (!nodes.some(item => item.id === turns[0]?.entryId)) throw new Error("Custom real user entry missing");
+  }
   prepareGallery(scenario: GalleryScenario): Promise<Binding> {
     if (!isGalleryScenario(scenario)) throw new Error("Unknown finite gallery");
     return this.prepareArtifact(scenario);
@@ -1391,20 +1424,21 @@ export class ScriptedProviderHostApp {
     if (!isNextFourScenario(scenario) || this.nextFourFile || !this.rootMatches()) throw new Error("Next-four preparation refused");
     const binding = await this.create(scenario); // Empty actual SDK session: no seeded prompt/history.
     const read = nextFourRead(scenario);
-    if (read) {
-      const workspace = join(this.root, "workspace"); const src = join(workspace, "src");
-      mkdirSync(src, { mode: 0o700 });
-      const parent = lstatSync(workspace); const directory = lstatSync(src);
-      if (!directory.isDirectory() || directory.isSymbolicLink() || realpathSync(src) !== src || directory.uid !== parent.uid
-        || directory.dev !== parent.dev || (directory.mode & 0o777) !== 0o700) throw new Error("Next-four owned read directory refused");
-      privateFile(join(workspace, read.path), read.contents);
-      const file = lstatSync(join(workspace, read.path));
-      this.nextFourFile = Object.freeze({ dev: file.dev, ino: file.ino, uid: file.uid });
-      this.verifyOwnedReadFile(read, this.nextFourFile);
-    }
+    if (read) this.nextFourFile = this.prepareOwnedReadFile(read);
     await this.preflight(binding); // Public commands/resources closed BEFORE browser navigation/Send.
     if (rows((await this.messages(binding.sessionId)).messages).length !== 0 || this.control.attempts().length !== 0) throw new Error("Next-four session was not empty");
     return binding;
+  }
+  private prepareOwnedReadFile(read: { path: string; contents: string }): { readonly dev: number; readonly ino: number; readonly uid: number } {
+    if (!this.rootMatches()) throw new Error("Owned read root refused");
+    const workspace = join(this.root, "workspace"); const src = join(workspace, "src");
+    mkdirSync(src, { mode: 0o700 });
+    const parent = lstatSync(workspace); const directory = lstatSync(src);
+    if (!directory.isDirectory() || directory.isSymbolicLink() || realpathSync(src) !== src || directory.uid !== parent.uid
+      || directory.dev !== parent.dev || (directory.mode & 0o777) !== 0o700) throw new Error("Owned read directory refused");
+    privateFile(join(workspace, read.path), read.contents);
+    const file = lstatSync(join(workspace, read.path)); const identity = Object.freeze({ dev: file.dev, ino: file.ino, uid: file.uid });
+    this.verifyOwnedReadFile(read, identity); return identity;
   }
   async nextFourDrain(binding: Binding): Promise<void> {
     if (!isNextFourScenario(binding.scenario)) throw new Error("Not a next-four binding");
@@ -1513,6 +1547,72 @@ export class ScriptedProviderHostApp {
     if (result.toolCallId !== id || result.toolName !== "read" || result.isError !== false
       || JSON.stringify(result.content) !== JSON.stringify([{ type: "text", text: markdownRead.contents }])) throw new Error("Stored genuine read result mismatch");
   }
+  async verifyMinimalWorkers(binding: Binding): Promise<void> {
+    const status = await this.get(`/api/sessions/${sessionKey(binding.sessionId)}/status`);
+    if (status.sessionId !== binding.sessionId || !Array.isArray(status.trackedWorkers) || status.trackedWorkers.length !== 0 || status.pendingWakeups !== 0
+      || status.state !== "idle" || status.settled !== true) throw new Error("Minimal actual empty dependency/worker status refused");
+  }
+  async prepareMinimalScroll(): Promise<Binding> {
+    if (this.nextFourFile || !this.rootMatches()) throw new Error("Minimal owned read preparation refused");
+    const binding = await this.create("minimalScrollAutomatic");
+    this.nextFourFile = this.prepareOwnedReadFile(nextFourRead("interleavingRead")!);
+    if (rows((await this.messages(binding.sessionId)).messages).some(item => item.role !== "system") || this.control.attempts().length) throw new Error("Minimal pre-seed history not empty");
+    await this.seedHistory(binding); await this.verifyMinimalWorkers(binding); return binding;
+  }
+  async prepareMinimalThinking(): Promise<Binding> {
+    const binding = await this.create("thinkingCardAutomatic");
+    await this.preflight(binding); await this.verifyMinimalWorkers(binding);
+    if (rows((await this.messages(binding.sessionId)).messages).some(item => item.role !== "system") || this.control.attempts().length) throw new Error("Minimal thinking initial history not empty");
+    return binding;
+  }
+  async minimalScrollDrain(binding: Binding): Promise<void> {
+    if (binding.scenario !== "minimalScrollAutomatic") throw new Error("Wrong minimal scroll binding");
+    await this.control.waitMarker(binding.sessionId, 3, "done"); await this.idle(binding.sessionId, true);
+    await this.preflight(binding); await this.verifyMinimalWorkers(binding);
+    const read = nextFourRead("interleavingRead")!; this.verifyOwnedReadFile(read, this.nextFourFile);
+    const attempts = this.control.attempts();
+    if (attempts.length !== 3 || attempts.some((item, index) => item.sessionId !== binding.sessionId || item.admitted !== index + 1 || item.outcome !== "done")) throw new Error("Minimal actual seed/read/continuation attempts refused");
+    if (!this.control.has(binding.sessionId, 1, "input") || !this.control.has(binding.sessionId, 2, "input") || this.control.has(binding.sessionId, 3, "input")) throw new Error("Minimal seed/body input accounting refused");
+    for (const request of [1, 2, 3]) {
+      for (const marker of ["context", "done"] as const) if (!this.control.has(binding.sessionId, request, marker)) throw new Error("Minimal context/completion receipt missing");
+      for (const marker of ["error", "aborted", "held"] as const) if (this.control.has(binding.sessionId, request, marker)) throw new Error("Minimal automatic run was held/failed");
+    }
+    for (const marker of ["sdk-tool-start", "read-admitted", "read-boundary", "sdk-tool-end"] as const) if (!this.control.has(binding.sessionId, 2, marker)) throw new Error("Minimal genuine builtin read lifecycle missing");
+    const all = rows((await this.messages(binding.sessionId)).messages); all.filter(item => item.role === "system").forEach(item => assertImageArtifactSystem(item.raw));
+    const messages = all.filter(item => item.role !== "system");
+    if (messages.map(item => item.role).join(",") !== "user,assistant,user,assistant,toolResult,assistant") throw new Error("Minimal actual SDK lifecycle shape refused");
+    const raw = messages.map(item => record(item.raw)); const profile = plans.minimalScrollAutomatic;
+    for (const [index, text] of [[0, streamFollowSeed.input], [2, profile.input]] as const) if (raw[index]?.role !== "user" || JSON.stringify(raw[index]?.content) !== JSON.stringify([{ type: "text", text }])) throw new Error("Minimal actual text-only user refused");
+    const contents = [[{ type: "text", text: streamFollowSeed.final }], [{ type: "text", text: profile.prefix }, { type: "toolCall", id: nextFourToolCallId(binding.sessionId), name: "read", arguments: { path: read.path } }], [{ type: "text", text: profile.final }]];
+    for (const [ordinal, index] of [1, 3, 5].entries()) {
+      const item = raw[index];
+      if (item?.role !== "assistant" || item.provider !== PROVIDER || item.model !== MODEL || item.api !== API || item.stopReason !== (ordinal === 1 ? "toolUse" : "stop") || JSON.stringify(item.content) !== JSON.stringify(contents[ordinal])) throw new Error("Minimal actual model history refused");
+    }
+    const result = raw[4];
+    if (result?.role !== "toolResult" || result.toolName !== "read" || result.toolCallId !== nextFourToolCallId(binding.sessionId) || result.isError !== false || JSON.stringify(result.content) !== JSON.stringify([{ type: "text", text: read.contents }])) throw new Error("Minimal actual read result refused");
+    const ids = messages.map(item => item.entryId);
+    if (ids.some(id => typeof id !== "string" || !/^[a-zA-Z0-9-]{1,128}$/.test(id)) || new Set(ids).size !== messages.length) throw new Error("Minimal actual public entry identities missing");
+  }
+  async minimalThinkingDrain(binding: Binding): Promise<void> {
+    if (binding.scenario !== "thinkingCardAutomatic") throw new Error("Wrong minimal thinking binding");
+    // AFTER the last original live oracle: allow original800ms to finish normally.
+    // No abort-first cleanup, gate release or extra browser settlement wait.
+    await this.control.waitMarker(binding.sessionId, 1, "done"); await this.idle(binding.sessionId, true);
+    await this.preflight(binding); await this.verifyMinimalWorkers(binding);
+    const attempts = this.control.attempts();
+    if (attempts.length !== 1 || attempts[0]?.sessionId !== binding.sessionId || attempts[0].admitted !== 1 || attempts[0].outcome !== "done") throw new Error("Automatic thinking callback accounting refused");
+    for (const marker of ["input", "context", "thinking-prefix", "done"] as const) if (!this.control.has(binding.sessionId, 1, marker)) throw new Error("Automatic thinking receipt missing");
+    for (const marker of ["error", "aborted", "held"] as const) if (this.control.has(binding.sessionId, 1, marker)) throw new Error("Automatic thinking unexpectedly held/failed");
+    if (this.control.has(binding.sessionId, 2, "input")) throw new Error("Automatic thinking extra input refused");
+    const all = rows((await this.messages(binding.sessionId)).messages);
+    all.filter(item => item.role === "system").forEach(item => assertImageArtifactSystem(item.raw));
+    const messages = all.filter(item => item.role !== "system"); const user = record(messages[0]?.raw); const assistant = record(messages[1]?.raw); const plan = plans.thinkingCardAutomatic;
+    if (messages.map(item => item.role).join(",") !== "user,assistant" || user.role !== "user" || JSON.stringify(user.content) !== JSON.stringify([{ type: "text", text: plan.input }])
+      || assistant.role !== "assistant" || assistant.provider !== PROVIDER || assistant.model !== MODEL || assistant.api !== API || assistant.stopReason !== "stop"
+      || JSON.stringify(assistant.content) !== JSON.stringify([{ type: "thinking", thinking: plan.heading + plan.body }, { type: "text", text: plan.final }])) throw new Error("Automatic thinking native history/source mismatch");
+    const ids = messages.map(item => item.entryId);
+    if (ids.some(id => typeof id !== "string" || !/^[a-zA-Z0-9-]{1,128}$/.test(id)) || new Set(ids).size !== 2) throw new Error("Automatic thinking actual entry identity missing");
+  }
   async prepareStreamFollow(): Promise<Binding> {
     const binding = await this.create("streamFollow");
     await this.seedHistory(binding); // Actual settled SDK history, before browser navigation.
@@ -1583,7 +1683,7 @@ export class ScriptedProviderHostApp {
     await this.idle(binding.sessionId, true);
     const items = rows((await this.messages(binding.sessionId)).messages);
     const users = items.filter(item => item.role === "user"); const assistants = items.filter(item => item.role === "assistant");
-    const final = isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario) ? streamFollowSeed.final : seededPlan(binding.scenario)?.seedFinal ?? plans[binding.scenario].final;
+    const final = binding.scenario === "minimalScrollAutomatic" || isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario) ? streamFollowSeed.final : seededPlan(binding.scenario)?.seedFinal ?? plans[binding.scenario].final;
     if (users.length !== 1 || users[0]?.text !== inputForRequest(binding.scenario, 1) || assistants.length !== 1
       || assistants[0]?.text !== final || record(assistants[0]?.raw).stopReason !== "stop") throw new Error("Actual settled SDK history setup mismatch");
   }
@@ -1615,8 +1715,9 @@ export class ScriptedProviderHostApp {
     } else if (state.sessionName !== binding.name) throw new Error(fixtureMismatch("Canonical scoped name", true, state.sessionName === binding.name));
     const context = await this.get(`/api/session/context?sessionId=${id}`); const resources = record(context.resources); const tools = record(context.tools);
     const active = tools.activeNames;
-    const nextRead = isNextFourScenario(binding.scenario) ? nextFourRead(binding.scenario) : undefined;
-    const expectedTools = (isMarkdownScenario(binding.scenario) && this.control.has(id, 2, "input")) || (nextRead && this.control.has(id, 1, "input")) ? ["read"] : [...TOOLS];
+    const minimal = binding.scenario === "minimalScrollAutomatic";
+    const nextRead = minimal ? nextFourRead("interleavingRead") : isNextFourScenario(binding.scenario) ? nextFourRead(binding.scenario) : undefined;
+    const expectedTools = ((isMarkdownScenario(binding.scenario) || minimal) && this.control.has(id, 2, "input")) || (!minimal && nextRead && this.control.has(id, 1, "input")) ? ["read"] : [...TOOLS];
     if (context.sessionId !== id || !Array.isArray(active) || active.length !== expectedTools.length || !expectedTools.every(tool => active.includes(tool))) throw new Error([
       fixtureMismatch("Actual active tools count", expectedTools.length, Array.isArray(active) ? active.length : -1),
       fixtureMismatch("Actual active tools membership", true, Array.isArray(active) && expectedTools.every(tool => active.includes(tool))),

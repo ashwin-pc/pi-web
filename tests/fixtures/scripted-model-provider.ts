@@ -1,3 +1,4 @@
+import { customMessagePlan, customMessagePayload, customMessageWait, assertCustomMessageInput, assertCustomMessageHook, assertCustomMessageContext, assertCustomAbortedAssistant } from "./scriptedProviderCustomMessage.js";
 import { lstatSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,7 +11,7 @@ import { isVisualScenario, visualInputs, visualInitialDelay, assertVisualContext
 import { isMarkdownScenario, streamingMarkdownFixtureBlocks, markdownRead, markdownToolCallId, markdownChunks, markdownChunkDelay, markdownBoundaryDelay, assertBuiltinReadTools, assertMarkdownReadCall, assertMarkdownReadPhase } from "./scriptedProviderMarkdown.js";
 
 import { isRevealScenario, revealPlans, revealFinal, revealChunk } from "./scriptedProviderReveal.js";
-import { artifactPlan, isArtifactScenario, assertArtifactContext, assertArtifactInput, inspectImageArtifacts } from "./scriptedProviderImageArtifact.js";
+import { artifactPlan, isArtifactScenario, assertArtifactContext, assertArtifactInput, assertImageArtifactSystem, inspectImageArtifacts } from "./scriptedProviderImageArtifact.js";
 import { isSessionDefaultsScenario, sessionDefaultsMember, sessionDefaultsInput, assertSessionDefaultsName, assertSessionDefaultsContext } from "./scriptedProviderSessionDefaults.js";
 import { isNextFourScenario, nextFourRead, nextFourText, nextFourChunks, nextFourChunkDelay, nextFourInteractionPause, nextFourReadDelay, nextFourToolCallId, assertNextFourReadCall, assertNextFourReadPhase, assertNextFourContext, assertNextFourInput, assertNextFourSignal, assertEmptyPublicCommands } from "./scriptedProviderNextFour.js";
 
@@ -22,6 +23,12 @@ export function isFinalOnlyPresentationScenario(scenario: Scenario): boolean {
   return isGalleryScenario(scenario) || isArtifactScenario(scenario) || isVisualScenario(scenario);
 }
 
+export function assertAutomaticThinkingContext(messages: TranscriptContext["messages"], request: number): void {
+  messages.filter(item => item.role === "system").forEach(assertImageArtifactSystem);
+  const turns = messages.filter(item => item.role !== "system"); const user = turns[0];
+  if (request !== 1 || turns.length !== 1 || user?.role !== "user" || (typeof user.content === "string" ? user.content !== plans.thinkingCardAutomatic.input
+    : JSON.stringify(user.content) !== JSON.stringify([{ type: "text", text: plans.thinkingCardAutomatic.input }]))) throw new Error("Automatic thinking requires exact empty-history first input");
+}
 export function fixtureModelState(model: Pick<Model<Api>, "id" | "provider" | "api"> | undefined): "absent" | "expected" | "unexpected" {
   return !model ? "absent" : model.id === MODEL && model.provider === PROVIDER && model.api === API ? "expected" : "unexpected";
 }
@@ -136,22 +143,29 @@ export function assertTreeProfileContext(messages: TranscriptContext["messages"]
   }
 }
 export function assertMarkdownContext(messages: TranscriptContext["messages"], request: number, scenario: Scenario, sessionId: string): void {
-  if (!isMarkdownScenario(scenario) || ![1, 2, 3].includes(request)) throw new Error("Invalid Markdown context plan");
+  if ((!isMarkdownScenario(scenario) && scenario !== "minimalScrollAutomatic") || ![1, 2, 3].includes(request)) throw new Error("Invalid Markdown context plan");
+  const minimal = scenario === "minimalScrollAutomatic";
+  if (minimal) messages.filter(item => item.role === "system").forEach(assertImageArtifactSystem);
   const turns = messages.filter(item => item.role !== "system");
   if (turns.length !== (request === 1 ? 1 : request === 2 ? 3 : 5)
     || turns[0]?.role !== "user" || text(turns[0].content) !== streamFollowSeed.input) throw new Error("Wrong Markdown seed context");
+  if (minimal && typeof turns[0]?.content !== "string" && JSON.stringify(turns[0]?.content) !== JSON.stringify([{ type: "text", text: streamFollowSeed.input }])) throw new Error("Minimal seed must be text only");
   if (request === 1) return;
   const seed = turns[1]; const user = turns[2];
   if (seed?.role !== "assistant" || seed.stopReason !== "stop" || seed.provider !== PROVIDER || seed.model !== MODEL || seed.api !== API
     || text(seed.content) !== streamFollowSeed.final || user?.role !== "user" || text(user.content) !== inputForRequest(scenario, 2)) throw new Error("Missing actual Markdown seed/user");
+  if (minimal && (JSON.stringify(seed.content) !== JSON.stringify([{ type: "text", text: streamFollowSeed.final }])
+    || typeof user.content !== "string" && JSON.stringify(user.content) !== JSON.stringify([{ type: "text", text: plans.minimalScrollAutomatic.input }]))) throw new Error("Minimal actual seed/body parts refused");
   if (request === 2) return;
+  const read = minimal ? nextFourRead("interleavingRead")! : markdownRead;
   const prior = turns[3]; const result = turns[4];
   if (prior?.role !== "assistant" || prior.stopReason !== "toolUse" || prior.provider !== PROVIDER || prior.model !== MODEL || prior.api !== API
-    || prior.content.length !== 2 || prior.content[0]?.type !== "text" || prior.content[0].text !== streamingMarkdownFixtureBlocks[0]
+    || prior.content.length !== 2 || prior.content[0]?.type !== "text" || prior.content[0].text !== (minimal ? plans.minimalScrollAutomatic.prefix : streamingMarkdownFixtureBlocks[0])
     || prior.content[1]?.type !== "toolCall") throw new Error("Missing actual pre-read assistant");
-  assertMarkdownReadCall(scenario, sessionId, prior.content[1].name, prior.content[1].id, prior.content[1].arguments);
-  if (result?.role !== "toolResult" || result.toolName !== "read" || result.toolCallId !== markdownToolCallId(sessionId) || result.isError !== false
-    || result.content.length !== 1 || result.content[0]?.type !== "text" || result.content[0].text !== markdownRead.contents) throw new Error("Actual builtin read result mismatch");
+  if (minimal) assertNextFourReadCall("interleavingRead", sessionId, prior.content[1].name, prior.content[1].id, prior.content[1].arguments);
+  else assertMarkdownReadCall(scenario, sessionId, prior.content[1].name, prior.content[1].id, prior.content[1].arguments);
+  if (result?.role !== "toolResult" || result.toolName !== "read" || result.toolCallId !== (minimal ? nextFourToolCallId(sessionId) : markdownToolCallId(sessionId)) || result.isError !== false
+    || result.content.length !== 1 || result.content[0]?.type !== "text" || result.content[0].text !== read.contents) throw new Error("Actual builtin read result mismatch");
 }
 /** Chunk waits use ONLY the provider's real supplied signal; no fabricated signal. */
 async function markdownWait(milliseconds: number, control: ScriptedControl, signal?: AbortSignal): Promise<void> {
@@ -196,7 +210,13 @@ export function makeScriptedStream(control: ScriptedControl) {
     let attempt: AttemptReceipt | undefined;
     try {
       attempt = control.beginAttempt(options?.sessionId); // Invocation observation precedes all request admission guards.
-      checkSignal(options?.signal); assertFixtureModel(model);
+      // A native Stop may arrive after the custom commit but before this actual
+      // callback. Validate its context/identity before observing that aborted signal.
+      if (options?.signal?.aborted) {
+        const custom = typeof options.sessionId === "string" && control.binding(options.sessionId).scenario === "customMessageCard";
+        if (!custom) checkSignal(options.signal);
+      } else checkSignal(options?.signal);
+      assertFixtureModel(model);
       sessionId = sessionKey(options?.sessionId ?? "");
       if (context.messages.length > 128) throw new Error("Context message bound");
       for (const item of context.messages) {
@@ -204,7 +224,7 @@ export function makeScriptedStream(control: ScriptedControl) {
       }
       const names = getCurrentTools(context.messages).map(tool => tool.name);
       const scenario = control.binding(sessionId).scenario;
-      if ((isMarkdownScenario(scenario) && control.has(sessionId, 2, "input")) || (isNextFourScenario(scenario) && nextFourRead(scenario))) {
+      if (((isMarkdownScenario(scenario) || scenario === "minimalScrollAutomatic") && control.has(sessionId, 2, "input")) || (isNextFourScenario(scenario) && nextFourRead(scenario))) {
         if (names.length !== 1 || names[0] !== "read") throw new Error("Wrong Markdown model tools");
       } else assertFixtureTools(names);
       lease = control.acquire(sessionId); // Synchronous, including exclusive durable key, before hook/await.
@@ -217,7 +237,12 @@ export function makeScriptedStream(control: ScriptedControl) {
         if (!control.has(sessionId, 1, "input")) throw new Error("No public input admission");
         const users = context.messages.filter(item => item.role === "user");
         const lastUser = users.at(-1);
-        if (isGalleryScenario(binding.scenario)) {
+        if (binding.scenario === "customMessageCard") {
+          if (options?.signal !== undefined && !(options.signal instanceof AbortSignal)) throw new Error("Custom callback signal is not native");
+          control.requireStartupCommands(sessionId);
+          if (!control.has(sessionId, 1, "custom-hook-returned")) throw new Error("Custom public hook not observed");
+          assertCustomMessageContext(context.messages, request); control.mark(sessionId, 1, "context");
+        } else if (isGalleryScenario(binding.scenario)) {
           assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
           const kind = galleryContextReply(context.messages, binding.scenario, request, control.galleryInputs(sessionId), { provider: PROVIDER, model: MODEL, api: API });
           control.galleryReply(sessionId, request, kind);
@@ -230,6 +255,10 @@ export function makeScriptedStream(control: ScriptedControl) {
         } else {
           const expected = control.expectedInput(sessionId, request);
           if (!lastUser || text(lastUser.content) !== expected) throw new Error("Unexpected context marker");
+        }
+        if (binding.scenario === "thinkingCardAutomatic") {
+          assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
+          assertAutomaticThinkingContext(context.messages, request); control.mark(sessionId, request, "context");
         }
         if (isSessionDefaultsScenario(binding.scenario)) {
           if (request !== 1) throw new Error("One defaults callback only");
@@ -274,15 +303,17 @@ export function makeScriptedStream(control: ScriptedControl) {
             control.mark(sessionId, request, "context");
           }
         }
-        if (isMarkdownScenario(binding.scenario)) {
+        if (isMarkdownScenario(binding.scenario) || binding.scenario === "minimalScrollAutomatic") {
+          if (binding.scenario === "minimalScrollAutomatic") { assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId); }
           assertMarkdownContext(context.messages, request, binding.scenario, sessionId);
+          if (binding.scenario === "minimalScrollAutomatic" && request === 1) control.mark(sessionId, request, "context");
           if (request > 1) {
             if (!control.has(sessionId, 2, "input") || !control.has(sessionId, 1, "done")) throw new Error("Missing Markdown body admission");
             if (request === 3 && (!control.has(sessionId, 2, "sdk-tool-end") || !control.has(sessionId, 2, "read-boundary"))) throw new Error("Missing native read observations");
             control.mark(sessionId, request, "context");
           }
         }
-        let finalText: string = isGalleryScenario(binding.scenario) ? galleryReplyText(binding.scenario, control.galleryReply(sessionId, request)) : isNextFourScenario(binding.scenario) ? nextFourText(binding.scenario, request)
+        let finalText: string = binding.scenario === "minimalScrollAutomatic" ? (request === 1 ? streamFollowSeed.final : request === 2 ? plans.minimalScrollAutomatic.prefix : plans.minimalScrollAutomatic.final) : isGalleryScenario(binding.scenario) ? galleryReplyText(binding.scenario, control.galleryReply(sessionId, request)) : isNextFourScenario(binding.scenario) ? nextFourText(binding.scenario, request)
           : (isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final
           : isMarkdownScenario(binding.scenario) ? streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1]
           : isAttachmentScenario(binding.scenario) && request === 2 ? attachmentReportOutput : plan.final;
@@ -314,8 +345,11 @@ export function makeScriptedStream(control: ScriptedControl) {
         const replacement = await payloadHook(options, payload, model, control.remaining());
         finalText = payloadText(replacement === undefined ? payload : replacement,
           isNextFourScenario(binding.scenario) ? nextFourText(binding.scenario, request).length
-            : (binding.scenario === "streamFollow" || isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final.length
+            : (binding.scenario === "minimalScrollAutomatic" || binding.scenario === "streamFollow" || isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final.length
             : isMarkdownScenario(binding.scenario) ? streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1].length : 512);
+        if (binding.scenario === "minimalScrollAutomatic" && finalText !== (request === 1 ? streamFollowSeed.final : request === 2 ? plans.minimalScrollAutomatic.prefix : plans.minimalScrollAutomatic.final)) throw new Error("Minimal immutable model text refused");
+        if (binding.scenario === "thinkingCardAutomatic" && finalText !== plans.thinkingCardAutomatic.final) throw new Error("Automatic thinking immutable final refused");
+        if (binding.scenario === "customMessageCard" && finalText !== customMessagePlan.final) throw new Error("Custom immutable payload refused");
         if (isGalleryScenario(binding.scenario) && finalText !== galleryReplyText(binding.scenario, control.galleryReply(sessionId, request))) throw new Error("Gallery immutable final-only payload refused");
         if (isVisualScenario(binding.scenario) && finalText !== plan.final) throw new Error("Visual immutable payload refused");
         if (isArtifactScenario(binding.scenario) && finalText !== artifactPlan(binding.scenario).final) throw new Error("Finite artifact immutable text payload refused");
@@ -335,7 +369,7 @@ export function makeScriptedStream(control: ScriptedControl) {
           control.mark(sessionId, request, "held");
           await control.waitGate(sessionId, request, "model", options?.signal); checkSignal(options?.signal);
         }
-        if (binding.scenario === "thinkingCard") {
+        if (binding.scenario === "thinkingCard" || binding.scenario === "thinkingCardAutomatic") {
           const thought = { type: "thinking" as const, thinking: "" }; output.content.push(thought);
           thinkingOpen = true; stream.push({ type: "thinking_start", contentIndex: 0, partial: output });
           thought.thinking = plans.thinkingCard.heading;
@@ -343,10 +377,26 @@ export function makeScriptedStream(control: ScriptedControl) {
           thought.thinking += plans.thinkingCard.body;
           stream.push({ type: "thinking_delta", contentIndex: 0, delta: plans.thinkingCard.body, partial: output });
           control.mark(sessionId, request, "thinking-prefix");
-          await control.waitGate(sessionId, request, "model", options?.signal); checkSignal(options?.signal);
+          if (binding.scenario === "thinkingCardAutomatic") await markdownWait(plans.thinkingCardAutomatic.automaticMilliseconds, control, options?.signal);
+          else await control.waitGate(sessionId, request, "model", options?.signal);
+          checkSignal(options?.signal);
           stream.push({ type: "thinking_end", contentIndex: 0, content: thought.thinking, partial: output }); thinkingOpen = false;
         }
-        if (isNextFourScenario(binding.scenario)) {
+        if (binding.scenario === "minimalScrollAutomatic" && request > 1) {
+          const profile = plans.minimalScrollAutomatic;
+          await markdownWait(request === 2 ? profile.prefixMilliseconds : profile.boundaryMilliseconds, control, options?.signal);
+          const block = { type: "text" as const, text: "" }; output.content.push(block); textOpen = true;
+          stream.push({ type: "text_start", contentIndex: 0, partial: output }); block.text = finalText;
+          stream.push({ type: "text_delta", contentIndex: 0, delta: finalText, partial: output });
+          stream.push({ type: "text_end", contentIndex: 0, content: finalText, partial: output }); textOpen = false;
+          await markdownWait(profile.boundaryMilliseconds, control, options?.signal);
+          if (request === 2) {
+            const call: ToolCall = { type: "toolCall", id: nextFourToolCallId(sessionId), name: "read", arguments: {} }; output.content.push(call);
+            stream.push({ type: "toolcall_start", contentIndex: 1, partial: output }); call.arguments = { path: nextFourRead("interleavingRead")!.path };
+            stream.push({ type: "toolcall_delta", contentIndex: 1, delta: JSON.stringify(call.arguments), partial: output });
+            stream.push({ type: "toolcall_end", contentIndex: 1, toolCall: call, partial: output }); output.stopReason = "toolUse";
+          } else output.stopReason = "stop";
+        } else if (isNextFourScenario(binding.scenario)) {
           if (binding.scenario === "sanitizedPaced" && request === 2) await markdownWait(nextFourInteractionPause(binding.scenario, "after-read"), control, options?.signal);
           if (binding.scenario === "interleavingRead" && request === 2) await markdownWait(nextFourChunkDelay(binding.scenario, request, 0), control, options?.signal);
           const block = { type: "text" as const, text: "" }; output.content.push(block); textOpen = true;
@@ -399,6 +449,15 @@ export function makeScriptedStream(control: ScriptedControl) {
             stream.push({ type: "toolcall_delta", contentIndex: 1, delta: JSON.stringify(toolCall.arguments), partial: output });
             stream.push({ type: "toolcall_end", contentIndex: 1, toolCall, partial: output }); output.stopReason = "toolUse";
           } else output.stopReason = "stop";
+        } else if (binding.scenario === "customMessageCard") {
+          const block = { type: "text" as const, text: "" }; output.content.push(block); textOpen = true;
+          stream.push({ type: "text_start", contentIndex: 0, partial: output });
+          await customMessageWait("prefix", () => control.remaining(65_000), options?.signal);
+          block.text = "streamed prefix"; stream.push({ type: "text_delta", contentIndex: 0, delta: "streamed prefix", partial: output });
+          block.text += "streamed suffix"; stream.push({ type: "text_delta", contentIndex: 0, delta: "streamed suffix", partial: output });
+          await customMessageWait("hold", () => control.remaining(65_000), options?.signal);
+          stream.push({ type: "text_end", contentIndex: 0, content: block.text, partial: output }); textOpen = false;
+          output.stopReason = "stop";
         } else if (binding.scenario === "markdownAdjacent") {
           if (finalText !== adjacentTextParts.join("\n\n")) throw new Error("Adjacent immutable text replacement refused");
           for (const [contentIndex, value] of adjacentTextParts.entries()) {
@@ -449,7 +508,10 @@ export function makeScriptedStream(control: ScriptedControl) {
         // Never export arbitrary thrown data (which could contain input/hook secrets).
         output.errorMessage = output.stopReason === "aborted" ? "fixture aborted" : finiteTreeError ? providerTreeError : error instanceof Error && error.message === "fixture provider failure" ? error.message : "fixture request refused";
         if (lease && sessionId) {
-          try { control.mark(sessionId, lease.request, output.stopReason); }
+          try {
+            if (control.binding(sessionId).scenario === "customMessageCard" && options?.signal instanceof AbortSignal && options.signal.aborted) control.mark(sessionId, 1, "custom-model-aborted");
+            control.mark(sessionId, lease.request, output.stopReason);
+          }
           catch { output.errorMessage += "; receipt cleanup failed"; }
         }
       } finally {
@@ -488,6 +550,15 @@ export function fixtureInputGuard(
       control.mark(id, 1, "input"); return { action: "continue" };
     }
     if (pi.getSessionName() !== binding.name) return { action: "handled" };
+    if (binding.scenario === "thinkingCardAutomatic" || binding.scenario === "customMessageCard") {
+      if (ctx.cwd !== join(dirname(control.root), "workspace")) return { action: "handled" };
+      if (binding.scenario === "customMessageCard") {
+        assertCustomMessageInput(event.text, event.source, event.streamingBehavior, ctx.isIdle(), control.busy(id), control.has(id, 1, "input"));
+      } else if (event.source !== "interactive" || event.streamingBehavior !== undefined || event.text !== plans.thinkingCardAutomatic.input
+        || control.busy(id) || !ctx.isIdle() || control.has(id, 1, "input")) return { action: "handled" };
+      control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.()); assertFixtureTools(pi.getActiveTools());
+      control.mark(id, 1, "input"); return { action: "continue" };
+    }
     if (isGalleryScenario(binding.scenario)) {
       if (binding.role !== "current" || binding.name !== "Current mock session" || ctx.cwd !== join(dirname(control.root), "workspace")) return { action: "handled" };
       control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.()); assertFixtureTools(pi.getActiveTools());
@@ -524,7 +595,11 @@ export function fixtureInputGuard(
       }
       control.mark(id, 1, "input"); return { action: "continue" };
     }
-    if (isMarkdownScenario(binding.scenario)) {
+    if (isMarkdownScenario(binding.scenario) || binding.scenario === "minimalScrollAutomatic") {
+      if (binding.scenario === "minimalScrollAutomatic") {
+        if (event.source !== "interactive" || ctx.cwd !== join(dirname(control.root), "workspace")) return { action: "handled" };
+        control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.());
+      }
       if (event.streamingBehavior !== undefined || control.busy(id) || !ctx.isIdle() || control.has(id, 2, "input")) return { action: "handled" };
       assertFixtureTools(pi.getActiveTools());
       const request = control.has(id, 1, "input") ? 2 : 1;
@@ -603,13 +678,38 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
       if (control.binding(id).scenario !== "toolError" || toolCallId !== `fixture-${id}` || args.value !== "synthetic") throw new Error("fixture tool refused");
       throw new Error("fixture tool failure");
     } }));
+  // No prior before_agent_start handler exists here: these two public hooks
+  // explicitly increase provider contributions from6 to8 (closed guards updated).
+  pi.on("before_agent_start", async (event, ctx) => {
+    const id = ctx.sessionManager.getSessionId(); const binding = control.binding(id);
+    if (binding.scenario !== "customMessageCard") return;
+    assertFixtureModel(ctx.model); assertFixtureTools(pi.getActiveTools()); assertEmptyPublicCommands(pi.getCommands?.());
+    if (pi.getSessionName() !== binding.name || ctx.cwd !== join(dirname(control.root), "workspace")) throw new Error("Custom public hook ownership refused");
+    assertCustomMessageHook(event.prompt, event.images, control.has(id, 1, "input"), control.has(id, 1, "custom-hook-entered"));
+    control.mark(id, 1, "custom-hook-entered");
+    await customMessageWait("hook", () => control.remaining(65_000), ctx.signal);
+    control.mark(id, 1, "custom-hook-returned");
+    return { message: customMessagePayload() }; // SDK owns emission/persistence.
+  });
+  pi.on("agent_end", (event, ctx) => {
+    const id = ctx.sessionManager.getSessionId(); const binding = control.binding(id);
+    if (binding.scenario !== "customMessageCard") return;
+    assertFixtureModel(ctx.model); assertFixtureTools(pi.getActiveTools());
+    const assistants = event.messages.filter(item => item.role === "assistant");
+    if (!control.has(id, 1, "custom-hook-returned") || !control.has(id, 1, "input") || assistants.length !== 1
+      || !(ctx.signal instanceof AbortSignal) || !ctx.signal.aborted) throw new Error("Actual SDK custom cancellation not observed");
+    assertCustomAbortedAssistant(assistants[0], { provider: PROVIDER, model: MODEL, api: API }, control.attempts().some(attempt => attempt.sessionId === id));
+    control.mark(id, 1, "custom-sdk-aborted");
+  });
   pi.on("tool_call", async (event, ctx) => {
     const id = ctx.sessionManager.getSessionId(); const binding = control.binding(id);
-    const nextRead = isNextFourScenario(binding.scenario) ? nextFourRead(binding.scenario) : undefined;
+    const minimal = binding.scenario === "minimalScrollAutomatic";
+    const nextRead = minimal ? nextFourRead("interleavingRead") : isNextFourScenario(binding.scenario) ? nextFourRead(binding.scenario) : undefined;
     if (!isMarkdownScenario(binding.scenario) && !nextRead) return;
     assertFixtureModel(ctx.model); assertBuiltinReadTools(pi.getActiveTools(), pi.getAllTools?.() ?? []);
-    const read = nextRead ?? markdownRead; const request = nextRead ? 1 : 2;
-    if (isNextFourScenario(binding.scenario)) assertNextFourReadCall(binding.scenario, id, event.toolName, event.toolCallId, event.input);
+    const read = nextRead ?? markdownRead; const request = minimal ? 2 : nextRead ? 1 : 2;
+    if (minimal) assertNextFourReadCall("interleavingRead", id, event.toolName, event.toolCallId, event.input);
+    else if (isNextFourScenario(binding.scenario)) assertNextFourReadCall(binding.scenario, id, event.toolName, event.toolCallId, event.input);
     else assertMarkdownReadCall(binding.scenario, id, event.toolName, event.toolCallId, event.input);
     const workspace = join(dirname(control.root), "workspace");
     const directory = lstatSync(join(workspace, "src")); const file = lstatSync(join(workspace, read.path));
@@ -624,7 +724,10 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
     control.mark(id, request, "read-admitted"); // One immutable claim BEFORE await; NOT a tool result.
     // Public tool_call exposes no AbortSignal. This fixed boundary is bounded, NOT claimed preemptible.
     let delay: number;
-    if (isNextFourScenario(binding.scenario)) delay = nextFourReadDelay(binding.scenario);
+    if (minimal) {
+      if (!control.has(id, 2, "sdk-tool-start")) throw new Error("Minimal running-read boundary requires actual SDK start");
+      delay = plans.minimalScrollAutomatic.readMilliseconds;
+    } else if (isNextFourScenario(binding.scenario)) delay = nextFourReadDelay(binding.scenario);
     else if (isMarkdownScenario(binding.scenario)) delay = markdownBoundaryDelay(binding.scenario);
     else throw new Error("Unknown finite builtin read boundary");
     await markdownWait(delay, control);
@@ -633,7 +736,9 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
   pi.on("tool_execution_start", (event, ctx) => {
     const id = ctx.sessionManager.getSessionId();
     const binding = control.binding(id);
-    if (isNextFourScenario(binding.scenario) && nextFourRead(binding.scenario)) {
+    if (binding.scenario === "minimalScrollAutomatic") {
+      assertNextFourReadCall("interleavingRead", id, event.toolName, event.toolCallId, event.args); control.mark(id, 2, "sdk-tool-start");
+    } else if (isNextFourScenario(binding.scenario) && nextFourRead(binding.scenario)) {
       assertNextFourReadCall(binding.scenario, id, event.toolName, event.toolCallId, event.args);
       control.mark(id, 1, "sdk-tool-start");
     } else if (isMarkdownScenario(binding.scenario)) {
@@ -647,7 +752,12 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
   });
   pi.on("tool_execution_end", (event, ctx) => {
     const id = ctx.sessionManager.getSessionId(); const binding = control.binding(id);
-    if (isNextFourScenario(binding.scenario) && nextFourRead(binding.scenario)) {
+    if (binding.scenario === "minimalScrollAutomatic") {
+      const read = nextFourRead("interleavingRead")!;
+      if (event.toolName !== "read" || event.toolCallId !== nextFourToolCallId(id) || event.isError || event.result.content.length !== 1
+        || event.result.content[0]?.type !== "text" || event.result.content[0].text !== read.contents || !control.has(id, 2, "read-boundary")) throw new Error("Minimal actual builtin read result refused");
+      control.mark(id, 2, "sdk-tool-end");
+    } else if (isNextFourScenario(binding.scenario) && nextFourRead(binding.scenario)) {
       const read = nextFourRead(binding.scenario)!;
       if (event.toolName !== "read" || event.toolCallId !== nextFourToolCallId(id) || event.isError || event.result.content.length !== 1
         || event.result.content[0]?.type !== "text" || event.result.content[0].text !== read.contents || !control.has(id, 1, "read-boundary")) throw new Error("Actual next-four native read end refused");

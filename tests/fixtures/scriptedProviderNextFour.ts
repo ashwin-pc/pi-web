@@ -148,7 +148,7 @@ export function assertNextFourResourceClosure(resources: unknown, commandRespons
       || info.scope !== (provider ? "user" : "temporary") || info.origin !== "top-level") throw new Error("Next-four extension provenance refused");
     const contributions = extension.contributions;
     if (!exactKeys(contributions, ["tools", "commands", "handlers", "renderers", "flags", "shortcuts"])
-      || contributions.tools !== (provider ? 2 : 0) || contributions.commands !== 0 || contributions.handlers !== (provider ? 6 : 1)
+      || contributions.tools !== (provider ? 2 : 0) || contributions.commands !== 0 || contributions.handlers !== (provider ? 8 : 1)
       || contributions.renderers !== 0 || contributions.flags !== 0 || contributions.shortcuts !== 0) throw new Error("Unexpected next-four extension contribution");
   }
   if (!seen.has(paths.provider)) throw new Error("Missing next-four provider extension");

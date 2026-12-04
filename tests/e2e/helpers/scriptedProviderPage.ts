@@ -100,6 +100,27 @@ export class ScriptedProviderPage {
     } };
   }
 
+  static async openMinimal(app: ScriptedProviderHostApp, page: Page, kind: "scroll" | "thinking"): Promise<{
+    owner: ScriptedProviderPage; binding: Binding; drainAndVerify(): Promise<void>;
+  }> {
+    if (kind !== "scroll" && kind !== "thinking") throw new Error("Unknown finite minimal profile");
+    const owner = await this.openWith(app, page, "reset-only", async () => {
+      const binding = kind === "scroll" ? await app.prepareMinimalScroll() : await app.prepareMinimalThinking();
+      // Original reset boundary: fresh real app/SDK state and actual empty workers,
+      // never a synthetic settlement_dependencies_changed event.
+      await page.waitForTimeout(50);
+      const response = await page.request.patch(`${app.listenerReceipt.origin}/api/settings`, { headers: app.mutationHeaders, data: { appearance: { density: "minimal" } } });
+      expect(response.status()).toBe(200); await response.dispose();
+      await page.route("**/api/settings", route => route.request().method() === "GET"
+        ? route.fulfill({ json: { settings: { appearance: { density: "minimal" } } } }) : route.continue());
+      return { binding, beforeNavigate: async () => { if (kind === "thinking") await page.emulateMedia({ reducedMotion: "reduce" }); } };
+    });
+    return { owner, binding: owner.binding, drainAndVerify: async () => {
+      if (owner.failures.length) throw new Error("Minimal browser observation failed");
+      if (kind === "scroll") await app.minimalScrollDrain(owner.binding);
+      else await app.minimalThinkingDrain(owner.binding);
+    } };
+  }
   static async openGallery(app: ScriptedProviderHostApp, page: Page, kind: "composer" | "panning"): Promise<{
     owner: ScriptedProviderPage; binding: Binding; drainAndVerify(): Promise<void>;
   }> {

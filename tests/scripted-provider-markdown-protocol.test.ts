@@ -1,12 +1,36 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
-import { API, MODEL, PROVIDER, streamFollowSeed, inputForRequest, maximumRequests, requestOrdinalForScenario, type Scenario } from "./fixtures/scriptedProviderControl.js";
+import { API, MODEL, PROVIDER, plans, streamFollowSeed, inputForRequest, maximumRequests, requestOrdinalForScenario, type Scenario } from "./fixtures/scriptedProviderControl.js";
+import { nextFourRead, nextFourToolCallId } from "./fixtures/scriptedProviderNextFour.js";
 import { assertMarkdownContext } from "./fixtures/scripted-model-provider.js";
 import { markdownPlans, markdownRead, markdownWidths, markdownChunks, markdownChunkDelay, markdownBoundaryDelay, markdownToolCallId, assertBuiltinReadTools, assertMarkdownReadCall, assertMarkdownReadPhase, streamingMarkdownFixtureBlocks } from "./fixtures/scriptedProviderMarkdown.js";
 
 // ROOTLESS synthetic protocol data: NOT claimed native SDK execution/history or builtin provenance evidence.
 const id = "22222222-2222-4222-8222-222222222222";
+it("minimal automatic scroll retains its exact clock/bytes and native seeded read context without old streamFollow gates", () => {
+  const scenario = "minimalScrollAutomatic"; const plan = plans.minimalScrollAutomatic; const read = nextFourRead("interleavingRead")!;
+  expect(plan.input).toBe("slow pending tool refresh"); expect(plan.prefix).toBe("Let me check that for you. ");
+  expect(plan.final).toBe("Done reading."); expect(plan.prefixMilliseconds).toBe(750); expect(plan.boundaryMilliseconds).toBe(80); expect(plan.readMilliseconds).toBe(3000);
+  expect(plans.streamFollow.final).toBe("Let me check that for you.");
+  expect(read).toEqual({ path: "src/interleaving.txt", contents: "file contents here" });
+  expect(maximumRequests(scenario)).toBe(3); expect(requestOrdinalForScenario(scenario, 3)).toBe(3);
+  expect(() => requestOrdinalForScenario(scenario, 4)).toThrow();
+  expect(inputForRequest(scenario, 1)).toBe(streamFollowSeed.input); expect(inputForRequest(scenario, 2)).toBe(plan.input); expect(inputForRequest(scenario, 3)).toBe(plan.input);
+  const assistant = (content: unknown[], stopReason: string) => ({ role: "assistant", api: API, model: MODEL, provider: PROVIDER, content, stopReason, timestamp: 1 });
+  const turns = [
+    { role: "user", content: [{ type: "text", text: streamFollowSeed.input }], timestamp: 1 },
+    assistant([{ type: "text", text: streamFollowSeed.final }], "stop"),
+    { role: "user", content: [{ type: "text", text: plan.input }], timestamp: 2 },
+    assistant([{ type: "text", text: plan.prefix }, { type: "toolCall", id: nextFourToolCallId(id), name: "read", arguments: { path: read.path } }], "toolUse"),
+    { role: "toolResult", toolName: "read", toolCallId: nextFourToolCallId(id), isError: false, content: [{ type: "text", text: read.contents }], timestamp: 3 },
+  ];
+  const check = (rows: unknown[], request: number) => assertMarkdownContext(rows as TranscriptContext["messages"], request, scenario, id);
+  expect(() => check(turns.slice(0, 1), 1)).not.toThrow(); expect(() => check(turns.slice(0, 3), 2)).not.toThrow(); expect(() => check(turns, 3)).not.toThrow();
+  for (const rows of [turns.slice(0, 4), [...turns, turns[2]], [turns[0], turns[1], turns[2], { ...turns[3], api: "foreign" }, turns[4]],
+    [turns[0], turns[1], turns[2], turns[3], { ...turns[4], content: [{ type: "text", text: "synthetic wrong result" }] }],
+    [turns[0], turns[1], turns[2], assistant([{ type: "text", text: plan.prefix.trimEnd() }], "stop"), turns[4]]]) expect(() => check(rows, 3)).toThrow();
+});
 function info() {
   return { name: "read", sourceInfo: { source: "builtin", path: "<builtin:read>" }, parameters: {
     type: "object", properties: { path: { type: "string" }, offset: { type: "number" }, limit: { type: "number" } }, required: ["path"],
