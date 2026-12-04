@@ -3,6 +3,7 @@ import { constants, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, open
 import { dirname, join } from "node:path";
 import { attachmentFence, serializeAttachmentMarkup, type QuoteReplyMessageAttachment } from "../../server/shared/attachments.js";
 
+import { galleryPlans, isGalleryScenario, galleryInput, assertGalleryAdmission, assertGalleryUpload, galleryUploadBytes, type GalleryScenario, type GalleryInputReceipt, type GalleryReplyReceipt, type GalleryReply } from "./scriptedProviderGallery.js";
 import { visualInputs, visualName, visualQueuedInputs, isVisualScenario, assertVisualRegistry, type VisualScenario, type VisualPlan, type VisualRegistry } from "./scriptedProviderVisual.js";
 import { artifactPlans, artifactPlan, isArtifactScenario, type ArtifactScenario } from "./scriptedProviderImageArtifact.js";
 import { isMarkdownScenario, markdownPlans, streamingMarkdownFixtureBlocks } from "./scriptedProviderMarkdown.js";
@@ -16,6 +17,13 @@ import type { FileMessageAttachment } from "../../server/shared/attachments.js";
 
 export function inspectOwnedAttachment(workspace: string, uid: number, scenario: AttachmentScenario, file: FileMessageAttachment, expected?: AttachmentFileIdentity): AttachmentFileIdentity {
   assertAttachmentDescriptor(scenario, workspace, file);
+  return inspectOwnedUpload(workspace, uid, file, attachmentBytes(scenario), expected);
+}
+export function inspectGalleryUpload(workspace: string, uid: number, file: unknown, expected?: AttachmentFileIdentity): AttachmentFileIdentity {
+  assertGalleryUpload(workspace, file);
+  return inspectOwnedUpload(workspace, uid, file, galleryUploadBytes(), expected);
+}
+function inspectOwnedUpload(workspace: string, uid: number, file: FileMessageAttachment, expectedBytes: Buffer, expected?: AttachmentFileIdentity): AttachmentFileIdentity {
   const parent = lstatSync(workspace);
   if (!parent.isDirectory() || parent.isSymbolicLink() || parent.uid !== uid || (parent.mode & 0o777) !== 0o700 || realpathSync(workspace) !== workspace) throw new Error("Owned upload workspace refused");
   for (const path of [join(workspace, ".pi"), join(workspace, ".pi/web"), join(workspace, ".pi/web/attachments"), dirname(file.path)]) {
@@ -27,11 +35,11 @@ export function inspectOwnedAttachment(workspace: string, uid: number, scenario:
   try {
     const opened = fstatSync(fd);
     if (!opened.isFile() || before.isSymbolicLink() || opened.uid !== uid || opened.dev !== parent.dev || opened.nlink !== 1
-      || opened.ino !== before.ino || opened.dev !== before.dev || opened.size !== attachmentBytes(scenario).length) throw new Error("Owned upload file refused");
+      || opened.ino !== before.ino || opened.dev !== before.dev || opened.size !== expectedBytes.length) throw new Error("Owned upload file refused");
     const bytes = Buffer.alloc(opened.size); let offset = 0;
     while (offset < bytes.length) { const count = readSync(fd, bytes, offset, bytes.length - offset, offset); if (!count) throw new Error("Truncated upload"); offset += count; }
     const after = fstatSync(fd);
-    if (!bytes.equals(attachmentBytes(scenario)) || after.size !== opened.size || after.mtimeMs !== opened.mtimeMs || after.ctimeMs !== opened.ctimeMs) throw new Error("Owned upload bytes changed");
+    if (!bytes.equals(expectedBytes) || after.size !== opened.size || after.mtimeMs !== opened.mtimeMs || after.ctimeMs !== opened.ctimeMs) throw new Error("Owned upload bytes changed");
     const result = Object.freeze({ dev: opened.dev, ino: opened.ino, uid, size: opened.size, sha256: createHash("sha256").update(bytes).digest("hex"), directoryDev: directory.dev, directoryIno: directory.ino });
     if (expected && JSON.stringify(result) !== JSON.stringify(expected)) throw new Error("Original upload identity changed");
     return result;
@@ -60,6 +68,7 @@ export const TOOLS = ["fixture_echo", "fixture_fail"] as const;
 const markdownPlan = Object.freeze({ input: "please return markdown", final: "Here is **bold** markdown.\n\n- one\n- two\n\n```ts\nconst answer = 42;\n```" });
 const mermaidPlan = Object.freeze({ input: "please return mermaid", final: "Here is a Mermaid diagram:\n\n```mermaid\ngraph TD\n  A[Default dark node] --> B[Pastel node]\n  style B fill:#dbeafe\n```" });
 export const plans = Object.freeze({
+  ...galleryPlans,
   visualMermaid: Object.freeze({ input: visualInputs.visualMermaid, final: mermaidPlan.final }),
   visualQuote: Object.freeze({ input: visualInputs.visualQuote, final: markdownPlan.final }),
   visualQueue: Object.freeze({ input: visualInputs.visualQueue, final: "Mock response." }),
@@ -116,10 +125,10 @@ export const plans = Object.freeze({
   markdownAdjacent: Object.freeze({ input: "streaming markdown adjacent indexes", final: "## Adjacent block zero\n\nFirst independent buffer.\n\n## Adjacent block one\n\nSecond independent buffer." }),
 });
 export type Scenario = keyof typeof plans;
-export type ClosedCommandScenario = VisualScenario | ArtifactScenario | keyof typeof nextFourPlans | SessionDefaultsScenario;
+export type ClosedCommandScenario = GalleryScenario | VisualScenario | ArtifactScenario | keyof typeof nextFourPlans | SessionDefaultsScenario;
 /** Eligibility only; every eligible profile still requires the actual startup receipt and public closure. */
 export function isClosedCommandScenario(value: unknown): value is ClosedCommandScenario {
-  return isVisualScenario(value) || isArtifactScenario(value) || isNextFourScenario(value) || isSessionDefaultsScenario(value);
+  return isGalleryScenario(value) || isVisualScenario(value) || isArtifactScenario(value) || isNextFourScenario(value) || isSessionDefaultsScenario(value);
 }
 export type MessageActionsScenario = "messageRerun" | "messageContinue";
 export function isMessageActionsScenario(value: unknown): value is MessageActionsScenario { return value === "messageRerun" || value === "messageContinue"; }
@@ -195,6 +204,7 @@ export function seededPlan(scenario: Scenario): SeededPlan | undefined {
   return undefined;
 }
 export function inputForRequest(scenario: Scenario, request: number): string {
+  if (isGalleryScenario(scenario)) throw new Error("Gallery inputs and callbacks have independent finite ordinals");
   if (isVisualScenario(scenario)) { if (request !== 1) throw new Error("Visual continuation derives from actual context, not fixed alternating requests"); return visualInputs[scenario]; }
   if (isArtifactScenario(scenario)) { if (request !== 1) throw new Error("One finite artifact request only"); return artifactPlan(scenario).input; }
   if (isSessionDefaultsScenario(scenario)) throw new Error("Defaults input requires actual owned role authority");
@@ -248,7 +258,7 @@ export function sessionKey(value: string): string {
 export function isScenario(value: unknown): value is Scenario { return typeof value === "string" && Object.hasOwn(plans, value); }
 function object(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null && !Array.isArray(value); }
 export function maximumRequests(scenario: Scenario): number {
-  return scenario === "visualQueue" ? 3 : isNextFourScenario(scenario) ? nextFourPlans[scenario].requests : isAttachmentScenario(scenario) ? attachmentPlans[scenario].requests : isMarkdownScenario(scenario) ? 3 : isQueueScenario(scenario) ? queuePlans[scenario].inputs.length + 1 : isQuoteScenario(scenario) ? quotePlans[scenario].requests
+  return isGalleryScenario(scenario) ? 2 : scenario === "visualQueue" ? 3 : isNextFourScenario(scenario) ? nextFourPlans[scenario].requests : isAttachmentScenario(scenario) ? attachmentPlans[scenario].requests : isMarkdownScenario(scenario) ? 3 : isQueueScenario(scenario) ? queuePlans[scenario].inputs.length + 1 : isQuoteScenario(scenario) ? quotePlans[scenario].requests
     : isMessageActionsScenario(scenario) || ["tool", "toolError", "twoTurn"].includes(scenario) || seededPlan(scenario) ? 2 : 1;
 }
 export function requestOrdinalForScenario(scenario: Scenario, request: number): number {
@@ -569,7 +579,7 @@ export class ScriptedControl {
       return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     } finally { closeSync(fd); }
   }
-  private write(key: string, value: VisualPlan | Binding | LoadedReceipt | StartupCommandReceipt | SessionDefaultsPlan | SessionDefaultsStartup | SessionDefaultsAllocation | SessionDefaultsJoin | AttemptReceipt | QueueInputReceipt | QuoteSourceReceipt | QuoteSelectionReceipt | QuoteInputReceipt | AttachmentInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
+  private write(key: string, value: GalleryInputReceipt | GalleryReplyReceipt | VisualPlan | Binding | LoadedReceipt | StartupCommandReceipt | SessionDefaultsPlan | SessionDefaultsStartup | SessionDefaultsAllocation | SessionDefaultsJoin | AttemptReceipt | QueueInputReceipt | QuoteSourceReceipt | QuoteSelectionReceipt | QuoteInputReceipt | AttachmentInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
     // Every variable-length field is bounded BEFORE JSON serialization.
     if (value.nonce !== this.nonce || ("name" in value && (value.name.length > 100 || value.sessionId.length > 36 || !isScenario(value.scenario)))
       || ("extensionPath" in value && (value.extensionPath.length > 512 || /[\p{Cc}]/u.test(value.extensionPath) || value.provider !== PROVIDER || value.model !== MODEL || value.api !== API))) throw new Error("Invalid control value");
@@ -862,6 +872,38 @@ export class ScriptedControl {
     if (request === 1 || request === 2) return ordinal(request);
     return requestOrdinalForScenario(this.binding(sessionId).scenario, request);
   }
+  galleryInputs(sessionId: string): readonly GalleryInputReceipt[] {
+    const binding = this.binding(sessionId); if (!isGalleryScenario(binding.scenario)) throw new Error("Not a gallery binding");
+    const result: GalleryInputReceipt[] = [];
+    for (let sequence = 1; sequence <= 2; sequence++) {
+      const key = `${sessionId}.gallery-input-${sequence}.json`; if (!existsSync(this.path(key))) break;
+      const value = this.read(key);
+      if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || value.sequence !== sequence || value.source !== "interactive"
+        || value.text !== galleryInput(binding.scenario, sequence) || (sequence === 1 ? value.mode !== "idle" : value.mode !== "idle" && value.mode !== "steer")) throw new Error("Gallery input receipt refused");
+      result.push({ version: 1, nonce: this.nonce, sessionId, sequence, source: "interactive", mode: value.mode as "idle" | "steer", text: galleryInput(binding.scenario, sequence) });
+    }
+    return Object.freeze(result);
+  }
+  admitGalleryInput(sessionId: string, text: string, source: string, mode: unknown, idle: boolean): void {
+    const binding = this.binding(sessionId); if (!isGalleryScenario(binding.scenario)) throw new Error("Not a gallery binding");
+    const sequence = this.galleryInputs(sessionId).length + 1;
+    assertGalleryAdmission(binding.scenario, sequence, text, source, mode, idle, this.busy(sessionId), this.has(sessionId, 1, "done"));
+    if (this.has(sessionId, 1, "error") || this.has(sessionId, 1, "aborted")) throw new Error("Gallery prior attempt failed");
+    this.write(`${sessionId}.gallery-input-${sequence}.json`, { version: 1, nonce: this.nonce, sessionId, sequence, text, source: "interactive", mode: mode === undefined ? "idle" : "steer" });
+    this.mark(sessionId, sequence, "input");
+  }
+  galleryReply(sessionId: string, request: number, kind?: GalleryReply): GalleryReply {
+    if (!isGalleryScenario(this.binding(sessionId).scenario) || request !== 1 && request !== 2) throw new Error("Gallery reply ordinal refused");
+    const key = `${sessionId}.gallery-reply-${request}.json`;
+    if (kind !== undefined) {
+      if (request === 1 ? kind !== "image" && kind !== "combined" : kind !== "second" || this.galleryReply(sessionId, 1) !== "image") throw new Error("Gallery reply lineage refused");
+      this.write(key, { version: 1, nonce: this.nonce, sessionId, request, kind });
+    }
+    const value = this.read(key);
+    if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || value.request !== request
+      || (request === 1 ? value.kind !== "image" && value.kind !== "combined" : value.kind !== "second")) throw new Error("Gallery reply receipt refused");
+    return value.kind as GalleryReply;
+  }
   /** Durable input-hook admissions, separate from model request ordinals. */
   queueInputs(sessionId: string): readonly QueueInputReceipt[] {
     const binding = this.binding(sessionId); if (!isQueueScenario(binding.scenario)) throw new Error("Not a finite queue plan");
@@ -910,6 +952,8 @@ export class ScriptedControl {
         || this.has(sessionId, 1, "error") || this.has(sessionId, 1, "aborted"))) throw new Error("Routing seed incomplete/unadmitted followup");
     if (isQuoteScenario(binding.scenario) && (!this.has(sessionId, request, "input") || (request > 1
       && (!this.has(sessionId, request - 1, "done") || this.has(sessionId, request - 1, "error") || this.has(sessionId, request - 1, "aborted"))))) throw new Error("Quote request not admitted after completed history");
+    if (isGalleryScenario(binding.scenario) && request === 2 && (this.galleryInputs(sessionId).length !== 2 || this.galleryReply(sessionId, 1) !== "image"
+      || !this.has(sessionId, 1, "done") || this.has(sessionId, 1, "error") || this.has(sessionId, 1, "aborted"))) throw new Error("Gallery continuation not naturally admitted");
     if (binding.scenario === "visualQueue" && request > 1
       && (this.visualQueuedInputs(sessionId).length < request - 1 || !this.has(sessionId, request - 1, "done")
         || this.has(sessionId, request - 1, "error") || this.has(sessionId, request - 1, "aborted"))) throw new Error("Visual continuation not naturally admitted");

@@ -5,6 +5,7 @@ import { createAssistantMessageEventStream, getCurrentTools, Type, type Assistan
 import { defineTool, type ExtensionAPI, type ExtensionContext, type InputEvent, type InputEventResult, type ProviderConfig } from "@earendil-works/pi-coding-agent";
 import { API, MODEL, PROVIDER, TOOLS, scriptedProviderMetadataConfig, ScriptedControl, verifyScriptedControlOwner, checkSignal, plans, seededPlan, inputForRequest, isQueueScenario, isQuoteScenario, quotePlans, adjacentTextParts, streamFollowSeed, providerTreeError, isMessageActionsScenario, sessionKey, type Scenario, type AttemptReceipt } from "./scriptedProviderControl.js";
 
+import { isGalleryScenario, galleryContextReply, galleryReplyText } from "./scriptedProviderGallery.js";
 import { isVisualScenario, visualInputs, visualInitialDelay, assertVisualContext } from "./scriptedProviderVisual.js";
 import { isMarkdownScenario, streamingMarkdownFixtureBlocks, markdownRead, markdownToolCallId, markdownChunks, markdownChunkDelay, markdownBoundaryDelay, assertBuiltinReadTools, assertMarkdownReadCall, assertMarkdownReadPhase } from "./scriptedProviderMarkdown.js";
 
@@ -18,7 +19,7 @@ import { inspectOwnedAttachment } from "./scriptedProviderControl.js";
 
 /** Original mock presentation/artifact branches append a complete message, not live text deltas. */
 export function isFinalOnlyPresentationScenario(scenario: Scenario): boolean {
-  return isArtifactScenario(scenario) || isVisualScenario(scenario);
+  return isGalleryScenario(scenario) || isArtifactScenario(scenario) || isVisualScenario(scenario);
 }
 
 export function fixtureModelState(model: Pick<Model<Api>, "id" | "provider" | "api"> | undefined): "absent" | "expected" | "unexpected" {
@@ -216,7 +217,12 @@ export function makeScriptedStream(control: ScriptedControl) {
         if (!control.has(sessionId, 1, "input")) throw new Error("No public input admission");
         const users = context.messages.filter(item => item.role === "user");
         const lastUser = users.at(-1);
-        if (isVisualScenario(binding.scenario)) {
+        if (isGalleryScenario(binding.scenario)) {
+          assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
+          const kind = galleryContextReply(context.messages, binding.scenario, request, control.galleryInputs(sessionId), { provider: PROVIDER, model: MODEL, api: API });
+          control.galleryReply(sessionId, request, kind);
+          inspectImageArtifacts(join(dirname(control.root), "workspace"), control.identity.uid); control.mark(sessionId, request, "context");
+        } else if (isVisualScenario(binding.scenario)) {
           assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
           if (control.visualRegistry()?.created?.sessionId !== sessionId) throw new Error("Starter visual session cannot prompt");
           assertVisualContext(context.messages, binding.scenario, request, plan.final, { provider: PROVIDER, model: MODEL, api: API }, binding.scenario === "visualQueue" ? control.visualQueuedInputs(sessionId).length : 0);
@@ -276,7 +282,7 @@ export function makeScriptedStream(control: ScriptedControl) {
             control.mark(sessionId, request, "context");
           }
         }
-        let finalText: string = isNextFourScenario(binding.scenario) ? nextFourText(binding.scenario, request)
+        let finalText: string = isGalleryScenario(binding.scenario) ? galleryReplyText(binding.scenario, control.galleryReply(sessionId, request)) : isNextFourScenario(binding.scenario) ? nextFourText(binding.scenario, request)
           : (isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final
           : isMarkdownScenario(binding.scenario) ? streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1]
           : isAttachmentScenario(binding.scenario) && request === 2 ? attachmentReportOutput : plan.final;
@@ -310,6 +316,7 @@ export function makeScriptedStream(control: ScriptedControl) {
           isNextFourScenario(binding.scenario) ? nextFourText(binding.scenario, request).length
             : (binding.scenario === "streamFollow" || isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final.length
             : isMarkdownScenario(binding.scenario) ? streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1].length : 512);
+        if (isGalleryScenario(binding.scenario) && finalText !== galleryReplyText(binding.scenario, control.galleryReply(sessionId, request))) throw new Error("Gallery immutable final-only payload refused");
         if (isVisualScenario(binding.scenario) && finalText !== plan.final) throw new Error("Visual immutable payload refused");
         if (isArtifactScenario(binding.scenario) && finalText !== artifactPlan(binding.scenario).final) throw new Error("Finite artifact immutable text payload refused");
         if (isSessionDefaultsScenario(binding.scenario) && finalText !== "Mock response.") throw new Error("Defaults immutable ordinary payload refused");
@@ -481,6 +488,12 @@ export function fixtureInputGuard(
       control.mark(id, 1, "input"); return { action: "continue" };
     }
     if (pi.getSessionName() !== binding.name) return { action: "handled" };
+    if (isGalleryScenario(binding.scenario)) {
+      if (binding.role !== "current" || binding.name !== "Current mock session" || ctx.cwd !== join(dirname(control.root), "workspace")) return { action: "handled" };
+      control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.()); assertFixtureTools(pi.getActiveTools());
+      inspectImageArtifacts(ctx.cwd, control.identity.uid);
+      control.admitGalleryInput(id, event.text, event.source, event.streamingBehavior, ctx.isIdle()); return { action: "continue" };
+    }
     if (isVisualScenario(binding.scenario)) {
       if (binding.role !== "current" || control.visualRegistry()?.created?.sessionId !== id || ctx.cwd !== join(dirname(control.root), "workspace") || event.source !== "interactive") return { action: "handled" };
       control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.()); assertFixtureTools(pi.getActiveTools()); inspectImageArtifacts(ctx.cwd, control.identity.uid, undefined, "visual");

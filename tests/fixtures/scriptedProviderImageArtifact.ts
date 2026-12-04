@@ -61,9 +61,9 @@ export function imageArtifactFiles(): ReadonlyArray<Readonly<{ name: string; byt
     { name: "preview-brief.pdf", bytes: Buffer.from("%PDF-1.1\n1 0 obj<</Type/Catalog>>endobj\n%%EOF\n") },
   ];
 }
-type OwnedArtifactFiles = "image" | "visual";
+type OwnedArtifactFiles = "image" | "visual" | "gallery-composer";
 function ownedArtifactFiles(profile: OwnedArtifactFiles) {
-  if (profile === "image") return imageArtifactFiles();
+  if (profile === "image" || profile === "gallery-composer") return imageArtifactFiles();
   if (profile !== "visual") throw new Error("Unknown finite owned file profile");
   const source = new URL("./showcase-artifact.jpg", import.meta.url); const before = lstatSync(source);
   if (!before.isFile() || before.isSymbolicLink() || before.size > 1024 * 1024 || before.nlink !== 1) throw new Error("Original visual JPG source refused");
@@ -122,6 +122,9 @@ export function prepareImageArtifacts(workspace: string, uid: number, profile: O
     const stat = lstatSync(path);
     if (!stat.isDirectory() || stat.isSymbolicLink() || realpathSync(path) !== path || stat.uid !== uid || stat.dev !== parent.dev || (stat.mode & 0o022) !== 0) throw new Error("Owned image setup ancestor refused");
   }
+  // Composer's real UI upload will add a UUID child, not mutate the already
+  // captured .pi/web directory by creating its attachments sibling later.
+  if (profile === "gallery-composer") mkdirSync(join(workspace, ".pi/web/attachments"), { mode: 0o700 });
   mkdirSync(join(workspace, ".pi/web/artifacts"), { mode: 0o700 }); // Exclusive, never adopt an existing artifact directory.
   for (const item of ownedArtifactFiles(profile)) writeFileSync(join(workspace, ".pi/web/artifacts", item.name), item.bytes, { flag: "wx", mode: 0o600 });
   return inspectImageArtifacts(workspace, uid, undefined, profile);
