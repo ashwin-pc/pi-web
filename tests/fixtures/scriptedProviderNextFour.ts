@@ -86,6 +86,16 @@ export function assertNextFourContext(messages: TranscriptContext["messages"], s
     || result.content.length !== 1 || result.content[0]?.type !== "text" || result.content[0].text !== read.contents) throw new Error("Actual next-four builtin result mismatch");
 }
 
+/** Select relevant actual app events before accessing type-specific optional fields. */
+export function sanitizedMappedEvent(value: unknown): Record<string, unknown> | undefined {
+  if (!object(value)) throw new Error("Invalid actual sanitized event");
+  if (value.type === "tool_execution_start" || value.type === "tool_execution_end") return value;
+  if (value.type !== "message_update") return undefined;
+  const assistant = value.assistantMessageEvent;
+  if (!object(assistant)) throw new Error("Invalid sanitized message update");
+  return ["text_start", "text_delta", "text_end"].includes(String(assistant.type)) ? value : undefined;
+}
+
 /** Post-oracle proof over observed app frames, never an emission/release gate. */
 export function assertSanitizedMappedEvents(events: readonly unknown[], sessionId: string): void {
   let phase = 0; let text = "";

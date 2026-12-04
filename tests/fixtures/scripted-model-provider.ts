@@ -16,6 +16,11 @@ import { isNextFourScenario, nextFourRead, nextFourText, nextFourChunks, nextFou
 import { isAttachmentScenario, attachmentPlans, attachmentReportOutput } from "./scriptedProviderAttachments.js";
 import { inspectOwnedAttachment } from "./scriptedProviderControl.js";
 
+/** Original mock presentation/artifact branches append a complete message, not live text deltas. */
+export function isFinalOnlyPresentationScenario(scenario: Scenario): boolean {
+  return isArtifactScenario(scenario) || isVisualScenario(scenario);
+}
+
 export function fixtureModelState(model: Pick<Model<Api>, "id" | "provider" | "api"> | undefined): "absent" | "expected" | "unexpected" {
   return !model ? "absent" : model.id === MODEL && model.provider === PROVIDER && model.api === API ? "expected" : "unexpected";
 }
@@ -395,6 +400,11 @@ export function makeScriptedStream(control: ScriptedControl) {
             stream.push({ type: "text_delta", contentIndex, delta: value, partial: output });
             stream.push({ type: "text_end", contentIndex, content: value, partial: output });
           }
+          output.stopReason = "stop";
+        } else if (isFinalOnlyPresentationScenario(binding.scenario)) {
+          // Supply a complete model result; the SDK still commits/emits the actual assistant entry.
+          // No UI settlement wait or fabricated SDK lifecycle event is involved.
+          output.content.push({ type: "text", text: finalText });
           output.stopReason = "stop";
         } else if ((binding.scenario === "tool" || binding.scenario === "toolError") && request === 1) {
           const toolCall: ToolCall = { type: "toolCall", id: `fixture-${sessionId}`, name: binding.scenario === "tool" ? "fixture_echo" : "fixture_fail", arguments: {} };

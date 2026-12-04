@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { API, MODEL, PROVIDER, inputForRequest, maximumRequests } from "./fixtures/scriptedProviderControl.js";
 import { assertBuiltinReadTools, markdownChunks, streamingMarkdownFixtureBlocks } from "./fixtures/scriptedProviderMarkdown.js";
-import { nextFourPlans, isNextFourScenario, nextFourRead, nextFourText, nextFourChunks, nextFourChunkDelay, nextFourReadDelay, nextFourInteractionPause, assertSanitizedMappedEvents, nextFourToolCallId,
+import { nextFourPlans, isNextFourScenario, nextFourRead, nextFourText, nextFourChunks, nextFourChunkDelay, nextFourReadDelay, nextFourInteractionPause, sanitizedMappedEvent, assertSanitizedMappedEvents, nextFourToolCallId,
   assertNextFourInput, assertNextFourContext, assertNextFourReadCall, assertNextFourReadPhase, assertNextFourSignal,
   assertEmptyPublicCommands, assertNextFourStartupCommands, assertNextFourResourceClosure, nextFourWebCommands, type NextFourScenario } from "./fixtures/scriptedProviderNextFour.js";
 
@@ -30,6 +30,17 @@ function closedCommands() {
 }
 
 describe("next-four finite transport/input contracts ROOTLESS", () => {
+  it("filters ordinary SDK lifecycle events before reading optional assistant update fields", () => {
+    for (const type of ["agent_start", "message_start", "message_end", "agent_end", "turn_start", "turn_end", "tool_execution_update"]) expect(sanitizedMappedEvent({ type })).toBeUndefined();
+    for (const type of ["tool_execution_start", "tool_execution_end"]) {
+      const event = { type }; expect(sanitizedMappedEvent(event)).toBe(event);
+    }
+    const text = { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "actual" } };
+    expect(sanitizedMappedEvent(text)).toBe(text);
+    expect(sanitizedMappedEvent({ type: "message_update", assistantMessageEvent: { type: "toolcall_start" } })).toBeUndefined();
+    expect(() => sanitizedMappedEvent({ type: "message_update" })).toThrow();
+    expect(() => sanitizedMappedEvent(null)).toThrow();
+  });
   it.each(scenarios)("%s admits only its exact wire literal and finite callback bound", scenario => {
     const plan = nextFourPlans[scenario];
     expect(Object.isFrozen(plan)).toBe(true);
