@@ -98,14 +98,38 @@ export function assertSessionDefaultsContext(messages: TranscriptContext["messag
   if (turns.length !== 1 || user?.role !== "user" || (typeof user.content === "string" ? user.content !== input
     : user.content.length !== 1 || user.content[0]?.type !== "text" || user.content[0].text !== input)) throw new Error("Defaults requires one exact unseeded user input");
 }
-export function assertSessionDefaultsHistory(messages: readonly unknown[], input: string | null, identity: { provider: string; model: string; api: string }): void {
+export function assertSessionDefaultsHistory(messages: readonly unknown[], input: string | null, identity: { provider: string; model: string; api: string; tools?: readonly string[] }): number {
   if (messages.some(item => !defaultsObject(item))) throw new Error("Invalid defaults history record");
-  const turns = messages.filter(item => defaultsObject(item) && item.role !== "system");
-  if (input === null) { if (turns.length !== 0) throw new Error("Blank defaults session has conversation"); return; }
-  const user = turns[0]; const assistant = turns[1];
-  if (turns.length !== 2 || !defaultsObject(user) || !defaultsObject(assistant) || user.role !== "user" || user.text !== input || assistant.role !== "assistant"
-    || typeof user.entryId !== "string" || typeof assistant.entryId !== "string" || !/^[a-zA-Z0-9-]{1,128}$/.test(user.entryId) || !/^[a-zA-Z0-9-]{1,128}$/.test(assistant.entryId) || user.entryId === assistant.entryId
+  if (input === null) {
+    if (messages.length !== 0) throw new Error("Blank defaults session has history");
+    return 0;
+  }
+  const system = messages[0]; const user = messages[1]; const assistant = messages[2];
+  const entry = (value: unknown): value is string => typeof value === "string" && /^[a-zA-Z0-9-]{1,128}$/.test(value);
+  if (messages.length !== 3 || !defaultsObject(system) || !defaultsObject(user) || !defaultsObject(assistant)
+    || system.role !== "system" || user.role !== "user" || assistant.role !== "assistant"
+    || !entry(system.entryId) || !entry(user.entryId) || !entry(assistant.entryId) || !entry(system.parentEntryId)
+    || new Set([system.entryId, user.entryId, assistant.entryId]).size !== 3
+    || user.parentEntryId !== system.entryId || assistant.parentEntryId !== user.entryId) throw new Error("Defaults exact SDK history sequence or entry linkage refused");
+  const update = system.raw;
+  // Public SystemMessage shape; initial SDK prompt/loadout update, not an
+  // arbitrary system row to ignore. Never inspect/log private section text.
+  if (!defaultsObject(update) || update.role !== "system" || typeof update.content !== "string"
+    || typeof update.timestamp !== "number" || !Number.isFinite(update.timestamp)
+    || !defaultsObject(update.sections) || Object.keys(update.sections).length === 0
+    || !Object.values(update.sections).every(value => typeof value === "string" || value === null)
+    || !Array.isArray(update.toolsAdded) || !identity.tools || identity.tools.length !== 2
+    || update.toolsAdded.length !== identity.tools.length || update.toolsRemoved !== undefined || update.customType !== undefined
+    || system.display !== undefined) throw new Error("Defaults initial public SDK system update refused");
+  const names = new Set<string>();
+  for (const tool of update.toolsAdded) {
+    if (!defaultsObject(tool) || typeof tool.name !== "string" || !identity.tools.includes(tool.name) || names.has(tool.name)
+      || typeof tool.description !== "string" || !defaultsObject(tool.parameters)) throw new Error("Defaults public SDK tool declaration refused");
+    names.add(tool.name);
+  }
+  if (user.text !== input || !defaultsObject(user.raw) || user.raw.role !== "user"
+    || JSON.stringify(user.raw.content) !== JSON.stringify([{ type: "text", text: input }])
     || !defaultsObject(assistant.raw) || assistant.raw.role !== "assistant" || assistant.raw.provider !== identity.provider || assistant.raw.model !== identity.model || assistant.raw.api !== identity.api
-    || assistant.raw.stopReason !== "stop" || JSON.stringify(assistant.raw.content) !== JSON.stringify([{ type: "text", text: "Mock response." }])
-    || !defaultsObject(user.raw) || user.raw.role !== "user" || JSON.stringify(user.raw.content) !== JSON.stringify([{ type: "text", text: input }])) throw new Error("Defaults exact actual stored history refused");
+    || assistant.raw.stopReason !== "stop" || JSON.stringify(assistant.raw.content) !== JSON.stringify([{ type: "text", text: "Mock response." }])) throw new Error("Defaults exact actual stored history refused");
+  return messages.length; // raw SDK count, including the validated initial system update
 }

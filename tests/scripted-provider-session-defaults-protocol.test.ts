@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
-import { API, MODEL, PROVIDER, inputForRequest, maximumRequests } from "./fixtures/scriptedProviderControl.js";
+import { API, MODEL, PROVIDER, TOOLS, inputForRequest, maximumRequests } from "./fixtures/scriptedProviderControl.js";
 import { isSessionDefaultsScenario, sessionDefaultsPlans, sessionDefaultsName, sessionDefaultsInput, sessionDefaultsMember,
   assertSessionDefaultsStartup, assertSessionDefaultsRegistry, assertSessionDefaultsName, assertSessionDefaultsResponse,
   assertSessionDefaultsJoins, assertSessionDefaultsContext, assertSessionDefaultsHistory,
@@ -9,7 +9,7 @@ import { isSessionDefaultsScenario, sessionDefaultsPlans, sessionDefaultsName, s
 // Finite input-record validators only: no AgentSession, SDK event producer,
 // fake history insertion, process, root allocation, browser, native tool or API.
 const ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444"] as const;
-const identity = { provider: PROVIDER, model: MODEL, api: API, extensionPath: "/source/scripted-model-provider.ts" };
+const identity = { provider: PROVIDER, model: MODEL, api: API, extensionPath: "/source/scripted-model-provider.ts", tools: TOOLS };
 function registry(scenario: SessionDefaultsScenario = "sessionDefaultsReuse"): SessionDefaultsRegistry {
   const plan = { version: 1 as const, nonce: "owned-nonce", scenario, rootId: ids[0], cwd: "/owned/workspace", sessionRoot: "/owned/agent/sessions" };
   const startup = (index: number): SessionDefaultsStartup => ({ version: 1, nonce: plan.nonce, sessionId: ids[index]!, reason: index === 0 ? "startup" : "new",
@@ -23,8 +23,9 @@ function response(value: SessionDefaultsRegistry, index: number) {
     model: { provider: PROVIDER, id: MODEL }, stats: { totalMessages: 7, conversationMessages: 0 } };
 }
 const ownHistoryRecords: readonly unknown[] = Object.freeze([
-  { role: "user", text: "leave the pinned tab nonempty", entryId: "sample-user-entry", raw: { role: "user", content: [{ type: "text", text: "leave the pinned tab nonempty" }] } },
-  { role: "assistant", text: "Mock response.", entryId: "sample-assistant-entry", raw: { role: "assistant", ...identity, stopReason: "stop", content: [{ type: "text", text: "Mock response." }] } },
+  { role: "system", entryId: "sample-system-entry", parentEntryId: "sample-metadata-entry", raw: { role: "system", content: "", timestamp: 1, sections: { section: "finite sample section" }, toolsAdded: TOOLS.map(name => ({ name, description: "Finite public tool declaration", parameters: { type: "object", properties: {} } })) } },
+  { role: "user", text: "leave the pinned tab nonempty", entryId: "sample-user-entry", parentEntryId: "sample-system-entry", raw: { role: "user", content: [{ type: "text", text: "leave the pinned tab nonempty" }] } },
+  { role: "assistant", text: "Mock response.", entryId: "sample-assistant-entry", parentEntryId: "sample-user-entry", raw: { role: "assistant", ...identity, stopReason: "stop", content: [{ type: "text", text: "Mock response." }] } },
 ]);
 const scenarios: SessionDefaultsScenario[] = ["sessionDefaultsPin", "sessionDefaultsReuse"];
 
@@ -120,12 +121,26 @@ describe("session-defaults actual-record finite protocol ROOTLESS", () => {
   });
   it("requires distinct public entry IDs, exact own history and ordinary single text index0", () => {
     const input = sessionDefaultsInput("sessionDefaultsPin", 1); const messages = ownHistoryRecords;
-    expect(() => assertSessionDefaultsHistory(messages, input, identity)).not.toThrow();
-    const user = messages[0] as Record<string, unknown>; const assistant = messages[1] as Record<string, unknown>;
-    for (const changed of [messages.slice(1), [...messages, ...messages], [{ ...user, text: "foreign" }, assistant], [user, { ...assistant, entryId: user.entryId }],
-      [user, { ...assistant, raw: { ...identity, stopReason: "toolUse", content: [{ type: "text", text: "Mock response." }] } }],
-      [user, { ...assistant, raw: { ...identity, stopReason: "stop", content: [{ type: "text", text: "Mock response." }, { type: "text", text: "padding" }] } }]]) {
+    expect(assertSessionDefaultsHistory(messages, input, identity)).toBe(3);
+    expect(assertSessionDefaultsHistory([], null, identity)).toBe(0);
+    const system = messages[0] as Record<string, unknown>; const update = system.raw as Record<string, unknown>;
+    const user = messages[1] as Record<string, unknown>; const assistant = messages[2] as Record<string, unknown>;
+    for (const changed of [messages.slice(1), [...messages, user], [...messages, assistant], [...messages, system],
+      [system, user, { role: "toolResult" }], [system, { ...user, text: "foreign" }, assistant],
+      [system, user, { ...assistant, entryId: user.entryId }], [system, { ...user, parentEntryId: "foreign" }, assistant],
+      [system, user, { ...assistant, parentEntryId: "foreign" }], [{ ...system, parentEntryId: undefined }, user, assistant],
+      [system, user, { ...assistant, raw: { ...identity, role: "assistant", model: "foreign", stopReason: "stop", content: [{ type: "text", text: "Mock response." }] } }],
+      [system, user, { ...assistant, raw: { ...identity, role: "assistant", stopReason: "toolUse", content: [{ type: "text", text: "Mock response." }] } }],
+      [system, user, { ...assistant, raw: { ...identity, role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Mock response." }, { type: "text", text: "padding" }] } }]]) {
       expect(() => assertSessionDefaultsHistory(changed, input, identity)).toThrow();
     }
+    for (const patch of [{ role: "custom" }, { content: [] }, { timestamp: undefined }, { sections: undefined }, { sections: {} },
+      { sections: { invalid: 1 } }, { toolsAdded: undefined }, { toolsAdded: [] }, { toolsRemoved: [] }, { customType: "unexpected" },
+      { toolsAdded: [{ name: "unowned", description: "", parameters: {} }] },
+      { toolsAdded: TOOLS.map(() => ({ name: TOOLS[0], description: "", parameters: {} })) }]) {
+      expect(() => assertSessionDefaultsHistory([{ ...system, raw: { ...update, ...patch } }, user, assistant], input, identity)).toThrow();
+    }
+    expect(() => assertSessionDefaultsHistory([system], null, identity)).toThrow();
+    expect(() => assertSessionDefaultsHistory(messages, input, { ...identity, tools: undefined })).toThrow();
   });
 });
