@@ -82,6 +82,19 @@ describe("PiSessionFactory resource lifecycle", () => {
     expect(await readFile(join(cwd, ".pi/web/.gitignore"), "utf8")).toBe("*\n");
   });
 
+  it.each([
+    [undefined, "streaming"], ["idle", "idle"], ["streaming", "streaming"], ["off", "off"],
+  ])("keeps idle cache warming opt-in: cacheWarming %s runs as %s", async (configured, mode) => {
+    const settingsPath = join(root, "agent", "settings.json");
+    await mkdir(join(root, "agent"), { recursive: true });
+    const saved = JSON.stringify({ theme: "dark", ...(configured ? { cacheWarming: configured } : {}) });
+    await writeFile(settingsPath, saved);
+    await factory().create({ cwd });
+    const settings = vi.mocked(createAgentSession).mock.calls[0][0]!.settingsManager!;
+    expect(settings.getCacheWarmingMode()).toBe(mode);
+    expect(await readFile(settingsPath, "utf8")).toBe(saved); // the user's file is never rewritten
+  });
+
   it("opens with the saved cwd, not the caller's discovery cwd, without rewriting history", async () => {
     const other = join(root, "other");
     await mkdir(other);
