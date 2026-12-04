@@ -764,6 +764,28 @@ describe("pi-web mock API", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
+  it.each(["pinned", "lane-12345678-1234-4123-8123-123456789abc", null])("preserves cwd replacement placement (%s) and exact order", async (lane) => {
+    const post = async (path: string, body: unknown) => fetch(`${baseUrl}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    await post("/api/mock/reset", {});
+    const previous = await (await post("/api/sessions/new", {})).json();
+    const current = (await (await fetch(`${baseUrl}/api/session-ui-state`)).json()).sessionUiState;
+    const since = "2025-01-01T00:00:00.000Z";
+    const lanes = [
+      { sessionId: "mock-older", lane: "pinned", since },
+      ...(lane ? [{ sessionId: previous.sessionId, lane, since }] : []),
+      { sessionId: "mock-current", lane: "pinned", since },
+    ];
+    const patch = await fetch(`${baseUrl}/api/session-ui-state`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ expectedRevision: current.revision, laneSchemaVersion: 4, laneDefinitions: [...current.laneDefinitions.filter((item: { id: string }) => !item.id.startsWith("lane-")), { id: "lane-12345678-1234-4123-8123-123456789abc", name: "Work" }], lanes }) });
+    expect(patch.status).toBe(200);
+    const replacement = await (await post("/api/session/cwd", { sessionId: previous.sessionId, cwd: previous.cwd })).json();
+    expect(replacement.sessionId).not.toBe(previous.sessionId);
+    const expected = lanes.map(item => item.sessionId === previous.sessionId ? { ...item, sessionId: replacement.sessionId, cwd: replacement.cwd } : item);
+    expect(replacement.sessionUiState.lanes).toEqual(expected);
+    // Independent clients read the same committed placement, without a pin PATCH.
+    const persisted = (await (await fetch(`${baseUrl}/api/session-ui-state`)).json()).sessionUiState;
+    expect(persisted.lanes).toEqual(expected);
+  });
+
   it("reports a failed default bucket after cwd replacement without hiding the new chat", async () => {
     const file = join(settingsDir, "session-ui-state.json");
     const historyPath = `${file}.history.json`;
@@ -777,6 +799,8 @@ describe("pi-web mock API", () => {
       // The mock factory projects its fixed cwd regardless of requested cwd.
       // Replacing at that cwd still exercises the new-session warning hand-off.
       const cwd = previous.cwd as string;
+      const current = (await (await fetch(`${baseUrl}/api/session-ui-state`)).json()).sessionUiState;
+      expect((await fetch(`${baseUrl}/api/session-ui-state`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ expectedRevision: current.revision, lanes: [{ sessionId: previous.sessionId, lane: "pinned", since: "2025-01-01T00:00:00.000Z" }] }) })).status).toBe(200);
       const primary = await readFile(file, "utf8");
       const history = await readFile(historyPath, "utf8");
       await rm(historyPath);

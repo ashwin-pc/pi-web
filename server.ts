@@ -1540,10 +1540,24 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         try {
           const previousSessionId = resolveSessionId(body.sessionId);
           const baseState = await sessionService.switchCwd(previousSessionId, cwd);
-          const state = await decorateServiceState(baseState);
+          const decorated = await decorateServiceState(baseState);
+          let state: typeof decorated & { sessionUiState?: Awaited<ReturnType<typeof sessionUiStateStore.read>> } = decorated;
+          let sessionUiStateWarning = state.sessionId !== previousSessionId ? takeCreatedSessionUiWarning(state.sessionId) : undefined;
+          if (state.sessionId !== previousSessionId) {
+            // Like /clear, changing folders replaces the current tab, not its
+            // canonical placement. Publish the committed projection to all clients.
+            try {
+              const sessionUiState = await transferCurrentTabUiState(previousSessionId, state.sessionId, state.sessionTitle || "New session", state.cwd);
+              state = { ...state, sessionUiState };
+            } catch (error) {
+              // The replacement already exists: keep it reachable and report the
+              // metadata failure instead of encouraging a duplicate retry.
+              sessionUiStateWarning = error instanceof Error ? error.message : String(error);
+              console.warn(`Could not transfer session UI metadata for ${state.sessionId}:`, error);
+            }
+          }
           noteViewerLeaseFromRequest(req, await sessionService.require(state.sessionId));
           broadcast({ type: "state_changed", ...state });
-          const sessionUiStateWarning = state.sessionId !== previousSessionId ? takeCreatedSessionUiWarning(state.sessionId) : undefined;
           return sendJson(res, 200, { ok: true, ...state, ...(sessionUiStateWarning ? { sessionUiStateWarning } : {}) });
         } catch (error) {
           const status = error instanceof SessionServiceError ? error.status : 400;
