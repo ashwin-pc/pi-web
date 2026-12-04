@@ -2,7 +2,7 @@ import { expect, test } from "./helpers/scriptedProviderTest.js";
 import { ScriptedProviderPage } from "./helpers/scriptedProviderPage.js";
 
 test("base-b9017dd95c01 pi-web:2052-2099 opens artifacts in the responsive Artifacts panel", async ({ sdkApp: app, page }) => {
-  const fixture = await ScriptedProviderPage.openReportArtifact(app, page, "report");
+  const fixture = await ScriptedProviderPage.openReportHistoryArtifact(app, page);
   await expect(page.locator("#statusTitle")).toHaveText("Current mock session");
   await expect(page.locator("#connectionStatus")).toBeHidden();
   await page.locator("#prompt").fill("show markdown artifact");

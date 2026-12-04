@@ -4,7 +4,7 @@ import { artifactPlans, artifactPlan, isArtifactScenario, longReportArtifactPlan
   assertArtifactInput, assertArtifactContext, assertLongReportArtifactResources, assertLongReportArtifactResponse,
   longReportArtifactRouteFacts, assertReportArtifactResources, assertReportArtifactResponse, reportArtifactRouteFacts,
   htmlArtifactPlan, htmlArtifactRouteFacts, assertHtmlArtifactResponse,
-  assertReportFamilyMember, assertReportFamilyResources, type ReportFamilyMode, type ReportFamilyResource,
+  assertReportFamilyMember, assertReportFamilyResources, reportFamilyResponseLimit, type ReportFamilyMode, type ReportFamilyResource,
 } from "./fixtures/scriptedProviderImageArtifact.js";
 
 // Rootless finite data/policy only. No filesystem, browser, SDK session or process allocation.
@@ -126,10 +126,19 @@ describe("closed single-prompt long report artifact", () => {
     expect(() => reportArtifactRouteFacts("long-report" as never, origin, id, url)).toThrow();
   });
 
+  it("separates the history handle budget from existing response limits and byte policies", () => {
+    expect(reportFamilyResponseLimit("report-history")).toBe(32);
+    for (const mode of ["report", "report-and-html", "long-report", "html-artifact"] as const) expect(reportFamilyResponseLimit(mode)).toBe(8);
+    expect(() => reportFamilyResponseLimit("unknown" as never)).toThrow();
+    expect(() => assertReportFamilyResources("report-history", ["report", "report"])).not.toThrow();
+    expect(() => assertReportFamilyResources("report-history", [])).toThrow();
+    for (const resource of ["html", "inline-html", "long-report"] as const) expect(() => assertReportFamilyMember("report-history", resource)).toThrow();
+  });
+
   it("uses one closed selected-mode eligibility rule for every known member and rejects unknown modes", () => {
-    for (const mode of ["report", "report-and-html", "long-report", "html-artifact"] as const) {
+    for (const mode of ["report", "report-history", "report-and-html", "long-report", "html-artifact"] as const) {
       for (const resource of ["report", "html", "long-report", "inline-html"] as const) {
-        const allowed = mode === "report" ? resource === "report"
+        const allowed = mode === "report" || mode === "report-history" ? resource === "report"
           : mode === "report-and-html" ? resource === "report" || resource === "html"
           : mode === "html-artifact" ? resource === "inline-html" : resource === "long-report";
         if (allowed) expect(() => assertReportFamilyMember(mode, resource)).not.toThrow();
@@ -145,6 +154,7 @@ describe("closed single-prompt long report artifact", () => {
 
   it("denies late known foreign rows before any proof operation while retaining valid duplicate rows", async () => {
     const cases: Array<{ mode: ReportFamilyMode; initial: ReportFamilyResource[]; late: ReportFamilyResource }> = [
+      { mode: "report-history", initial: ["report"], late: "inline-html" },
       { mode: "html-artifact", initial: ["inline-html"], late: "html" },
       { mode: "report-and-html", initial: ["report", "html"], late: "inline-html" },
       { mode: "long-report", initial: ["long-report"], late: "report" },
@@ -182,22 +192,26 @@ describe("closed single-prompt long report artifact", () => {
   });
 
   it("models late overflow refusal after a yielded body even when the retained rows are otherwise eligible", async () => {
-    const live: ReportFamilyResource[] = Array.from({ length: 8 }, () => "long-report");
-    let overflow = false;
-    assertReportFamilyResources("long-report", live);
-    const late = Promise.resolve().then(() => { overflow = true; });
-    const consume = async () => {
-      for (const resource of live) {
+    for (const mode of ["long-report", "report-history"] as const) {
+      const limit = reportFamilyResponseLimit(mode);
+      const member = mode === "long-report" ? "long-report" : "report";
+      const live: ReportFamilyResource[] = Array.from({ length: limit }, () => member);
+      let overflow = false;
+      assertReportFamilyResources(mode, live);
+      const late = Promise.resolve().then(() => { overflow = true; });
+      const consume = async () => {
+        for (const resource of live) {
+          if (overflow) throw new Error("Finite report response observation bound");
+          assertReportFamilyMember(mode, resource);
+          await Promise.resolve();
+          if (overflow) throw new Error("Finite report response observation bound");
+        }
         if (overflow) throw new Error("Finite report response observation bound");
-        assertReportFamilyMember("long-report", resource);
-        await Promise.resolve();
-        if (overflow) throw new Error("Finite report response observation bound");
-      }
-      if (overflow) throw new Error("Finite report response observation bound");
-    };
-    await expect(consume()).rejects.toThrow("bound");
-    await late;
-    expect(live).toHaveLength(8); // No cap widening or ninth retained response.
+      };
+      await expect(consume()).rejects.toThrow("bound");
+      await late;
+      expect(live).toHaveLength(limit); // Overflow never retains a response beyond the selected budget.
+    }
   });
 
   it("requires actual long responses only; existing short/HTML policies cannot accept a long alias", () => {
