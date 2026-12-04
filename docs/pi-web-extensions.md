@@ -599,8 +599,9 @@ pi.sendMessage({
 In Minimal density, every displayed custom message has a generic compact,
 expandable report view. An extension may supply a short label, preview, and
 semantic tone through `details.presentation`; the full `content` remains the
-expanded Markdown body. Core validates and bounds this persisted input and does
-not interpret `customType` or extension-authored prose.
+expanded Markdown body unless a browser-only body is supplied. The renderer
+validates and bounds this persisted input without interpreting extension types
+or extension-authored prose.
 
 ```ts
 pi.sendMessage({
@@ -612,12 +613,25 @@ pi.sendMessage({
     presentation: {
       kind: "expandable-report",
       label: "Background check · finished", // maximum 80 characters
+      badge: "Finished",                    // optional, maximum 32 characters
       preview: "No issues found",            // maximum 320 characters
       tone: "accent",                        // neutral | accent | warning | danger
     },
   },
 });
 ```
+
+An optional `badge` opts into the subtle one-line row in every density: disclosure,
+clickable session name (when exactly one reference exists), a faint badge and a
+truncated preview. Names come from the reference or known session metadata, with
+a short-ID fallback. Full content expands in place; session links and disclosure
+are separate keyboard-accessible controls. No read/completion state is inferred.
+
+An optional `body` supplies a browser-only expanded body (maximum 100,000
+characters), without changing SDK/model content or the text reference tools read.
+The authenticated agent-message transport uses this to keep its attribution/ID
+envelope out of the UI while preserving it in the saved record. Labels remain
+opaque; core does not map them to orchestration behavior.
 
 The descriptor is optional. Existing custom messages without it use a readable
 label derived mechanically from `customType`, a plain-text preview of `content`,
@@ -711,8 +725,8 @@ It lets one session spawn, monitor, steer, and interrupt other sessions, turning
 pi-web into a multi-agent workspace where each worker is a **normal, fully
 visible session** in the sidebar rather than a hidden subagent.
 
-It registers four tools — `sessions_spawn`, `sessions_status`, `sessions_prompt`,
-and `sessions_abort` — and a background poller that observes workers without
+It registers five tools — `sessions_spawn`, `sessions_status`, `sessions_send`,
+`sessions_prompt`, and `sessions_abort` — and a background poller that observes workers without
 model turns and delivers completion wakeups, so the parent need not poll. Transcript inspection
 uses core `sessions_read`, which accepts a session ID or message link in `id` and
 an optional `tail`. Update pi-web alongside the extension; the extension no longer
@@ -721,9 +735,69 @@ Worker models are chosen from user-authored **categories** (name + "when to use"
 prose + a model) configured through the Settings API above; the concrete model
 mapping stays private to the config and the spawn tool resolves it fail-closed.
 
+### Typed peer messages
+
+Use `sessions_send({ id, kind, message })` for attributed peer text. Only
+`kind:"task"` creates a completion watch. Questions, answers and handoffs wake
+idle recipients without reverse watches; notices never start a turn. The kind
+vocabulary and watch/wake policy belong entirely to this extension. Core sees
+only an opaque label, authenticated sender, literal text and wake flag.
+
+The target is checked before journaling or creating a task watch. Unknown IDs
+and nonpersistent targets fail the tool call without queued intent. For a valid
+target, the initial receipt is **queued**, with an fsync-journaled message ID.
+Saved-record verification advances it to **delivered**. A recipient disappearing
+before submission produces **failed** only with definite non-submission evidence;
+transient compaction and ambiguous submissions remain pending. Terminal receipts
+are recorded as `orchestrator-message-receipt` entries in the sender's session,
+then removed from the message queue. A failed unsent task uses the existing
+saved completion-wakeup path before releasing its matching watch, never a newer assignment. `sessions_status` reads queued and
+terminal receipts in the sender's current branch. None claims model reading. Incoming peer messages use the compact linked row.
+Definite non-task failures also append a best-effort visible failure message with
+`triggerTurn:false` and follow-up priority; the durable receipt remains available
+through `sessions_status` even if that UI notification cannot be appended. Failed
+tasks continue using their existing durable completion wakeup, without duplication.
+
+Human steering precedes actionable SDK follow-ups. Notices received during a
+busy turn are appended at its turn-end checkpoint without extra model turns.
+Actionable follow-ups can wait until the current tool chain naturally stops;
+use existing controller steering for urgent redirection. No read receipts,
+queued replacement or automatic peer discovery are implemented. Use explicit
+session IDs to inspect or message parents and peers.
+
+Pending sends reuse the same process-global claims and restart-only ambiguity
+recovery described below. Only an explicit host `submitted:false` rejection
+before SDK invocation permits a retry; an arbitrary error cannot release a claim.
+
+The existing `sessions_spawn` and `sessions_prompt` paths remain compatible task/
+steering operations, including interrupt-and-redirect. They are not silently
+converted to informational sends. New typed tasks require their actual typed
+entry, authenticated sender and task label in the active lineage; ordinary user text
+cannot forge that boundary. There is no new question/wait protocol: a worker turn
+can still end while asking for help, and a controller must explicitly resume or
+reassign its work when appropriate.
+
+### Upgrade and rollback
+
+Upgrade pi-web, the extension entry, both helpers and the companion skill together.
+An older host rejects the new `sessions.message` scope during client creation,
+which prevents the whole orchestrator from initializing, not only `sessions_send`.
+Back up journals and saved sessions before updating. Existing v9 watches and
+pending completion wakeups are read unchanged; the optional `messages` array is
+added for new sends, and typed task watches carry an `agentMessage` flag.
+
+Before rollback, drain new sends **and typed task watches**, stop the runtime and
+back up the current drained journal. Roll back host and extension together. Do
+not load v9 with pending `messages`: it ignores that array and can overwrite it,
+silently discarding queued intent. It also cannot interpret typed task boundaries.
+If obligations cannot be drained, keep the matching new version and follow its
+ambiguity recovery procedure rather than downgrading over them. Do not blindly
+restore/replay an old journal backup. New transcript entries remain generic SDK
+custom entries; older tools do not interpret the new receipt metadata.
+
 ### Task text and attribution
 
-The extension prefixes every tracked message with its own UUID watermark, visible
+For legacy spawn/prompt operations, the extension prefixes every tracked message with its own UUID watermark, visible
 to the model and transcript UI. **All slash commands, prompt templates, and skills
 in tracked task text are literal text, not executed commands**, including registered
 commands and path-led tasks. Blank tasks are rejected before aborting a worker or
@@ -807,26 +881,27 @@ settled. A `settlement_dependencies_changed` event publishes snapshot changes to
 browser clients, and a `session-settled` event is emitted on the existing
 replayable WebSocket stream when `settled` transitions from false to true.
 
-From the checkout root, install **both** the extension entry and its adjacent
-helper, plus the companion skill:
+From the checkout root, install the extension entry and **both adjacent helpers**,
+plus the companion skill:
 
 ```bash
 mkdir -p .pi/web/extensions/session-orchestrator ~/.pi/agent/skills
 cp examples/pi-web-extensions/session-orchestrator.ts .pi/web/extensions/session-orchestrator.ts
 cp examples/pi-web-extensions/session-orchestrator/delivery.ts .pi/web/extensions/session-orchestrator/delivery.ts
+cp examples/pi-web-extensions/session-orchestrator/messages.ts .pi/web/extensions/session-orchestrator/messages.ts
 cp -r examples/pi-web-skills/session-orchestration ~/.pi/agent/skills/session-orchestration
 ```
 
-Keep both extension paths together when updating or installing globally. The helper
+Keep all three extension files together when updating or installing globally. The helper
 directory has no `index.ts`, so it is not separately auto-loaded as an extension;
 its runtime imports are self-contained. Update core and installed extension files
 together, then reload resources. Copies need manual updates; symlinks follow source
 changes. Process claims survive same-protocol resource reloads.
 
-To uninstall this project copy, remove both installed files (the skill is separate):
+To uninstall this project copy, remove all three installed files (the skill is separate):
 
 ```bash
-rm .pi/web/extensions/session-orchestrator.ts .pi/web/extensions/session-orchestrator/delivery.ts
+rm .pi/web/extensions/session-orchestrator.ts .pi/web/extensions/session-orchestrator/delivery.ts .pi/web/extensions/session-orchestrator/messages.ts
 rmdir .pi/web/extensions/session-orchestrator
 ```
 

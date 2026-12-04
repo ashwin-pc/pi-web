@@ -367,6 +367,7 @@ messages = createMessageList({
   apiHeaders: api.headers,
   quoteReplies,
   onMessageAction: handleMessageAction,
+  getSessionName: (sessionId) => state.sessionsById[sessionId]?.name,
   getSessionId: () => state.currentSessionId,
   citationHref: absoluteSessionCitationHref,
   openCitation,

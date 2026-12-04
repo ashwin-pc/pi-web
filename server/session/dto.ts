@@ -264,6 +264,7 @@ export interface SessionService {
   executeShell(sessionId: string, command: string, excludeFromContext: boolean): Promise<Record<string, JsonValue | undefined>>;
   executeCommand(sessionId: string, command: string): Promise<{ message: string; state: BaseSessionStateDto }>;
   prompt(sessionId: string, input: SessionPromptInput): Promise<{ sessionId: string; admission?: "confirmed" | "unknown" }>;
+  sendAgentMessage(sessionId: string, senderSessionId: string, input: import("./agentMessages.js").AgentMessageInput): Promise<{ sessionId: string; messageId: string; state: "queued" }>;
   retry(sessionId: string): Promise<{ sessionId: string }>;
   abort(sessionId: string, waitFor?: "idle"): Promise<{ sessionId: string; idle?: true; pendingMessageCount?: number | null }>;
   abortCompaction(sessionId: string): Promise<{ sessionId: string }>;

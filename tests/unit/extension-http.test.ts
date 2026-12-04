@@ -59,6 +59,25 @@ describe("scoped extension HTTP credentials", () => {
     expect((await h.registry.authenticate(request(h.auth, "/api/prompt?unknown=x", "POST"))).ok).toBe(false);
   });
 
+  it("requires an explicit message grant, binds sender identity and preserves target limits", async () => {
+    const h = harness();
+    await expect(h.client.request("POST", "/api/session/message")).rejects.toThrow("scope");
+    await h.client.request("GET", "/api/state");
+    expect((await h.registry.authenticate(request(h.auth, "/api/session/message", "POST"))).ok).toBe(false);
+    const sender = h.registry.createClient({}, "parent", () => true, { name: "not-an-identity", scopes: ["sessions.message"], sessionIds: ["child"] });
+    await sender.request("POST", "/api/session/message", { body: { sessionId: "child" } });
+    h.body.sessionId = "child";
+    const req = request(h.auth, "/api/session/message", "POST");
+    expect((await h.registry.authenticate(req)).ok).toBe(true);
+    expect(h.registry.senderSessionId(req)).toBe("parent");
+    expect(h.registry.senderSessionId(request(h.auth))).toBeUndefined();
+    h.body.sessionId = "ungranted";
+    expect((await h.registry.authenticate(request(h.auth, "/api/session/message", "POST"))).ok).toBe(false);
+    await expect(sender.request("POST", "/api/session/message", { body: { sessionId: "ungranted" } })).rejects.toThrow("outside");
+    sender.dispose();
+    expect(h.registry.senderSessionId(req)).toBeUndefined();
+  });
+
   it("permits generic branch reads only with read scope and authorized targets", async () => {
     const h = harness();
     const path = "/api/messages?scope=branch";

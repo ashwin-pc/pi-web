@@ -77,6 +77,7 @@ await client.request("POST", "/api/session/name", { body: { name: "Reviewed" } }
 | `sessions.create` | POST `/api/new-chat`, `/api/sessions/new` |
 | `sessions.write` | POST `/api/prompt`, `/api/abort`, `/api/session/name`, `/api/model`, `/api/session-ui-state/read` |
 | `sessions.delete` | POST `/api/sessions/delete` |
+| `sessions.message` | POST `/api/session/message` (fixed attributed agent text, not arbitrary custom-message injection) |
 
 All other route/method combinations are denied, including auth management,
 bootstrap/logout, API-token minting, settings mutation, restart, mock endpoints,
@@ -138,7 +139,9 @@ Core neither adds task markers nor parses commands for the caller.
 `{ ok: true, sessionId, idle: true, pendingMessageCount: number | null }` only after
 SDK abort **and pending host prompt/retry invocations settle**, including delayed
 preflight. `pendingMessageCount` snapshots the public SDK **user** steering and
-follow-up queue count; `null` means unknown. Idle does not prove queue emptiness,
+follow-up queue count; `null` means unknown. A zero user count with retained SDK
+custom input is also reported as unknown, so it cannot authorize automated
+replacement. Idle does not prove queue emptiness,
 and zero user messages does not prove invisible custom queues empty. Failures
 propagate; a bounded settlement timeout returns failure, never `idle: true`.
 Do not redirect on a failed receipt or substitute a fixed sleep. Automated
@@ -165,10 +168,48 @@ extension must locate its own task boundary; core does not filter by markers.
 Neither this route nor the bounded text `/api/session/reference` is an exhaustive
 saved custom-message receipt reader.
 
-Custom-message delivery remains the existing trusted **in-process** SDK
-`pi.sendMessage` API, not a scoped HTTP write capability. The bundled
-[orchestrator](pi-web-extensions.md#example-multi-agent-session-orchestration)
-owns its journal, saved verification, and restart-only ambiguous-send recovery.
+### Typed cross-session agent messages
+
+A client with explicit `sessions.message` authority can POST `/api/session/message`:
+
+```ts
+await client.request("POST", "/api/session/message", { body: {
+  sessionId: recipientId,
+  deliveryId: crypto.randomUUID(),
+  label: "review", // opaque extension-defined label
+  message: "Literal text, not an SDK command",
+  wake: false,
+} });
+```
+
+Only authenticated extension clients can use this operation; browser sessions and
+ordinary API tokens cannot impersonate agents. Core derives the sender from the
+client's owning session, independently of its diagnostic name. The usual target
+checks apply. Additional fields, including sender, role, customType, details or
+presentation, are rejected. Text is limited to 100,000 characters.
+
+The fixed SDK `agent-message` custom entry includes sender, label and delivery ID
+in model/UI-visible text and structured metadata. Labels match
+`/^[a-z][a-z0-9-]{0,31}$/`; core assigns them no workflow meaning. `wake` is selected by extension
+policy. Core calls public `sendCustomMessage` with `deliverAs: "followUp"`: human
+steering precedes actionable peer follow-ups. `wake:false` appends context without
+starting a turn; while busy, SDK insertion waits until turn end.
+
+**202** returns `{ ok:true, sessionId, messageId, state:"queued" }`. This is not
+proof of saving, reading, or even eventual execution. The route has no durable
+mailbox and does not make repeated POSTs idempotent. Its caller must journal intent,
+avoid resending uncertain attempts, and verify saved records. Known service
+rejections before SDK invocation (404/409/501) include `submitted:false`; only
+that explicit contract permits a retry without ambiguity recovery. HTTP status
+alone, a gateway failure, or an SDK throw does not establish non-submission. The bundled
+[orchestrator](pi-web-extensions.md#typed-peer-messages) reuses its existing
+saved-record delivery helper for this ownership.
+
+Core does not intercept model requests, write read markers, create completion
+watches, or add messaging policy to the system prompt.
+
+General custom-message injection remains trusted **in-process** `pi.sendMessage`;
+the HTTP operation cannot select arbitrary custom types, display or details.
 
 ## Transcript images
 
@@ -228,7 +269,7 @@ fetch `Response` exposes the decoded body.
 
 The bundled `session-orchestrator.ts` now uses this factory rather than fetching
 localhost with a permanent browser token. It works with passkey/password-only deployments and
-needs no additional setup. It explicitly declares session read/create/write/delete
+needs no additional setup. It explicitly declares session read/create/write/delete/message
 scopes and cross-session access, disposes the client during `session_shutdown`,
 and gives an actionable error on older hosts instead of restoring legacy auth.
 These tools are model-callable authority, not merely extension-internal plumbing:

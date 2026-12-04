@@ -34,3 +34,20 @@
 .customMessageReport.collapsed .customMessageReportBody { display: none; }
 .customMessageReport.error .customMessageReportLabel,
 .customMessageReportSessionLink.status-error { color: var(--danger); }
+
+/* Opt-in, single-line session reports. Links remain siblings of the toggle. */
+.customMessageReport--badged .customMessageReportHeader { gap: 7px; }
+.customMessageReport--badged .customMessageReportToggle { flex: 0 0 12px; width: 12px; font-size: 10px; color: var(--muted); }
+.customMessageReport--badged .customMessageReportPreview { cursor: pointer; }
+.customMessageReportSender { flex: 0 1 auto; max-width: 35%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; text-decoration: none; font-size: 12px; font-weight: 600; }
+.customMessageReportSender:hover { text-decoration: underline; text-underline-offset: 3px; }
+.customMessageReportSender:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+.customMessageReport--badged .customMessageReportLabel { flex: 0 0 auto; min-width: 0; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; background: transparent; color: var(--muted); font-size: 10px; line-height: 16px; font-weight: 500; }
+.customMessageReport--badged.customMessageReport--accent .customMessageReportLabel { border-color: color-mix(in srgb, var(--accent) 16%, transparent); background: color-mix(in srgb, var(--accent) 4%, transparent); color: var(--accent); }
+.customMessageReport--badged.customMessageReport--danger .customMessageReportLabel { border-color: color-mix(in srgb, var(--danger) 22%, transparent); background: color-mix(in srgb, var(--danger) 4%, transparent); color: var(--danger); }
+.customMessageReport--badged .customMessageReportPreview { font-size: 12px; }
+@media (max-width: 600px) {
+  .customMessageReport--badged .customMessageReportHeader { gap: 6px; }
+  .customMessageReportSender, .customMessageReport--badged .customMessageReportPreview { font-size: 11px; }
+  .customMessageReport--badged .customMessageReportLabel { padding: 0 4px; font-size: 9px; }
+}

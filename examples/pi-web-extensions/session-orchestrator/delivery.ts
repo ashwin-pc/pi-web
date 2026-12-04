@@ -2,10 +2,10 @@ import { open, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createHash } from "node:crypto";
 
-export type CompletionMessage = { customType: string; content: string; display: boolean; details: Record<string, unknown> };
+export type CompletionMessage = { customType: string; content: string | Array<{ type: "text"; text: string }>; display: boolean; details: Record<string, unknown> };
 export type CompletionInput = { deliveryId: string; message: CompletionMessage };
 export type ParentIdentity = { sessionId: string; sessionFile?: string };
-export type Receipt = { state: "saved" | "pending"; entryId?: string; reason?: string };
+export type Receipt = { state: "saved" | "pending"; entryId?: string; reason?: string; notSubmitted?: boolean };
 type SavedProof = Receipt | { state: "absent" };
 
 function canonical(value: unknown): string {
@@ -17,12 +17,15 @@ function signature(message: CompletionMessage): string {
   return createHash("sha256").update(canonical(message)).digest("hex");
 }
 const REGISTRY = Symbol.for("pi-web.session-orchestrator.delivery-claims.v1");
-type Registry = { claims: Map<string, string> };
+type Registry = { claims: Map<string, string>; saved?: Set<string> };
 const globals = globalThis as typeof globalThis & { [REGISTRY]?: Registry };
 // Never evict an acknowledged claim: an older journal can reappear after ACK.
 // Capacity exhaustion fails closed until a FULL process restart, not /reload.
 export const CLAIM_CAPACITY = 100_000;
-const registry = globals[REGISTRY] ??= { claims: new Map() };
+const registry: Registry = globals[REGISTRY] ??= { claims: new Map() };
+// Prior module versions did not distinguish ACKs: retain all existing claims
+// conservatively. A known saved logical ID must never be released via an alias.
+const savedClaims = registry.saved ??= new Set(registry.claims.keys());
 function key(parent: ParentIdentity, deliveryId: string): string {
   // Public SDK paths may alias one file. Copies sharing a UUID are ambiguous
   // too: fail closed by sharing ownership, just like the journal namespace.
@@ -110,6 +113,10 @@ export class SavedReceiptReader {
   }
 }
 
+/** Positive acknowledgement from the typed host route that it did not invoke
+ * the SDK. Never use this for native SDK throws or ambiguous HTTP failures. */
+export class SubmissionNotAttempted extends Error {}
+
 export class CompletionDelivery {
   constructor(private readonly reader = new SavedReceiptReader()) {}
   async deliver(identity: ParentIdentity, request: CompletionInput, send: (message: CompletionMessage) => unknown, active: () => boolean): Promise<Receipt> {
@@ -128,6 +135,7 @@ export class CompletionDelivery {
     if (saved.state === "saved") {
       if (!latest && registry.claims.size >= CLAIM_CAPACITY) throw new Error("Delivery claim capacity exhausted; full pi-web process restart required");
       registry.claims.set(claimKey, digest);
+      savedClaims.add(claimKey);
       return saved;
     }
     if (saved.state !== "absent") return saved;
@@ -139,12 +147,23 @@ export class CompletionDelivery {
     if (registry.claims.size >= CLAIM_CAPACITY) throw new Error("Delivery claim capacity exhausted; full pi-web process restart required");
     registry.claims.set(claimKey, digest);
     // Throw, rejection, void and enqueue all consume the claim. No refusal proof.
-    const returned = send(JSON.parse(JSON.stringify(input.message)) as CompletionMessage);
-    if (returned && typeof (returned as PromiseLike<unknown>).then === "function") await returned;
+    try {
+      const returned = send(JSON.parse(JSON.stringify(input.message)) as CompletionMessage);
+      if (returned && typeof (returned as PromiseLike<unknown>).then === "function") await returned;
+    } catch (error) {
+      if (!(error instanceof SubmissionNotAttempted)) throw error;
+      // Only the explicit host pre-submission rejection contract can release
+      // this fresh claim. Native throws/rejections/void still retain it forever.
+      if (!savedClaims.has(claimKey)) {
+        registry.claims.delete(claimKey);
+        return { state: "pending", notSubmitted: true, reason: `Not submitted: ${error.message}` };
+      }
+      return { state: "pending", reason: "Saved logical identity observed elsewhere; submission outcome uncertain" };
+    }
     if (!active()) return { state: "pending", reason: "Orchestrator instance replaced" };
     const confirmed = await this.reader.read(parent, input);
     if (!active()) return { state: "pending", reason: "Orchestrator instance replaced" };
-    if (confirmed.state === "saved") return confirmed;
+    if (confirmed.state === "saved") { savedClaims.add(claimKey); return confirmed; }
     return { state: "pending", reason: "Submitted; awaiting saved confirmation (normal SDK queueing may delay this)" };
   }
 }

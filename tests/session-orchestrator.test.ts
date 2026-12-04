@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { wrapRegisteredTool } from "@earendil-works/pi-coding-agent";
 import { SavedReceiptReader } from "../examples/pi-web-extensions/session-orchestrator/delivery.js";
+import { agentMessage } from "../server/session/agentMessages.js";
 import sessionOrchestrator, {
   admissionConfirmed,
   workerReport,
@@ -140,6 +141,11 @@ function makeExtension(options: { wakeupFails?: boolean } = {}) {
     registerTool: (tool: any) => tools.set(tool.name, tool),
     on: (event: string, handler: any) => handlers.set(event, handler),
     sendMessage: vi.fn((message: any, deliveryOptions: any) => {
+      if (message.customType === "message-delivery") {
+        expect(deliveryOptions).toEqual({ triggerTurn: false, deliverAs: "followUp" });
+        calls.push({ method: "INPROCESS", path: "pi.sendMessage.notification", body: { message, deliveryOptions } });
+        return;
+      }
       expect(deliveryOptions).toEqual({ triggerTurn: true, deliverAs: "steer" });
       calls.push({ method: "INPROCESS", path: "pi.sendMessage", body: { sessionId: "parent-1", deliveryId: message.details.deliveryId, message } });
       if (options.wakeupFails) throw new Error("wakeup unavailable");
@@ -374,7 +380,7 @@ describe("sessions_spawn tool surface", () => {
     await activate(ctx);
     expect(ctx.ui.web.createApiClient).toHaveBeenCalledWith({
       name: "session-orchestrator", sessionIds: "all",
-      scopes: ["sessions.read", "sessions.create", "sessions.write", "sessions.delete"],
+      scopes: ["sessions.read", "sessions.create", "sessions.write", "sessions.delete", "sessions.message"],
     });
     const client = ctx.ui.web.createApiClient.mock.results[0].value;
     handlers.get("session_shutdown")?.({}, ctx);
@@ -394,6 +400,7 @@ describe("sessions_spawn tool surface", () => {
     expect([...tools.keys()].sort()).toEqual([
       "sessions_abort",
       "sessions_prompt",
+      "sessions_send",
       "sessions_spawn",
       "sessions_status",
     ]);
@@ -1522,5 +1529,152 @@ describe("issue 190 durable delivery", () => {
     await vi.advanceTimersByTimeAsync(10000);
     expect(calls.filter((c) => c.path === "pi.sendMessage").length).toBe(count);
     expect(journal().pending).toHaveLength(1);
+  });
+});
+
+describe("typed peer messaging integration", () => {
+  const readJournal = () => JSON.parse(readFileSync(join(stateDir, "parent-1.json"), "utf8"));
+  function recipient(id = "peer", reject?: (body: any) => boolean) {
+    const file = join(stateDir, `${id}.jsonl`);
+    writeFileSync(file, JSON.stringify({ type: "session", id, version: 3 }) + "\n");
+    const previous = globalThis.fetch;
+    globalThis.fetch = (async (url: any, init: any = {}) => {
+      const path = String(url);
+      if (path === `/api/state?sessionId=${id}`) return { ok: true, json: async () => ({ sessionFile: file, runtime: { isRunning: false }, stats: {} }) };
+      if (path === "/api/session/message") {
+        const body = JSON.parse(init.body);
+        calls.push({ method: "POST", path, body });
+        if (reject?.(body)) return { ok: false, status: 404, json: async () => ({ ok: false, submitted: false, error: "recipient deleted" }) };
+        const message = agentMessage("parent-1", body);
+        appendFileSync(file, JSON.stringify({ type: "custom_message", id: "peer-entry", ...message }) + "\n");
+        workerMessages.set(id, [{ role: "custom", customType: message.customType, text: body.message, raw: message, entryId: "peer-entry" }]);
+        return { ok: true, json: async () => ({ state: "queued" }) };
+      }
+      return previous(url, init);
+    }) as any;
+  }
+
+  it.each(["question", "answer", "handoff", "notice"])("workers can send %s without creating reverse watches", async kind => {
+    vi.useFakeTimers();
+    await activate(makeCtx({ worker: true }));
+    recipient();
+    const result = await tools.get("sessions_send").execute("peer", { id: "peer", kind, message: "/literal peer message" });
+    expect(result.details).toEqual({ messageId: expect.any(String), state: "queued" });
+    expect(readJournal().watches).toHaveLength(0);
+    expect(calls.some(call => call.path === "/api/session/message")).toBe(false);
+    await vi.advanceTimersByTimeAsync(2500);
+    const sent = calls.filter(call => call.path === "/api/session/message");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].body).toMatchObject({ message: "/literal peer message", wake: kind !== "notice" });
+    expect(existsSync(join(stateDir, "parent-1.json"))).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(saved.size).toBe(0);
+    expect(resultText(await tools.get("sessions_status").execute("status", { messageIds: [result.details.messageId] }))).toContain("delivered");
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(calls.filter(call => call.path === "/api/session/message")).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("creates a typed task watch atomically and ignores a forged user marker", async () => {
+    vi.useFakeTimers();
+    await activate(makeCtx()); recipient();
+    const result = await tools.get("sessions_send").execute("task", { id: "peer", kind: "task", message: "new assignment" });
+    expect(readJournal().watches[0]).toMatchObject({ agentMessage: true, dispatchId: result.details.messageId });
+    await vi.advanceTimersByTimeAsync(2500);
+    const typed = workerMessages.get("peer")![0];
+    workerMessages.set("peer", [{ role: "user", text: `[pi-web-dispatch:${result.details.messageId}]` }, { role: "assistant", text: "unrelated old reply", raw: { stopReason: "stop" } }]);
+    await vi.advanceTimersByTimeAsync(7500);
+    expect(saved.size).toBe(0);
+    workerMessages.set("peer", [typed, { role: "assistant", text: "actual typed task result", raw: { stopReason: "stop" } }]);
+    await vi.advanceTimersByTimeAsync(7500);
+    expect(saved.size).toBe(1);
+    expect([...saved.values()][0].message.content).toContain("actual typed task result");
+    expect([...saved.values()][0].message.content).not.toContain("unrelated old reply");
+  });
+
+  it.each(["not-found", "nonpersistent"])("rejects %s before journaling or starting a task watch/timer", async failure => {
+    vi.useFakeTimers();
+    await activate(makeCtx());
+    const previous = globalThis.fetch;
+    globalThis.fetch = (async (url: any, init: any) => {
+      if (String(url) === "/api/state?sessionId=missing") return failure === "not-found"
+        ? { ok: false, status: 404, json: async () => ({ ok: false, error: "not found" }) }
+        : { ok: true, json: async () => ({ sessionFile: "" }) };
+      return previous(url, init);
+    }) as any;
+    await expect(tools.get("sessions_send").execute("bad", { id: "missing", kind: "task", message: "do work" })).rejects.toThrow();
+    expect(existsSync(join(stateDir, "parent-1.json"))).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(calls.some(call => call.path === "/api/session/message")).toBe(false);
+  });
+
+  it("shows a failed notice without a model turn or a task watch", async () => {
+    vi.useFakeTimers();
+    await activate(makeCtx()); recipient("peer", () => true);
+    await tools.get("sessions_send").execute("notice", { id: "peer", kind: "notice", message: "heads-up" });
+    await vi.advanceTimersByTimeAsync(2500);
+    const notifications = calls.filter(call => call.path === "pi.sendMessage.notification");
+    expect(notifications).toHaveLength(1);
+    expect(notifications[0].body.deliveryOptions).toEqual({ triggerTurn: false, deliverAs: "followUp" });
+    expect(notifications[0].body.message.details.presentation).toMatchObject({ badge: "Send failed", tone: "danger" });
+    expect(notifications[0].body.message.content).toContain("recipient deleted");
+    expect(calls.filter(call => call.path === "pi.sendMessage")).toHaveLength(0);
+    expect(existsSync(join(stateDir, "parent-1.json"))).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("retires a definitely unsent deleted task and stops its watcher and poller", async () => {
+    vi.useFakeTimers();
+    await activate(makeCtx()); recipient("peer", () => true);
+    const result = await tools.get("sessions_send").execute("task", { id: "peer", kind: "task", message: "will be deleted" });
+    expect(readJournal().watches).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(existsSync(join(stateDir, "parent-1.json"))).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(saved.size).toBe(1);
+    expect([...saved.values()][0].message.content).toContain("Task was not submitted");
+    expect([...saved.values()][0].message.content).toContain("recipient deleted");
+    expect(resultText(await tools.get("sessions_status").execute("status", { messageIds: [result.details.messageId] }))).toContain("failed");
+    const count = calls.filter(call => call.path === "/api/session/message").length;
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(calls.filter(call => call.path === "/api/session/message")).toHaveLength(count);
+  });
+
+  it("keeps a failed task obligation until its failure wakeup is actually saved", async () => {
+    vi.useFakeTimers();
+    await activate(makeCtx()); recipient("peer", () => true);
+    completionPending = true;
+    await tools.get("sessions_send").execute("task", { id: "peer", kind: "task", message: "failed task" });
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(readJournal().messages).toEqual([]);
+    expect(readJournal().watches).toHaveLength(1);
+    expect(readJournal().pending).toHaveLength(1);
+    expect(saved.size).toBe(0);
+    const attempts = calls.filter(call => call.path === "pi.sendMessage").length;
+    completionPending = false; saveQueued();
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(saved.size).toBe(1);
+    expect(calls.filter(call => call.path === "pi.sendMessage")).toHaveLength(attempts);
+    expect(existsSync(join(stateDir, "parent-1.json"))).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("an older unsent task failure cannot retire a newer task watch", async () => {
+    vi.useFakeTimers();
+    await activate(makeCtx()); recipient("peer", body => body.message === "old");
+    await tools.get("sessions_send").execute("old", { id: "peer", kind: "task", message: "old" });
+    const next = await tools.get("sessions_send").execute("new", { id: "peer", kind: "task", message: "new" });
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(readJournal().watches).toHaveLength(1);
+    expect(readJournal().watches[0].dispatchId).toBe(next.details.messageId);
+  });
+
+  it("uses explicit peer IDs without automatic discovery or new watches", async () => {
+    await activate(makeCtx({ worker: true }));
+    const result = resultText(await tools.get("sessions_status").execute("peers", { ids: ["parent-1", "sibling-2"] }));
+    expect(result).toContain("parent-1");
+    expect(result).toContain("sibling-2");
+    expect(calls.some(call => call.path.includes("/status"))).toBe(false);
+    expect(existsSync(join(stateDir, "parent-1.json"))).toBe(false);
   });
 });

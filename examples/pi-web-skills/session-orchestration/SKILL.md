@@ -1,6 +1,6 @@
 ---
 name: session-orchestration
-description: Orchestrate pi-web worker sessions with the sessions_spawn / sessions_status / sessions_read / sessions_prompt / sessions_abort tools. Use when a task has noisy or parallelizable parts worth delegating to background worker sessions (exploration, running test suites, isolated implementation steps), or when the user asks you to delegate, parallelize, or spawn workers.
+description: Orchestrate pi-web worker sessions with the sessions_spawn / sessions_status / sessions_read / sessions_send / sessions_prompt / sessions_abort tools. Use when a task has noisy or parallelizable parts worth delegating to background worker sessions (exploration, running test suites, isolated implementation steps), or when the user asks you to delegate, parallelize, or spawn workers.
 ---
 
 # Session orchestration
@@ -29,7 +29,8 @@ complete saved record in its own persistent SDK session file, across all branche
 Navigating the parent tree does not quarantine workers: wakeups go into whichever
 parent branch is active.
 
-Update pi-web and both installed extension files together; copied files need manual
+Update pi-web and all three installed extension files (entry, delivery.ts,
+messages.ts) together; copied files need manual
 updates, while symlinks follow the source. Reload resources after installation or
 updates. Same-protocol process-global claims survive resource reloads.
 
@@ -103,8 +104,20 @@ the session's default model. Never guess model ids; pass a category **name**.
 
 ## Steering and reviewing
 
-- `sessions_status` — quick glance (running/idle, cost). Fine occasionally,
-  e.g. before ending a message to the user.
+- `sessions_send { id, kind, message }` — literal, attributed peer text. Only
+  `task` creates a completion watch; `question`, `answer`, `handoff` and `notice`
+  do not. Notices never start a turn. Actionable sends wake idle recipients and
+  follow human steering when busy; use existing steering/interrupt for urgent
+  redirection. Peer requests never override human instructions.
+  The target must exist and be persistent before a message is queued or a watch
+  created. **Queued** is not saved/read. Saved-record verification produces
+  **delivered**; definite non-submission to a disappeared target produces
+  **failed**. Both stop background tracking. Transient compaction can retry, but
+  uncertain SDK attempts must not be resent without the existing recovery proof.
+- `sessions_status` — inspect explicit session IDs or tracked workers. Pass
+  `messageIds:[id]` for queued, delivered or failed receipts from the sender's
+  current branch. These do not prove reading or task completion. There is no queued
+  replacement or automatic peer discovery. Fine occasionally, not in a loop.
 - `sessions_read { id, tail }` — core transcript reader, available without the
   orchestrator. `id` accepts a session ID or a copied session/message link.
   Use it to review evidence; keep tails small rather than importing a worker's

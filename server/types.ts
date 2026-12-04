@@ -1,3 +1,5 @@
+import type { AgentSession } from "@earendil-works/pi-coding-agent";
+
 export interface PiWebModel {
   provider: string;
   id: string;
@@ -20,7 +22,10 @@ export interface PiWebSession {
   thinkingLevel: string;
   readonly systemPrompt: string;
   messages: unknown[];
-  agent: { state: { messages: unknown[]; streamingMessage?: unknown } };
+  agent: {
+    state: { messages: unknown[]; streamingMessage?: unknown };
+    hasQueuedMessages?: AgentSession["agent"]["hasQueuedMessages"];
+  };
   sessionName?: string;
   sessionManager: {
     newSession(): void;
@@ -73,6 +78,7 @@ export interface PiWebSession {
   abortCompaction?(): void;
   executeBash?(command: string, onChunk?: (chunk: string) => void, options?: { excludeFromContext?: boolean; operations?: unknown }): Promise<{ output: string; exitCode: number | undefined; cancelled: boolean; truncated: boolean; fullOutputPath?: string }>;
   prompt(message: string, options?: { images?: unknown[]; streamingBehavior?: string; preflightResult?: (success: boolean) => void }): Promise<void>;
+  sendCustomMessage?: AgentSession["sendCustomMessage"];
   retryFromFailure?(): Promise<void>;
   abort(): Promise<void>;
   clearQueue?(): void;

@@ -1,4 +1,5 @@
 import type { SessionProjection } from "@earendil-works/pi-coding-agent";
+import { agentMessageView } from "./agentMessages.js";
 import { parseAttachmentMarkup } from "../shared/attachments.js";
 import type { PiWebSession } from "../types.js";
 import { jsonRoundTrip, type BaseSessionStateDto, type ConversationTreeDto, type MessageDto, type ModelDto, type SessionStatsDto, type SlashCommandDto } from "./dto.js";
@@ -145,12 +146,14 @@ export function simplifyMessage(
   }
   if (m.role === "custom") {
     if (m.display === false) return undefined;
+    const text = textFromContent(content);
+    const view = agentMessageView(m, text);
     return jsonRoundTrip({
       ...entry,
       role: "custom",
       customType: typeof m.customType === "string" ? m.customType : "",
-      text: textFromContent(content),
-      details: m.details,
+      text,
+      details: view?.details ?? m.details,
       display: true,
       timestamp: m.timestamp,
       raw: content === m.content ? m : { ...m, content },

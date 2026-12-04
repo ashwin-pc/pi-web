@@ -25,11 +25,12 @@ import { mkdirSync, readFileSync, writeFileSync, renameSync, unlinkSync, openSyn
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { CompletionDelivery } from "./session-orchestrator/delivery.js";
+import { MESSAGE_RECEIPT_ENTRY, PeerMessaging, registerSendTool, type PeerMessage } from "./session-orchestrator/messages.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { PiWebExtensionAPI, PiWebExtensionContext, PiWebSettingsSchema, PiWebHttpClient } from "@ashwin-pc/pi-web/extensions";
 
 const WORKER_MARKER = "[pi-web orchestrated worker]";
-const EXT_VERSION = "v9";
+const EXT_VERSION = "v10";
 const WAKEUP_CUSTOM_TYPE = "session-orchestrator";
 // Durable watch ledger: appended to the parent's session file so a freshly
 // re-materialized parent (server restart, /reload, idle disposal) can re-arm
@@ -134,7 +135,7 @@ export function resolveModel(
 // ---------------------------------------------------------------------------
 
 class ApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly notSubmitted = false) {
     super(message);
     this.name = "ApiError";
   }
@@ -180,8 +181,8 @@ function shortId(id: string): string {
 }
 
 /** Generic pi-web custom-message presentation metadata; semantics stay here. */
-function reportPresentation(label: string, preview: string, tone: "accent" | "danger" = "accent") {
-  return { kind: "expandable-report", label, preview: trunc(preview, 320), tone };
+function reportPresentation(label: string, preview: string, tone: "accent" | "danger" = "accent", badge?: string) {
+  return { kind: "expandable-report", label, preview: trunc(preview, 320), tone, ...(badge ? { badge: badge.charAt(0).toUpperCase() + badge.slice(1) } : {}) };
 }
 
 // ---------------------------------------------------------------------------
@@ -230,7 +231,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
     if (!client) throw new Error("Session orchestration requires pi-web's scoped extension HTTP API; update pi-web and reload extensions.");
     const res = await client.request(method, path, { body });
     const json = await res.json().catch(() => ({}));
-    if (!res.ok || json?.ok === false) throw new ApiError(`${method} ${path} failed (${res.status}): ${json?.error || "unknown error"}`, res.status);
+    if (!res.ok || json?.ok === false) throw new ApiError(`${method} ${path} failed (${res.status}): ${json?.error || "unknown error"}`, res.status, path === "/api/session/message" && json?.submitted === false && [404, 409, 501].includes(res.status));
     return json;
   }
   async function fetchMessages(sessionId: string): Promise<any[]> {
@@ -263,9 +264,11 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
     dispatchId?: string;
     admissionPending?: boolean;
     fingerprint?: string;
+    agentMessage?: boolean;
+    dispatchFailure?: string;
   };
   type Pending = { deliveryId: string; members: { id: string; watchId: string; resolves: boolean }[]; message: { customType: string; content: string; display: boolean; details: Record<string, unknown> } };
-  type Journal = { version: 1; watches: Watched[]; pending: Pending[] };
+  type Journal = { version: 1; watches: Watched[]; pending: Pending[]; messages?: PeerMessage[] };
   let pending: Pending[] = [];
   const dispatching = new Set<string>();
   const dispatchQueues = new Map<string, Promise<unknown>>();
@@ -277,7 +280,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
   }
   function persist() {
     const path = journalPath();
-    if (!watched.size && !pending.length) {
+    if (!watched.size && !pending.length && !peerMessages.snapshot().length) {
       try { unlinkSync(path); } catch (error: any) { if (error?.code !== "ENOENT") throw error; }
       return;
     }
@@ -286,7 +289,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
     try {
       const fd = openSync(temp, "wx", 0o600);
       try {
-        writeFileSync(fd, JSON.stringify({ version: 1, watches: [...watched.values()], pending } satisfies Journal));
+        writeFileSync(fd, JSON.stringify({ version: 1, watches: [...watched.values()], pending, messages: peerMessages.snapshot() } satisfies Journal));
         fsyncSync(fd);
       } finally { closeSync(fd); }
       renameSync(temp, path);
@@ -313,6 +316,29 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
   let timer: ReturnType<typeof setInterval> | undefined;
   let pollInFlight = false;
   let selfSessionId = "";
+  let senderEntries: () => readonly unknown[] = () => [];
+  const peerMessages = new PeerMessaging({
+    owner: () => selfSessionId, api, persist, active: () => isActive(), entries: () => senderEntries(),
+    record: receipt => {
+      pi.appendEntry(MESSAGE_RECEIPT_ENTRY, receipt);
+      // Tasks already report failure through their durable completion wakeup.
+      // Other sends get a visible, non-waking notification; the ledger remains
+      // authoritative even if this best-effort UI message cannot be appended.
+      if (receipt.state === "failed" && receipt.kind !== "task") {
+        try {
+          pi.sendMessage({ customType: "message-delivery", display: true,
+            content: `${receipt.kind} was not submitted: ${receipt.reason || "Recipient unavailable"}`,
+            details: { sessionRefs: [{ sessionId: receipt.sessionId, name: receipt.name }],
+              presentation: reportPresentation("Message delivery failed", `${receipt.kind} not submitted: ${receipt.reason || "Recipient unavailable"}`, "danger", "Send failed") },
+          }, { triggerTurn: false, deliverAs: "followUp" });
+        } catch (error) { console.warn("[session-orchestrator] failure notification unavailable", error); }
+      }
+    },
+    failed: (entry, reason) => {
+      const w = watched.get(entry.targetId);
+      if (w?.agentMessage && w.dispatchId === entry.deliveryId) w.dispatchFailure = reason;
+    },
+  });
   let reportSettlementDependencies: ((dependencies: { sessionIds: string[] }) => void) | undefined;
   let disposed = false;
   let generation = 0;
@@ -326,7 +352,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
   function captureSelf(ctx: PiWebExtensionContext) {
     if (!client && !disposed) client = ctx.ui?.web?.createApiClient?.({
       name: "session-orchestrator",
-      scopes: ["sessions.read", "sessions.create", "sessions.write", "sessions.delete"],
+      scopes: ["sessions.read", "sessions.create", "sessions.write", "sessions.delete", "sessions.message"],
       // The existing tools deliberately accept arbitrary user-selected sessions,
       // including restored workers; cross-session access is explicit, not implicit.
       sessionIds: "all",
@@ -334,6 +360,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
     const id = ownSessionId(ctx);
     if (id && id !== "unknown") selfSessionId = id;
     selfSessionFile = ctx.sessionManager?.getSessionFile?.() ?? undefined;
+    senderEntries = () => ctx.sessionManager?.getBranch?.() || [];
     const reporter = ctx?.ui?.web?.reportSettlementDependencies;
     if (typeof reporter === "function") reportSettlementDependencies = reporter.bind(ctx.ui.web);
   }
@@ -381,7 +408,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
   }
 
   function ensureTimer() {
-    if (!isActive() || timer || (watched.size === 0 && pending.length === 0)) return;
+    if (!isActive() || timer || (watched.size === 0 && pending.length === 0 && !peerMessages.pending)) return;
     const timerGeneration = generation;
     timer = setInterval(() => {
       if (isActive(timerGeneration)) void poll(timerGeneration);
@@ -389,16 +416,16 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
   }
 
   function stopTimerIfIdle() {
-    if (timer && watched.size === 0 && pending.length === 0) {
+    if (timer && watched.size === 0 && pending.length === 0 && !peerMessages.pending) {
       clearInterval(timer);
       timer = undefined;
     }
   }
 
-  function watch(id: string, name: string, categoryName = "Unknown", dispatchId?: string, admissionPending = false) {
+  function watch(id: string, name: string, categoryName = "Unknown", dispatchId?: string, admissionPending = false, agentMessage = false) {
     if (!isActive()) return;
     const previous = watched.get(id);
-    watched.set(id, { id, name: trunc(name, 80), categoryName, dispatchId, admissionPending, spawned: spawnedWorkers.has(id), watchId: randomUUID(), sawRunning: false, idlePolls: 0, errorPolls: 0, aborted: false, transcriptFailures: 0 });
+    watched.set(id, { id, name: trunc(name, 80), categoryName, dispatchId, admissionPending, ...(agentMessage ? { agentMessage: true } : {}), spawned: spawnedWorkers.has(id), watchId: randomUUID(), sawRunning: false, idlePolls: 0, errorPolls: 0, aborted: false, transcriptFailures: 0 });
     try { persist(); }
     catch (error) { if (previous) watched.set(id, previous); else watched.delete(id); throw error; }
     reportWatchedDependencies();
@@ -752,7 +779,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
         // ====================================================================
 
         const prompt = [
-          `${WORKER_MARKER} You are a worker session spawned by session ${parentId} to do one task. Work autonomously; the spawner cannot answer questions mid-task, so make reasonable assumptions and note them.`,
+          `${WORKER_MARKER} You are a worker session spawned by session ${parentId} to do one task. Work autonomously. Use sessions_send with kind=question to ask your parent and kind=answer, handoff or notice to communicate with peers; these do not create completion watches. Never send a question as a task. If no answer is needed, make reasonable assumptions and note them.`,
           `Lead your final report with four short labelled lines: Outcome: what you did/found; Changed: files touched (with paths); Verified: checks and results; Blocked: remaining issues or none. Keep these lines concise, then add details if needed. Do not spawn other sessions.`,
           ``,
           `TASK: ${params.task}`,
@@ -865,6 +892,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
     catch (error: any) { if (error.code !== "ENOENT") throw error; }
     if (restored && restored.version !== 1) throw new Error("Unsupported orchestrator journal version");
     if (restored) {
+      peerMessages.restore(restored.messages);
       for (const w of restored.watches) {
         watched.set(w.id, { ...w, idlePolls: 0, fingerprint: undefined });
       }
@@ -932,12 +960,17 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
     if (!isActive(expectedGeneration) || pollInFlight) return;
     pollInFlight = true;
     try {
+      await peerMessages.flush();
       await flushPending(expectedGeneration);
       if (!isActive(expectedGeneration)) return;
       const completed: { w: Watched; summary: WorkerReport }[] = [];
       for (const w of [...watched.values()]) {
         if (!isActive(expectedGeneration)) return;
         if (!current(w) || pending.some((p) => p.members.some((m) => m.watchId === w.watchId))) continue;
+        if (w.dispatchFailure) {
+          completed.push({ w, summary: { outcome: "failed", isError: true, text: `Task was not submitted: ${w.dispatchFailure}` } });
+          continue;
+        }
         try {
           const state = await api("GET", `/api/state?sessionId=${encodeURIComponent(w.id)}`);
           if (!isActive(expectedGeneration) || !current(w)) continue;
@@ -958,7 +991,10 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
           if (!isActive(expectedGeneration) || !current(w)) continue;
           w.transcriptFailures = 0;
           const marker = w.dispatchId ? `[pi-web-dispatch:${w.dispatchId}]` : undefined;
-          const boundary = marker ? messages.findIndex((m) => m.role === "user" && String(m.text ?? "").includes(marker)) : -1;
+          const boundary = marker ? messages.findIndex((m) => w.agentMessage
+            ? m.role === "custom" && m.customType === "agent-message" && m.raw?.details?.deliveryId === w.dispatchId && m.raw?.details?.senderSessionId === selfSessionId && m.raw?.details?.label === "task"
+            : m.role === "user" && String(m.text ?? "").includes(marker)) : -1;
+          if (w.agentMessage && w.dispatchId && peerMessages.queued(w.dispatchId) && boundary < 0) continue;
           const fingerprint = createHash("sha256").update(JSON.stringify(messages)).digest("hex");
           w.idlePolls = w.fingerprint === fingerprint ? w.idlePolls + 1 : 1;
           w.fingerprint = fingerprint;
@@ -990,7 +1026,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
         const details = {
           kind: "wakeup",
           workers: eligible.map(({ w, summary }) => ({ sessionId: w.id, name: w.name, watchId: w.watchId, status: summary.isError || summary.outcome === "report unavailable" ? "error" : summary.outcome === "interrupted" ? "aborted" : "idle" })),
-          presentation: reportPresentation(eligible.length === 1 ? `${eligible[0].w.name} · ${eligible[0].summary.outcome}` : `${eligible.length} workers · outcomes reported`, eligible.map(({ summary }) => summary.text).join(" · "), eligible.some(({ summary }) => summary.isError) ? "danger" : "accent"),
+          presentation: reportPresentation(eligible.length === 1 ? `${eligible[0].w.name} · ${eligible[0].summary.outcome}` : `${eligible.length} workers · outcomes reported`, eligible.map(({ summary }) => summary.text).join(" · "), eligible.some(({ summary }) => summary.isError) ? "danger" : "accent", eligible.length === 1 ? eligible[0].summary.outcome : undefined),
         };
         const deliveryId = randomUUID();
         pending.push({ deliveryId, members: eligible.map(({ w, summary }) => ({ id: w.id, watchId: w.watchId, resolves: !!summary.attributionUnavailable || !w.dispatchId || summary.outcome !== "report unavailable" || w.transcriptFailures >= MAX_TRANSCRIPT_FAILURES })), message: {
@@ -1003,7 +1039,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
       }
     } catch (error) {
       console.error("[session-orchestrator] durable completion retry pending", error);
-    } finally { pollInFlight = false; }
+    } finally { pollInFlight = false; stopTimerIfIdle(); }
   }
 
   // =========================================================================
@@ -1016,16 +1052,23 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
   pi.registerTool({
     name: "sessions_status",
     label: "Worker session status",
-    description: "Get a one-line status (running/idle, category, cost, message counts) for worker sessions. With no ids, reports all workers spawned from this session that are still tracked. Prefer waiting for wakeup messages over calling this in a loop.",
+    description: "Get tracked worker status and queued/delivered/failed message receipts. Pass explicit session IDs to inspect a parent or peer. Informational sends do not create watches. Prefer pushed wakeups over status polling.",
     promptSnippet: "Check status of spawned worker sessions",
     parameters: Type.Object({
       ids: Type.Optional(Type.Array(Type.String(), { description: "Session ids to check (defaults to all tracked workers)" })),
+      messageIds: Type.Optional(Type.Array(Type.String(), { description: "Queued or terminal receipt IDs to check (defaults to newest ten)" })),
     }),
     async execute(_toolCallId: string, params: any) {
-      const ids: string[] = params.ids?.length ? params.ids : Array.from(watched.keys());
-      const pendingLines = pending.map(batch => `Wakeup ${batch.deliveryId}: ${deliveryStatus.get(batch.deliveryId) || "Awaiting saved confirmation"}`);
+      const ids: string[] = params.ids?.length ? [...params.ids] : Array.from(watched.keys());
+      const allReceipts = peerMessages.status(params.messageIds);
+      const receipts = params.messageIds?.length ? allReceipts : allReceipts.slice(-10);
+      const pendingLines = [
+        ...(receipts.length < allReceipts.length ? [`Showing the newest ${receipts.length} of ${allReceipts.length} retained message receipts; pass messageIds for earlier ones.`] : []),
+        ...receipts.map(receipt => `Message ${receipt.messageId} → ${receipt.sessionId} (${receipt.kind}): ${receipt.state}${receipt.reason ? ` — ${receipt.reason}` : ""}`),
+        ...pending.map(batch => `Wakeup ${batch.deliveryId}: ${deliveryStatus.get(batch.deliveryId) || "Awaiting saved confirmation"}`),
+      ];
       if (ids.length === 0 && !pendingLines.length) {
-        return { content: [{ type: "text", text: "No tracked workers. (Workers you already received a wakeup for are untracked; pass their session id explicitly to check them.)" }], details: {} };
+        return { content: [{ type: "text", text: params.messageIds?.length ? "No queued or terminal receipt found in this sender branch. This is not proof of non-delivery; do not resend an uncertain attempt." : "No tracked workers. (Workers you already received a wakeup for are untracked; pass their session id explicitly to check them.)" }], details: {} };
       }
       const lines: string[] = [...pendingLines];
       for (const id of ids) {
@@ -1044,6 +1087,11 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
       return { content: [{ type: "text", text: lines.join("\n") }], details: {} };
     },
   });
+
+  registerSendTool(pi, peerMessages, entry => {
+    const old = watched.get(entry.targetId);
+    watch(entry.targetId, old?.name || shortId(entry.targetId), old?.categoryName, entry.deliveryId, true, true);
+  }, ensureTimer);
 
   // -------------------------------------------------------------------------
   // sessions_prompt

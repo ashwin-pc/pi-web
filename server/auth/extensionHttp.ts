@@ -18,7 +18,7 @@ import type { GateResult } from "./kernel.js";
 
 const SCHEME = "PiWebExtension";
 const TTL = 5 * 60_000;
-const scopes = new Set<PiWebHttpScope>(["sessions.read", "sessions.create", "sessions.write", "sessions.delete"]);
+const scopes = new Set<PiWebHttpScope>(["sessions.read", "sessions.create", "sessions.write", "sessions.delete", "sessions.message"]);
 const routes: Readonly<Record<string, PiWebHttpScope>> = Object.freeze({
   "GET /api/state": "sessions.read",
   "GET /api/messages": "sessions.read",
@@ -28,6 +28,7 @@ const routes: Readonly<Record<string, PiWebHttpScope>> = Object.freeze({
   "POST /api/new-chat": "sessions.create",
   "POST /api/sessions/new": "sessions.create",
   "POST /api/prompt": "sessions.write",
+  "POST /api/session/message": "sessions.message",
   "POST /api/abort": "sessions.write",
   "POST /api/session/name": "sessions.write",
   "POST /api/model": "sessions.write",
@@ -196,6 +197,12 @@ export class ExtensionHttpRegistry {
       this.authorized.set(req, credential.client);
       return { ok: true, via: "extension", identity: { id: `extension:${credential.client.ownerSessionId}:${credential.client.name}` } };
     } catch { return { ok: false, status: 403 }; }
+  }
+
+  /** Bound by authentication, never by a JSON sender field or diagnostic name. */
+  senderSessionId(req: IncomingMessage): string | undefined {
+    const client = this.authorized.get(req);
+    return client && this.live(client) ? client.ownerSessionId : undefined;
   }
 
   caller(req: IncomingMessage): string | undefined {
