@@ -592,8 +592,9 @@ pi.sendMessage({
 In Minimal density, every displayed custom message has a generic compact,
 expandable report view. An extension may supply a short label, preview, and
 semantic tone through `details.presentation`; the full `content` remains the
-expanded Markdown body. Core validates and bounds this persisted input and does
-not interpret `customType` or extension-authored prose.
+expanded Markdown body unless a browser-only body is supplied. The renderer
+validates and bounds this persisted input without interpreting extension types
+or extension-authored prose.
 
 ```ts
 pi.sendMessage({
@@ -605,12 +606,25 @@ pi.sendMessage({
     presentation: {
       kind: "expandable-report",
       label: "Background check · finished", // maximum 80 characters
+      badge: "Finished",                    // optional, maximum 32 characters
       preview: "No issues found",            // maximum 320 characters
       tone: "accent",                        // neutral | accent | warning | danger
     },
   },
 });
 ```
+
+An optional `badge` opts into the subtle one-line row in every density: disclosure,
+clickable session name (when exactly one reference exists), a faint badge and a
+truncated preview. Names come from the reference or known session metadata, with
+a short-ID fallback. Full content expands in place; session links and disclosure
+are separate keyboard-accessible controls. No read/completion state is inferred.
+
+An optional `body` supplies a browser-only expanded body (maximum 100,000
+characters), without changing SDK/model content or the text reference tools read.
+The authenticated agent-message transport uses this to keep its attribution/ID
+envelope out of the UI while preserving it in the saved record. Labels remain
+opaque; core does not map them to orchestration behavior.
 
 The descriptor is optional. Existing custom messages without it use a readable
 label derived mechanically from `customType`, a plain-text preview of `content`,
@@ -731,7 +745,11 @@ transient compaction and ambiguous submissions remain pending. Terminal receipts
 are recorded as `orchestrator-message-receipt` entries in the sender's session,
 then removed from the message queue. A failed unsent task uses the existing
 saved completion-wakeup path before releasing its matching watch, never a newer assignment. `sessions_status` reads queued and
-terminal receipts in the sender's current branch. None claims model reading.
+terminal receipts in the sender's current branch. None claims model reading. Incoming peer messages use the compact linked row.
+Definite non-task failures also append a best-effort visible failure message with
+`triggerTurn:false` and follow-up priority; the durable receipt remains available
+through `sessions_status` even if that UI notification cannot be appended. Failed
+tasks continue using their existing durable completion wakeup, without duplication.
 
 Human steering precedes actionable SDK follow-ups. Notices received during a
 busy turn are appended at its turn-end checkpoint without extra model turns.

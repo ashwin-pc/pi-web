@@ -56,6 +56,22 @@ describe("minimal custom-message reports", () => {
     expect(messages).not.toContain("parseLegacyWorkerNotification");
   });
 
+  it("bounds opt-in badges without exposing incidental session ids", () => {
+    const data = customMessageReportData({ text: "body", details: {
+      sessionId: "private-session", presentation: { kind: "expandable-report", badge: `Q\u0000${"x".repeat(80)}` },
+    } });
+    expect(data?.badge).toHaveLength(32);
+    expect(data?.badge).not.toContain("\u0000");
+    expect(data?.refs).toEqual([]);
+  });
+
+  it("bounds browser-only bodies without mutating reference-tool text", () => {
+    const message = { text: "Attributed SDK text", details: { presentation: { kind: "expandable-report", body: "x".repeat(100_001) } } };
+    expect(customMessageReportData(message)?.text).toHaveLength(100_000);
+    expect(message.text).toBe("Attributed SDK text");
+    expect(customMessageReportData({ text: "fallback", details: { presentation: { kind: "expandable-report", body: " " } } })?.text).toBe("fallback");
+  });
+
   it("drops content-free custom messages", () => {
     expect(customMessageReportData({ customType: "anything" })).toBeUndefined();
   });

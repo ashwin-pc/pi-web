@@ -11,6 +11,7 @@ export type RenderCustomMessageReportOptions = {
   data?: CustomMessageReportData;
   readonly?: boolean;
   openSession?: (sessionId: string) => void;
+  getSessionName?: (sessionId: string) => string | undefined;
   entryId?: string;
   expanded?: boolean;
   onExpandedChange?: (entryId: string | undefined, expanded: boolean) => void;
@@ -24,10 +25,12 @@ export function renderCustomMessageReport(
   const data = options.data ?? customMessageReportData(message);
   if (!data) return undefined;
   const expanded = Boolean(options.expanded);
+  const source = data.badge && data.refs.length === 1 ? data.refs[0] : undefined;
   const card = document.createElement("div");
   const typeClass = data.customType.replace(/[^a-zA-Z0-9_-]+/g, "-");
   const error = data.error || message.isError;
   card.className = `message custom customCard customMessageReport customMessageReport--${data.tone}${expanded ? "" : " collapsed"}${typeClass ? ` custom--${typeClass}` : ""}${error ? " error" : ""}`;
+  if (data.badge) card.classList.add("customMessageReport--badged");
   card.dataset.sessionRefs = data.refs.map(ref => ref.sessionId).join(",");
   if (options.entryId) card.dataset.notificationKey = options.entryId;
 
@@ -44,7 +47,7 @@ export function renderCustomMessageReport(
   }
   const label = document.createElement("strong");
   label.className = "customMessageReportLabel";
-  label.textContent = data.label;
+  label.textContent = data.badge || data.label;
   label.title = data.label;
   const preview = document.createElement("span");
   preview.className = "customMessageReportPreview";
@@ -56,14 +59,26 @@ export function renderCustomMessageReport(
     toggle.setAttribute("aria-label", `${nowExpanded ? "Hide" : "Show"} full ${data.label} report`);
     options.onExpandedChange?.(options.entryId, nowExpanded);
   });
-  header.append(toggle);
+  if (data.badge) {
+    toggle.replaceChildren();
+    header.append(toggle);
+    if (!options.readonly) preview.addEventListener("click", () => toggle.click());
+  }
+  if (source) {
+    const link = options.readonly ? createSessionRefPresentation(source) : createSessionRefChip(source, { openSession: options.openSession });
+    link.className = "customMessageReportSender";
+    link.textContent = source.name || options.getSessionName?.(source.sessionId)?.slice(0, 60) || source.sessionId.slice(-8);
+    header.append(link);
+  }
+  if (data.badge) header.append(label, preview);
+  else header.append(toggle);
   card.append(header);
 
   const body = document.createElement("div");
   body.id = bodyId;
   body.className = "body customMessageReportBody";
   if (data.text) options.markdown.renderAssistantMarkdown(body, data.text);
-  if (data.refs.length) {
+  if (data.refs.length && !source) {
     const links = document.createElement("nav");
     links.className = "customMessageReportLinks";
     links.setAttribute("aria-label", "Referenced sessions");

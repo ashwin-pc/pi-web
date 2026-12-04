@@ -93,7 +93,7 @@ describe("typed peer-message HTTP integration", () => {
     }
     expect(result).toMatchObject({ status: 202, body: { state: "queued", messageId: "12345678-1234-1234-1234-123456789abc" } });
     const { messages } = await (await request(`/api/messages?sessionId=${sessionId}&scope=branch`)).json();
-    expect(messages).toContainEqual(expect.objectContaining({ role: "custom", customType: "agent-message", text: expect.stringContaining(`[Agent ${sessionId} · notice`) }));
+    expect(messages).toContainEqual(expect.objectContaining({ role: "custom", customType: "agent-message", details: expect.objectContaining({ senderSessionId: sessionId, presentation: expect.objectContaining({ badge: "Notice" }) }), raw: expect.objectContaining({ content: expect.arrayContaining([expect.objectContaining({ text: expect.stringContaining(`[Agent ${sessionId} · notice`) })]) }) }));
     expect(messages.filter((message: any) => message.role === "assistant")).toHaveLength(0);
     const state = await (await request(`/api/state?sessionId=${sessionId}`)).json();
     expect(state.runtime.isRunning).toBe(false);

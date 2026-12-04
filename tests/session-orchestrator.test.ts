@@ -141,6 +141,11 @@ function makeExtension(options: { wakeupFails?: boolean } = {}) {
     registerTool: (tool: any) => tools.set(tool.name, tool),
     on: (event: string, handler: any) => handlers.set(event, handler),
     sendMessage: vi.fn((message: any, deliveryOptions: any) => {
+      if (message.customType === "message-delivery") {
+        expect(deliveryOptions).toEqual({ triggerTurn: false, deliverAs: "followUp" });
+        calls.push({ method: "INPROCESS", path: "pi.sendMessage.notification", body: { message, deliveryOptions } });
+        return;
+      }
       expect(deliveryOptions).toEqual({ triggerTurn: true, deliverAs: "steer" });
       calls.push({ method: "INPROCESS", path: "pi.sendMessage", body: { sessionId: "parent-1", deliveryId: message.details.deliveryId, message } });
       if (options.wakeupFails) throw new Error("wakeup unavailable");
@@ -1601,6 +1606,21 @@ describe("typed peer messaging integration", () => {
     expect(existsSync(join(stateDir, "parent-1.json"))).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
     expect(calls.some(call => call.path === "/api/session/message")).toBe(false);
+  });
+
+  it("shows a failed notice without a model turn or a task watch", async () => {
+    vi.useFakeTimers();
+    await activate(makeCtx()); recipient("peer", () => true);
+    await tools.get("sessions_send").execute("notice", { id: "peer", kind: "notice", message: "heads-up" });
+    await vi.advanceTimersByTimeAsync(2500);
+    const notifications = calls.filter(call => call.path === "pi.sendMessage.notification");
+    expect(notifications).toHaveLength(1);
+    expect(notifications[0].body.deliveryOptions).toEqual({ triggerTurn: false, deliverAs: "followUp" });
+    expect(notifications[0].body.message.details.presentation).toMatchObject({ badge: "Send failed", tone: "danger" });
+    expect(notifications[0].body.message.content).toContain("recipient deleted");
+    expect(calls.filter(call => call.path === "pi.sendMessage")).toHaveLength(0);
+    expect(existsSync(join(stateDir, "parent-1.json"))).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("retires a definitely unsent deleted task and stops its watcher and poller", async () => {

@@ -8,7 +8,7 @@ import { attachImageActions } from "../components/imageActions.js";
 import type { MarkdownRenderer } from "../markdown/render.js";
 import { createActivitySummaries, liveThinkingPreview, setActivityCardMetadata } from "./activitySummary.js";
 import { isCompactDensity, isMinimalDensity } from "../app/appearance.js";
-import { renderCustomMessageReport, type CustomMessageReportInput } from "./customMessageReports.js";
+import { customMessageReportData, renderCustomMessageReport, type CustomMessageReportInput } from "./customMessageReports.js";
 import { cleanThinkingText, imageFileName, imagesFromRawContent, messageText, shouldCollapseMessage, stripImagePathNote } from "./content.js";
 import { playToolCardEntry, playToolCardStateTransition } from "./entryAnimation.js";
 import { fetchSameOriginAttachmentImage } from "./attachmentImageFetch.js";
@@ -138,6 +138,7 @@ function rawContent(message: any) {
 export function createMessageList(options: {
   /** Switch to a referenced session in place instead of reloading the app. */
   openSession?: (sessionId: string) => void;
+  getSessionName?: (sessionId: string) => string | undefined;
   /** Open a Markdown citation; structured session chips keep openSession. */
   openCitation?: (reference: SessionCitation) => void | Promise<void>;
   getSessionId?: () => string;
@@ -862,10 +863,10 @@ export function createMessageList(options: {
       if (existing) return existing;
     }
 
-    if (isMinimalDensity()) {
+    if (isMinimalDensity() || customMessageReportData(message)?.badge) {
       const key = message.entryId || `${customType}:${text}`;
       const report = renderCustomMessageReport(message, {
-        markdown, openSession, entryId: key, expanded: customReportExpansion.get(key),
+        markdown, openSession, getSessionName: options.getSessionName, entryId: key, expanded: customReportExpansion.get(key),
         onExpandedChange: (id, expanded) => {
           if (id) customReportExpansion.set(id, expanded);
           while (customReportExpansion.size > 500) customReportExpansion.delete(customReportExpansion.keys().next().value!);

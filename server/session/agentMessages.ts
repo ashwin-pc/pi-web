@@ -22,3 +22,20 @@ export function agentMessage(senderSessionId: string, input: AgentMessageInput) 
     details: { deliveryId: input.deliveryId, senderSessionId, label: input.label },
   };
 }
+
+/** UI-only projection of this transport's attributed envelope. Never changes
+ * the saved SDK payload or interprets labels as workflow policy. */
+export function agentMessageView(message: { customType?: unknown; details?: unknown }, text: string) {
+  if (message.customType !== "agent-message" || !message.details || typeof message.details !== "object" || Array.isArray(message.details)) return;
+  const details = message.details as Record<string, unknown>;
+  if (typeof details.senderSessionId !== "string" || !/^[A-Za-z0-9._:-]{1,100}$/.test(details.senderSessionId) ||
+    typeof details.label !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(details.label) || typeof details.deliveryId !== "string") return;
+  const prefix = `[Agent ${details.senderSessionId} · ${details.label} · ${details.deliveryId}]\n\n`;
+  if (!text.startsWith(prefix)) return;
+  const body = text.slice(prefix.length);
+  const label = details.label.charAt(0).toUpperCase() + details.label.slice(1).replace(/-/g, " ");
+  return { details: { ...details,
+    sessionRefs: [{ sessionId: details.senderSessionId }],
+    presentation: { kind: "expandable-report", label, badge: label, preview: body.slice(0, 320), body, tone: "neutral" },
+  } };
+}

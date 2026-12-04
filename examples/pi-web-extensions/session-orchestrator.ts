@@ -181,8 +181,8 @@ function shortId(id: string): string {
 }
 
 /** Generic pi-web custom-message presentation metadata; semantics stay here. */
-function reportPresentation(label: string, preview: string, tone: "accent" | "danger" = "accent") {
-  return { kind: "expandable-report", label, preview: trunc(preview, 320), tone };
+function reportPresentation(label: string, preview: string, tone: "accent" | "danger" = "accent", badge?: string) {
+  return { kind: "expandable-report", label, preview: trunc(preview, 320), tone, ...(badge ? { badge: badge.charAt(0).toUpperCase() + badge.slice(1) } : {}) };
 }
 
 // ---------------------------------------------------------------------------
@@ -319,7 +319,21 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
   let senderEntries: () => readonly unknown[] = () => [];
   const peerMessages = new PeerMessaging({
     owner: () => selfSessionId, api, persist, active: () => isActive(), entries: () => senderEntries(),
-    record: receipt => pi.appendEntry(MESSAGE_RECEIPT_ENTRY, receipt),
+    record: receipt => {
+      pi.appendEntry(MESSAGE_RECEIPT_ENTRY, receipt);
+      // Tasks already report failure through their durable completion wakeup.
+      // Other sends get a visible, non-waking notification; the ledger remains
+      // authoritative even if this best-effort UI message cannot be appended.
+      if (receipt.state === "failed" && receipt.kind !== "task") {
+        try {
+          pi.sendMessage({ customType: "message-delivery", display: true,
+            content: `${receipt.kind} was not submitted: ${receipt.reason || "Recipient unavailable"}`,
+            details: { sessionRefs: [{ sessionId: receipt.sessionId, name: receipt.name }],
+              presentation: reportPresentation("Message delivery failed", `${receipt.kind} not submitted: ${receipt.reason || "Recipient unavailable"}`, "danger", "Send failed") },
+          }, { triggerTurn: false, deliverAs: "followUp" });
+        } catch (error) { console.warn("[session-orchestrator] failure notification unavailable", error); }
+      }
+    },
     failed: (entry, reason) => {
       const w = watched.get(entry.targetId);
       if (w?.agentMessage && w.dispatchId === entry.deliveryId) w.dispatchFailure = reason;
@@ -1012,7 +1026,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
         const details = {
           kind: "wakeup",
           workers: eligible.map(({ w, summary }) => ({ sessionId: w.id, name: w.name, watchId: w.watchId, status: summary.isError || summary.outcome === "report unavailable" ? "error" : summary.outcome === "interrupted" ? "aborted" : "idle" })),
-          presentation: reportPresentation(eligible.length === 1 ? `${eligible[0].w.name} · ${eligible[0].summary.outcome}` : `${eligible.length} workers · outcomes reported`, eligible.map(({ summary }) => summary.text).join(" · "), eligible.some(({ summary }) => summary.isError) ? "danger" : "accent"),
+          presentation: reportPresentation(eligible.length === 1 ? `${eligible[0].w.name} · ${eligible[0].summary.outcome}` : `${eligible.length} workers · outcomes reported`, eligible.map(({ summary }) => summary.text).join(" · "), eligible.some(({ summary }) => summary.isError) ? "danger" : "accent", eligible.length === 1 ? eligible[0].summary.outcome : undefined),
         };
         const deliveryId = randomUUID();
         pending.push({ deliveryId, members: eligible.map(({ w, summary }) => ({ id: w.id, watchId: w.watchId, resolves: !!summary.attributionUnavailable || !w.dispatchId || summary.outcome !== "report unavailable" || w.transcriptFailures >= MAX_TRANSCRIPT_FAILURES })), message: {

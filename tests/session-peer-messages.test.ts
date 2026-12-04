@@ -91,6 +91,22 @@ describe("sender-owned peer-message delivery", () => {
     expect(h.submitted).toHaveLength(0);
   });
 
+  it("retires deletion after compaction refusal without a process restart", async () => {
+    const h = await fixture({ save: false });
+    const receipt = await h.box.enqueue({ id: "recipient", kind: "notice", message: "hello" });
+    const file = h.box.snapshot()[0].sessionFile!;
+    await writeFile(file, JSON.stringify({ type: "session", id: "recipient", version: 3 }) + "\n");
+    h.api.mockRejectedValueOnce(Object.assign(new Error("compacting"), { status: 409, notSubmitted: true }));
+    await h.box.flush();
+    expect(h.box.pending).toBe(true);
+    await rm(file);
+    h.api.mockRejectedValueOnce(Object.assign(new Error("deleted"), { status: 404, notSubmitted: true }));
+    await h.box.flush();
+    expect(h.box.status([receipt.messageId])[0]).toMatchObject({ state: "failed" });
+    expect(h.box.pending).toBe(false);
+    expect(h.api.mock.calls.filter(call => call[0] === "POST")).toHaveLength(2);
+  });
+
   it.each([404, 501])("retires a queued send after definite non-submission %s and records failure", async status => {
     const h = await fixture();
     const receipt = await h.box.enqueue({ id: "recipient", kind: "task", message: "queued before deletion" });

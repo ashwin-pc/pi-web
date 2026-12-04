@@ -8,9 +8,9 @@ export type MessageKind = typeof MESSAGE_KINDS[number];
 export const MESSAGE_RECEIPT_ENTRY = "orchestrator-message-receipt";
 export type PeerMessage = {
   deliveryId: string; targetId: string; kind: MessageKind; text: string;
-  state: "queued"; sessionFile?: string; reason?: string;
+  state: "queued"; sessionFile?: string; reason?: string; targetName?: string;
 };
-type MessageReceipt = { messageId: string; sessionId: string; kind: MessageKind; state: "queued" | "delivered" | "failed"; reason?: string };
+type MessageReceipt = { messageId: string; sessionId: string; kind: MessageKind; state: "queued" | "delivered" | "failed"; reason?: string; name?: string };
 type Dependencies = {
   owner(): string;
   api(method: "GET" | "POST", path: string, body?: Record<string, unknown>): Promise<any>;
@@ -46,9 +46,10 @@ export class PeerMessaging {
       typeof entry.deliveryId !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(entry.deliveryId) ||
       typeof entry.targetId !== "string" || !entry.targetId.trim() || entry.targetId.trim() !== entry.targetId || entry.targetId.length > 256 ||
       !MESSAGE_KINDS.includes(entry.kind) || typeof entry.text !== "string" || !entry.text.trim() || entry.text.length > 100_000 ||
-      Object.keys(entry).some(key => !["deliveryId", "targetId", "kind", "text", "state", "sessionFile", "reason"].includes(key)) ||
+      Object.keys(entry).some(key => !["deliveryId", "targetId", "kind", "text", "state", "sessionFile", "reason", "targetName"].includes(key)) ||
       (entry.sessionFile !== undefined && typeof entry.sessionFile !== "string") ||
-      (entry.reason !== undefined && typeof entry.reason !== "string"))) throw new Error("Invalid peer-message journal; not replayed");
+      (entry.reason !== undefined && typeof entry.reason !== "string") ||
+      (entry.targetName !== undefined && (typeof entry.targetName !== "string" || entry.targetName.length > 60)))) throw new Error("Invalid peer-message journal; not replayed");
     if (new Set(entries.map(entry => entry.deliveryId)).size !== entries.length) throw new Error("Duplicate peer-message IDs; not replayed");
     this.pendingMessages = entries;
   }
@@ -60,6 +61,8 @@ export class PeerMessaging {
     if (typeof state.sessionFile !== "string" || !state.sessionFile) throw new Error("Persistent recipient required; nothing queued or submitted");
     if (!this.deps.active()) throw new Error("Messaging runtime is unavailable");
     const entry: PeerMessage = { deliveryId: randomUUID(), targetId: input.id, kind: input.kind, text: input.message, state: "queued", sessionFile: state.sessionFile };
+    const name = state.sessionName || state.sessionTitle;
+    if (typeof name === "string" && name.trim()) entry.targetName = name.trim().slice(0, 60);
     this.pendingMessages.push(entry);
     try { if (commit) commit(entry); else this.deps.persist(); }
     catch (error) { this.pendingMessages = this.pendingMessages.filter(value => value !== entry); throw error; }
@@ -76,7 +79,7 @@ export class PeerMessaging {
     return [...receipts.values()].filter(entry => !ids?.length || ids.includes(entry.messageId));
   }
   private finish(entry: PeerMessage, state: "delivered" | "failed", reason?: string) {
-    this.deps.record({ messageId: entry.deliveryId, sessionId: entry.targetId, kind: entry.kind, state, ...(reason ? { reason } : {}) });
+    this.deps.record({ messageId: entry.deliveryId, sessionId: entry.targetId, kind: entry.kind, state, ...(entry.targetName ? { name: entry.targetName } : {}), ...(reason ? { reason } : {}) });
     if (state === "failed") this.deps.failed(entry, reason || "No SDK submission occurred");
     this.pendingMessages = this.pendingMessages.filter(value => value !== entry);
     this.coordinators.delete(entry.deliveryId);
@@ -115,7 +118,12 @@ export class PeerMessaging {
         if (!this.deps.active()) return;
         if (receipt.state === "saved") this.finish(entry, "delivered");
         else if (rejected && receipt.notSubmitted) this.finish(entry, "failed", rejected);
-        else entry.reason = receipt.reason;
+        else {
+          // A definite refusal made no SDK attempt. Discard stale file identity
+          // so deletion during compaction can reach the terminal 404 path.
+          if (receipt.notSubmitted) this.coordinators.delete(entry.deliveryId);
+          entry.reason = receipt.reason;
+        }
       } catch (error) {
         if (!this.deps.active()) return;
         entry.reason = `Confirmation unavailable: ${String(error instanceof Error ? error.message : error).slice(0, 300)}. Do not resend an attempted message.`;
