@@ -3,6 +3,7 @@ import { constants, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, open
 import { dirname, join } from "node:path";
 import { attachmentFence, serializeAttachmentMarkup, type QuoteReplyMessageAttachment } from "../../server/shared/attachments.js";
 
+import { visualInputs, visualName, visualQueuedInputs, isVisualScenario, assertVisualRegistry, type VisualScenario, type VisualPlan, type VisualRegistry } from "./scriptedProviderVisual.js";
 import { artifactPlans, artifactPlan, isArtifactScenario, type ArtifactScenario } from "./scriptedProviderImageArtifact.js";
 import { isMarkdownScenario, markdownPlans, streamingMarkdownFixtureBlocks } from "./scriptedProviderMarkdown.js";
 import { isNextFourScenario, nextFourPlans, nextFourRequest, assertNextFourStartupCommands } from "./scriptedProviderNextFour.js";
@@ -56,7 +57,12 @@ export function scriptedProviderMetadataConfig() {
 export function scriptedModelsConfig() { return { providers: { [syntheticProviderMetadata.provider]: scriptedProviderMetadataConfig() } }; }
 export const providerTreeError = 'Codex error: {"type":"error","error":{"type":"usage_limit_reached","message":"The usage limit has been reached","resets_in_seconds":120},"status_code":429}';
 export const TOOLS = ["fixture_echo", "fixture_fail"] as const;
+const markdownPlan = Object.freeze({ input: "please return markdown", final: "Here is **bold** markdown.\n\n- one\n- two\n\n```ts\nconst answer = 42;\n```" });
+const mermaidPlan = Object.freeze({ input: "please return mermaid", final: "Here is a Mermaid diagram:\n\n```mermaid\ngraph TD\n  A[Default dark node] --> B[Pastel node]\n  style B fill:#dbeafe\n```" });
 export const plans = Object.freeze({
+  visualMermaid: Object.freeze({ input: visualInputs.visualMermaid, final: mermaidPlan.final }),
+  visualQuote: Object.freeze({ input: visualInputs.visualQuote, final: markdownPlan.final }),
+  visualQueue: Object.freeze({ input: visualInputs.visualQueue, final: "Mock response." }),
   ...artifactPlans,
   ...nextFourPlans,
   ...sessionDefaultsPlans,
@@ -71,10 +77,10 @@ export const plans = Object.freeze({
   budgetRegression: Object.freeze({ input: "budget regression", final: "Mock response." }),
   slowTask: Object.freeze({ input: "slow running task", final: "Prefix — **雪🙂**\nTail complete." }),
   thinkingCard: Object.freeze({ input: "please show a thinking card", heading: "**Inspecting request**\n\n", body: "First I will inspect the request and decide what to answer.", final: "Final answer after thinking." }),
-  markdown: Object.freeze({ input: "please return markdown", final: "Here is **bold** markdown.\n\n- one\n- two\n\n```ts\nconst answer = 42;\n```" }),
+  markdown: markdownPlan,
   htmlInteractive: Object.freeze({ input: "please return html preview", final: "Interactive result:\n\n```html-preview\n<style>body{margin:8px}.widget{display:inline-block;width:240px;background:#eef;padding:8px}#more{height:180px}</style><div class=\"widget\"><button onclick=\"more.hidden=!more.hidden\">Toggle</button><span id=\"ran\">waiting</span><div id=\"more\" hidden></div></div><script>ran.textContent='script ran'</script>\n```" }),
   htmlStable: Object.freeze({ input: "please return stable html preview", final: "Stable previews:\n\n```html-preview\n<style>html,body{margin:0}.full{box-sizing:border-box;width:100%;padding:12px;background:#eef}</style><div class=\"full\">Full-width preview</div>\n```\n\n```html-preview\nBare preview text\n```" }),
-  mermaidValid: Object.freeze({ input: "please return mermaid", final: "Here is a Mermaid diagram:\n\n```mermaid\ngraph TD\n  A[Default dark node] --> B[Pastel node]\n  style B fill:#dbeafe\n```" }),
+  mermaidValid: mermaidPlan,
   mermaidInvalid: Object.freeze({ input: "please return invalid mermaid", final: "Here is an invalid Mermaid diagram:\n\n```mermaid\ngraph TD\n  A --> B\n  A -->\n```" }),
   stream: Object.freeze({ input: "fixture:stream", final: "Prefix — **雪🙂**\nTail complete." }),
   tool: Object.freeze({ input: "fixture:tool", final: "Echo verified." }),
@@ -110,10 +116,10 @@ export const plans = Object.freeze({
   markdownAdjacent: Object.freeze({ input: "streaming markdown adjacent indexes", final: "## Adjacent block zero\n\nFirst independent buffer.\n\n## Adjacent block one\n\nSecond independent buffer." }),
 });
 export type Scenario = keyof typeof plans;
-export type ClosedCommandScenario = ArtifactScenario | keyof typeof nextFourPlans | SessionDefaultsScenario;
+export type ClosedCommandScenario = VisualScenario | ArtifactScenario | keyof typeof nextFourPlans | SessionDefaultsScenario;
 /** Eligibility only; every eligible profile still requires the actual startup receipt and public closure. */
 export function isClosedCommandScenario(value: unknown): value is ClosedCommandScenario {
-  return isArtifactScenario(value) || isNextFourScenario(value) || isSessionDefaultsScenario(value);
+  return isVisualScenario(value) || isArtifactScenario(value) || isNextFourScenario(value) || isSessionDefaultsScenario(value);
 }
 export type MessageActionsScenario = "messageRerun" | "messageContinue";
 export function isMessageActionsScenario(value: unknown): value is MessageActionsScenario { return value === "messageRerun" || value === "messageContinue"; }
@@ -189,6 +195,7 @@ export function seededPlan(scenario: Scenario): SeededPlan | undefined {
   return undefined;
 }
 export function inputForRequest(scenario: Scenario, request: number): string {
+  if (isVisualScenario(scenario)) { if (request !== 1) throw new Error("Visual continuation derives from actual context, not fixed alternating requests"); return visualInputs[scenario]; }
   if (isArtifactScenario(scenario)) { if (request !== 1) throw new Error("One finite artifact request only"); return artifactPlan(scenario).input; }
   if (isSessionDefaultsScenario(scenario)) throw new Error("Defaults input requires actual owned role authority");
   if (isNextFourScenario(scenario)) { nextFourRequest(scenario, request); return nextFourPlans[scenario].wireInput; }
@@ -241,11 +248,11 @@ export function sessionKey(value: string): string {
 export function isScenario(value: unknown): value is Scenario { return typeof value === "string" && Object.hasOwn(plans, value); }
 function object(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null && !Array.isArray(value); }
 export function maximumRequests(scenario: Scenario): number {
-  return isNextFourScenario(scenario) ? nextFourPlans[scenario].requests : isAttachmentScenario(scenario) ? attachmentPlans[scenario].requests : isMarkdownScenario(scenario) ? 3 : isQueueScenario(scenario) ? queuePlans[scenario].inputs.length + 1 : isQuoteScenario(scenario) ? quotePlans[scenario].requests
+  return scenario === "visualQueue" ? 3 : isNextFourScenario(scenario) ? nextFourPlans[scenario].requests : isAttachmentScenario(scenario) ? attachmentPlans[scenario].requests : isMarkdownScenario(scenario) ? 3 : isQueueScenario(scenario) ? queuePlans[scenario].inputs.length + 1 : isQuoteScenario(scenario) ? quotePlans[scenario].requests
     : isMessageActionsScenario(scenario) || ["tool", "toolError", "twoTurn"].includes(scenario) || seededPlan(scenario) ? 2 : 1;
 }
 export function requestOrdinalForScenario(scenario: Scenario, request: number): number {
-  if (request === 1 || request === 2 || ((request === 3 || request === 4) && scenario === "queueThree") || (request === 3 && (scenario === "quotePairs" || isMarkdownScenario(scenario)))) return request;
+  if (request === 1 || request === 2 || ((request === 3 || request === 4) && scenario === "queueThree") || (request === 3 && (scenario === "visualQueue" || scenario === "quotePairs" || isMarkdownScenario(scenario)))) return request;
   throw new Error("Invalid scenario request ordinal");
 }
 function ordinal(value: number): number { if (value !== 1 && value !== 2) throw new Error("Invalid request ordinal"); return value; }
@@ -562,7 +569,7 @@ export class ScriptedControl {
       return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     } finally { closeSync(fd); }
   }
-  private write(key: string, value: Binding | LoadedReceipt | StartupCommandReceipt | SessionDefaultsPlan | SessionDefaultsStartup | SessionDefaultsAllocation | SessionDefaultsJoin | AttemptReceipt | QueueInputReceipt | QuoteSourceReceipt | QuoteSelectionReceipt | QuoteInputReceipt | AttachmentInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
+  private write(key: string, value: VisualPlan | Binding | LoadedReceipt | StartupCommandReceipt | SessionDefaultsPlan | SessionDefaultsStartup | SessionDefaultsAllocation | SessionDefaultsJoin | AttemptReceipt | QueueInputReceipt | QuoteSourceReceipt | QuoteSelectionReceipt | QuoteInputReceipt | AttachmentInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
     // Every variable-length field is bounded BEFORE JSON serialization.
     if (value.nonce !== this.nonce || ("name" in value && (value.name.length > 100 || value.sessionId.length > 36 || !isScenario(value.scenario)))
       || ("extensionPath" in value && (value.extensionPath.length > 512 || /[\p{Cc}]/u.test(value.extensionPath) || value.provider !== PROVIDER || value.model !== MODEL || value.api !== API))) throw new Error("Invalid control value");
@@ -618,7 +625,7 @@ export class ScriptedControl {
   bind(sessionId: string, scenario: Scenario, role?: RoleName): Binding {
     this.admitSession(sessionId); if (!isScenario(scenario)) throw new Error("Unknown scenario");
     if (role !== undefined && (!isRoleName(role) || isSessionDefaultsScenario(scenario))) throw new Error("Unknown finite role");
-    const value: Binding = Object.freeze({ version: 1, nonce: this.nonce, sessionId, scenario, name: isSessionDefaultsScenario(scenario) ? this.defaultsBindingName(sessionId, scenario) : isAttachmentScenario(scenario) && attachmentPlans[scenario].title ? "Current mock session" : role === undefined ? `Fixture ${scenario}` : roleNames[role], ...(role === undefined ? {} : { role }) });
+    const value: Binding = Object.freeze({ version: 1, nonce: this.nonce, sessionId, scenario, name: isVisualScenario(scenario) ? visualName : isSessionDefaultsScenario(scenario) ? this.defaultsBindingName(sessionId, scenario) : isAttachmentScenario(scenario) && attachmentPlans[scenario].title ? "Current mock session" : role === undefined ? `Fixture ${scenario}` : roleNames[role], ...(role === undefined ? {} : { role }) });
     this.write(`${sessionId}.binding.json`, value); return value;
   }
   loaded(sessionId: string, extensionPath?: string): LoadedReceipt {
@@ -642,6 +649,44 @@ export class ScriptedControl {
     if (!registry) return sessionDefaultsName(scenario, 0); // sole initial root, configured before UI
     if (registry.plan.scenario !== scenario) throw new Error("Wrong defaults case");
     return sessionDefaultsName(scenario, sessionDefaultsMember(registry, sessionId).index);
+  }
+  configureVisual(scenario: VisualScenario, rootId: string, cwd: string): void {
+    if (!isVisualScenario(scenario) || this.visualRegistry() || this.sessionDefaultsRegistry() || this.loadedSessions().length !== 1 || this.attempts(rootId).length) throw new Error("Visual allocation configuration refused");
+    const plan: VisualPlan = { version: 1, nonce: this.nonce, scenario, rootId: sessionKey(rootId), cwd, sessionRoot: join(dirname(this.root), "agent/sessions") };
+    const root = this.read(`${rootId}.sdk-start.json`); assertSessionDefaultsStartup(root, this.nonce);
+    assertVisualRegistry({ plan, root }, { provider: PROVIDER, model: MODEL, api: API, extensionPath: this.loaded(rootId).extensionPath });
+    this.write("visual-plan.json", plan);
+  }
+  visualRegistry(): VisualRegistry | undefined {
+    if (!existsSync(this.path("visual-plan.json"))) return undefined;
+    const value = this.read("visual-plan.json");
+    if (!object(value) || Object.keys(value).sort().join(",") !== "cwd,nonce,rootId,scenario,sessionRoot,version" || value.version !== 1 || value.nonce !== this.nonce
+      || !isVisualScenario(value.scenario) || typeof value.rootId !== "string" || typeof value.cwd !== "string" || typeof value.sessionRoot !== "string" || value.sessionRoot !== join(dirname(this.root), "agent/sessions")) throw new Error("Visual plan receipt refused");
+    const plan: VisualPlan = { version: 1, nonce: this.nonce, scenario: value.scenario, rootId: sessionKey(value.rootId), cwd: value.cwd, sessionRoot: value.sessionRoot };
+    const root = this.read(`${plan.rootId}.sdk-start.json`); assertSessionDefaultsStartup(root, this.nonce);
+    const created = existsSync(this.path("visual-created.json")) ? this.read("visual-created.json") : undefined;
+    if (created !== undefined) assertSessionDefaultsStartup(created, this.nonce);
+    const registry = { plan, root, ...(created === undefined ? {} : { created: created as SessionDefaultsStartup }) };
+    assertVisualRegistry(registry, { provider: PROVIDER, model: MODEL, api: API, extensionPath: this.loaded(plan.rootId).extensionPath });
+    return registry;
+  }
+  visualQueuedInputs(sessionId: string): readonly QueueInputReceipt[] {
+    if (this.binding(sessionId).scenario !== "visualQueue" || this.visualRegistry()?.created?.sessionId !== sessionId) throw new Error("Not the actual visual queue session");
+    const result: QueueInputReceipt[] = [];
+    for (let sequence = 1; sequence <= 2; sequence++) {
+      const path = `${sessionId}.queue-input-${sequence}.json`;
+      if (!existsSync(this.path(path))) break;
+      const value = this.read(path); const mode = sequence === 1 ? "steer" : "followUp";
+      if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || value.sequence !== sequence || value.mode !== mode || value.text !== visualQueuedInputs[sequence - 1]) throw new Error("Visual queue admission receipt refused");
+      result.push({ version: 1, nonce: this.nonce, sessionId, sequence, mode, text: visualQueuedInputs[sequence - 1]! });
+    }
+    return Object.freeze(result);
+  }
+  admitVisualQueueInput(sessionId: string, text: string, mode: unknown): void {
+    const sequence = this.visualQueuedInputs(sessionId).length + 1;
+    if (sequence > 2 || text !== visualQueuedInputs[sequence - 1] || mode !== (sequence === 1 ? "steer" : "followUp")
+      || !this.has(sessionId, 1, "input") || this.has(sessionId, 1, "error") || this.has(sessionId, 1, "aborted")) throw new Error("Visual finite steering/follow-up refused");
+    this.write(`${sessionId}.queue-input-${sequence}.json`, { version: 1, nonce: this.nonce, sessionId, sequence, mode: sequence === 1 ? "steer" : "followUp", text });
   }
   configureSessionDefaults(scenario: SessionDefaultsScenario, rootId: string, cwd: string): void {
     if (!isSessionDefaultsScenario(scenario) || this.sessionDefaultsRegistry() || this.loadedSessions().length !== 1 || this.attempts().length) throw new Error("Defaults initial allocation refused");
@@ -674,6 +719,12 @@ export class ScriptedControl {
   recordSessionDefaultsStartup(receipt: SessionDefaultsStartup): void {
     this.admitSession(receipt.sessionId); assertSessionDefaultsStartup(receipt, this.nonce);
     this.write(`${receipt.sessionId}.sdk-start.json`, receipt);
+    const visual = this.visualRegistry();
+    if (visual) {
+      if (visual.created) throw new Error("Only one actual visual New session permitted");
+      assertVisualRegistry({ ...visual, created: receipt }, { provider: PROVIDER, model: MODEL, api: API, extensionPath: this.loaded(visual.plan.rootId).extensionPath });
+      this.write("visual-created.json", receipt); this.bind(receipt.sessionId, visual.plan.scenario, "current"); return;
+    }
     const registry = this.sessionDefaultsRegistry(); if (!registry) return;
     const allocation: SessionDefaultsAllocation = { version: 1, nonce: this.nonce, index: registry.allocations.length + 1, startup: receipt };
     assertSessionDefaultsRegistry({ ...registry, allocations: [...registry.allocations, allocation] }, { provider: PROVIDER, model: MODEL, api: API, extensionPath: this.loaded(registry.plan.rootId).extensionPath });
@@ -708,7 +759,7 @@ export class ScriptedControl {
     const value = this.read(`${this.admitSession(sessionId)}.binding.json`);
     if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || !isScenario(value.scenario)
       || (value.role !== undefined && (!isRoleName(value.role) || isSessionDefaultsScenario(value.scenario))) || typeof value.name !== "string"
-      || value.name !== (isSessionDefaultsScenario(value.scenario) ? this.defaultsBindingName(sessionId, value.scenario) : isAttachmentScenario(value.scenario) && attachmentPlans[value.scenario].title ? "Current mock session" : value.role === undefined ? `Fixture ${value.scenario}` : roleNames[value.role as RoleName])) throw new Error("Invalid session binding");
+      || value.name !== (isVisualScenario(value.scenario) ? visualName : isSessionDefaultsScenario(value.scenario) ? this.defaultsBindingName(sessionId, value.scenario) : isAttachmentScenario(value.scenario) && attachmentPlans[value.scenario].title ? "Current mock session" : value.role === undefined ? `Fixture ${value.scenario}` : roleNames[value.role as RoleName])) throw new Error("Invalid session binding");
     return Object.freeze({ version: 1, nonce: this.nonce, sessionId, scenario: value.scenario, name: value.name, ...(isRoleName(value.role) ? { role: value.role } : {}) });
   }
   quoteSources(sessionId: string): readonly QuoteSource[] {
@@ -859,6 +910,9 @@ export class ScriptedControl {
         || this.has(sessionId, 1, "error") || this.has(sessionId, 1, "aborted"))) throw new Error("Routing seed incomplete/unadmitted followup");
     if (isQuoteScenario(binding.scenario) && (!this.has(sessionId, request, "input") || (request > 1
       && (!this.has(sessionId, request - 1, "done") || this.has(sessionId, request - 1, "error") || this.has(sessionId, request - 1, "aborted"))))) throw new Error("Quote request not admitted after completed history");
+    if (binding.scenario === "visualQueue" && request > 1
+      && (this.visualQueuedInputs(sessionId).length < request - 1 || !this.has(sessionId, request - 1, "done")
+        || this.has(sessionId, request - 1, "error") || this.has(sessionId, request - 1, "aborted"))) throw new Error("Visual continuation not naturally admitted");
     if (isQueueScenario(binding.scenario) && request > 1
       && (this.queueInputs(sessionId).length < request - 1 || !this.has(sessionId, request - 1, "done")
         || this.has(sessionId, request - 1, "error") || this.has(sessionId, request - 1, "aborted"))) throw new Error("Queue continuation not naturally admitted");

@@ -5,12 +5,13 @@ import { createAssistantMessageEventStream, getCurrentTools, Type, type Assistan
 import { defineTool, type ExtensionAPI, type ExtensionContext, type InputEvent, type InputEventResult, type ProviderConfig } from "@earendil-works/pi-coding-agent";
 import { API, MODEL, PROVIDER, TOOLS, scriptedProviderMetadataConfig, ScriptedControl, verifyScriptedControlOwner, checkSignal, plans, seededPlan, inputForRequest, isQueueScenario, isQuoteScenario, quotePlans, adjacentTextParts, streamFollowSeed, providerTreeError, isMessageActionsScenario, sessionKey, type Scenario, type AttemptReceipt } from "./scriptedProviderControl.js";
 
+import { isVisualScenario, visualInputs, visualInitialDelay, assertVisualContext } from "./scriptedProviderVisual.js";
 import { isMarkdownScenario, streamingMarkdownFixtureBlocks, markdownRead, markdownToolCallId, markdownChunks, markdownChunkDelay, markdownBoundaryDelay, assertBuiltinReadTools, assertMarkdownReadCall, assertMarkdownReadPhase } from "./scriptedProviderMarkdown.js";
 
 import { isRevealScenario, revealPlans, revealFinal, revealChunk } from "./scriptedProviderReveal.js";
 import { artifactPlan, isArtifactScenario, assertArtifactContext, assertArtifactInput, inspectImageArtifacts } from "./scriptedProviderImageArtifact.js";
 import { isSessionDefaultsScenario, sessionDefaultsMember, sessionDefaultsInput, assertSessionDefaultsName, assertSessionDefaultsContext } from "./scriptedProviderSessionDefaults.js";
-import { isNextFourScenario, nextFourRead, nextFourText, nextFourChunks, nextFourChunkDelay, nextFourReadDelay, nextFourToolCallId, assertNextFourReadCall, assertNextFourReadPhase, assertNextFourContext, assertNextFourInput, assertNextFourSignal, assertEmptyPublicCommands } from "./scriptedProviderNextFour.js";
+import { isNextFourScenario, nextFourRead, nextFourText, nextFourChunks, nextFourChunkDelay, nextFourInteractionPause, nextFourReadDelay, nextFourToolCallId, assertNextFourReadCall, assertNextFourReadPhase, assertNextFourContext, assertNextFourInput, assertNextFourSignal, assertEmptyPublicCommands } from "./scriptedProviderNextFour.js";
 
 import { isAttachmentScenario, attachmentPlans, attachmentReportOutput } from "./scriptedProviderAttachments.js";
 import { inspectOwnedAttachment } from "./scriptedProviderControl.js";
@@ -210,8 +211,15 @@ export function makeScriptedStream(control: ScriptedControl) {
         if (!control.has(sessionId, 1, "input")) throw new Error("No public input admission");
         const users = context.messages.filter(item => item.role === "user");
         const lastUser = users.at(-1);
-        const expected = control.expectedInput(sessionId, request);
-        if (!lastUser || text(lastUser.content) !== expected) throw new Error("Unexpected context marker");
+        if (isVisualScenario(binding.scenario)) {
+          assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
+          if (control.visualRegistry()?.created?.sessionId !== sessionId) throw new Error("Starter visual session cannot prompt");
+          assertVisualContext(context.messages, binding.scenario, request, plan.final, { provider: PROVIDER, model: MODEL, api: API }, binding.scenario === "visualQueue" ? control.visualQueuedInputs(sessionId).length : 0);
+          inspectImageArtifacts(join(dirname(control.root), "workspace"), control.identity.uid, undefined, "visual"); control.mark(sessionId, request, "context");
+        } else {
+          const expected = control.expectedInput(sessionId, request);
+          if (!lastUser || text(lastUser.content) !== expected) throw new Error("Unexpected context marker");
+        }
         if (isSessionDefaultsScenario(binding.scenario)) {
           if (request !== 1) throw new Error("One defaults callback only");
           assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
@@ -297,6 +305,7 @@ export function makeScriptedStream(control: ScriptedControl) {
           isNextFourScenario(binding.scenario) ? nextFourText(binding.scenario, request).length
             : (binding.scenario === "streamFollow" || isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final.length
             : isMarkdownScenario(binding.scenario) ? streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1].length : 512);
+        if (isVisualScenario(binding.scenario) && finalText !== plan.final) throw new Error("Visual immutable payload refused");
         if (isArtifactScenario(binding.scenario) && finalText !== artifactPlan(binding.scenario).final) throw new Error("Finite artifact immutable text payload refused");
         if (isSessionDefaultsScenario(binding.scenario) && finalText !== "Mock response.") throw new Error("Defaults immutable ordinary payload refused");
         if (isNextFourScenario(binding.scenario) && finalText !== nextFourText(binding.scenario, request)) throw new Error("Next-four immutable payload replacement refused");
@@ -309,6 +318,7 @@ export function makeScriptedStream(control: ScriptedControl) {
         if (binding.scenario === "providerErrorTree") { finiteTreeError = true; throw new Error("finite provider tree presentation error"); }
         stream.push({ type: "start", partial: output });
         if (binding.scenario === "attachmentCorrelation") await markdownWait(750, control, options?.signal);
+        if (binding.scenario === "visualQueue" && request === 1) await markdownWait(visualInitialDelay, control, options?.signal);
         if (binding.scenario === "quietRuntime" || (isQueueScenario(binding.scenario) && request === 1) || (seeded?.gate === "before-final" && request === 2)) {
           control.mark(sessionId, request, "held");
           await control.waitGate(sessionId, request, "model", options?.signal); checkSignal(options?.signal);
@@ -325,6 +335,7 @@ export function makeScriptedStream(control: ScriptedControl) {
           stream.push({ type: "thinking_end", contentIndex: 0, content: thought.thinking, partial: output }); thinkingOpen = false;
         }
         if (isNextFourScenario(binding.scenario)) {
+          if (binding.scenario === "sanitizedPaced" && request === 2) await markdownWait(nextFourInteractionPause(binding.scenario, "after-read"), control, options?.signal);
           if (binding.scenario === "interleavingRead" && request === 2) await markdownWait(nextFourChunkDelay(binding.scenario, request, 0), control, options?.signal);
           const block = { type: "text" as const, text: "" }; output.content.push(block); textOpen = true;
           stream.push({ type: "text_start", contentIndex: 0, partial: output });
@@ -333,8 +344,9 @@ export function makeScriptedStream(control: ScriptedControl) {
             const delta = chunks[index]!;
             checkSignal(options?.signal); control.remaining(); block.text += delta;
             stream.push({ type: "text_delta", contentIndex: 0, delta, partial: output });
-            if (binding.scenario === "collapsePaced") await markdownWait(nextFourChunkDelay(binding.scenario, request, index), control, options?.signal);
+            if (binding.scenario === "collapsePaced" || binding.scenario === "sanitizedPaced") await markdownWait(nextFourChunkDelay(binding.scenario, request, index), control, options?.signal);
           }
+          if (binding.scenario === "sanitizedPaced" && request === 1) await markdownWait(nextFourInteractionPause(binding.scenario, "before-first-text-end"), control, options?.signal);
           stream.push({ type: "text_end", contentIndex: 0, content: block.text, partial: output }); textOpen = false;
           if (binding.scenario === "interleavingRead") await markdownWait(nextFourChunkDelay(binding.scenario, request, 0), control, options?.signal);
           const read = nextFourRead(binding.scenario);
@@ -459,6 +471,18 @@ export function fixtureInputGuard(
       control.mark(id, 1, "input"); return { action: "continue" };
     }
     if (pi.getSessionName() !== binding.name) return { action: "handled" };
+    if (isVisualScenario(binding.scenario)) {
+      if (binding.role !== "current" || control.visualRegistry()?.created?.sessionId !== id || ctx.cwd !== join(dirname(control.root), "workspace") || event.source !== "interactive") return { action: "handled" };
+      control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.()); assertFixtureTools(pi.getActiveTools()); inspectImageArtifacts(ctx.cwd, control.identity.uid, undefined, "visual");
+      if (binding.scenario === "visualQueue" && event.streamingBehavior !== undefined) {
+        if (ctx.isIdle()) return { action: "handled" };
+        control.admitVisualQueueInput(id, event.text, event.streamingBehavior);
+      } else {
+        if (event.streamingBehavior !== undefined || control.busy(id) || !ctx.isIdle() || control.has(id, 1, "input") || event.text !== visualInputs[binding.scenario]) return { action: "handled" };
+        control.mark(id, 1, "input");
+      }
+      return { action: "continue" };
+    }
     if (isArtifactScenario(binding.scenario)) {
       assertArtifactInput(binding.scenario, event.text, event.source, event.streamingBehavior);
       if (binding.role !== "current" || binding.name !== "Current mock session" || control.busy(id) || !ctx.isIdle() || control.has(id, 1, "input") || ctx.cwd !== join(dirname(control.root), "workspace")) return { action: "handled" };

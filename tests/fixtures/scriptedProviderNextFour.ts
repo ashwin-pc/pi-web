@@ -2,6 +2,7 @@ import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { markdownChunks, markdownRead, streamingMarkdownFixtureBlocks } from "./scriptedProviderMarkdown.js";
 
 export const nextFourPlans = Object.freeze({
+  sanitizedPaced: Object.freeze({ uiInput: "streaming markdown benchmark paced interaction pause", wireInput: "streaming markdown benchmark paced interaction pause", input: "streaming markdown benchmark paced interaction pause", final: streamingMarkdownFixtureBlocks[1], requests: 2 }),
   collapsePaced: Object.freeze({ uiInput: "streaming markdown benchmark paced", wireInput: "streaming markdown benchmark paced", input: "streaming markdown benchmark paced", final: streamingMarkdownFixtureBlocks[1], requests: 2 }),
   interleavingRead: Object.freeze({ uiInput: "interleaving test with tool", wireInput: "interleaving test with tool", input: "interleaving test with tool", final: "Done reading.", requests: 2 }),
   whitespaceReload: Object.freeze({ uiInput: " /reload", wireInput: "/reload", input: "/reload", final: "Mock response.", requests: 1 }),
@@ -12,7 +13,7 @@ export function isNextFourScenario(value: unknown): value is NextFourScenario { 
 export const interleavingRead = Object.freeze({ path: "src/interleaving.txt", contents: "file contents here" });
 export const interleavingPrefix = "Let me check that for you. ";
 export function nextFourRead(scenario: NextFourScenario) {
-  return scenario === "collapsePaced" ? markdownRead : scenario === "interleavingRead" ? interleavingRead : undefined;
+  return scenario === "collapsePaced" || scenario === "sanitizedPaced" ? markdownRead : scenario === "interleavingRead" ? interleavingRead : undefined;
 }
 export function nextFourRequest(scenario: NextFourScenario, request: number): number {
   if (!isNextFourScenario(scenario) || !Number.isSafeInteger(request) || request < 1 || request > nextFourPlans[scenario].requests) throw new Error("Invalid next-four ordinal");
@@ -20,20 +21,24 @@ export function nextFourRequest(scenario: NextFourScenario, request: number): nu
 }
 export function nextFourText(scenario: NextFourScenario, request: number): string {
   nextFourRequest(scenario, request);
-  return scenario === "collapsePaced" ? streamingMarkdownFixtureBlocks[request - 1]!
+  return scenario === "collapsePaced" || scenario === "sanitizedPaced" ? streamingMarkdownFixtureBlocks[request - 1]!
     : scenario === "interleavingRead" && request === 1 ? interleavingPrefix : nextFourPlans[scenario].final;
 }
 export function nextFourChunks(scenario: NextFourScenario, request: number): readonly string[] {
   nextFourRequest(scenario, request);
-  return scenario === "collapsePaced" ? markdownChunks(request - 1) : Object.freeze([nextFourText(scenario, request)]);
+  return scenario === "collapsePaced" || scenario === "sanitizedPaced" ? markdownChunks(request - 1) : Object.freeze([nextFourText(scenario, request)]);
 }
 export function nextFourChunkDelay(scenario: NextFourScenario, request: number, index: number): number {
   if (!Number.isSafeInteger(index) || index < 0 || index >= nextFourChunks(scenario, request).length) throw new Error("Invalid next-four chunk");
-  return scenario === "collapsePaced" ? 4 : scenario === "interleavingRead" ? 80 : 0;
+  return scenario === "collapsePaced" || scenario === "sanitizedPaced" ? 4 : scenario === "interleavingRead" ? 80 : 0;
+}
+export function nextFourInteractionPause(scenario: NextFourScenario, phase: "before-first-text-end" | "after-read"): number {
+  if (!isNextFourScenario(scenario) || phase !== "before-first-text-end" && phase !== "after-read") throw new Error("Unknown next-four interaction boundary");
+  return scenario === "sanitizedPaced" ? 600 : 0;
 }
 export function nextFourReadDelay(scenario: NextFourScenario): number {
   if (!nextFourRead(scenario)) throw new Error("Not a next-four read profile");
-  return scenario === "collapsePaced" ? 40 : 150;
+  return scenario === "collapsePaced" || scenario === "sanitizedPaced" ? 40 : 150;
 }
 export function assertNextFourSignal(signal?: AbortSignal): void {
   if (signal !== undefined && !(signal instanceof AbortSignal)) throw new Error("Non-native next-four signal");
@@ -81,6 +86,33 @@ export function assertNextFourContext(messages: TranscriptContext["messages"], s
     || result.content.length !== 1 || result.content[0]?.type !== "text" || result.content[0].text !== read.contents) throw new Error("Actual next-four builtin result mismatch");
 }
 
+/** Post-oracle proof over observed app frames, never an emission/release gate. */
+export function assertSanitizedMappedEvents(events: readonly unknown[], sessionId: string): void {
+  let phase = 0; let text = "";
+  for (const value of events) {
+    if (!object(value)) throw new Error("Invalid actual sanitized event");
+    if (value.type === "tool_execution_start" || value.type === "tool_execution_end") {
+      if (value.toolName !== "read" || value.toolCallId !== nextFourToolCallId(sessionId) || phase !== (value.type === "tool_execution_start" ? 2 : 3)
+        || value.type === "tool_execution_end" && value.isError !== false) throw new Error("Sanitized actual builtin receive order refused");
+      phase++; continue;
+    }
+    const event = value.assistantMessageEvent;
+    if (!object(event) || !["text_start", "text_delta", "text_end"].includes(String(event.type))) throw new Error("Unexpected sanitized mapped boundary");
+    if (event.contentIndex !== 0) throw new Error("Sanitized actual continuation text index refused");
+    if (event.type === "text_start") {
+      if (phase !== 0 && phase !== 4) throw new Error("Sanitized text start order refused");
+      phase++; text = "";
+    } else if (event.type === "text_delta") {
+      if (phase !== 1 && phase !== 5 || typeof event.delta !== "string") throw new Error("Sanitized delta order refused");
+      text += event.delta;
+    } else {
+      if ((phase !== 1 && phase !== 5) || text !== streamingMarkdownFixtureBlocks[phase === 1 ? 0 : 1]
+        || event.content !== text) throw new Error("Sanitized actual text bytes/order refused");
+      phase++;
+    }
+  }
+  if (phase !== 6) throw new Error("Sanitized mapped lifecycle incomplete");
+}
 // Existing server/session/service.ts public web catalog; these are NOT SDK extension commands.
 export const nextFourWebCommands = Object.freeze(([
   ["help", "Show slash command help"], ["commands", "List available web, extension, prompt, and skill commands"],
