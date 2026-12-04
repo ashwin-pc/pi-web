@@ -9,8 +9,9 @@ import { isRevealScenario, assertRevealMappedEvents, type RevealScenario } from 
 
 import { attachmentPlans, isAttachmentScenario, type AttachmentBrowserScenario } from "../../fixtures/scriptedProviderAttachments.js";
 import { isNextFourScenario, type NextFourScenario } from "../../fixtures/scriptedProviderNextFour.js";
+import type { SessionDefaultsScenario } from "../../fixtures/scriptedProviderSessionDefaults.js";
 
-export type LegacyBrowserSettings = "stop" | "markdown" | "reset-only" | "quotes" | "attachment-preview";
+export type LegacyBrowserSettings = "stop" | "markdown" | "reset-only" | "quotes" | "attachment-preview" | "session-defaults";
 
 /** Normal browser APIs only: inherited context retains the maintained project's device/SW settings. */
 export class ScriptedProviderPage {
@@ -19,7 +20,7 @@ export class ScriptedProviderPage {
   private helloSessionId?: string;
   private readonly helloListeners = new Set<() => void>();
 
-  private constructor(readonly app: ScriptedProviderHostApp, readonly page: Page, readonly binding: Binding, readonly older?: Binding) {
+  private constructor(readonly app: ScriptedProviderHostApp, readonly page: Page, readonly binding: Binding, readonly older?: Binding, ownsAdditionalSession?: (sessionId: string) => boolean) {
     const allowedSessions = new Set([binding.sessionId, ...(older ? [older.sessionId] : [])]);
     page.on("crash", () => { this.failures.push(new Error("Owned browser page crashed")); });
     page.on("websocket", socket => {
@@ -32,7 +33,7 @@ export class ScriptedProviderPage {
           if (text.length > 128 * 1024) throw new Error("Browser wire frame bound");
           const wire = record(JSON.parse(text));
           if (wire.type !== "hello") return;
-          if (typeof wire.sessionId !== "string" || !allowedSessions.has(wire.sessionId)) throw new Error("Browser hello actual-session mismatch");
+          if (typeof wire.sessionId !== "string" || (!allowedSessions.has(wire.sessionId) && !ownsAdditionalSession?.(wire.sessionId))) throw new Error("Browser hello actual-session mismatch");
           this.helloSessionId = wire.sessionId;
           for (const notify of this.helloListeners) notify();
         } catch { this.failures.push(new Error("Owned browser hello observation failed")); }
@@ -42,6 +43,38 @@ export class ScriptedProviderPage {
 
   static async open(app: ScriptedProviderHostApp, page: Page, scenario: Scenario, settings: LegacyBrowserSettings): Promise<ScriptedProviderPage> {
     return this.openWith(app, page, settings, async () => ({ binding: scenario === "streamFollow" ? await app.prepareStreamFollow() : await app.create(scenario) }));
+  }
+
+  static async openSessionDefaults(app: ScriptedProviderHostApp, page: Page, scenario: SessionDefaultsScenario): Promise<{
+    owner: ScriptedProviderPage; binding: Binding; drainAndVerify(): Promise<void>;
+  }> {
+    if (scenario !== "sessionDefaultsPin" && scenario !== "sessionDefaultsReuse") throw new Error("Unknown finite session-defaults profile");
+    const creations: unknown[] = [];
+    const started: Promise<void>[] = [];
+    const failures: unknown[] = [];
+    const limit = scenario === "sessionDefaultsPin" ? 2 : 3;
+    const owner = await this.openWith(app, page, "session-defaults", async () => {
+      const binding = await app.prepareSessionDefaults(scenario);
+      return { binding, ownsAdditionalSession: sessionId => app.isSessionDefaultsOwnedSession(binding, sessionId),
+        beforeNavigate: async () => {
+          page.on("response", response => {
+            const url = new URL(response.url());
+            if (url.origin !== app.listenerReceipt.origin || url.pathname !== "/api/sessions/new" || response.request().method() !== "POST" || !response.ok()) return;
+            if (creations.length >= limit) { failures.push(new Error("Finite session-defaults creation response bound")); return; }
+            const slot = creations.length; creations.push(undefined);
+            // Passive parsing only: never hold/replace a response or join before
+            // the original New/reuse/pin oracles have finished.
+            started.push((async () => { creations[slot] = await response.json(); })().catch(error => { failures.push(error); }));
+          });
+        } };
+    });
+    return { owner, binding: owner.binding, drainAndVerify: async () => {
+      await Promise.all([...started]);
+      if (failures.length) throw new AggregateError(failures, "Session-defaults passive creation observation failed");
+      if (creations.length !== limit) throw new Error("Session-defaults creation response count mismatch");
+      for (const payload of creations) await app.recordSessionDefaultsResponse(owner.binding, payload);
+      await app.sessionDefaultsDrain(owner.binding);
+    } };
   }
 
   static async openNextFour(app: ScriptedProviderHostApp, page: Page, scenario: NextFourScenario): Promise<{
@@ -246,7 +279,7 @@ export class ScriptedProviderPage {
     return Object.freeze({ owner, current: owner.binding, older: owner.older });
   }
 
-  private static async openWith(app: ScriptedProviderHostApp, page: Page, settings: LegacyBrowserSettings, prepare: () => Promise<{ binding: Binding; older?: Binding; beforeNavigate?: (owner: ScriptedProviderPage) => Promise<void> }>): Promise<ScriptedProviderPage> {
+  private static async openWith(app: ScriptedProviderHostApp, page: Page, settings: LegacyBrowserSettings, prepare: () => Promise<{ binding: Binding; older?: Binding; ownsAdditionalSession?: (sessionId: string) => boolean; beforeNavigate?: (owner: ScriptedProviderPage) => Promise<void> }>): Promise<ScriptedProviderPage> {
     let owner: ScriptedProviderPage | undefined;
     let earlyClose: Promise<void> | undefined;
     app.registerBrowserClient({ close: () => owner ? owner.close() : (earlyClose ??= page.context().close()) });
@@ -257,7 +290,9 @@ export class ScriptedProviderPage {
     });
     const origin = app.listenerReceipt.origin;
     if (settings !== "reset-only") {
-      const response = await page.request.patch(`${origin}/api/settings`, { headers: app.mutationHeaders, data: settings === "stop"
+      const response = await page.request.patch(`${origin}/api/settings`, { headers: app.mutationHeaders, data: settings === "session-defaults"
+        ? { defaults: { pinNewSessions: false, model: null, thinkingLevel: null } }
+        : settings === "stop"
         ? { composer: { queueMode: "steer" } }
         : {
           appearance: { density: "comfortable", accentColor: "#e2b15f", loadingAnimation: "fireworks" },
@@ -267,8 +302,8 @@ export class ScriptedProviderPage {
       expect(response.status()).toBe(200);
       await response.dispose();
     }
-    const { binding, older, beforeNavigate } = await prepare();
-    owner = new ScriptedProviderPage(app, page, binding, older);
+    const { binding, older, ownsAdditionalSession, beforeNavigate } = await prepare();
+    owner = new ScriptedProviderPage(app, page, binding, older, ownsAdditionalSession);
     await beforeNavigate?.(owner);
     const target = new URL("/", origin);
     target.searchParams.set("sessionId", binding.sessionId);
