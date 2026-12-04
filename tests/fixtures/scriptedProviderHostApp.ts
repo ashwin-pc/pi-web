@@ -1,3 +1,5 @@
+import type { TranscriptContext } from "@earendil-works/pi-ai";
+import { visualInputs, visualQueuedInputs, isVisualScenario, assertVisualContext, type VisualScenario } from "./scriptedProviderVisual.js";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants, openSync, closeSync, fstatSync, readSync, readlinkSync, type BigIntStats, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
@@ -916,6 +918,63 @@ export class ScriptedProviderHostApp {
     if (!this.owned.has(id) || (await this.get("/api/state")).sessionId !== id) throw new Error("Unscoped default differs from startup SDK root");
     return this.prepare(id, scenario, role);
   }
+  private visualPreparation?: Readonly<{ root: Binding; ownership: ImageArtifactOwnership; created?: Binding }>;
+  async prepareVisual(scenario: VisualScenario): Promise<Binding> {
+    if (!isVisualScenario(scenario) || this.visualPreparation || !this.rootMatches()) throw new Error("Visual preparation refused");
+    const ownership = prepareImageArtifacts(join(this.root, "workspace"), this.roleRoot.uid, "visual");
+    const root = await this.prepareInitial(scenario);
+    this.control.configureVisual(scenario, root.sessionId, join(this.root, "workspace"));
+    this.visualPreparation = Object.freeze({ root, ownership });
+    if (rows((await this.messages(root.sessionId)).messages).length || this.control.attempts().length) throw new Error("Visual starter history is not empty");
+    return root;
+  }
+  isVisualOwnedSession(root: Binding, id: string): boolean {
+    const registry = this.control.visualRegistry();
+    if (!registry || registry.plan.rootId !== root.sessionId || registry.plan.scenario !== root.scenario || root.nonce !== this.control.nonce) throw new Error("Visual root identity refused");
+    if (id !== registry.root.sessionId && id !== registry.created?.sessionId) return false;
+    const loaded = this.control.loaded(id);
+    if (loaded.extensionPath !== this.extensionPath || loaded.provider !== PROVIDER || loaded.model !== MODEL || loaded.api !== API) throw new Error("Visual SDK startup not loaded");
+    this.owned.add(id); return true;
+  }
+  async bindVisualNewSession(root: Binding, payload: unknown): Promise<void> {
+    const prepared = this.visualPreparation; const registry = this.control.visualRegistry(); const value = record(payload); const model = record(value.model);
+    if (!prepared || prepared.created || prepared.root.sessionId !== root.sessionId || !registry?.created || !this.isVisualOwnedSession(root, registry.created.sessionId)
+      || value.ok !== true || value.sessionId !== registry.created.sessionId || value.cwd !== registry.plan.cwd || value.sessionFile !== registry.created.sessionFile
+      || value.sessionName !== undefined && value.sessionName !== "" || model.provider !== PROVIDER || model.id !== MODEL || record(value.stats).conversationMessages !== 0) throw new Error("Real visual New response/startup join refused");
+    const created = this.control.binding(registry.created.sessionId);
+    await this.preflight(created);
+    if (rows((await this.messages(created.sessionId)).messages).length || rows((await this.messages(root.sessionId)).messages).length || this.control.attempts().length) throw new Error("Visual New or starter history not empty");
+    this.visualPreparation = Object.freeze({ ...prepared, created });
+  }
+  async visualDrain(root: Binding): Promise<void> {
+    const prepared = this.visualPreparation; const binding = prepared?.created;
+    if (!prepared || !binding || !isVisualScenario(binding.scenario) || prepared.root.sessionId !== root.sessionId) throw new Error("No joined visual New session");
+    const state = await this.idle(binding.sessionId, true); await this.preflight(root); await this.preflight(binding);
+    const loaded = this.control.loadedSessions();
+    if (loaded.length !== 2 || loaded.some(item => item.sessionId !== root.sessionId && item.sessionId !== binding.sessionId)) throw new Error("Visual allocation cardinality changed");
+    const queue = record(state.queue);
+    if (!Array.isArray(queue.steering) || !Array.isArray(queue.followUp) || queue.steering.length || queue.followUp.length) throw new Error("Visual queues not drained");
+    const attempts = this.control.attempts(); const count = attempts.length; const queued = binding.scenario === "visualQueue" ? this.control.visualQueuedInputs(binding.sessionId) : [];
+    if (binding.scenario === "visualQueue" ? count < 2 || count > 3 || queued.length !== 2 : count !== 1) throw new Error("Visual finite callback/input accounting refused");
+    if (attempts.some((item, index) => item.sessionId !== binding.sessionId || item.admitted !== index + 1 || item.outcome !== "done")
+      || !this.control.has(binding.sessionId, 1, "input") || this.control.has(root.sessionId, 1, "input") || this.control.has(binding.sessionId, 2, "input")) throw new Error("Visual actual input/request accounting refused");
+    if (rows((await this.messages(root.sessionId)).messages).length) throw new Error("Visual starter received history");
+    const messages = rows((await this.messages(binding.sessionId)).messages).filter(item => item.role !== "system");
+    const ids = messages.map(item => item.entryId);
+    if (ids.some(id => typeof id !== "string" || !/^[a-zA-Z0-9-]{1,128}$/.test(id)) || new Set(ids).size !== ids.length) throw new Error("Visual stored entry identities refused");
+    const raw = messages.map(item => record(item.raw)); const users = raw.filter(item => item.role === "user");
+    const inputs = [visualInputs[binding.scenario], ...(binding.scenario === "visualQueue" ? visualQueuedInputs : [])];
+    if (users.length !== inputs.length || raw.length !== inputs.length + count || raw.at(-1)?.role !== "assistant") throw new Error("Visual complete history shape refused");
+    let request = 0;
+    for (const [index, item] of raw.entries()) if (item.role === "assistant") {
+      request++;
+      assertVisualContext(raw.slice(0, index) as unknown as TranscriptContext["messages"], binding.scenario, request, plans[binding.scenario].final,
+        { provider: PROVIDER, model: MODEL, api: API }, queued.length);
+      if (item.provider !== PROVIDER || item.model !== MODEL || item.api !== API || item.stopReason !== "stop" || JSON.stringify(item.content) !== JSON.stringify([{ type: "text", text: plans[binding.scenario].final }])
+        || !this.control.has(binding.sessionId, request, "context") || !this.control.has(binding.sessionId, request, "done")) throw new Error("Visual stored assistant/source receipt mismatch");
+    }
+    inspectImageArtifacts(join(this.root, "workspace"), this.roleRoot.uid, prepared.ownership, "visual");
+  }
   async prepareSessionDefaults(scenario: SessionDefaultsScenario): Promise<Binding> {
     if (!isSessionDefaultsScenario(scenario)) throw new Error("Unknown defaults case");
     const root = await this.prepareInitial(scenario); // real named root; metadata, not invented conversation
@@ -940,6 +999,8 @@ export class ScriptedProviderHostApp {
   }
   /** Teardown may register startup-proven app sessions even when a UI assertion failed before hello. */
   syncSessionDefaultsOwnership(): void {
+    const visual = this.control.visualRegistry();
+    if (visual && this.visualPreparation) for (const startup of [visual.root, ...(visual.created ? [visual.created] : [])]) this.isVisualOwnedSession(this.visualPreparation.root, startup.sessionId);
     const registry = this.control.sessionDefaultsRegistry(); if (!registry) return;
     const errors: unknown[] = [];
     for (const startup of [registry.root, ...registry.allocations.map(item => item.startup)]) {

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { API, MODEL, PROVIDER, inputForRequest, maximumRequests } from "./fixtures/scriptedProviderControl.js";
 import { assertBuiltinReadTools, markdownChunks, streamingMarkdownFixtureBlocks } from "./fixtures/scriptedProviderMarkdown.js";
-import { nextFourPlans, isNextFourScenario, nextFourRead, nextFourText, nextFourChunks, nextFourChunkDelay, nextFourReadDelay, nextFourToolCallId,
+import { nextFourPlans, isNextFourScenario, nextFourRead, nextFourText, nextFourChunks, nextFourChunkDelay, nextFourReadDelay, nextFourInteractionPause, assertSanitizedMappedEvents, nextFourToolCallId,
   assertNextFourInput, assertNextFourContext, assertNextFourReadCall, assertNextFourReadPhase, assertNextFourSignal,
   assertEmptyPublicCommands, assertNextFourStartupCommands, assertNextFourResourceClosure, nextFourWebCommands, type NextFourScenario } from "./fixtures/scriptedProviderNextFour.js";
 
@@ -61,6 +61,31 @@ describe("next-four finite transport/input contracts ROOTLESS", () => {
     expect(nextFourReadDelay("collapsePaced")).toBe(40);
     expect(nextFourRead("collapsePaced")).toEqual({ path: "src/demo.ts", contents: "benchmark reference contents" });
   });
+  it("keeps sanitized rich bytes, paced scheduling and both original600ms boundaries", () => {
+    expect(nextFourPlans.sanitizedPaced.input).toBe("streaming markdown benchmark paced interaction pause");
+    for (const request of [1, 2]) {
+      expect(nextFourChunks("sanitizedPaced", request)).toEqual(markdownChunks(request - 1));
+      expect(nextFourText("sanitizedPaced", request)).toBe(streamingMarkdownFixtureBlocks[request - 1]);
+      expect(nextFourChunkDelay("sanitizedPaced", request, 0)).toBe(4);
+    }
+    expect(nextFourReadDelay("sanitizedPaced")).toBe(40);
+    for (const phase of ["before-first-text-end", "after-read"] as const) {
+      expect(nextFourInteractionPause("sanitizedPaced", phase)).toBe(600);
+      expect(nextFourInteractionPause("collapsePaced", phase)).toBe(0);
+    }
+  });
+  it("validates sanitized mapped bytes/order only after the UI oracle", () => {
+    const text = (index: number) => [
+      { assistantMessageEvent: { type: "text_start", contentIndex: 0 } },
+      { assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: streamingMarkdownFixtureBlocks[index] } },
+      { assistantMessageEvent: { type: "text_end", contentIndex: 0, content: streamingMarkdownFixtureBlocks[index] } },
+    ];
+    const start = { type: "tool_execution_start", toolName: "read", toolCallId: nextFourToolCallId(id) };
+    const end = { ...start, type: "tool_execution_end", isError: false };
+    const events = [...text(0), start, end, ...text(1)];
+    expect(() => assertSanitizedMappedEvents(events, id)).not.toThrow();
+    for (const bad of [events.slice(1), events.slice(0, -1), [...text(0), end, start, ...text(1)], [...events, ...text(1)], [...text(0), { ...start, toolCallId: "foreign" }, end, ...text(1)]]) expect(() => assertSanitizedMappedEvents(bad, id)).toThrow();
+  });
   it("retains interleaving prefix space/automatic80ms text boundaries and150ms read boundary", () => {
     expect(nextFourChunks("interleavingRead", 1)).toEqual(["Let me check that for you. "]);
     expect(nextFourChunks("interleavingRead", 2)).toEqual(["Done reading."]);
@@ -78,7 +103,7 @@ describe("next-four finite transport/input contracts ROOTLESS", () => {
       expect(() => assertNextFourContext(context(messages), scenario, 1, id, identity)).toThrow();
     }
   });
-  it.each(["collapsePaced", "interleavingRead"] as const)("%s validates actual natural assistant/read result continuation context", scenario => {
+  it.each(["collapsePaced", "sanitizedPaced", "interleavingRead"] as const)("%s validates actual natural assistant/read result continuation context", scenario => {
     const messages = turns(scenario);
     expect(() => assertNextFourContext(context(messages), scenario, 2, id, identity)).not.toThrow();
     for (const changed of [messages.slice(0, 2), [messages[0], messages[2], messages[1]], [...messages, user(scenario)]]) {

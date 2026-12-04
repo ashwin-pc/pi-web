@@ -8,11 +8,11 @@ import { isMarkdownScenario, type MarkdownScenario } from "../../fixtures/script
 import { isRevealScenario, assertRevealMappedEvents, type RevealScenario } from "../../fixtures/scriptedProviderReveal.js";
 
 import { attachmentPlans, isAttachmentScenario, type AttachmentBrowserScenario } from "../../fixtures/scriptedProviderAttachments.js";
-import { isNextFourScenario, type NextFourScenario } from "../../fixtures/scriptedProviderNextFour.js";
+import { isNextFourScenario, nextFourChunks, assertSanitizedMappedEvents, type NextFourScenario } from "../../fixtures/scriptedProviderNextFour.js";
 import { assertImageArtifactResponse, assertReportArtifactResponse, assertReportFamilyResources, assertReportFamilyMember, reportFamilyResponseLimit, reportArtifactRouteFacts, assertLongReportArtifactResponse, longReportArtifactRouteFacts, assertHtmlArtifactResponse, htmlArtifactRouteFacts, type ReportFamilyMode, type ReportFamilyProofPolicy, type ReportFamilyResource, type ReportArtifactResources } from "../../fixtures/scriptedProviderImageArtifact.js";
 import type { SessionDefaultsScenario } from "../../fixtures/scriptedProviderSessionDefaults.js";
 
-export type LegacyBrowserSettings = "stop" | "markdown" | "reset-only" | "quotes" | "attachment-preview" | "session-defaults";
+export type LegacyBrowserSettings = "stop" | "markdown" | "reset-only" | "quotes" | "attachment-preview" | "session-defaults" | "visual";
 
 interface ReportReceiveRow {
   index: number; resource: ReportFamilyResource; status: number;
@@ -231,6 +231,62 @@ export class ScriptedProviderPage {
     } };
   }
 
+  static async prepareVisual(app: ScriptedProviderHostApp, page: Page, kind: "mermaid" | "quote" | "queues"): Promise<{
+    binding: Binding; bindNewSession(): Promise<void>; drainAndVerify(): Promise<void>;
+  }> {
+    if (kind !== "mermaid" && kind !== "quote" && kind !== "queues") throw new Error("Unknown finite visual profile");
+    const scenario = kind === "mermaid" ? "visualMermaid" : kind === "quote" ? "visualQuote" : "visualQueue";
+    const responses: unknown[] = []; const pending: Promise<void>[] = []; const failures: unknown[] = []; let joined = false;
+    const owner = await this.openWith(app, page, "visual", async () => {
+      const binding = await app.prepareVisual(scenario);
+      return { binding, ownsAdditionalSession: id => app.isVisualOwnedSession(binding, id), beforeNavigate: async () => {
+        page.on("response", response => {
+          const url = new URL(response.url());
+          if (url.origin !== app.listenerReceipt.origin || url.pathname !== "/api/sessions/new" || response.request().method() !== "POST") return;
+          if (!response.ok() || url.search || responses.length !== 0) { failures.push(new Error("Visual actual New response bound/status")); return; }
+          responses.push(undefined);
+          pending.push(response.json().then(value => { responses[0] = value; }).catch(error => { failures.push(error); }));
+        });
+      } };
+    }, false);
+    return { binding: owner.binding, bindNewSession: async () => {
+      await Promise.all([...pending]);
+      if (joined || failures.length || responses.length !== 1 || owner.failures.length) throw new Error("Visual actual New ownership observation incomplete");
+      await app.bindVisualNewSession(owner.binding, responses[0]); joined = true;
+    }, drainAndVerify: async () => {
+      if (!joined || failures.length || responses.length !== 1 || owner.failures.length) throw new Error("Visual ownership changed");
+      await app.visualDrain(owner.binding);
+    } };
+  }
+  static async prepareSanitizedStream(app: ScriptedProviderHostApp, page: Page): Promise<{ binding: Binding; drainAndVerify(): Promise<void> }> {
+    const events: unknown[] = []; const failures: unknown[] = [];
+    const limit = nextFourChunks("sanitizedPaced", 1).length + nextFourChunks("sanitizedPaced", 2).length + 6;
+    const owner = await this.openWith(app, page, "reset-only", async () => {
+      const binding = await app.prepareNextFour("sanitizedPaced");
+      return { binding, beforeNavigate: async () => {
+        page.on("websocket", socket => {
+          const url = new URL(socket.url());
+          if (url.origin.replace(/^ws/, "http") !== app.listenerReceipt.origin || url.pathname !== "/ws") return;
+          socket.on("framereceived", frame => {
+            try {
+              const text = typeof frame.payload === "string" ? frame.payload : frame.payload.toString("utf8");
+              if (text.length > 128 * 1024) throw new Error("Sanitized actual frame bound");
+              const wire = record(JSON.parse(text)); if (wire.type !== "agent_event") return;
+              const event = record(wire.event); const assistant = record(event.assistantMessageEvent);
+              if (event.type !== "tool_execution_start" && event.type !== "tool_execution_end" && !["text_start", "text_delta", "text_end"].includes(String(assistant.type))) return;
+              if (wire.sessionId !== binding.sessionId || events.length >= limit) throw new Error("Sanitized actual frame identity/count refused");
+              events.push(event);
+            } catch (error) { if (!failures.length) failures.push(error); }
+          });
+        });
+      } };
+    }, false);
+    return { binding: owner.binding, drainAndVerify: async () => {
+      if (owner.failures.length || failures.length) throw new Error("Sanitized browser observation failed");
+      await app.nextFourDrain(owner.binding);
+      assertSanitizedMappedEvents(events, owner.binding.sessionId);
+    } };
+  }
   static async openNextFour(app: ScriptedProviderHostApp, page: Page, scenario: NextFourScenario): Promise<{
     owner: ScriptedProviderPage; binding: Binding; drainAndVerify(): Promise<void>;
   }> {
@@ -433,7 +489,7 @@ export class ScriptedProviderPage {
     return Object.freeze({ owner, current: owner.binding, older: owner.older });
   }
 
-  private static async openWith(app: ScriptedProviderHostApp, page: Page, settings: LegacyBrowserSettings, prepare: () => Promise<{ binding: Binding; older?: Binding; ownsAdditionalSession?: (sessionId: string) => boolean; beforeNavigate?: (owner: ScriptedProviderPage) => Promise<void> }>): Promise<ScriptedProviderPage> {
+  private static async openWith(app: ScriptedProviderHostApp, page: Page, settings: LegacyBrowserSettings, prepare: () => Promise<{ binding: Binding; older?: Binding; ownsAdditionalSession?: (sessionId: string) => boolean; beforeNavigate?: (owner: ScriptedProviderPage) => Promise<void> }>, navigate = true): Promise<ScriptedProviderPage> {
     let owner: ScriptedProviderPage | undefined;
     let earlyClose: Promise<void> | undefined;
     app.registerBrowserClient({ close: () => owner ? owner.close() : (earlyClose ??= page.context().close()) });
@@ -451,7 +507,7 @@ export class ScriptedProviderPage {
         : {
           appearance: { density: "comfortable", accentColor: "#e2b15f", loadingAnimation: "fireworks" },
           composer: { queueMode: "steer", expanded: false },
-          ...(settings === "markdown" ? { defaults: { model: null, thinkingLevel: null } } : {}),
+          ...(settings === "markdown" || settings === "visual" ? { defaults: { model: null, thinkingLevel: null, ...(settings === "visual" ? { pinNewSessions: false } : {}) } } : {}),
         } });
       expect(response.status()).toBe(200);
       await response.dispose();
@@ -461,9 +517,11 @@ export class ScriptedProviderPage {
     await beforeNavigate?.(owner);
     const target = new URL("/", origin);
     target.searchParams.set("sessionId", binding.sessionId);
-    await page.goto(target.href);
-    expect(new URL(page.url()).searchParams.get("sessionId")).toBe(binding.sessionId);
-    await owner.waitHello();
+    if (navigate) {
+      await page.goto(target.href);
+      expect(new URL(page.url()).searchParams.get("sessionId")).toBe(binding.sessionId);
+      await owner.waitHello();
+    }
     // One canonical owner of the original send-stop beforeEach line 7; both Stop cases invoke it.
     if (settings === "stop") await expect(page.locator("#connectionStatus")).toBeHidden();
     expect((await app.state(binding.sessionId)).sessionId).toBe(binding.sessionId);

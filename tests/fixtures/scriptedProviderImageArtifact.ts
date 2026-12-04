@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { constants, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, writeFileSync } from "node:fs";
+import { constants, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { attachmentPngBase64, attachmentReport, attachmentReportInput, attachmentReportOutput } from "./scriptedProviderAttachments.js";
 
@@ -61,6 +61,16 @@ export function imageArtifactFiles(): ReadonlyArray<Readonly<{ name: string; byt
     { name: "preview-brief.pdf", bytes: Buffer.from("%PDF-1.1\n1 0 obj<</Type/Catalog>>endobj\n%%EOF\n") },
   ];
 }
+type OwnedArtifactFiles = "image" | "visual";
+function ownedArtifactFiles(profile: OwnedArtifactFiles) {
+  if (profile === "image") return imageArtifactFiles();
+  if (profile !== "visual") throw new Error("Unknown finite owned file profile");
+  const source = new URL("./showcase-artifact.jpg", import.meta.url); const before = lstatSync(source);
+  if (!before.isFile() || before.isSymbolicLink() || before.size > 1024 * 1024 || before.nlink !== 1) throw new Error("Original visual JPG source refused");
+  const bytes = readFileSync(source); const after = lstatSync(source);
+  if (bytes.length !== before.size || after.dev !== before.dev || after.ino !== before.ino || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs) throw new Error("Original visual JPG changed");
+  return [{ name: "e2e-test.jpg", bytes }, imageArtifactFiles().find(file => file.name === "preview.html")!];
+}
 export interface ImageArtifactIdentity { readonly dev: number; readonly ino: number; readonly uid: number; readonly size: number; readonly sha256: string }
 export interface ImageArtifactOwnership { readonly directories: readonly ImageArtifactIdentity[]; readonly files: readonly ImageArtifactIdentity[] }
 export function assertImageArtifactIdentity(actual: ImageArtifactIdentity, expected: ImageArtifactIdentity): void {
@@ -77,9 +87,9 @@ function directories(workspace: string, uid: number): ImageArtifactIdentity[] {
   }
   return result;
 }
-export function inspectImageArtifacts(workspace: string, uid: number, expected?: ImageArtifactOwnership): ImageArtifactOwnership {
+export function inspectImageArtifacts(workspace: string, uid: number, expected?: ImageArtifactOwnership, profile: OwnedArtifactFiles = "image"): ImageArtifactOwnership {
   const parents = directories(workspace, uid); const files: ImageArtifactIdentity[] = [];
-  for (const item of imageArtifactFiles()) {
+  for (const item of ownedArtifactFiles(profile)) {
     const path = join(workspace, ".pi/web/artifacts", item.name); const before = lstatSync(path);
     const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
@@ -104,7 +114,7 @@ export function inspectImageArtifacts(workspace: string, uid: number, expected?:
   }
   return Object.freeze({ directories: Object.freeze(parents), files: Object.freeze(files) });
 }
-export function prepareImageArtifacts(workspace: string, uid: number): ImageArtifactOwnership {
+export function prepareImageArtifacts(workspace: string, uid: number, profile: OwnedArtifactFiles = "image"): ImageArtifactOwnership {
   const parent = lstatSync(workspace);
   if (!parent.isDirectory() || parent.isSymbolicLink() || realpathSync(workspace) !== workspace || parent.uid !== uid || (parent.mode & 0o777) !== 0o700) throw new Error("Owned image workspace refused");
   for (const path of [join(workspace, ".pi"), join(workspace, ".pi/web")]) {
@@ -113,8 +123,8 @@ export function prepareImageArtifacts(workspace: string, uid: number): ImageArti
     if (!stat.isDirectory() || stat.isSymbolicLink() || realpathSync(path) !== path || stat.uid !== uid || stat.dev !== parent.dev || (stat.mode & 0o022) !== 0) throw new Error("Owned image setup ancestor refused");
   }
   mkdirSync(join(workspace, ".pi/web/artifacts"), { mode: 0o700 }); // Exclusive, never adopt an existing artifact directory.
-  for (const item of imageArtifactFiles()) writeFileSync(join(workspace, ".pi/web/artifacts", item.name), item.bytes, { flag: "wx", mode: 0o600 });
-  return inspectImageArtifacts(workspace, uid);
+  for (const item of ownedArtifactFiles(profile)) writeFileSync(join(workspace, ".pi/web/artifacts", item.name), item.bytes, { flag: "wx", mode: 0o600 });
+  return inspectImageArtifacts(workspace, uid, undefined, profile);
 }
 /** Public SDK SystemMessage shape only; resource closure supplies instruction provenance. */
 export function assertImageArtifactSystem(value: unknown): void {
