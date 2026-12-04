@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { isAbsolute, join, resolve } from "node:path";
-import { assertScriptedBundledResources, assertScriptedContextAncestors, observerToolCandidates, observerTargetAllowed, resolveObserverToolPath, scriptedHostLaunchPaths, type RoleRootReceipt } from "./fixtures/scriptedProviderHostApp.js";
+import { executableRefusalDetails, assertScriptedBundledResources, assertScriptedContextAncestors, observerToolCandidates, observerTargetAllowed, resolveObserverToolPath, scriptedHostLaunchPaths, type RoleRootReceipt } from "./fixtures/scriptedProviderHostApp.js";
 import { scriptedProjectRoot } from "./fixtures/scriptedProviderSourceEvidence.js";
+import { sanitizedFixtureStack } from "./helpers/fixtureDiagnostics.js";
 
 // Pure policy units: synthetic observations only; no executable probing.
 const source = { root: scriptedProjectRoot };
@@ -51,6 +52,36 @@ describe("scripted Host actual resource scope and launch policy (rootless)", () 
 });
 
 describe("trusted observer installation policy (no execution)", () => {
+  it("projects each executable refusal fact from synthetic stat values without admitting or probing a binary", () => {
+    const valid = { size: 126891984n, mode: 0o100755n };
+    const text = executableRefusalDetails(valid);
+    expect(text).toContain("regularFile; expected=true, actual=true");
+    expect(text).toContain("symbolicLink; expected=false, actual=false");
+    expect(text).toContain("sizeBytes=126891984; limitBytes=167772160");
+    expect(text).toContain("hasExecuteBit; expected=true, actual=true");
+    expect(text).toContain("permissionOctal=0755; forbiddenBitsOctal=0000");
+    expect(executableRefusalDetails({ ...valid, mode: 0o040755n })).toContain("regularFile; expected=true, actual=false");
+    expect(executableRefusalDetails({ ...valid, mode: 0o120755n })).toContain("symbolicLink; expected=false, actual=true");
+    expect(executableRefusalDetails({ ...valid, mode: 0o100644n })).toContain("hasExecuteBit; expected=true, actual=false");
+    for (const [mode, forbidden] of [[0o100775n, "0020"], [0o100757n, "0002"], [0o104755n, "4000"], [0o102755n, "2000"]] as const) {
+      expect(executableRefusalDetails({ ...valid, mode })).toContain(`forbiddenBitsOctal=${forbidden}`);
+    }
+    for (const size of [0n, 1n, 167772160n, 167772161n]) {
+      expect(executableRefusalDetails({ ...valid, size })).toContain(`sizeBytes=${size}; limitBytes=167772160`);
+    }
+  });
+  it("keeps refusal details scalar/bounded and visible through canonical failure formatting", () => {
+    const facts = { size: 167772161n, mode: 0o100775n, path: "/private/secret-node", env: "PRIVATE_TOKEN=secret", prompt: "private prompt" };
+    const details = executableRefusalDetails(facts);
+    const error = new Error(`Executable type/size/mode refused; ${details}`);
+    expect(error.message.startsWith("Executable type/size/mode refused;")).toBe(true);
+    expect(Buffer.byteLength(error.message)).toBeLessThan(512);
+    const publicText = sanitizedFixtureStack(error.toString());
+    for (const value of ["sizeBytes=167772161", "limitBytes=167772160", "permissionOctal=0775", "forbiddenBitsOctal=0020"]) expect(publicText).toContain(value);
+    for (const privateValue of [facts.path, facts.env, facts.prompt, "secret"]) expect(details + publicText).not.toContain(privateValue);
+    const excessive = executableRefusalDetails({ size: 10n ** 30n, mode: 0o100755n });
+    expect(excessive).toContain("sizeBytes=out-of-range"); expect(Buffer.byteLength(excessive)).toBeLessThan(512);
+  });
   it("supports both normal Linux lsof layouts and Darwin's system installation", () => {
     expect(observerToolCandidates("lsof", "linux")).toEqual(["/usr/bin/lsof", "/usr/sbin/lsof"]);
     expect(observerToolCandidates("lsof", "darwin")).toEqual(["/usr/sbin/lsof"]);
