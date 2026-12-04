@@ -533,7 +533,10 @@ export class LocalSessionService implements SessionService {
       addCandidate(text, isWeb ? "pi-web" : "append-prompt", isWeb ? "pi-web injected context" : path || `Append prompt ${index + 1}`, path);
     });
     const provenance = projectPromptProvenance(value.systemPrompt, candidates);
+    // pi 1.x validates models.json more strictly and drops every custom model on an error.
+    const modelsError = value.modelRuntime?.getError?.();
     const diagnostics = [
+      ...(modelsError ? [{ type: "error", message: modelsError, path: "models.json" }] : []),
       ...(skillsResult.diagnostics || []),
       ...(promptsResult.diagnostics || []),
       ...(extensionsResult.errors || []),
@@ -1486,7 +1489,10 @@ export class LocalSessionService implements SessionService {
   private async startSessionPrompt(value: PiWebSession, input: SessionPromptInput) {
     const message = input.message || defaultPromptForAttachments(input.attachments);
     const promptText = serializeAttachmentMarkup(message, input.attachments);
-    const tracking = this.liveSessions.get(sessionPathKey(value))!.prompts.track({ waitForAdmission: input.waitFor === "admission" });
+    const tracking = this.liveSessions.get(sessionPathKey(value))!.prompts.track({
+      waitForAdmission: input.waitFor === "admission",
+      cancelStarted: () => { void this.runtimeFor(value).interrupt().catch(error => this.emitError(value, error)); },
+    });
     if (!this.deps.sessionFactory?.isMock && input.clientMessageId && input.sourceClientId) this.rememberPromptCorrelation(sessionPathKey(value), { clientMessageId: input.clientMessageId, sourceClientId: input.sourceClientId, createdAt: Date.now() });
     const promptSessionFile = value.sessionFile;
     const streamingBehavior = value.isStreaming ? input.mode : undefined;
@@ -1494,7 +1500,7 @@ export class LocalSessionService implements SessionService {
       if (!value.isStreaming && !value.isCompacting) this.emitRuntime(value, "ensure");
       return this.runtimeFor(value).prompt(promptText, {
         ...(streamingBehavior ? { streamingBehavior } : {}),
-        preflightResult: success => tracking.preflightResult(success, streamingBehavior !== undefined || value.isStreaming),
+        preflightResult: disposition => tracking.preflightResult(disposition, disposition === "queued" || (disposition === "handled" && (streamingBehavior !== undefined || value.isStreaming))),
       });
     }, true).then(() => tracking.finish()).catch((error) => {
       tracking.finish(error);

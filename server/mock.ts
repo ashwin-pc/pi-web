@@ -586,8 +586,8 @@ export function createMockHarness(options: MockSessionOptions) {
         appendMockMessage({ role: "bashExecution", command, ...result, excludeFromContext: Boolean(options?.excludeFromContext), timestamp: new Date().toISOString() });
         return result;
       },
-      prompt: async (message: string, promptOptions?: { images?: unknown[]; streamingBehavior?: string; preflightResult?: (success: boolean) => void }) => {
-        promptOptions?.preflightResult?.(true);
+      prompt: async (message: string, promptOptions?: { images?: unknown[]; streamingBehavior?: string; preflightResult?: (disposition: "handled" | "queued" | "started") => void }) => {
+        promptOptions?.preflightResult?.(mockSession.isStreaming && promptOptions?.streamingBehavior ? "queued" : "started");
         if (mockSession.isStreaming && promptOptions?.streamingBehavior) {
           (promptOptions.streamingBehavior === "followUp" ? followUpQueue : steeringQueue).push(message);
           broadcastQueueUpdate();
