@@ -52,9 +52,9 @@ async function expectPinned(page: Page, sessionId: string, pinned = true) {
   else await expect(tab).not.toHaveClass(/\bpinned\b/);
 }
 
-async function expectLane(page: Page, sessionId: string, lane: "pinned" | undefined) {
+async function expectLane(page: Page, appOrigin: string, sessionId: string, lane: "pinned" | undefined) {
   await expect.poll(async () => {
-    const value = await (await page.request.get("/api/session-ui-state")).json();
+    const value = await (await page.request.get(`${appOrigin}/api/session-ui-state`)).json();
     return value.sessionUiState.lanes.find((entry: { sessionId: string }) => entry.sessionId === sessionId)?.lane;
   }).toBe(lane);
 }
@@ -126,7 +126,7 @@ test("base-81eeabd6eada new-session-defaults:382-418 keeps working tabs pinned w
 
   const c = await createNewSession(page);
   await expectPinned(page, a);
-  await expectLane(page, b, undefined);
+  await expectLane(page, app.listenerReceipt.origin, b, undefined);
   await expectPinned(page, c);
   await fixture.drainAndVerify();
 });

@@ -954,9 +954,26 @@ export class ScriptedProviderHostApp {
       const input = index === 0 ? null : expected.inputs[index - 1] ?? null;
       if (input !== null) { promptedIds.push(startup.sessionId); await this.control.waitMarker(startup.sessionId, 1, "done"); }
       const binding = this.control.binding(startup.sessionId); await this.preflight(binding);
-      const state = await this.idle(startup.sessionId, true); const queue = record(state.queue);
-      if (state.cwd !== registry.plan.cwd || (state.sessionFile || null) !== startup.sessionFile || record(state.stats).conversationMessages !== (input === null ? 0 : 2)
-        || !Array.isArray(queue.steering) || !Array.isArray(queue.followUp) || queue.steering.length || queue.followUp.length) throw new Error("Defaults actual state/empty history/queue mismatch");
+      const state = await this.idle(startup.sessionId, true);
+      const queue = isRecord(state.queue) ? state.queue : undefined; const stats = isRecord(state.stats) ? state.stats : undefined;
+      const conversations = stats?.conversationMessages; const expectedConversations = input === null ? 0 : 2;
+      const cwdEqual = state.cwd === registry.plan.cwd; const fileEqual = (state.sessionFile || null) === startup.sessionFile;
+      const steering = queue?.steering; const followUp = queue?.followUp;
+      if (!cwdEqual || !fileEqual || conversations !== expectedConversations
+        || !Array.isArray(steering) || !Array.isArray(followUp) || steering.length || followUp.length) {
+        // Failure-only bounded classifications: never publish actual private paths,
+        // session IDs, queue text or DTO contents. -1 means no bounded numeric count;
+        // queue counts cap at513 to distinguish overflow without payload expansion.
+        const boundedConversations = typeof conversations === "number" && Number.isSafeInteger(conversations) && conversations >= 0 && conversations <= 512;
+        throw new Error([
+          `Defaults drain ${registry.plan.scenario} role=${index}`,
+          fixtureMismatch("cwd-equal", true, cwdEqual), fixtureMismatch("file-equal", true, fileEqual),
+          fixtureMismatch("conversation-count", expectedConversations, boundedConversations ? conversations : -1),
+          fixtureMismatch("steering-count-capped513", 0, Array.isArray(steering) ? Math.min(513, steering.length) : -1),
+          fixtureMismatch("followUp-count-capped513", 0, Array.isArray(followUp) ? Math.min(513, followUp.length) : -1),
+          `types cwdStr=${typeof state.cwd === "string"},cwdMissing=${state.cwd == null},fileStr=${typeof state.sessionFile === "string"},fileMissing=${state.sessionFile == null},fileOwned=${typeof state.sessionFile === "string" && state.sessionFile.startsWith(`${registry.plan.sessionRoot}/`)},statsObj=${stats !== undefined},convNum=${typeof conversations === "number"},convBounded=${boundedConversations},queueObj=${queue !== undefined},steerArr=${Array.isArray(steering)},followArr=${Array.isArray(followUp)}`,
+        ].join("; "));
+      }
       assertSessionDefaultsName(state.sessionName, registry.plan.scenario, index, input !== null);
       assertSessionDefaultsHistory(rows((await this.messages(startup.sessionId)).messages), input, { provider: PROVIDER, model: MODEL, api: API });
       if (this.control.has(startup.sessionId, 1, "input") !== (input !== null) || this.control.has(startup.sessionId, 2, "input")
