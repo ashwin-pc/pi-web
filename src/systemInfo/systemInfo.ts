@@ -76,6 +76,7 @@ async function copyText(value: string) {
 export type SystemInfoController = {
   init: () => void;
   refresh: () => Promise<void>;
+  setActive: (active: boolean) => Promise<void> | undefined;
   setExtensionContributions: (value: unknown, sessionId: string) => void;
 };
 
@@ -266,6 +267,7 @@ export function createSystemInfo(options: {
     const copyButton = el("button", undefined, "Copy system report");
     copyButton.type = "button";
     copyButton.addEventListener("click", () => {
+      if (!isCurrent()) return;
       void copyText(reportText(info)).then(() => {
         if (isCurrent()) status.textContent = "System report copied";
       }).catch((error) => {
@@ -327,16 +329,13 @@ export function createSystemInfo(options: {
   });
 
   function refresh() {
-    return lifecycle.ensure(true);
+    return lifecycle.refresh();
   }
 
   function init() {
     refreshButton.addEventListener("click", () => void refresh());
-    if (inlineContainer) {
-      trigger.addEventListener("click", () => void lifecycle.ensure());
-      void lifecycle.ensure();
-      return;
-    }
+    // Inline visibility belongs exclusively to Settings, not this always-mounted aside.
+    if (inlineContainer) return;
     panelHandle = rightPanels?.register({
       id: "system-info",
       side: "right",
@@ -347,7 +346,8 @@ export function createSystemInfo(options: {
       width: "640px",
       minWidth: 420,
       maxWidth: 760,
-      onBeforeOpen: () => { void lifecycle.ensure(); },
+      onOpen: () => { void lifecycle.setActive(true); },
+      onClose: () => { lifecycle.setActive(false); },
       focusOnOpen: heading,
       focusOnClose,
     });
@@ -355,10 +355,11 @@ export function createSystemInfo(options: {
       trigger.addEventListener("click", () => {
         backdrop.hidden = false;
         panel.hidden = false;
-        void lifecycle.ensure();
+        void lifecycle.setActive(true);
         heading.focus({ preventScroll: true });
       });
       closeButton.addEventListener("click", () => {
+        lifecycle.setActive(false);
         panel.hidden = true;
         backdrop.hidden = true;
         focusOnClose.focus();
@@ -376,6 +377,7 @@ export function createSystemInfo(options: {
   return {
     init,
     refresh,
+    setActive: lifecycle.setActive,
     setExtensionContributions,
   };
 }

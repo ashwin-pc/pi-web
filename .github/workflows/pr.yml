@@ -106,7 +106,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: SDK fixture policy and API tests (no browser or model)
+      - name: SDK fixture policy and API tests (no browser or external model)
         shell: bash
         run: |
           # A harmless .agents ancestor must not require a TMPDIR workaround.

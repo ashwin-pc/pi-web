@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  artifactFingerprint,
   createArtifactOwnerRegistry,
   placeNodes,
   planRetention,
@@ -72,6 +73,127 @@ function proseSetup() {
   recordOwner(registry, block, [element(node)]);
   return { message, history, container, node, block, registry };
 }
+
+describe("immutable full-value history snapshots", () => {
+  it("copies and freezes containers without encoding large scalar values", () => {
+    const text = "long prose ".repeat(30_000);
+    const input = { text, image: { data: "base64".repeat(100_000) }, parts: [text] };
+    const stringify = vi.spyOn(JSON, "stringify");
+    let snapshot: ReturnType<typeof artifactFingerprint>;
+    try {
+      snapshot = artifactFingerprint(input);
+      expect(stringify.mock.calls.filter(([value]) => value === input)).toHaveLength(0);
+    } finally { stringify.mockRestore(); }
+    expect(snapshot).toEqual(input);
+    expect(snapshot).not.toBe(input);
+    expect(Object.isFrozen(snapshot)).toBe(true);
+    const captured = snapshot as { text: string; image: { data: string }; parts: readonly string[] };
+    expect(Object.isFrozen(captured.image)).toBe(true);
+    expect(Object.isFrozen(captured.parts)).toBe(true);
+    input.image.data = "edited";
+    input.parts[0] = "edited";
+    expect(captured.image.data).toBe("base64".repeat(100_000));
+    expect(captured.parts[0]).toBe(text);
+  });
+
+  it("normalizes undefined like HTTP JSON while rejecting other non-JSON direct inputs", () => {
+    expect(artifactFingerprint({ omitted: undefined, array: [undefined, , null], zero: -0 }))
+      .toEqual({ array: [null, null, null], zero: 0 });
+    const cyclic: { self?: unknown } = {};
+    cyclic.self = cyclic;
+    for (const value of [undefined, cyclic, { value: 1n }, { value: NaN }, { value: Infinity },
+      { value: () => 1 }, { value: Symbol("x") }, new Date(), { get value() { throw new Error("not called"); } }]) {
+      expect(artifactFingerprint(value)).toBeUndefined();
+    }
+  });
+
+  it("rejects accessor DTOs without executing validation getters and ignores object key order only", () => {
+    const { history, registry, container, block } = proseSetup();
+    let reads = 0;
+    const accessor = { get entryId() { reads++; return "accessor"; }, role: "user" };
+    expect(planRetention([block], registry, "session-a", containerElement(container), [...history, accessor]).appendOnly).toBe(false);
+    expect(reads).toBe(0);
+    const reorderedKeys = history.map(message => Object.fromEntries(Object.entries(message).reverse()));
+    expect(planRetention([block], registry, "session-a", containerElement(container), reorderedKeys).appendOnly).toBe(true);
+    expect(planRetention([block], registry, "session-a", containerElement(container), [...history].reverse()).appendOnly).toBe(false);
+  });
+
+  it("prepares each full DTO once and installs that exact next registry", () => {
+    const { history, registry, container, block, node } = proseSetup();
+    const next = structuredClone([...history, userMessage("appended")]);
+    const descriptors = vi.spyOn(Object, "getOwnPropertyDescriptors");
+    const stringify = vi.spyOn(JSON, "stringify");
+    let plan: ReturnType<typeof planRetention>;
+    try {
+      plan = planRetention([block], registry, "session-a", containerElement(container), next);
+      for (const message of next) {
+        expect(descriptors.mock.calls.filter(([value]) => value === message)).toHaveLength(1);
+        expect(stringify.mock.calls.filter(([value]) => value === message)).toHaveLength(0);
+      }
+    } finally {
+      descriptors.mockRestore();
+      stringify.mockRestore();
+    }
+    expect(plan.appendOnly).toBe(true);
+    recordOwner(plan.nextRegistry, block, [element(node)]);
+    expect(planRetention([block], plan.nextRegistry, "session-a", containerElement(container), structuredClone(next)).appendOnly).toBe(true);
+    next[0]!.text = "changed after preparation";
+    expect(planRetention([block], plan.nextRegistry, "session-a", containerElement(container), next).appendOnly).toBe(false);
+  });
+
+  it("checks independently indexed text parts without trusting aggregate text", () => {
+    const message = { ...closedMessage(), raw: { ...closedMessage().raw,
+      content: Array.from({ length: 120 }, (_, index) => ({ type: "text", text: `part ${index}` })),
+    } };
+    const history = [message];
+    const registry = createArtifactOwnerRegistry("session-a", history);
+    const container = new FakeContainer();
+    const blocks = message.raw.content.map((part, index) => {
+      const node = new FakeNode(`part-${index}`, false);
+      container.append(node);
+      const block = textBlockOwner(message, `part:${index}`, part.text);
+      recordOwner(registry, block, [element(node)]);
+      return block;
+    });
+    expect(planRetention(blocks, registry, "session-a", containerElement(container), structuredClone(history)).retained.size).toBe(120);
+    const changed = structuredClone(history);
+    changed[0]!.raw.content[119]!.text = "changed last part";
+    expect(planRetention(blocks, registry, "session-a", containerElement(container), changed).retained.size).toBe(0);
+  });
+
+  it("preserves full-value authority for combined large projected and inline media history", () => {
+    // HTTP referenceTranscriptImages commonly removes raw image.data. Include both
+    // projected URLs/digests and direct-input inline data, without claiming HTTP keeps it.
+    const message = closedMessage("large-source", "text ".repeat(60_000));
+    const history = [message, ...Array.from({ length: 599 }, (_, index) => ({
+      ...userMessage(`media-${index}`),
+      attachments: [{ imageUrl: `/api/image/${index}`, digest: `digest-${index}` }],
+      ...(index === 0 ? { raw: { content: [{ type: "image", data: "base64".repeat(100_000) }] } } : {}),
+    }))];
+    const registry = createArtifactOwnerRegistry("session-a", history);
+    const container = new FakeContainer(), node = new FakeNode("large-source", false);
+    container.append(node);
+    const block = textBlockOwner(message, "part:0", message.text);
+    recordOwner(registry, block, [element(node)]);
+    const appended = [...history, userMessage("append")];
+    for (const next of [structuredClone(history), structuredClone(appended)]) {
+      const plan = planRetention([block], registry, "session-a", containerElement(container), next);
+      expect(plan.appendOnly).toBe(true);
+      expect(plan.retained).toEqual(new Set([element(node)]));
+      recordOwner(plan.nextRegistry, block, [element(node)]);
+      expect(planRetention([block], plan.nextRegistry, "session-a", containerElement(container), structuredClone(next)).appendOnly).toBe(true);
+    }
+    const changed = structuredClone(history);
+    changed[1]!.timestamp = "changed sibling metadata";
+    const changedTarget = structuredClone(history);
+    changedTarget[0]!.timestamp = "changed target metadata";
+    for (const next of [history.slice(0, -1), changed, changedTarget]) {
+      const plan = planRetention([block], registry, "session-a", containerElement(container), next);
+      expect(plan.appendOnly).toBe(false);
+      expect(plan.retained.size).toBe(0);
+    }
+  });
+});
 
 describe("artifact owner retention", () => {
   it("keys each text part and entry independently while ignoring sibling rendering changes", () => {

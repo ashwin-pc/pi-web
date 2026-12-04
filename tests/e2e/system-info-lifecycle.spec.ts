@@ -44,6 +44,8 @@ async function component(page: Page) {
           apiHeaders: () => ({}), getSessionId: () => session,
           onError: () => {}, inlineContainer: document.querySelector('#inline'),
         });
+        // The fixture owner reports exposure through the real controller API.
+        trigger.addEventListener('click', () => { void controller.setActive(true); });
         function snapshot(hostname) {
           return { capturedAt: '2026-01-15T12:00:00Z',
             piWeb: { version: 'fixture', environment: 'mock', nodeVersion: 'fixture', processId: 1, processUptimeSeconds: 0, installDirectory: '/fixture', listenAddress: 'fixture' },
@@ -94,6 +96,7 @@ async function ready(page: Page) {
     const f = (window as unknown as { systemInfoLifecycleFixture: Fixture }).systemInfoLifecycleFixture;
     f.set("session-one");
     f.controller.init();
+    void f.controller.setActive(true);
   });
   await page.evaluate(() => (window as unknown as { systemInfoLifecycleFixture: Fixture }).systemInfoLifecycleFixture.replySnapshots());
   await expect(page.getByRole("button", { name: "Run probe" })).toBeVisible();
@@ -111,21 +114,26 @@ test("system-info component: late metadata init/open invokes the current contrib
   await capture(page, info);
 });
 
-test("system-info component: sequential opens reuse completed loading and late metadata reloads", async ({ page }, info) => {
+test("system-info component: close/reopen loads fresh and closed metadata stays idle", async ({ page }, info) => {
   await component(page);
   await page.evaluate(() => (window as unknown as { systemInfoLifecycleFixture: Fixture }).systemInfoLifecycleFixture.controller.init());
   await page.evaluate(() => (window as unknown as { systemInfoLifecycleFixture: Fixture }).systemInfoLifecycleFixture.replySnapshots());
   await page.evaluate(() => (window as unknown as { systemInfoLifecycleFixture: Fixture }).systemInfoLifecycleFixture.set("session-one"));
-  // Public activation also covers the old controller, which did not react to
-  // late metadata. The fixed controller reuses its metadata-triggered load.
+  // Mounting and closed metadata stay idle until the owner exposes Overview.
   await page.getByRole("button", { name: "System", exact: true }).click();
   await page.evaluate(() => (window as unknown as { systemInfoLifecycleFixture: Fixture }).systemInfoLifecycleFixture.replySnapshots());
   await expect(page.getByRole("button", { name: "Run probe" })).toBeVisible();
   const before = await page.evaluate(() => (window as unknown as { systemInfoLifecycleFixture: Fixture }).systemInfoLifecycleFixture.snapshots.length);
+  await page.evaluate(() => {
+    const f = (window as unknown as { systemInfoLifecycleFixture: Fixture }).systemInfoLifecycleFixture;
+    f.controller.setActive(false); f.set("session-two");
+  });
+  expect(await page.evaluate(() => (window as unknown as { systemInfoLifecycleFixture: Fixture }).systemInfoLifecycleFixture.snapshots.length)).toBe(before);
   await page.getByRole("button", { name: "System", exact: true }).click();
-  const after = await page.evaluate(() => (window as unknown as { systemInfoLifecycleFixture: Fixture }).systemInfoLifecycleFixture.snapshots.length);
-  expect(after).toBe(before);
-  expect(await page.evaluate(() => (window as unknown as { systemInfoLifecycleFixture: Fixture }).systemInfoLifecycleFixture.invocations.length)).toBe(1);
+  await page.evaluate(() => (window as unknown as { systemInfoLifecycleFixture: Fixture }).systemInfoLifecycleFixture.replySnapshots(undefined, "Fresh reopened host"));
+  await expect(page.locator("#systemInfoPanel")).toContainText("Fresh reopened host");
+  expect(await page.evaluate(() => (window as unknown as { systemInfoLifecycleFixture: Fixture }).systemInfoLifecycleFixture.snapshots.length)).toBe(before + 1);
+  expect(await page.evaluate(() => (window as unknown as { systemInfoLifecycleFixture: Fixture }).systemInfoLifecycleFixture.invocations.at(-1)?.sessionId)).toBe("session-two");
   await capture(page, info);
 });
 
@@ -135,6 +143,7 @@ test("system-info component: stale snapshot cannot render or invoke after sessio
     const f = (window as unknown as { systemInfoLifecycleFixture: Fixture }).systemInfoLifecycleFixture;
     f.set("session-one", "old-tools");
     f.controller.init();
+    void f.controller.setActive(true);
   });
   await page.evaluate(() => {
     const f = (window as unknown as { systemInfoLifecycleFixture: Fixture }).systemInfoLifecycleFixture;
@@ -165,6 +174,7 @@ test("system-info component: Run and Fail dispatch once and latest response wins
     { sessionId: "session-one", slot: "system-info", key: "runtime-tools", event: { action: "run", payload: { depth: 2 }, fields: { query: "disk usage", scope: ["host", "process"] } } },
     { sessionId: "session-one", slot: "system-info", key: "runtime-tools", event: { action: "explode" } },
   ]);
+  await expect(page.locator(".systemInfoExtensionBody")).toHaveAttribute("aria-busy", "true");
   await page.evaluate(() => (window as unknown as { systemInfoLifecycleFixture: Fixture }).systemInfoLifecycleFixture.replyAction("explode", 500));
   await expect(page.locator(".systemInfoError")).toHaveText("Probe failed");
   await page.evaluate(() => (window as unknown as { systemInfoLifecycleFixture: Fixture }).systemInfoLifecycleFixture.replyAction("run", 200, "STALE RUN"));
@@ -177,7 +187,7 @@ test("system-info component: Run and Fail dispatch once and latest response wins
   await capture(page, info);
 });
 
-test("system-info component: failed snapshot retries on next open without a background retry", async ({ page }, info) => {
+test("system-info component: failed snapshot retries on next genuine open without background retry", async ({ page }, info) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   await component(page);
@@ -186,9 +196,11 @@ test("system-info component: failed snapshot retries on next open without a back
     f.set("session-one");
     f.controller.init();
   });
+  await page.getByRole("button", { name: "System", exact: true }).click();
   await page.evaluate(() => (window as unknown as { systemInfoLifecycleFixture: Fixture }).systemInfoLifecycleFixture.replySnapshots(0, "Unused", 503));
   await expect(page.locator(".systemInfoError")).toHaveText("Snapshot unavailable");
   expect(await page.evaluate(() => (window as unknown as { systemInfoLifecycleFixture: Fixture }).systemInfoLifecycleFixture.snapshots.length)).toBe(1);
+  await page.evaluate(() => (window as unknown as { systemInfoLifecycleFixture: Fixture }).systemInfoLifecycleFixture.controller.setActive(false));
   await page.getByRole("button", { name: "System", exact: true }).click();
   await page.getByRole("button", { name: "System", exact: true }).click();
   expect(await page.evaluate(() => (window as unknown as { systemInfoLifecycleFixture: Fixture }).systemInfoLifecycleFixture.snapshots.length)).toBe(2);
@@ -209,10 +221,10 @@ test("system-info component: obsolete snapshot failure cannot invalidate the cur
     f.set("session-one");
     f.controller.init();
   });
+  await page.getByRole("button", { name: "System", exact: true }).click();
   await page.evaluate(() => {
     const f = (window as unknown as { systemInfoLifecycleFixture: Fixture }).systemInfoLifecycleFixture;
     f.set("session-two");
-    void f.controller.refresh();
   });
   await page.evaluate(() => (window as unknown as { systemInfoLifecycleFixture: Fixture }).systemInfoLifecycleFixture.replySnapshots(0, "Unused", 503));
   await page.getByRole("button", { name: "System", exact: true }).click();

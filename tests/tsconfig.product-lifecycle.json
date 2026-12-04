@@ -1,0 +1,11 @@
+{
+  "extends": "../tsconfig.json",
+  "include": [
+    "artifact-owner-retention.test.ts",
+    "system-info-lifecycle.test.ts",
+    "e2e/quote-history-retention.spec.ts",
+    "e2e/system-info-lifecycle.spec.ts",
+    "e2e/settings-system-info-visibility.spec.ts"
+  ],
+  "exclude": []
+}

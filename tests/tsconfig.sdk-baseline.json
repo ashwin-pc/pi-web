@@ -12,6 +12,7 @@
     "fixtures/scriptedProviderMarkdown.ts",
     "fixtures/scriptedProviderReveal.ts",
     "fixtures/scriptedProviderAttachments.ts",
+    "fixtures/scriptedProviderSessionDefaults.ts",
     "scripted-model-provider.test.ts",
     "scripted-provider-wait-completion.test.ts",
     "scripted-provider-resource-policy.test.ts",
@@ -21,11 +22,12 @@
     "scripted-provider-reveal-protocol.test.ts",
     "scripted-provider-attachment-protocol.test.ts",
     "scripted-provider-next-four-protocol.test.ts",
+    "scripted-provider-session-defaults-protocol.test.ts",
     "session-sdk-attachment-bindings.test.ts",
     "helpers/supervisorReadinessDiagnostics.ts",
     "supervisor-readiness-diagnostics.test.ts",
-    "artifact-owner-retention.test.ts",
-    "system-info-lifecycle.test.ts",
+    "helpers/fixtureDiagnostics.ts",
+    "fixture-diagnostics.test.ts",
     "session-scripted-provider-http.test.ts",
     "session-scripted-provider-bindings.test.ts",
     "e2e/sdk-provider-bindings.spec.ts",
@@ -43,8 +45,7 @@
     "e2e/sdk-streaming-reveal-bindings.spec.ts",
     "e2e/sdk-attachment-bindings.spec.ts",
     "e2e/sdk-next-four-bindings.spec.ts",
-    "e2e/quote-history-retention.spec.ts",
-    "e2e/system-info-lifecycle.spec.ts"
+    "e2e/sdk-session-defaults-bindings.spec.ts"
   ],
   "exclude": []
 }

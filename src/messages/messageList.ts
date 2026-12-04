@@ -1573,10 +1573,10 @@ export function createMessageList(options: {
       const allMessages = (data.messages || []) as MessageDto[];
       const blocks = allMessages.flatMap(message => assistantParts(message).flatMap(part =>
         part.kind === "text" ? [textBlockOwner(message, part.key, part.text)] : []));
-      const { reusable, retained, appendOnly } = planRetention(blocks, artifactOwners, sessionId, messagesEl, allMessages);
+      const { reusable, retained, appendOnly, nextRegistry } = planRetention(blocks, artifactOwners, sessionId, messagesEl, allMessages);
       clearInternal(false, retained, appendOnly ? sessionId : undefined);
       clearActiveToolCards();
-      artifactOwners = createArtifactOwnerRegistry(sessionId, allMessages);
+      artifactOwners = nextRegistry;
       const orderedNodes: HTMLElement[] = [];
       const runtimeState = transcriptRuntimeState(allMessages, historyIsStreaming);
       bulkRendering = true;
