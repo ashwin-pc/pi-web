@@ -1,4 +1,4 @@
-import { expect, type Page, type Response } from "@playwright/test";
+import { expect, type Page, type Response, type Request } from "@playwright/test";
 import { ScriptedProviderHostApp, record } from "../../fixtures/scriptedProviderHostApp.js";
 import { quotePlans, quoteAttachments, type QuoteScenario, type Binding, type Scenario, type RuntimeScenario, type MessageActionsScenario } from "../../fixtures/scriptedProviderControl.js";
 import { seedSessionUiState } from "./sessionUiState.js";
@@ -13,6 +13,24 @@ import { assertImageArtifactResponse, assertReportArtifactResponse, assertReport
 import type { SessionDefaultsScenario } from "../../fixtures/scriptedProviderSessionDefaults.js";
 
 export type LegacyBrowserSettings = "stop" | "markdown" | "reset-only" | "quotes" | "attachment-preview" | "session-defaults";
+
+interface ReportReceiveRow {
+  index: number; resource: ReportArtifactResource; status: number;
+  mime: "markdown" | "html" | "other" | "missing"; get: boolean; canonicalUrl: boolean;
+  finishedObserved: boolean; failedObserved: boolean;
+  body: "not-started" | "pending" | "resolved" | "rejected";
+}
+interface ReportReceiveLedger {
+  phase: "observing" | "host-drain" | "resource-check" | "body-read" | "byte-check" | "done";
+  observedCapped9: number; overflow: boolean; currentAwait: number | null; lastCompleted: number | null;
+  rows: ReportReceiveRow[];
+}
+const reportReceiveLedgers = new WeakMap<Page, ReportReceiveLedger>();
+/** Synchronous pre-close snapshot: fresh closed scalar data, no native handles. */
+export function reportReceiveBeforeClose(page: Page): ReportReceiveLedger | undefined {
+  const ledger = reportReceiveLedgers.get(page);
+  return ledger ? { ...ledger, rows: ledger.rows.map(row => ({ ...row })) } : undefined;
+}
 
 /** Normal browser APIs only: inherited context retains the maintained project's device/SW settings. */
 export class ScriptedProviderPage {
@@ -107,28 +125,52 @@ export class ScriptedProviderPage {
     owner: ScriptedProviderPage; binding: Binding; drainAndVerify(): Promise<void>;
   }> {
     if (expectedResources !== "report" && expectedResources !== "report-and-html") throw new Error("Unknown finite report resource expectation");
-    const responses: Array<{ resource: ReportArtifactResource; response: Response }> = []; let overflow = false;
-    const owner = await this.openWith(app, page, "markdown", async () => ({
-      binding: await app.prepareReportArtifact(), beforeNavigate: async () => {
+    const responses: Array<{ resource: ReportArtifactResource; response: Response; row: ReportReceiveRow }> = []; let overflow = false;
+    const ledger: ReportReceiveLedger = { phase: "observing", observedCapped9: 0, overflow: false, currentAwait: null, lastCompleted: null, rows: [] };
+    reportReceiveLedgers.set(page, ledger);
+    const requests = new WeakMap<Request, ReportReceiveRow>();
+    const owner = await this.openWith(app, page, "markdown", async () => {
+      const binding = await app.prepareReportArtifact();
+      return { binding, beforeNavigate: async () => {
+        page.on("requestfinished", request => { const row = requests.get(request); if (row) row.finishedObserved = true; });
+        page.on("requestfailed", request => { const row = requests.get(request); if (row) row.failedObserved = true; });
         page.on("response", response => {
           const url = new URL(response.url());
           const resource = url.pathname.endsWith("/report.md") ? "report"
             : expectedResources === "report-and-html" && url.pathname.endsWith("/preview.html") ? "html" : undefined;
           if (!resource) return;
-          if (responses.length >= 8) { overflow = true; return; }
-          responses.push({ resource, response }); // Passive: never join bodies before original UI oracles.
+          ledger.observedCapped9 = Math.min(9, ledger.observedCapped9 + 1);
+          if (responses.length >= 8) { overflow = true; ledger.overflow = true; return; }
+          const media = (response.headers()["content-type"] ?? "").split(";")[0]?.trim().toLowerCase();
+          const status = response.status(); const request = response.request();
+          const filename = resource === "report" ? "report.md" : "preview.html";
+          const row: ReportReceiveRow = { index: responses.length, resource, status: Number.isInteger(status) && status >= 0 && status <= 599 ? status : -1,
+            mime: media === "text/markdown" ? "markdown" : media === "text/html" ? "html" : media ? "other" : "missing",
+            get: request.method() === "GET", canonicalUrl: response.url() === `${app.listenerReceipt.origin}/api/session-artifacts/${encodeURIComponent(binding.sessionId)}/${filename}`,
+            finishedObserved: false, failedObserved: false, body: "not-started" };
+          ledger.rows.push(row); requests.set(request, row);
+          responses.push({ resource, response, row }); // No body read before original UI oracles.
         });
-      },
-    }));
+      } };
+    });
     return { owner, binding: owner.binding, drainAndVerify: async () => {
+      ledger.phase = "host-drain";
       await app.reportArtifactDrain(owner.binding);
+      ledger.phase = "resource-check";
       if (overflow) throw new Error("Finite report response observation bound");
       assertReportArtifactResources(expectedResources, responses.map(item => item.resource));
-      for (const { resource, response } of responses) {
+      for (const { resource, response, row } of responses) {
         if (response.request().method() !== "GET") throw new Error("Report artifact must be a native GET");
-        assertReportArtifactResponse(resource, app.listenerReceipt.origin, owner.binding.sessionId, response.url(), response.status(),
-          response.headers()["content-type"] ?? "", await response.body());
+        // Same sequential body-read point, after Host drain and old UI oracles.
+        const url = response.url(); const status = response.status(); const media = response.headers()["content-type"] ?? "";
+        ledger.phase = "body-read"; ledger.currentAwait = row.index; row.body = "pending";
+        let bytes: Awaited<ReturnType<Response["body"]>>;
+        try { bytes = await response.body(); row.body = "resolved"; ledger.lastCompleted = row.index; ledger.currentAwait = null; }
+        catch (cause) { row.body = "rejected"; ledger.currentAwait = null; throw new Error(`Report body read failed; resource=${resource}; index=${row.index}; status=${row.status}`, { cause }); }
+        ledger.phase = "byte-check";
+        assertReportArtifactResponse(resource, app.listenerReceipt.origin, owner.binding.sessionId, url, status, media, bytes);
       }
+      ledger.phase = "done";
     } };
   }
 
