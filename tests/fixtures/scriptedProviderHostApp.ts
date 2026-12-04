@@ -14,7 +14,7 @@ import { inspectOwnedAttachment } from "./scriptedProviderControl.js";
 import type { FileMessageAttachment } from "../../server/shared/attachments.js";
 import { API, MODEL, PROVIDER, TOOLS, scriptedModelsConfig, ScriptedControl, plans, seededPlan, inputForRequest, isRuntimeScenario, isQueueScenario, isQuoteScenario, quotePlans, quoteAttachments, quoteSelectionFromSnapshot, assertQuoteInput, streamFollowSeed, queuePlans, sessionKey, providerTreeError, isMessageActionsScenario, type MessageActionsScenario, type QuoteScenario, type QuoteSelection, type QueueInputReceipt, type Binding, type Scenario, type RoleName, type RuntimeScenario } from "./scriptedProviderControl.js";
 import { scriptedProjectRoot } from "./scriptedProviderSourceEvidence.js";
-import { fixtureChannels, fixtureMismatch, sanitizedFixtureStack } from "../helpers/fixtureDiagnostics.js";
+import { fixtureChannels, fixtureMismatch } from "../helpers/fixtureDiagnostics.js";
 
 export interface ExecutableReceipt {
   readonly path: string; readonly sha256: string; readonly size: number; readonly mode: number; readonly uid: number;
@@ -956,7 +956,12 @@ export class ScriptedProviderHostApp {
       const binding = this.control.binding(startup.sessionId); await this.preflight(binding);
       const state = await this.idle(startup.sessionId, true);
       const queue = isRecord(state.queue) ? state.queue : undefined; const stats = isRecord(state.stats) ? state.stats : undefined;
-      const conversations = stats?.conversationMessages; const expectedConversations = input === null ? 0 : 2;
+      // Validate the one actual SDK system update plus the two UI turns before
+      // comparing raw SDK statistics. This is the existing single history GET,
+      // reordered only within the supplemental post-oracle drain.
+      const history = rows((await this.messages(startup.sessionId)).messages);
+      const expectedConversations = assertSessionDefaultsHistory(history, input, { provider: PROVIDER, model: MODEL, api: API, tools: TOOLS });
+      const conversations = stats?.conversationMessages;
       const cwdEqual = state.cwd === registry.plan.cwd; const fileEqual = (state.sessionFile || null) === startup.sessionFile;
       const steering = queue?.steering; const followUp = queue?.followUp;
       if (!cwdEqual || !fileEqual || conversations !== expectedConversations
@@ -965,7 +970,7 @@ export class ScriptedProviderHostApp {
         // session IDs, queue text or DTO contents. -1 means no bounded numeric count;
         // queue counts cap at513 to distinguish overflow without payload expansion.
         const boundedConversations = typeof conversations === "number" && Number.isSafeInteger(conversations) && conversations >= 0 && conversations <= 512;
-        const primary = new Error([
+        throw new Error([
           `Defaults drain ${registry.plan.scenario} role=${index}`,
           fixtureMismatch("cwd-equal", true, cwdEqual), fixtureMismatch("file-equal", true, fileEqual),
           fixtureMismatch("conversation-count", expectedConversations, boundedConversations ? conversations : -1),
@@ -973,40 +978,8 @@ export class ScriptedProviderHostApp {
           fixtureMismatch("followUp-count-capped513", 0, Array.isArray(followUp) ? Math.min(513, followUp.length) : -1),
           `types cwdStr=${typeof state.cwd === "string"},cwdMissing=${state.cwd == null},fileStr=${typeof state.sessionFile === "string"},fileMissing=${state.sessionFile == null},fileOwned=${typeof state.sessionFile === "string" && state.sessionFile.startsWith(`${registry.plan.sessionRoot}/`)},statsObj=${stats !== undefined},convNum=${typeof conversations === "number"},convBounded=${boundedConversations},queueObj=${queue !== undefined},steerArr=${Array.isArray(steering)},followArr=${Array.isArray(followUp)}`,
         ].join("; "));
-        const classifications: string[] = [];
-        try {
-          // One existing normal read, only after the exact guard has FAILED.
-          // Public projection may omit display:false custom entries; never infer
-          // missing raw agent entries from this API's row count.
-          const reply = await this.messages(startup.sessionId);
-          if (!Array.isArray(reply.messages)) throw new Error("Defaults role-kind diagnostic reply is not an array");
-          const actualRows: unknown[] = reply.messages; const sample = actualRows.slice(0, 8);
-          const roles = ["system", "user", "assistant", "toolResult", "custom", "bashExecution", "compactionSummary", "branchSummary", "unknown"] as const;
-          const partKinds = ["text", "image", "thinking", "toolCall", "toolResult"] as const;
-          const rawKinds = ["message", "custom_message", "session_info", "model_change", "thinking_level_change", "custom", "system"] as const;
-          const role = (value: unknown): string => typeof value === "string" && roles.some(known => known === value) ? value : "unknown";
-          const sampleCounts = roles.map(known => `${known}=${sample.filter(item => role(isRecord(item) ? item.role : undefined) === known).length}`).join(",");
-          classifications.push(`Defaults role-kind summary role=${index}; APIrows-capped513=${Math.min(513, actualRows.length)}; sampleRows=${sample.length}; overflow-capped513=${Math.min(513, Math.max(0, actualRows.length - sample.length))}; sampleRoleCounts ${sampleCounts}; hiddenCustomMayBeOmitted=true`);
-          for (const [position, item] of sample.entries()) {
-            const row = isRecord(item) ? item : undefined; const raw = isRecord(row?.raw) ? row.raw : undefined;
-            const parts = Array.isArray(raw?.content) ? raw.content : undefined;
-            const kinds = parts?.slice(0, 16).map((part: unknown) => isRecord(part) && typeof part.type === "string" && partKinds.some(known => known === part.type) ? part.type : "unknown") ?? [];
-            const kindCounts = [...partKinds, "unknown"].map(known => `${known}=${kinds.filter(kind => kind === known).length}`).join(",");
-            const knownRawKind = typeof raw?.type === "string" && rawKinds.some(known => known === raw.type) ? raw.type : "unknown";
-            classifications.push(`Defaults role-kind row=${position}; role=${role(row?.role)}; rawRole=${role(raw?.role)}; rowObject=${row !== undefined}; rawObject=${raw !== undefined}; entryPresent=${typeof row?.entryId === "string" && row.entryId.length > 0}; parentPresent=${typeof row?.parentEntryId === "string" && row.parentEntryId.length > 0}; displayTrue=${row?.display === true}; displayFalse=${row?.display === false}; rawKind=${knownRawKind}`);
-            classifications.push(`Defaults part-kind row=${position}; stringContent=${typeof raw?.content === "string"}; arrayContent=${parts !== undefined}; partCount-capped513=${parts ? Math.min(513, parts.length) : 0}; partOverflow-capped513=${parts ? Math.min(513, Math.max(0, parts.length - kinds.length)) : 0}; partOrder=${kinds.join(",")}; partCounts ${kindCounts}; sectionsObject=${isRecord(raw?.sections)}; toolsAddedArray=${Array.isArray(raw?.toolsAdded)}; toolsRemovedArray=${Array.isArray(raw?.toolsRemoved)}; customTypePresent=${typeof raw?.customType === "string"}`);
-          }
-        } catch (diagnosticFailure) {
-          const safeFailure = diagnosticFailure instanceof Error ? sanitizedFixtureStack(diagnosticFailure.stack ?? `${diagnosticFailure.name}: ${diagnosticFailure.message}`) : "Error: diagnostic rejected with non-Error value omitted";
-          throw new AggregateError([primary, diagnosticFailure], `Defaults guard failed; role-kind diagnostic also failed\n${safeFailure}`, { cause: primary });
-        }
-        // Playwright serializes message/stack/cause, not AggregateError.errors.
-        // These bounded whitelist-only classifications are evidence, not errors.
-        const evidence = classifications.map(line => `Error: ${line}`).join("\n");
-        throw new AggregateError([primary], `Defaults guard failed; bounded public role-kind evidence follows\n${evidence}`, { cause: primary });
       }
       assertSessionDefaultsName(state.sessionName, registry.plan.scenario, index, input !== null);
-      assertSessionDefaultsHistory(rows((await this.messages(startup.sessionId)).messages), input, { provider: PROVIDER, model: MODEL, api: API });
       if (this.control.has(startup.sessionId, 1, "input") !== (input !== null) || this.control.has(startup.sessionId, 2, "input")
         || input !== null && !this.control.has(startup.sessionId, 1, "context")) throw new Error("Defaults blank/prompted phase mismatch");
     }
