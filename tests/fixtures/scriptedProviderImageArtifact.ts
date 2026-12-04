@@ -1,9 +1,17 @@
 import { createHash } from "node:crypto";
 import { constants, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { attachmentPngBase64, attachmentReport } from "./scriptedProviderAttachments.js";
+import { attachmentPngBase64, attachmentReport, attachmentReportInput, attachmentReportOutput } from "./scriptedProviderAttachments.js";
 
 export const imageArtifactPlan = Object.freeze({ input: "show artifact", final: "Here is a screenshot:\n\n![e2e-test](/api/artifacts/e2e-test.png)" });
+export const reportArtifactPlan = Object.freeze({ input: attachmentReportInput, final: attachmentReportOutput });
+export const artifactPlans = Object.freeze({ imageArtifact: imageArtifactPlan, reportArtifact: reportArtifactPlan });
+export type ArtifactScenario = keyof typeof artifactPlans;
+export function isArtifactScenario(value: unknown): value is ArtifactScenario { return value === "imageArtifact" || value === "reportArtifact"; }
+export function artifactPlan(scenario: ArtifactScenario) {
+  if (!isArtifactScenario(scenario)) throw new Error("Unknown finite artifact profile");
+  return artifactPlans[scenario];
+}
 // Exact original image beforeAll data. HTML is written as inert data, never executed here.
 const previewHtml = `<!doctype html><html><body>
 <h1>HTML artifact</h1>
@@ -121,14 +129,36 @@ export function assertImageArtifactSystem(value: unknown): void {
   }
 }
 export function assertImageArtifactInput(text: string, source: string, streamingBehavior: unknown): void {
-  if (text !== imageArtifactPlan.input || source !== "interactive" || streamingBehavior !== undefined) throw new Error("Image artifact input/source refused");
+  assertArtifactInput("imageArtifact", text, source, streamingBehavior);
+}
+export function assertArtifactInput(scenario: ArtifactScenario, text: string, source: string, streamingBehavior: unknown): void {
+  if (text !== artifactPlan(scenario).input || source !== "interactive" || streamingBehavior !== undefined) throw new Error("Finite artifact input/source refused");
 }
 export function assertImageArtifactContext(messages: readonly { role: string; content?: unknown }[], request: number): void {
+  assertArtifactContext("imageArtifact", messages, request);
+}
+export function assertArtifactContext(scenario: ArtifactScenario, messages: readonly { role: string; content?: unknown }[], request: number): void {
+  const plan = artifactPlan(scenario);
   messages.filter(item => item.role === "system").forEach(assertImageArtifactSystem);
   const conversation = messages.filter(item => item.role !== "system");
   if (request !== 1 || conversation.length !== 1 || conversation[0]?.role !== "user") throw new Error("Image artifact requires exactly first user context");
   const content = conversation[0].content;
-  if (content !== imageArtifactPlan.input && JSON.stringify(content) !== JSON.stringify([{ type: "text", text: imageArtifactPlan.input }])) throw new Error("Image artifact context source mismatch");
+  if (content !== plan.input && JSON.stringify(content) !== JSON.stringify([{ type: "text", text: plan.input }])) throw new Error("Finite artifact context source mismatch");
+}
+export type ReportArtifactResources = "report" | "report-and-html";
+export type ReportArtifactResource = "report" | "html";
+export function assertReportArtifactResources(expected: ReportArtifactResources, received: readonly ReportArtifactResource[]): void {
+  if (expected !== "report" && expected !== "report-and-html") throw new Error("Unknown report resource expectation");
+  if (!received.includes("report") || (expected === "report-and-html" && !received.includes("html"))
+    || received.some(resource => resource !== "report" && !(expected === "report-and-html" && resource === "html"))) throw new Error("Actual report resource observation incomplete/foreign");
+}
+export function assertReportArtifactResponse(resource: ReportArtifactResource, origin: string, sessionId: string, url: string, status: number, mediaType: string, bytes: Uint8Array): void {
+  if (resource !== "report" && resource !== "html") throw new Error("Unknown finite report resource");
+  const filename = resource === "report" ? "report.md" : "preview.html";
+  const expected = resource === "report" ? attachmentReport : previewHtml;
+  const mime = resource === "report" ? "text/markdown" : "text/html";
+  if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sessionId) || url !== `${origin}/api/session-artifacts/${encodeURIComponent(sessionId)}/${filename}`
+    || status !== 200 || mediaType.split(";")[0]?.trim().toLowerCase() !== mime || !Buffer.from(bytes).equals(Buffer.from(expected))) throw new Error("Actual owned scoped report resource mismatch");
 }
 export function assertImageArtifactResponse(origin: string, sessionId: string, url: string, status: number, mediaType: string, bytes: Uint8Array): void {
   if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sessionId) || url !== `${origin}/api/session-artifacts/${encodeURIComponent(sessionId)}/e2e-test.png`
