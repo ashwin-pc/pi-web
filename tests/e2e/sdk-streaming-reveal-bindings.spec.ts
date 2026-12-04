@@ -206,3 +206,56 @@ test("base-1c407d72bb5d streaming-reveal:361-386 a late reference definition pre
 
   await history.drainAndVerify();
 });
+
+test("base-cb530a7e853a streaming-reveal:387-407 settling a reveal span preserves a selection inside its text", async ({ sdkApp: app, page }) => {
+  await page.addInitScript(() => {
+    document.addEventListener("DOMContentLoaded", () => {
+      const observer = new MutationObserver(() => {
+        const span = document.querySelector(".streamingWordReveal");
+        const text = span?.firstChild;
+        if (!text || !text.textContent?.startsWith("Hello")) return;
+        getSelection()?.setBaseAndExtent(text, 0, text, 5);
+        (globalThis as typeof globalThis & { __revealSelectionMade?: boolean }).__revealSelectionMade = true;
+        observer.disconnect();
+      });
+      observer.observe(document.querySelector("#messages")!, { subtree: true, childList: true });
+    });
+  });
+  const { body, history } = await startRevealFixture(app, page, "revealFade", "streaming reveal fixture");
+  await expect.poll(() => page.evaluate(() => (globalThis as typeof globalThis & { __revealSelectionMade?: boolean }).__revealSelectionMade)).toBe(true);
+  await expect(body.locator(".streamingWordReveal", { hasText: "Hello" })).toHaveCount(0);
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe("Hello");
+  await expect(page.locator("#stopButton")).toBeHidden({ timeout: 5_000 });
+
+  await history.drainAndVerify();
+});
+
+test("base-eda06ed106c5 streaming-reveal:454-467 switching to reduced motion during a reveal settles it and prevents later reveal spans", async ({ sdkApp: app, page }) => {
+  const { body, history } = await startRevealFixture(app, page, "revealRapid", "streaming reveal rapid");
+  await expect(body.locator(".streamingWordReveal", { hasText: "Rapid" })).toHaveCount(1);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(body.locator(".streamingWordReveal")).toHaveCount(0);
+  await expect(body).toContainText("Rapid update");
+  await expect(body.locator(".streamingWordReveal")).toHaveCount(0);
+  // Settlement can replace the live body between locator resolution and a
+  // one-shot evaluate (computed style on the detached node is empty).
+  await expect(body).toHaveCSS("opacity", "1");
+  await expect(page.locator("#stopButton")).toBeHidden({ timeout: 5_000 });
+
+  await history.drainAndVerify();
+});
+
+test("base-35efd3d45730 streaming-reveal:480-490 reduced motion leaves live text fully opaque without a reveal animation", async ({ sdkApp: app, page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const { body, history } = await startRevealFixture(app, page, "revealFade", "streaming reveal fixture");
+  await expect(body).toContainText("Hello");
+
+  await expect(body.locator(".streamingWordReveal")).toHaveCount(0);
+  expect(await body.evaluate(element => getComputedStyle(element).opacity)).toBe("1");
+
+  await expect(page.locator("#stopButton")).toBeHidden({ timeout: 5_000 });
+  await expect(body.locator(".streamingWordReveal")).toHaveCount(0);
+
+  await history.drainAndVerify();
+});

@@ -92,6 +92,13 @@ export function assertAttachmentContext(messages: TranscriptContext["messages"],
       || prior.content.length !== 1 || prior.content[0]?.type !== "text" || prior.content[0].text !== "Mock response." || !user(2, inputForRequest(scenario, 2))) throw new Error("Actual report continuation context mismatch");
   }
 }
+export function assertGenericMarkdownContext(messages: TranscriptContext["messages"], request: number): void {
+  const turns = messages.filter(item => item.role !== "system"); const user = turns[0];
+  if (request !== 1 || turns.length !== 1 || user?.role !== "user") throw new Error("Unexpected generic markdown context");
+  const content = user.content;
+  if (typeof content === "string" ? content !== plans.markdown.input
+    : content.length !== 1 || content[0]?.type !== "text" || content[0].text !== plans.markdown.input) throw new Error("Wrong generic markdown user input");
+}
 export function assertRevealContext(messages: TranscriptContext["messages"], scenario: Scenario, request: number): void {
   const turns = messages.filter(item => item.role !== "system"); const user = turns[0];
   if (!isRevealScenario(scenario) || request !== 1 || turns.length !== 1 || user?.role !== "user") throw new Error("Unexpected finite reveal context");
@@ -232,6 +239,7 @@ export function makeScriptedStream(control: ScriptedControl) {
           assertAttachmentContext(context.messages, binding.scenario, request, receipt.text);
           control.mark(sessionId, request, "context");
         }
+        if (binding.scenario === "markdown") { assertGenericMarkdownContext(context.messages, request); control.mark(sessionId, 1, "context"); }
         if (isRevealScenario(binding.scenario)) { assertRevealContext(context.messages, binding.scenario, request); control.mark(sessionId, 1, "context"); }
         if (binding.scenario === "providerErrorTree" || isMessageActionsScenario(binding.scenario)) {
           assertTreeProfileContext(context.messages, binding.scenario, request);
