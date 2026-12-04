@@ -1,0 +1,136 @@
+import { createHash } from "node:crypto";
+import { constants, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { attachmentPngBase64, attachmentReport } from "./scriptedProviderAttachments.js";
+
+export const imageArtifactPlan = Object.freeze({ input: "show artifact", final: "Here is a screenshot:\n\n![e2e-test](/api/artifacts/e2e-test.png)" });
+// Exact original image beforeAll data. HTML is written as inert data, never executed here.
+const previewHtml = `<!doctype html><html><body>
+<h1>HTML artifact</h1>
+<p id="static">Rendered in a sandboxed iframe.</p>
+<p id="script-status">script did not run</p>
+<script>
+  const statuses = [];
+  document.getElementById("script-status").textContent = "script ran";
+  try {
+    parent.document.body.dataset.artifactAccess = "unexpected";
+    statuses.push("parent accessible");
+  } catch (error) {
+    statuses.push("parent blocked");
+  }
+  try {
+    localStorage.getItem("sandbox-probe");
+    statuses.push("localStorage accessible");
+  } catch (error) {
+    statuses.push("localStorage blocked");
+  }
+  try {
+    statuses.push(document.cookie ? "cookies visible" : "cookies empty");
+  } catch (error) {
+    statuses.push("cookies blocked");
+  }
+  const list = document.createElement("ul");
+  list.id = "sandbox-status";
+  for (const status of statuses) {
+    const item = document.createElement("li");
+    item.textContent = status;
+    list.append(item);
+  }
+  document.body.append(list);
+</script>
+</body></html>`;
+export function imageArtifactFiles(): ReadonlyArray<Readonly<{ name: string; bytes: Buffer }>> {
+  return [
+    { name: "e2e-test.png", bytes: Buffer.from(attachmentPngBase64, "base64") },
+    { name: "report.md", bytes: Buffer.from(attachmentReport) },
+    { name: "long-report.md", bytes: Buffer.from(`# Long artifact report\n\n${Array.from({ length: 80 }, (_, index) => `## Section ${index + 1}\n\nLong artifact content stays in the conversation scrollbar.`).join("\n\n")}\n`) },
+    { name: "preview.html", bytes: Buffer.from(previewHtml) },
+    { name: "e2e-video-artifact.webm", bytes: Buffer.from([]) },
+    { name: "e2e-audio-artifact.mp3", bytes: Buffer.from("MP3") },
+    { name: "e2e-toolpath.gcode", bytes: Buffer.from("G1 X0 Y0\nG1 X10 Y10 E1\n") },
+    { name: "preview-brief.pdf", bytes: Buffer.from("%PDF-1.1\n1 0 obj<</Type/Catalog>>endobj\n%%EOF\n") },
+  ];
+}
+export interface ImageArtifactIdentity { readonly dev: number; readonly ino: number; readonly uid: number; readonly size: number; readonly sha256: string }
+export interface ImageArtifactOwnership { readonly directories: readonly ImageArtifactIdentity[]; readonly files: readonly ImageArtifactIdentity[] }
+export function assertImageArtifactIdentity(actual: ImageArtifactIdentity, expected: ImageArtifactIdentity): void {
+  if (["dev", "ino", "uid", "size", "sha256"].some(key => actual[key as keyof ImageArtifactIdentity] !== expected[key as keyof ImageArtifactIdentity])) throw new Error("Original image artifact identity/bytes changed");
+}
+function directories(workspace: string, uid: number): ImageArtifactIdentity[] {
+  const result: ImageArtifactIdentity[] = [];
+  for (const path of [workspace, join(workspace, ".pi"), join(workspace, ".pi/web"), join(workspace, ".pi/web/artifacts")]) {
+    const stat = lstatSync(path);
+    if (!stat.isDirectory() || stat.isSymbolicLink() || realpathSync(path) !== path || stat.uid !== uid || (stat.mode & 0o022) !== 0
+      || (result.length && stat.dev !== result[0]!.dev)) throw new Error("Owned image artifact ancestor refused");
+    // Directory size changes with file insertion; only stable physical identity is retained.
+    result.push({ dev: stat.dev, ino: stat.ino, uid: stat.uid, size: 0, sha256: "directory" });
+  }
+  return result;
+}
+export function inspectImageArtifacts(workspace: string, uid: number, expected?: ImageArtifactOwnership): ImageArtifactOwnership {
+  const parents = directories(workspace, uid); const files: ImageArtifactIdentity[] = [];
+  for (const item of imageArtifactFiles()) {
+    const path = join(workspace, ".pi/web/artifacts", item.name); const before = lstatSync(path);
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const opened = fstatSync(fd);
+      if (!opened.isFile() || before.isSymbolicLink() || realpathSync(path) !== path || opened.uid !== uid || opened.dev !== parents[0]!.dev || opened.nlink !== 1
+        || (opened.mode & 0o777) !== 0o600 || opened.ino !== before.ino || opened.dev !== before.dev || opened.size !== item.bytes.length) throw new Error("Owned image artifact file refused");
+      const bytes = Buffer.alloc(item.bytes.length); let offset = 0;
+      while (offset < bytes.length) { const count = readSync(fd, bytes, offset, bytes.length - offset, offset); if (!count) throw new Error("Truncated image artifact"); offset += count; }
+      const after = fstatSync(fd); const named = lstatSync(path);
+      if (!bytes.equals(item.bytes) || after.size !== opened.size || after.mtimeMs !== opened.mtimeMs || after.ctimeMs !== opened.ctimeMs
+        || after.mode !== opened.mode || after.uid !== opened.uid || after.nlink !== 1
+        || named.isSymbolicLink() || named.ino !== opened.ino || named.dev !== opened.dev || named.nlink !== 1 || named.mode !== opened.mode || named.uid !== uid || named.size !== opened.size) throw new Error("Image artifact changed during observation");
+      files.push({ dev: opened.dev, ino: opened.ino, uid, size: opened.size, sha256: createHash("sha256").update(bytes).digest("hex") });
+    } finally { closeSync(fd); }
+  }
+  const afterParents = directories(workspace, uid);
+  parents.forEach((value, index) => assertImageArtifactIdentity(afterParents[index]!, value));
+  if (expected) {
+    if (expected.directories.length !== parents.length || expected.files.length !== files.length) throw new Error("Image artifact ownership cardinality changed");
+    parents.forEach((value, index) => assertImageArtifactIdentity(value, expected.directories[index]!));
+    files.forEach((value, index) => assertImageArtifactIdentity(value, expected.files[index]!));
+  }
+  return Object.freeze({ directories: Object.freeze(parents), files: Object.freeze(files) });
+}
+export function prepareImageArtifacts(workspace: string, uid: number): ImageArtifactOwnership {
+  const parent = lstatSync(workspace);
+  if (!parent.isDirectory() || parent.isSymbolicLink() || realpathSync(workspace) !== workspace || parent.uid !== uid || (parent.mode & 0o777) !== 0o700) throw new Error("Owned image workspace refused");
+  for (const path of [join(workspace, ".pi"), join(workspace, ".pi/web")]) {
+    try { mkdirSync(path, { mode: 0o700 }); } catch (error) { if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error; }
+    const stat = lstatSync(path);
+    if (!stat.isDirectory() || stat.isSymbolicLink() || realpathSync(path) !== path || stat.uid !== uid || stat.dev !== parent.dev || (stat.mode & 0o022) !== 0) throw new Error("Owned image setup ancestor refused");
+  }
+  mkdirSync(join(workspace, ".pi/web/artifacts"), { mode: 0o700 }); // Exclusive, never adopt an existing artifact directory.
+  for (const item of imageArtifactFiles()) writeFileSync(join(workspace, ".pi/web/artifacts", item.name), item.bytes, { flag: "wx", mode: 0o600 });
+  return inspectImageArtifacts(workspace, uid);
+}
+/** Public SDK SystemMessage shape only; resource closure supplies instruction provenance. */
+export function assertImageArtifactSystem(value: unknown): void {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Image artifact system metadata refused");
+  const raw = value as Record<string, unknown>;
+  if (raw.role !== "system" || typeof raw.timestamp !== "number" || !Number.isFinite(raw.timestamp)
+    || Object.keys(raw).some(key => !["role", "content", "sections", "toolsAdded", "toolsRemoved", "timestamp"].includes(key))) throw new Error("Image artifact system source shape refused");
+  if (typeof raw.content !== "string" && (!Array.isArray(raw.content) || raw.content.some(part => !part || typeof part !== "object" || part.type !== "text" || typeof part.text !== "string"))) throw new Error("Image artifact system content refused");
+  if (raw.sections !== undefined && (!raw.sections || typeof raw.sections !== "object" || Array.isArray(raw.sections)
+    || Object.values(raw.sections).some(item => item !== null && typeof item !== "string"))) throw new Error("Image artifact system sections refused");
+  for (const field of ["toolsAdded", "toolsRemoved"] as const) {
+    const tools = raw[field];
+    if (tools !== undefined && (!Array.isArray(tools) || tools.length > 32 || tools.some(tool => !tool || typeof tool !== "object" || typeof tool.name !== "string"))) throw new Error("Image artifact system tool provenance refused");
+  }
+}
+export function assertImageArtifactInput(text: string, source: string, streamingBehavior: unknown): void {
+  if (text !== imageArtifactPlan.input || source !== "interactive" || streamingBehavior !== undefined) throw new Error("Image artifact input/source refused");
+}
+export function assertImageArtifactContext(messages: readonly { role: string; content?: unknown }[], request: number): void {
+  messages.filter(item => item.role === "system").forEach(assertImageArtifactSystem);
+  const conversation = messages.filter(item => item.role !== "system");
+  if (request !== 1 || conversation.length !== 1 || conversation[0]?.role !== "user") throw new Error("Image artifact requires exactly first user context");
+  const content = conversation[0].content;
+  if (content !== imageArtifactPlan.input && JSON.stringify(content) !== JSON.stringify([{ type: "text", text: imageArtifactPlan.input }])) throw new Error("Image artifact context source mismatch");
+}
+export function assertImageArtifactResponse(origin: string, sessionId: string, url: string, status: number, mediaType: string, bytes: Uint8Array): void {
+  if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sessionId) || url !== `${origin}/api/session-artifacts/${encodeURIComponent(sessionId)}/e2e-test.png`
+    || status !== 200 || mediaType.split(";")[0]?.trim().toLowerCase() !== "image/png" || !Buffer.from(bytes).equals(Buffer.from(attachmentPngBase64, "base64"))) throw new Error("Actual owned scoped PNG response mismatch");
+}

@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type Response } from "@playwright/test";
 import { ScriptedProviderHostApp, record } from "../../fixtures/scriptedProviderHostApp.js";
 import { quotePlans, quoteAttachments, type QuoteScenario, type Binding, type Scenario, type RuntimeScenario, type MessageActionsScenario } from "../../fixtures/scriptedProviderControl.js";
 import { seedSessionUiState } from "./sessionUiState.js";
@@ -9,6 +9,7 @@ import { isRevealScenario, assertRevealMappedEvents, type RevealScenario } from 
 
 import { attachmentPlans, isAttachmentScenario, type AttachmentBrowserScenario } from "../../fixtures/scriptedProviderAttachments.js";
 import { isNextFourScenario, type NextFourScenario } from "../../fixtures/scriptedProviderNextFour.js";
+import { assertImageArtifactResponse } from "../../fixtures/scriptedProviderImageArtifact.js";
 import type { SessionDefaultsScenario } from "../../fixtures/scriptedProviderSessionDefaults.js";
 
 export type LegacyBrowserSettings = "stop" | "markdown" | "reset-only" | "quotes" | "attachment-preview" | "session-defaults";
@@ -74,6 +75,31 @@ export class ScriptedProviderPage {
       if (creations.length !== limit) throw new Error("Session-defaults creation response count mismatch");
       for (const payload of creations) await app.recordSessionDefaultsResponse(owner.binding, payload);
       await app.sessionDefaultsDrain(owner.binding);
+    } };
+  }
+
+  static async openImageArtifact(app: ScriptedProviderHostApp, page: Page): Promise<{
+    owner: ScriptedProviderPage; binding: Binding; drainAndVerify(): Promise<void>;
+  }> {
+    const responses: Response[] = []; let overflow = false;
+    const owner = await this.openWith(app, page, "markdown", async () => ({
+      binding: await app.prepareImageArtifact(), beforeNavigate: async () => {
+        page.on("response", response => {
+          const url = new URL(response.url());
+          if (!url.pathname.endsWith("/e2e-test.png")) return;
+          if (responses.length >= 4) { overflow = true; return; }
+          responses.push(response); // Passive only. No body join/wait before old UI oracles.
+        });
+      },
+    }));
+    return { owner, binding: owner.binding, drainAndVerify: async () => {
+      await app.imageArtifactDrain(owner.binding);
+      if (overflow || responses.length === 0) throw new Error("Missing/bounded actual browser PNG observation");
+      for (const response of responses) {
+        if (response.request().method() !== "GET") throw new Error("Image artifact must be a native GET");
+        assertImageArtifactResponse(app.listenerReceipt.origin, owner.binding.sessionId, response.url(), response.status(),
+          response.headers()["content-type"] ?? "", await response.body());
+      }
     } };
   }
 

@@ -8,6 +8,7 @@ import { API, MODEL, PROVIDER, TOOLS, scriptedProviderMetadataConfig, ScriptedCo
 import { isMarkdownScenario, streamingMarkdownFixtureBlocks, markdownRead, markdownToolCallId, markdownChunks, markdownChunkDelay, markdownBoundaryDelay, assertBuiltinReadTools, assertMarkdownReadCall, assertMarkdownReadPhase } from "./scriptedProviderMarkdown.js";
 
 import { isRevealScenario, revealPlans, revealFinal, revealChunk } from "./scriptedProviderReveal.js";
+import { imageArtifactPlan, assertImageArtifactContext, assertImageArtifactInput, inspectImageArtifacts } from "./scriptedProviderImageArtifact.js";
 import { isSessionDefaultsScenario, sessionDefaultsMember, sessionDefaultsInput, assertSessionDefaultsName, assertSessionDefaultsContext } from "./scriptedProviderSessionDefaults.js";
 import { isNextFourScenario, nextFourRead, nextFourText, nextFourChunks, nextFourChunkDelay, nextFourReadDelay, nextFourToolCallId, assertNextFourReadCall, assertNextFourReadPhase, assertNextFourContext, assertNextFourInput, assertNextFourSignal, assertEmptyPublicCommands } from "./scriptedProviderNextFour.js";
 
@@ -239,6 +240,12 @@ export function makeScriptedStream(control: ScriptedControl) {
           assertAttachmentContext(context.messages, binding.scenario, request, receipt.text);
           control.mark(sessionId, request, "context");
         }
+        if (binding.scenario === "imageArtifact") {
+          assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
+          assertImageArtifactContext(context.messages, request);
+          inspectImageArtifacts(join(dirname(control.root), "workspace"), control.identity.uid);
+          control.mark(sessionId, 1, "context");
+        }
         if (binding.scenario === "markdown") { assertGenericMarkdownContext(context.messages, request); control.mark(sessionId, 1, "context"); }
         if (isRevealScenario(binding.scenario)) { assertRevealContext(context.messages, binding.scenario, request); control.mark(sessionId, 1, "context"); }
         if (binding.scenario === "providerErrorTree" || isMessageActionsScenario(binding.scenario)) {
@@ -290,6 +297,7 @@ export function makeScriptedStream(control: ScriptedControl) {
           isNextFourScenario(binding.scenario) ? nextFourText(binding.scenario, request).length
             : (binding.scenario === "streamFollow" || isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final.length
             : isMarkdownScenario(binding.scenario) ? streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1].length : 512);
+        if (binding.scenario === "imageArtifact" && finalText !== imageArtifactPlan.final) throw new Error("Image artifact immutable text payload refused");
         if (isSessionDefaultsScenario(binding.scenario) && finalText !== "Mock response.") throw new Error("Defaults immutable ordinary payload refused");
         if (isNextFourScenario(binding.scenario) && finalText !== nextFourText(binding.scenario, request)) throw new Error("Next-four immutable payload replacement refused");
         if (isMarkdownScenario(binding.scenario) && finalText !== (request === 1 ? streamFollowSeed.final : streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1])) throw new Error("Rich immutable payload replacement refused");
@@ -451,6 +459,13 @@ export function fixtureInputGuard(
       control.mark(id, 1, "input"); return { action: "continue" };
     }
     if (pi.getSessionName() !== binding.name) return { action: "handled" };
+    if (binding.scenario === "imageArtifact") {
+      assertImageArtifactInput(event.text, event.source, event.streamingBehavior);
+      if (binding.role !== "current" || binding.name !== "Current mock session" || control.busy(id) || !ctx.isIdle() || control.has(id, 1, "input") || ctx.cwd !== join(dirname(control.root), "workspace")) return { action: "handled" };
+      control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.()); assertFixtureTools(pi.getActiveTools());
+      inspectImageArtifacts(ctx.cwd, control.identity.uid);
+      control.mark(id, 1, "input"); return { action: "continue" };
+    }
     if (isNextFourScenario(binding.scenario)) {
       if (event.source !== "interactive" || event.streamingBehavior !== undefined || control.busy(id) || !ctx.isIdle() || control.has(id, 1, "input")) return { action: "handled" };
       control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.());
