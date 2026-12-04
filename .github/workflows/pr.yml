@@ -91,6 +91,32 @@ jobs:
           npm run build
           npm run test:package
 
+  sdk-api-linux:
+    name: SDK API smoke (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: SDK fixture policy and API tests (no browser or model)
+        shell: bash
+        run: |
+          # A harmless .agents ancestor must not require a TMPDIR workaround.
+          # mkdir without -p for the leaf ensures a fresh, exclusively owned root.
+          mkdir -p "$RUNNER_TEMP/.agents"
+          mkdir -m 700 "$RUNNER_TEMP/.agents/sdk-smoke"
+          export TMPDIR="$RUNNER_TEMP/.agents/sdk-smoke"
+          npm run test:unit -- tests/scripted-provider-resource-policy.test.ts tests/fixture-diagnostics.test.ts tests/supervisor-readiness-diagnostics.test.ts tests/session-scripted-provider-http.test.ts tests/session-scripted-provider-bindings.test.ts tests/session-sdk-attachment-bindings.test.ts
+          # Raw fixture captures are deliberately not uploaded as CI artifacts.
+
   test:
     runs-on: macos-latest
 

@@ -10,6 +10,18 @@ function fakeChild() {
 }
 
 describe("bounded supervisor readiness diagnostics", () => {
+  it("prints sanitized cause and stack from the same captured streams on failure", () => {
+    const child = fakeChild(); captureSupervisorReadiness(child);
+    child.stdout.emit("data", Buffer.from("Error: session not found\n"));
+    child.stderr.emit("data", Buffer.from("Error: address already in use EADDRINUSE token=private-token\n    at serve (/private/owned/supervisor.ts:42:3)\n"));
+    const summary = readinessSummary(child);
+    expect(summary).toContain("session not found");
+    expect(summary).toContain("address already in use");
+    expect(summary).toContain("EADDRINUSE");
+    expect(summary).toContain("<external>:42:3");
+    expect(summary).not.toContain("private-token"); expect(summary).not.toContain("/private/owned");
+    expect(Buffer.byteLength(summary)).toBeLessThanOrEqual(18_500);
+  });
   it("starts with unknown observations and no fabricated readiness", () => {
     const child = fakeChild();
     expect(readinessSnapshot(child)).toMatchObject({

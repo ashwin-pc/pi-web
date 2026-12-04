@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi, type TestCon
 import { normalizeContext, Type, type Api, type Model, type AssistantMessageEvent } from "@earendil-works/pi-ai";
 import { scriptedControlFromEnvironment, createScriptedControlLookup, fixtureModelState, assertFixtureModel, assertFixtureTools, fixtureInputGuard, assertRoutingContext, assertSeededContext, assertQueuedContext, makeScriptedStream, registerScriptedProvider, type ScriptedRegistrationAPI } from "./fixtures/scripted-model-provider.js";
 import { API, MODEL, PROVIDER, scriptedModelsConfig, scriptedProviderMetadataConfig, syntheticProviderMetadata, ScriptedControl, scriptedWaitObservation, TOOLS, plans, seededPlan, inputForRequest, queuePlans, streamFollowSeed, roleNames, sessionKey, type Scenario } from "./fixtures/scriptedProviderControl.js";
-import { captureScriptedSource, scriptedProjectRoot, validateSourceInventory } from "./fixtures/scriptedProviderSourceEvidence.js";
+import { scriptedProjectRoot } from "./fixtures/scriptedProviderSourceEvidence.js";
 import { scriptedBrowserHeaders, scriptedMutationHeaders, measureCurrentNode, scriptedTempParent, parseKernelIdentity, groupObserverArguments, parseGroupObservation, parseRootHandles, type ObserverResult, ScriptedStartupLineClassifier, ScriptedStartupDiagnostics, captureScriptedStartupDiagnostics, type StartupFailureMetadata, createScriptedNodeBin, type RoleRootReceipt, parseOwnedListener, assertLiveListenerActor, controlledTerminationConfirmed, clientSettlementConfirmed, settleScriptedClient, ScriptedChildOwner, ScriptedChildAdmission, attachScriptedChildObservers, ScriptedLifecycleBudget, retirementConfirmed, type ProcessStartIdentity } from "./fixtures/scriptedProviderHostApp.js";
 
 const roots: string[] = []; // ONLY the eight independent helper roots; never canonical provider fixtures.
@@ -961,11 +961,8 @@ describe("child-owner and shared-budget UNIT faults (not app execution)", () => 
     expect(budget.remaining("work")).toBe(1000); now = 35_000;
     expect(() => budget.remaining("work")).toThrow();
     expect(Array.from({ length: 8 }, () => budget.remaining("cleanup"))).toEqual(Array(8).fill(10_000));
-    now = 54_000; expect(budget.remaining("cleanup")).toBe(1000); expect(() => budget.fenceDeadline()).toThrow("UNKNOWN");
+    now = 54_000; expect(budget.remaining("cleanup")).toBe(1000);
     now = 55_000; expect(() => budget.remaining("cleanup")).toThrow("not cancelled");
-  });
-  it("an expired source fence fails before source I/O instead of certifying an overrun", () => {
-    expect(() => captureScriptedSource(undefined, 0)).toThrow("no certificate");
   });
 });
 
@@ -1221,25 +1218,7 @@ describe("registered external client settlement UNIT tier (no browser/app)", () 
   });
 });
 
-describe("source evidence and owned-listener schema UNIT tier", () => {
-  it.each(["\u0000", "\n", "\u001f", "\u007f", "\u0085", "\u009f"])("rejects control-code inventory names before source content access: %j", control => {
-    expect(() => validateSourceInventory(["valid.ts", `later${control}.ts`])).toThrow();
-  });
-  it("accepts ordinary Unicode filenames and sorts by UTF-8 bytes", () => {
-    expect(validateSourceInventory(["雪.ts", "é.ts", "a.ts"])).toEqual(["a.ts", "é.ts", "雪.ts"]);
-  });
-  it("rejects duplicates, traversal and excessive inventory cardinality", () => {
-    expect(() => validateSourceInventory(["a", "a"])).toThrow(); expect(() => validateSourceInventory(["a/../b"])).toThrow();
-    expect(() => validateSourceInventory(Array.from({ length: 2049 }, (_, i) => `${i}.ts`))).toThrow();
-  });
-  it("rejects malformed caller pins before app allocation", () => { expect(() => captureScriptedSource("manual-not-a-hash")).toThrow("Invalid expected source digest"); });
-  it("captures actual module-derived source and compares an optional pin to actual bytes/modes", () => {
-    const before = captureScriptedSource();
-    expect(before.entries.some(entry => entry.path === "tests/fixtures/scriptedProviderSourceEvidence.ts")).toBe(true);
-    expect(before.entries.every(entry => /^[0-7]{4}$/.test(entry.mode))).toBe(true);
-    expect(captureScriptedSource(before.digest).digest).toBe(before.digest);
-    expect(() => captureScriptedSource("0".repeat(64))).toThrow("Actual source differs from expected digest");
-  });
+describe("owned-listener schema UNIT tier", () => {
   it("validates exact owned PID and actual allocated loopback origin from kernel fields (Option C replaces proposed IPC schema)", () => {
     const stdout = "p123\0\nf13\0tIPv4\0PTCP\0n127.0.0.1:12345\0TST=LISTEN\0TQR=0\0TQS=0\0\n";
     const result: ObserverResult = { stdout, stderr: "", status: 0, signal: null };

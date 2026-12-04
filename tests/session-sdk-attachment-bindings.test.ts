@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { Binding } from "./fixtures/scriptedProviderControl.js";
@@ -23,6 +23,9 @@ describe("normal SDK attachment API bindings", () => {
   // Keep the original default hook deadline; close is canonical and idempotent,
   // including after failed preparation. Unknown retirement remains a failure.
   afterAll(async () => { if (host) await host.close(); });
+  afterEach(({ task }) => {
+    if (task.result?.state === "fail") console.error(host?.failureDiagnostics());
+  });
 
   it("base-18595807cfd1 api:478-509 uploads generic attachments and keeps their bytes out of agent context", async ({ signal }) => {
     const app = host; const binding = prepared;
