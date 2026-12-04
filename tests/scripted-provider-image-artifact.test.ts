@@ -1,12 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { attachmentPngBase64, attachmentReport } from "./fixtures/scriptedProviderAttachments.js";
-import { plans, inputForRequest } from "./fixtures/scriptedProviderControl.js";
+import { plans, inputForRequest, isClosedCommandScenario } from "./fixtures/scriptedProviderControl.js";
+import { assertNextFourStartupCommands } from "./fixtures/scriptedProviderNextFour.js";
 import { imageArtifactPlan, imageArtifactFiles, assertImageArtifactInput, assertImageArtifactContext, assertImageArtifactSystem, assertImageArtifactIdentity, assertImageArtifactResponse } from "./fixtures/scriptedProviderImageArtifact.js";
 
 // Rootless finite-data/policy tests. No files, process, SDK session, browser or model calls.
 describe("owned image artifact finite profile", () => {
   it("uses one exact plain-text profile and only request ordinal1", () => {
     expect(plans.imageArtifact).toBe(imageArtifactPlan);
+    expect(Object.keys(plans).filter(isClosedCommandScenario).sort()).toEqual([
+      "collapsePaced", "imageArtifact", "interleavingRead", "sessionDefaultsPin", "sessionDefaultsReuse", "whitespaceReload", "whitespaceShell",
+    ]);
+    for (const value of ["plain", "markdown", "unknown", "imageArtifactOther", "constructor", null, undefined, {}]) expect(isClosedCommandScenario(value)).toBe(false);
+    // Eligibility does not substitute for the real per-session startup receipt.
+    const nonce = "owned-nonce"; const sessionId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    const receipt = { version: 1, nonce, sessionId, source: "session_start:getCommands", available: true, empty: true };
+    expect(() => assertNextFourStartupCommands(receipt, nonce, sessionId)).not.toThrow();
+    for (const bad of [undefined, { ...receipt, nonce: "foreign" }, { ...receipt, sessionId: "foreign" }, { ...receipt, source: "input" },
+      { ...receipt, available: false }, { ...receipt, empty: false }]) expect(() => assertNextFourStartupCommands(bad, nonce, sessionId)).toThrow();
     expect(imageArtifactPlan).toEqual({ input: "show artifact", final: "Here is a screenshot:\n\n![e2e-test](/api/artifacts/e2e-test.png)" });
     expect(inputForRequest("imageArtifact", 1)).toBe("show artifact");
     for (const request of [0, 2, -1, 1.5, NaN]) expect(() => inputForRequest("imageArtifact", request)).toThrow();

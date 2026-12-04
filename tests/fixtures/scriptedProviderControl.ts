@@ -110,6 +110,11 @@ export const plans = Object.freeze({
   markdownAdjacent: Object.freeze({ input: "streaming markdown adjacent indexes", final: "## Adjacent block zero\n\nFirst independent buffer.\n\n## Adjacent block one\n\nSecond independent buffer." }),
 });
 export type Scenario = keyof typeof plans;
+export type ClosedCommandScenario = "imageArtifact" | keyof typeof nextFourPlans | SessionDefaultsScenario;
+/** Eligibility only; every eligible profile still requires the actual startup receipt and public closure. */
+export function isClosedCommandScenario(value: unknown): value is ClosedCommandScenario {
+  return value === "imageArtifact" || isNextFourScenario(value) || isSessionDefaultsScenario(value);
+}
 export type MessageActionsScenario = "messageRerun" | "messageContinue";
 export function isMessageActionsScenario(value: unknown): value is MessageActionsScenario { return value === "messageRerun" || value === "messageContinue"; }
 export const queuePlans = Object.freeze({
@@ -629,7 +634,7 @@ export class ScriptedControl {
       source: "session_start:getCommands", available: Array.isArray(commands), empty: Array.isArray(commands) && commands.length === 0 });
   }
   requireStartupCommands(sessionId: string): void {
-    if (!isNextFourScenario(this.binding(sessionId).scenario) && !isSessionDefaultsScenario(this.binding(sessionId).scenario)) throw new Error("Not a closed-command profile");
+    if (!isClosedCommandScenario(this.binding(sessionId).scenario)) throw new Error("Not a closed-command profile");
     assertNextFourStartupCommands(this.read(`${sessionId}.startup-commands.json`), this.nonce, sessionId);
   }
   private defaultsBindingName(sessionId: string, scenario: SessionDefaultsScenario): string {

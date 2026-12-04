@@ -13,7 +13,7 @@ import { isSessionDefaultsScenario, sessionDefaultsPlans, sessionDefaultsMember,
 import { attachmentPlans, isAttachmentScenario, attachmentBytes, attachmentReport, attachmentReportOutput, assertAttachmentDescriptor, type AttachmentBrowserScenario } from "./scriptedProviderAttachments.js";
 import { inspectOwnedAttachment } from "./scriptedProviderControl.js";
 import type { FileMessageAttachment } from "../../server/shared/attachments.js";
-import { API, MODEL, PROVIDER, TOOLS, scriptedModelsConfig, ScriptedControl, plans, seededPlan, inputForRequest, isRuntimeScenario, isQueueScenario, isQuoteScenario, quotePlans, quoteAttachments, quoteSelectionFromSnapshot, assertQuoteInput, streamFollowSeed, queuePlans, sessionKey, providerTreeError, isMessageActionsScenario, type MessageActionsScenario, type QuoteScenario, type QuoteSelection, type QueueInputReceipt, type Binding, type Scenario, type RoleName, type RuntimeScenario } from "./scriptedProviderControl.js";
+import { API, MODEL, PROVIDER, TOOLS, isClosedCommandScenario, scriptedModelsConfig, ScriptedControl, plans, seededPlan, inputForRequest, isRuntimeScenario, isQueueScenario, isQuoteScenario, quotePlans, quoteAttachments, quoteSelectionFromSnapshot, assertQuoteInput, streamFollowSeed, queuePlans, sessionKey, providerTreeError, isMessageActionsScenario, type MessageActionsScenario, type QuoteScenario, type QuoteSelection, type QueueInputReceipt, type Binding, type Scenario, type RoleName, type RuntimeScenario } from "./scriptedProviderControl.js";
 import { scriptedProjectRoot } from "./scriptedProviderSourceEvidence.js";
 import { fixtureChannels, fixtureMismatch } from "../helpers/fixtureDiagnostics.js";
 
@@ -1494,7 +1494,7 @@ export class ScriptedProviderHostApp {
     // frozen source/registration and canonical HTTP selection together; don't invent a DTO alias.
     const loaded = this.control.loaded(id);
     if (loaded.api !== API || loaded.model !== MODEL || loaded.provider !== PROVIDER || loaded.extensionPath !== this.extensionPath) throw new Error("Loaded SDK model/API/source identity mismatch");
-    if (binding.scenario === "imageArtifact" || isNextFourScenario(binding.scenario) || isSessionDefaultsScenario(binding.scenario)) {
+    if (isClosedCommandScenario(binding.scenario)) {
       this.control.requireStartupCommands(id);
       const commands = await this.get(`/api/commands?sessionId=${id}`);
       assertNextFourResourceClosure(resources, commands, { provider: this.extensionPath, bundled: join(scriptedProjectRoot, ".pi/extensions/auto-session-name.ts") });
