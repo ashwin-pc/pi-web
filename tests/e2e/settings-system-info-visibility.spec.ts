@@ -133,7 +133,7 @@ test("Settings Overview: mobile navigation/back, category and responsive changes
   expect(await state(page)).toEqual({ snapshots: 1, sessions: ["one"] });
   await page.getByRole("button", { name: "Security", exact: true }).click();
   await page.setViewportSize({ width: 1000, height: 844 });
-  await expect(page.getByRole("heading", { name: "Security", exact: true })).toBeVisible();
+  await expect(page.locator('[data-settings-page="security"]').getByRole("heading", { name: "Security", exact: true })).toBeVisible();
   expect(await state(page)).toEqual({ snapshots: 1, sessions: ["one"] });
   await page.getByRole("button", { name: "Overview", exact: true }).click();
   await expect.poll(() => state(page)).toEqual({ snapshots: 2, sessions: ["one", "two"] });
