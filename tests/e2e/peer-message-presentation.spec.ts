@@ -65,6 +65,8 @@ for (const density of ["minimal", "comfortable"])
     await expect(page.locator(".message.user")).toContainText(
       "Ordinary human message",
     );
+    const openSession = card.getByRole("link", { name: "Open session ↗", exact: true });
+    await expect(openSession).toBeHidden();
     await sender.click({ modifiers: ["Control"] });
     await expect(card).toHaveClass(/collapsed/);
     await card.locator(".customMessageReportToggle").focus();
@@ -79,6 +81,9 @@ for (const density of ["minimal", "comfortable"])
     await expect(card.locator(".customMessageReportBody")).not.toContainText(
       deliveryId,
     );
+    await expect(openSession).toBeVisible();
+    await expect(openSession).toHaveAttribute("href", "/?sessionId=build-worker");
+    await expect(sender).toBeVisible();
     const failed = page.locator(".custom--message-delivery");
     await expect(failed).toHaveClass(/customMessageReport--danger/);
     await expect(failed.locator(".customMessageReportSender")).toHaveText(
@@ -96,4 +101,6 @@ for (const density of ["minimal", "comfortable"])
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     ).toBe(true);
+    await openSession.click();
+    await expect(page).toHaveURL(/sessionId=build-worker(?:&|$)/);
   });

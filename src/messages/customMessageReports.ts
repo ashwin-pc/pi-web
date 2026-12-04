@@ -78,7 +78,7 @@ export function renderCustomMessageReport(
   body.id = bodyId;
   body.className = "body customMessageReportBody";
   if (data.text) options.markdown.renderAssistantMarkdown(body, data.text);
-  if (data.refs.length && !source) {
+  if (data.refs.length) {
     const links = document.createElement("nav");
     links.className = "customMessageReportLinks";
     links.setAttribute("aria-label", "Referenced sessions");
