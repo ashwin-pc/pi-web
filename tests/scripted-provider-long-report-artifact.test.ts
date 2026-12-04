@@ -45,7 +45,8 @@ describe("closed single-prompt long report artifact", () => {
     expect(() => assertArtifactInput("htmlArtifact", input, "rpc", undefined)).toThrow();
     expect(() => assertArtifactInput("htmlArtifact", input, "interactive", "steer")).toThrow();
     const user = { role: "user", content: input };
-    expect(() => assertArtifactContext("htmlArtifact", [{ role: "system", timestamp: 1, content: "synthetic" }, user], 1)).not.toThrow();
+    const system = { role: "system", timestamp: 1, content: "synthetic" };
+    expect(() => assertArtifactContext("htmlArtifact", [system, user], 1)).not.toThrow();
     for (const history of [[], [user, user], [{ role: "assistant", content: "prior" }, user], [{ role: "user", content: [{ type: "image", data: "foreign" }] }]]) expect(() => assertArtifactContext("htmlArtifact", history, 1)).toThrow();
     expect(() => assertArtifactContext("htmlArtifact", [user], 2)).toThrow();
   });
