@@ -22,7 +22,11 @@ Load repository `AGENTS.md` instructions and its PR template; preserve their req
 2. Before **and** after Mermaid diagrams showing the crux of the change.
    Use a scoped call/data/workflow view if there is no structural change; never invent one.
 3. Main code changes, user behavior, and developer concerns.
-4. Matched before/after evidence: screenshots or a recording for UI experience changes;
+4. **System impact**, required in every description: what changes for stored data, rollback,
+   interfaces, how it runs, running clients, and limits and errors, or "None".
+   Work it out from the diff, not from memory (see workflow). Add a small diagram when an
+   impact happens in steps over time or involves several versions at once.
+5. Matched before/after evidence: screenshots or a recording for UI experience changes;
    concrete observed outputs or test results otherwise. Include validation and limitations.
 
 Fit this order within the repository's template headings rather than replacing them.

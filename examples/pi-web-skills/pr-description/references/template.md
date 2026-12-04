@@ -1,6 +1,6 @@
 # Description scaffold
 
-Adapt placeholders to verified facts; never publish this scaffold unfilled. Preserve the repository's headings. For this repository, the following keeps `What changes`, `Before and after evidence`, and `Validation` while placing the required content in order.
+Adapt placeholders to verified facts; never publish this scaffold unfilled. Preserve the repository's headings. For this repository, the following keeps `What changes`, `System impact`, `Before and after evidence`, and `Validation` while placing the required content in order. If the repository's template has no System impact heading yet, keep the section anyway, directly after `What changes`.
 
 ````markdown
 ## What changes
@@ -29,7 +29,22 @@ flowchart LR
 
 - <Main implementation change and its ownership boundary.>
 - <What users experience differently; what stays unchanged.>
-- <Developer concerns: compatibility, policy vs core/SDK, failure paths, migration, or known limits. Omit irrelevant categories.>
+- <Developer concerns: policy vs core/SDK, failure paths, or known limits. Omit irrelevant categories. Stored data, compatibility and rollback go in System impact below.>
+
+## System impact
+
+<Required. Write "None" only after checking every area below against the diff. Otherwise fill each row that applies in plain language, so a reader understands it without reading code, and delete the rest.>
+
+| Area | What changes |
+| --- | --- |
+| Stored data | <What is stored differently (file, browser storage, format or version), and what happens to existing data on upgrade> |
+| Rollback | <Whether the previous version still works afterwards, and how to recover if not> |
+| Interfaces | <Routes or payloads, events, the extension API, CLI commands or flags, settings or environment variables> |
+| How it runs | <Processes, ports, background jobs, permissions, security boundaries, dependencies> |
+| Running clients | <What open tabs, extensions or scripts still on the previous version can and cannot do> |
+| Limits and errors | <New limits, or errors handled differently> |
+
+<When an impact happens in steps over time (upgrade, migration, rollback) or involves several parties on different versions (open tabs, extensions, the server), add a small Mermaid diagram here. Show what exists before, what changes it, and any step that cannot be undone. A diagram is not needed for "None" or for simple one-line rows.>
 
 ## Before and after evidence
 

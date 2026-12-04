@@ -6,8 +6,9 @@
 2. Inspect the target PR, current body, commits, and full diff. Record repository, PR number, target base, exact base/head SHAs, and the merge-base used for comparison. A branch name alone is not a version.
 3. Choose the real pre-PR state: normally the merge-base of the PR head and target base. Explain a different baseline if needed. Do not silently use the original PR head or an intermediate fix as “before.”
 4. Trace changed behavior in both versions. Check the actual call path and ownership boundaries. List what stays the same as well as what changes; do not infer a new capability from a renamed function.
-5. Read `diagrams.md` and `evidence.md` in this directory, then gather matched evidence. Use isolated worktrees or existing CI artifacts for old versions; do not reset a user's working tree.
-6. Draft with `template.md`. Put the short summary first, diagrams second, code/behavior/developer notes third, and observed evidence fourth, retaining repository headings.
+5. Work out the system impact from the diff, not from memory. Check each area in turn: stored data and its format or version, interfaces other code relies on, how pi-web runs, compatibility with tabs, extensions and scripts already running, and limits or error handling. For each change, find the code and say in plain language what changes, what happens to existing data and to running clients, and whether it can be rolled back. Write "None" only after checking every area.
+6. Read `diagrams.md` and `evidence.md` in this directory, then gather matched evidence. Use isolated worktrees or existing CI artifacts for old versions; do not reset a user's working tree.
+7. Draft with `template.md`. Put the short summary first, diagrams second, code/behavior/developer notes third, the System impact section fourth, and observed evidence fifth, retaining repository headings.
 
 ## Review and publish
 
