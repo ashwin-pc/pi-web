@@ -29,6 +29,9 @@ function cleanSessionName(text: string) {
 
 export default function (pi: ExtensionAPI) {
 	pi.on("before_agent_start", async (event, ctx) => {
+		// Runs started by an extension's custom message carry no user prompt to name the session from.
+		if (event.messageType !== "user") return;
+
 		// Skip if this session already has a friendly name.
 		if (pi.getSessionName()) return;
 
