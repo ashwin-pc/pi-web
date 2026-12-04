@@ -651,7 +651,7 @@ export class ScriptedControl {
     return sessionDefaultsName(scenario, sessionDefaultsMember(registry, sessionId).index);
   }
   configureVisual(scenario: VisualScenario, rootId: string, cwd: string): void {
-    if (!isVisualScenario(scenario) || this.visualRegistry() || this.sessionDefaultsRegistry() || this.loadedSessions().length !== 1 || this.attempts(rootId).length) throw new Error("Visual allocation configuration refused");
+    if (!isVisualScenario(scenario) || this.visualRegistry() || this.sessionDefaultsRegistry() || this.loadedSessions().length !== 1 || this.attempts().length) throw new Error("Visual allocation configuration refused");
     const plan: VisualPlan = { version: 1, nonce: this.nonce, scenario, rootId: sessionKey(rootId), cwd, sessionRoot: join(dirname(this.root), "agent/sessions") };
     const root = this.read(`${rootId}.sdk-start.json`); assertSessionDefaultsStartup(root, this.nonce);
     assertVisualRegistry({ plan, root }, { provider: PROVIDER, model: MODEL, api: API, extensionPath: this.loaded(rootId).extensionPath });
