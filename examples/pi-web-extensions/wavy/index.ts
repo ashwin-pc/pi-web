@@ -21,10 +21,14 @@ const KEY = "wavy.preview";
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const pathField = Type.String({ minLength: 1, maxLength: 1000, description: "Artifact-relative .wavy index path (or its /api/artifacts/ URL)." });
 const seedField = Type.Optional(Type.Integer({ minimum: 0, maximum: 2147483647, description: "Reproducibility seed. Omit to choose and retain a random seed." }));
+// pi 1.x types StringEnum() as a plain schema, which TypeBox infers as
+// `unknown`. Type.Unsafe restores the literal-union parameter type; the JSON
+// Schema is unchanged.
+const stringEnum = <const T extends readonly string[]>(values: T) => Type.Unsafe<T[number]>(StringEnum(values));
 const bounds = (limit: { minimum: number; maximum: number }) => ({ minimum: limit.minimum, maximum: limit.maximum });
 const settingsFields = Type.Object({
-  precision: Type.Optional(StringEnum(["bf16", "4bit"] as const)),
-  planning: Type.Optional(StringEnum(["melody", "full", "off"] as const)),
+  precision: Type.Optional(stringEnum(["bf16", "4bit"] as const)),
+  planning: Type.Optional(stringEnum(["melody", "full", "off"] as const)),
   maxSemanticTokens: Type.Optional(Type.Integer({ ...bounds(SETTINGS_LIMITS.maxSemanticTokens), description: "Safety ceiling, never a pacing or duration target. Wavy default: 9000." })),
   cfgScale: Type.Optional(Type.Number(bounds(SETTINGS_LIMITS.cfgScale))),
   temperature: Type.Optional(Type.Number(bounds(SETTINGS_LIMITS.temperature))),
@@ -35,7 +39,7 @@ const settingsFields = Type.Object({
 const revisionField = Type.Integer({ minimum: 1, description: "Current composition revision from inspect; rejects stale edits." });
 
 const internalParameters = Type.Object({
-      action: StringEnum(["generate", "create", "inspect", "revise", "source", "export", "status", "compose", "render", "transcribe"] as const),
+      action: stringEnum(["generate", "create", "inspect", "revise", "source", "export", "status", "compose", "render", "transcribe"] as const),
       path: pathField,
       title: Type.Optional(Type.String({ minLength: 1, maxLength: 160 })),
       lyrics: Type.Optional(Type.String({ maxLength: 32000 })),
