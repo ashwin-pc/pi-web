@@ -1219,6 +1219,7 @@ export class ScriptedProviderHostApp {
   private artifactPreparation?: Readonly<{ scenario: ArtifactScenario; sessionId: string; ownership: ImageArtifactOwnership }>;
   prepareImageArtifact(): Promise<Binding> { return this.prepareArtifact("imageArtifact"); }
   prepareReportArtifact(): Promise<Binding> { return this.prepareArtifact("reportArtifact"); }
+  prepareLongReportArtifact(): Promise<Binding> { return this.prepareArtifact("longReportArtifact"); }
   private async prepareArtifact(scenario: ArtifactScenario): Promise<Binding> {
     artifactPlan(scenario); // Closed discriminator, not caller-supplied text/files.
     if (this.artifactPreparation || !this.rootMatches()) throw new Error("Finite artifact preparation refused");
@@ -1234,6 +1235,7 @@ export class ScriptedProviderHostApp {
   }
   imageArtifactDrain(binding: Binding): Promise<void> { return this.artifactDrain("imageArtifact", binding); }
   reportArtifactDrain(binding: Binding): Promise<void> { return this.artifactDrain("reportArtifact", binding); }
+  longReportArtifactDrain(binding: Binding): Promise<void> { return this.artifactDrain("longReportArtifact", binding); }
   private async artifactDrain(scenario: ArtifactScenario, binding: Binding): Promise<void> {
     const plan = artifactPlan(scenario); const prepared = this.artifactPreparation;
     if (binding.scenario !== scenario || binding.role !== "current" || !prepared || prepared.scenario !== scenario

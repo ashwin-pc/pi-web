@@ -5,9 +5,10 @@ import { attachmentPngBase64, attachmentReport, attachmentReportInput, attachmen
 
 export const imageArtifactPlan = Object.freeze({ input: "show artifact", final: "Here is a screenshot:\n\n![e2e-test](/api/artifacts/e2e-test.png)" });
 export const reportArtifactPlan = Object.freeze({ input: attachmentReportInput, final: attachmentReportOutput });
-export const artifactPlans = Object.freeze({ imageArtifact: imageArtifactPlan, reportArtifact: reportArtifactPlan });
+export const longReportArtifactPlan = Object.freeze({ input: "show long markdown artifact", final: "Here is a long markdown artifact:\n\n[Long artifact report](/api/artifacts/long-report.md)" });
+export const artifactPlans = Object.freeze({ imageArtifact: imageArtifactPlan, reportArtifact: reportArtifactPlan, longReportArtifact: longReportArtifactPlan });
 export type ArtifactScenario = keyof typeof artifactPlans;
-export function isArtifactScenario(value: unknown): value is ArtifactScenario { return value === "imageArtifact" || value === "reportArtifact"; }
+export function isArtifactScenario(value: unknown): value is ArtifactScenario { return value === "imageArtifact" || value === "reportArtifact" || value === "longReportArtifact"; }
 export function artifactPlan(scenario: ArtifactScenario) {
   if (!isArtifactScenario(scenario)) throw new Error("Unknown finite artifact profile");
   return artifactPlans[scenario];
@@ -147,10 +148,30 @@ export function assertArtifactContext(scenario: ArtifactScenario, messages: read
 }
 export type ReportArtifactResources = "report" | "report-and-html";
 export type ReportArtifactResource = "report" | "html";
+export type ReportFamilyResource = ReportArtifactResource | "long-report";
+export type ReportFamilyMode = ReportArtifactResources | "long-report";
+export type ReportFamilyProofPolicy = ReportArtifactProofPolicy | "ActualSessionScopedLongReportBody";
+const reportFamilyMembers: Readonly<Record<ReportFamilyMode, readonly ReportFamilyResource[]>> = Object.freeze({
+  report: Object.freeze(["report"] as const),
+  "report-and-html": Object.freeze(["report", "html"] as const),
+  "long-report": Object.freeze(["long-report"] as const),
+});
+function reportFamilyExpected(mode: ReportFamilyMode): readonly ReportFamilyResource[] {
+  if (!Object.hasOwn(reportFamilyMembers, mode)) throw new Error("Unknown finite report family");
+  return reportFamilyMembers[mode];
+}
+/** Same closed eligibility rule for initial observations AND live per-row consumption. */
+export function assertReportFamilyMember(mode: ReportFamilyMode, resource: ReportFamilyResource): void {
+  if (!reportFamilyExpected(mode).includes(resource)) throw new Error("Foreign resource for selected report family");
+}
+export function assertReportFamilyResources(mode: ReportFamilyMode, received: readonly ReportFamilyResource[]): void {
+  const required = reportFamilyExpected(mode);
+  for (const resource of received) assertReportFamilyMember(mode, resource);
+  if (required.some(resource => !received.includes(resource))) throw new Error("Actual report resource observation incomplete");
+}
 export function assertReportArtifactResources(expected: ReportArtifactResources, received: readonly ReportArtifactResource[]): void {
   if (expected !== "report" && expected !== "report-and-html") throw new Error("Unknown report resource expectation");
-  if (!received.includes("report") || (expected === "report-and-html" && !received.includes("html"))
-    || received.some(resource => resource !== "report" && !(expected === "report-and-html" && resource === "html"))) throw new Error("Actual report resource observation incomplete/foreign");
+  assertReportFamilyResources(expected, received);
 }
 export type ReportArtifactProofPolicy = "ActualSessionScopedReportBody" | "AppWorkspaceUnscopedHtmlHeaders";
 interface ReportArtifactHeaders { readonly url: string; readonly method: string; readonly status: number; readonly mediaType: string }
@@ -181,6 +202,26 @@ export function assertReportArtifactResponse(origin: string, sessionId: string, 
   if (proof.policy === "ActualSessionScopedReportBody") {
     if (!(proof.bytes instanceof Uint8Array) || !Buffer.from(proof.bytes).equals(Buffer.from(attachmentReport))) throw new Error("Actual scoped report bytes mismatch");
   } else if (Object.hasOwn(proof, "bytes")) throw new Error("HTML body is not part of the approved headers-only proof");
+}
+export function assertLongReportArtifactResources(received: readonly ReportFamilyResource[]): void {
+  assertReportFamilyResources("long-report", received);
+}
+export function longReportArtifactRouteFacts(origin: string, sessionId: string, url: string): {
+  policy: "ActualSessionScopedLongReportBody"; actualSessionScoped: boolean; appWorkspaceUnscoped: false; routeMatches: boolean;
+} {
+  const actualSessionScoped = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sessionId)
+    && url === `${origin}/api/session-artifacts/${encodeURIComponent(sessionId)}/long-report.md`;
+  return { policy: "ActualSessionScopedLongReportBody", actualSessionScoped, appWorkspaceUnscoped: false, routeMatches: actualSessionScoped };
+}
+export function assertLongReportArtifactResponse(origin: string, sessionId: string, proof: ReportArtifactHeaders & {
+  readonly policy: "ActualSessionScopedLongReportBody"; readonly bytes: Uint8Array;
+}): void {
+  if (proof.policy !== "ActualSessionScopedLongReportBody") throw new Error("Unknown finite long report proof policy");
+  const route = longReportArtifactRouteFacts(origin, sessionId, proof.url);
+  if (!route.routeMatches || proof.method !== "GET" || proof.status !== 200 || proof.mediaType.split(";")[0]?.trim().toLowerCase() !== "text/markdown") throw new Error("Actual long report route/headers mismatch");
+  // The unchanged original eight-file table is the ONLY long-body authority.
+  const original = imageArtifactFiles().find(file => file.name === "long-report.md");
+  if (!original || !(proof.bytes instanceof Uint8Array) || !Buffer.from(proof.bytes).equals(original.bytes)) throw new Error("Actual scoped long report bytes mismatch");
 }
 export function assertImageArtifactResponse(origin: string, sessionId: string, url: string, status: number, mediaType: string, bytes: Uint8Array): void {
   if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sessionId) || url !== `${origin}/api/session-artifacts/${encodeURIComponent(sessionId)}/e2e-test.png`
