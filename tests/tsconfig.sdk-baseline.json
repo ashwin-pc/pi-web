@@ -53,6 +53,8 @@
     "e2e/sdk-report-preview-bindings.spec.ts",
     "e2e/sdk-long-report-bindings.spec.ts",
     "e2e/sdk-report-phone-geometry-bindings.spec.ts",
+    "e2e/sdk-report-panel-history-bindings.spec.ts",
+    "e2e/sdk-html-artifact-bindings.spec.ts",
     "e2e/sdk-attachment-bindings.spec.ts",
     "e2e/sdk-next-four-bindings.spec.ts",
     "e2e/sdk-session-defaults-bindings.spec.ts"

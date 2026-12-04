@@ -6,9 +6,10 @@ import { attachmentPngBase64, attachmentReport, attachmentReportInput, attachmen
 export const imageArtifactPlan = Object.freeze({ input: "show artifact", final: "Here is a screenshot:\n\n![e2e-test](/api/artifacts/e2e-test.png)" });
 export const reportArtifactPlan = Object.freeze({ input: attachmentReportInput, final: attachmentReportOutput });
 export const longReportArtifactPlan = Object.freeze({ input: "show long markdown artifact", final: "Here is a long markdown artifact:\n\n[Long artifact report](/api/artifacts/long-report.md)" });
-export const artifactPlans = Object.freeze({ imageArtifact: imageArtifactPlan, reportArtifact: reportArtifactPlan, longReportArtifact: longReportArtifactPlan });
+export const htmlArtifactPlan = Object.freeze({ input: "show html artifact", final: "Here is an HTML artifact:\n\n[Interactive preview](/api/artifacts/preview.html)" });
+export const artifactPlans = Object.freeze({ imageArtifact: imageArtifactPlan, reportArtifact: reportArtifactPlan, longReportArtifact: longReportArtifactPlan, htmlArtifact: htmlArtifactPlan });
 export type ArtifactScenario = keyof typeof artifactPlans;
-export function isArtifactScenario(value: unknown): value is ArtifactScenario { return value === "imageArtifact" || value === "reportArtifact" || value === "longReportArtifact"; }
+export function isArtifactScenario(value: unknown): value is ArtifactScenario { return value === "imageArtifact" || value === "reportArtifact" || value === "longReportArtifact" || value === "htmlArtifact"; }
 export function artifactPlan(scenario: ArtifactScenario) {
   if (!isArtifactScenario(scenario)) throw new Error("Unknown finite artifact profile");
   return artifactPlans[scenario];
@@ -148,13 +149,14 @@ export function assertArtifactContext(scenario: ArtifactScenario, messages: read
 }
 export type ReportArtifactResources = "report" | "report-and-html";
 export type ReportArtifactResource = "report" | "html";
-export type ReportFamilyResource = ReportArtifactResource | "long-report";
-export type ReportFamilyMode = ReportArtifactResources | "long-report";
-export type ReportFamilyProofPolicy = ReportArtifactProofPolicy | "ActualSessionScopedLongReportBody";
+export type ReportFamilyResource = ReportArtifactResource | "long-report" | "inline-html";
+export type ReportFamilyMode = ReportArtifactResources | "long-report" | "html-artifact";
+export type ReportFamilyProofPolicy = ReportArtifactProofPolicy | "ActualSessionScopedLongReportBody" | "ActualSessionScopedHtmlBody";
 const reportFamilyMembers: Readonly<Record<ReportFamilyMode, readonly ReportFamilyResource[]>> = Object.freeze({
   report: Object.freeze(["report"] as const),
   "report-and-html": Object.freeze(["report", "html"] as const),
   "long-report": Object.freeze(["long-report"] as const),
+  "html-artifact": Object.freeze(["inline-html"] as const),
 });
 function reportFamilyExpected(mode: ReportFamilyMode): readonly ReportFamilyResource[] {
   if (!Object.hasOwn(reportFamilyMembers, mode)) throw new Error("Unknown finite report family");
@@ -222,6 +224,22 @@ export function assertLongReportArtifactResponse(origin: string, sessionId: stri
   // The unchanged original eight-file table is the ONLY long-body authority.
   const original = imageArtifactFiles().find(file => file.name === "long-report.md");
   if (!original || !(proof.bytes instanceof Uint8Array) || !Buffer.from(proof.bytes).equals(original.bytes)) throw new Error("Actual scoped long report bytes mismatch");
+}
+export function htmlArtifactRouteFacts(origin: string, sessionId: string, url: string): {
+  policy: "ActualSessionScopedHtmlBody"; actualSessionScoped: boolean; appWorkspaceUnscoped: false; routeMatches: boolean;
+} {
+  const actualSessionScoped = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sessionId)
+    && url === `${origin}/api/session-artifacts/${encodeURIComponent(sessionId)}/preview.html`;
+  return { policy: "ActualSessionScopedHtmlBody", actualSessionScoped, appWorkspaceUnscoped: false, routeMatches: actualSessionScoped };
+}
+export function assertHtmlArtifactResponse(origin: string, sessionId: string, proof: ReportArtifactHeaders & {
+  readonly policy: "ActualSessionScopedHtmlBody"; readonly bytes: Uint8Array;
+}): void {
+  if (proof.policy !== "ActualSessionScopedHtmlBody") throw new Error("Unknown finite inline HTML proof policy");
+  const route = htmlArtifactRouteFacts(origin, sessionId, proof.url);
+  if (!route.routeMatches || proof.method !== "GET" || proof.status !== 200 || proof.mediaType.split(";")[0]?.trim().toLowerCase() !== "text/html") throw new Error("Actual inline HTML route/headers mismatch");
+  const original = imageArtifactFiles().find(file => file.name === "preview.html");
+  if (!original || !(proof.bytes instanceof Uint8Array) || !Buffer.from(proof.bytes).equals(original.bytes)) throw new Error("Actual scoped inline HTML bytes mismatch");
 }
 export function assertImageArtifactResponse(origin: string, sessionId: string, url: string, status: number, mediaType: string, bytes: Uint8Array): void {
   if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sessionId) || url !== `${origin}/api/session-artifacts/${encodeURIComponent(sessionId)}/e2e-test.png`
