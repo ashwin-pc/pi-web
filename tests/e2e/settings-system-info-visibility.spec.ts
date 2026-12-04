@@ -7,6 +7,8 @@ type Fixture = {
   metadata: (session: string) => void;
   defer: boolean;
   release: () => void;
+  armInactiveExposure: () => void;
+  inactiveExposure: Promise<void> | undefined;
 };
 
 async function component(page: Page) {
@@ -20,7 +22,13 @@ async function component(page: Page) {
         const trigger = document.querySelector('#systemTrigger');
         const panel = document.querySelector('#settingsPanel');
         const pending = [];
+        let resolveInactiveExposure;
         const f = { snapshots: 0, invocations: [], defer: false,
+          inactiveExposure: undefined,
+          armInactiveExposure() {
+            if (resolveInactiveExposure) throw new Error('Inactive exposure waiter already armed');
+            f.inactiveExposure = new Promise(resolve => { resolveInactiveExposure = resolve; });
+          },
           metadata(session) { controller.setExtensionContributions([{key:'tools',title:'Tools'}], session); },
           release() { for (const resolve of pending.splice(0)) resolve(); },
         };
@@ -45,7 +53,14 @@ async function component(page: Page) {
           getSessionId:()=>'',onError:message=>{throw new Error(message)},
           inlineContainer:document.querySelector('#inline'),
         });
-        const shell = createSettingsShell(panel, page => controller.setActive(page === 'overview'));
+        const shell = createSettingsShell(panel, page => {
+          controller.setActive(page === 'overview');
+          if (page !== 'overview' && resolveInactiveExposure) {
+            const resolve = resolveInactiveExposure;
+            resolveInactiveExposure = undefined;
+            resolve();
+          }
+        });
         shell.init();
         controller.init();
         f.metadata('one');
@@ -137,7 +152,16 @@ test("Settings Overview: mobile navigation/back, category and responsive changes
   expect(await state(page)).toEqual({ snapshots: 1, sessions: ["one"] });
   await page.getByRole("button", { name: "Overview", exact: true }).click();
   await expect.poll(() => state(page)).toEqual({ snapshots: 2, sessions: ["one", "two"] });
+  await page.evaluate(() => {
+    (window as unknown as { settingsVisibilityFixture: Fixture }).settingsVisibilityFixture.armInactiveExposure();
+  });
   await page.setViewportSize({ width: 390, height: 844 });
+  // Join the real shell callback AFTER it forwarded deactivation to the controller.
+  await page.evaluate(() => {
+    const pending = (window as unknown as { settingsVisibilityFixture: Fixture }).settingsVisibilityFixture.inactiveExposure;
+    if (!pending) throw new Error("Inactive exposure waiter was not armed");
+    return pending;
+  });
   await expect(page.getByRole("button", { name: "Overview", exact: true })).toBeVisible();
   await metadata(page, "three");
   expect(await state(page)).toEqual({ snapshots: 2, sessions: ["one", "two"] });
