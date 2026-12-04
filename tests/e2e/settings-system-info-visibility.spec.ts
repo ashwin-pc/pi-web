@@ -63,11 +63,12 @@ async function component(page: Page) {
     bundle: true, write: false, format: "iife", platform: "browser",
   });
   await page.goto("about:blank");
-  await page.setContent(`
+  await page.setContent(`<!doctype html><html><head>
+    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
     <style>[hidden]{display:none!important}@media(max-width:640px){#settingsPanel:not(.settingsShowingDetail) #settingsContent{display:none}#settingsPanel.settingsShowingDetail #settingsNavigation{display:none}}</style>
-    <button id="systemTrigger">System</button><button id="preferencesTrigger">Preferences</button>
+    </head><body><button id="systemTrigger">System</button><button id="preferencesTrigger">Preferences</button>
     <aside id="settingsPanel" hidden>
-      <button id="close">Close settings</button><button id="settingsBackButton">Back</button><h2 id="settingsMobileTitle"></h2>
+      <button id="close">Close settings</button><button id="settingsBackButton" class="settingsBackButton" type="button" aria-label="Back to settings categories" title="Back to settings categories" hidden>‹</button><h2 id="settingsMobileTitle"></h2>
       <nav id="settingsNavigation"><input id="settingsSearchInput" aria-label="Search settings"><p id="settingsSearchEmpty" hidden>Empty</p>
         <button data-settings-page-target="preferences" data-settings-scope="preferences">Preferences page</button>
         <button data-settings-page-target="overview" data-settings-scope="system">Overview</button>
@@ -78,7 +79,7 @@ async function component(page: Page) {
         <section data-settings-page="overview" hidden><h3 class="settingsPageTitle" tabindex="-1">Overview</h3><div id="inline"></div></section>
         <section data-settings-page="security" hidden><h3 class="settingsPageTitle" tabindex="-1">Security</h3></section>
       </div>
-    </aside>`);
+    </aside></body></html>`);
   await page.addScriptTag({ content: bundle.outputFiles[0]!.text });
 }
 
@@ -127,7 +128,7 @@ test("Settings Overview: mobile navigation/back, category and responsive changes
   expect(await state(page)).toEqual({ snapshots: 0, sessions: [] });
   await page.getByRole("button", { name: "Overview", exact: true }).click();
   await expect.poll(() => state(page)).toEqual({ snapshots: 1, sessions: ["one"] });
-  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByRole("button", { name: "Back to system categories", exact: true }).click();
   await metadata(page, "two");
   expect(await state(page)).toEqual({ snapshots: 1, sessions: ["one"] });
   await page.getByRole("button", { name: "Security", exact: true }).click();
