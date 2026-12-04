@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { API, MODEL, PROVIDER, plans, maximumRequests, inputForRequest, isClosedCommandScenario } from "./fixtures/scriptedProviderControl.js";
 import { visualInputs, visualQueuedInputs, visualInitialDelay, isVisualScenario, assertVisualContext, assertVisualRegistry, type VisualScenario, type VisualRegistry } from "./fixtures/scriptedProviderVisual.js";
+import { isFinalOnlyPresentationScenario } from "./fixtures/scripted-model-provider.js";
 
 // Rootless validators only: data below are negative/positive unit fixtures, never SDK receipts.
 const identity = { provider: PROVIDER, model: MODEL, api: API, extensionPath: "/fixture/provider.ts" };
@@ -23,6 +24,11 @@ describe("finite visual contracts ROOTLESS", () => {
       expect(() => assertVisualContext(context([user(text)]), scenario, 1, plans[scenario].final, identity, 0)).toThrow();
     }
   });
+  it("preserves complete-message delivery for original presentation branches, not streaming profiles", () => {
+    for (const scenario of ["visualMermaid", "visualQuote", "visualQueue", "imageArtifact", "reportArtifact", "longReportArtifact", "htmlArtifact"] as const) expect(isFinalOnlyPresentationScenario(scenario)).toBe(true);
+    for (const scenario of ["stream", "sanitizedPaced", "collapsePaced", "revealRapid", "markdownAdjacent", "thinkingCard", "tool"] as const) expect(isFinalOnlyPresentationScenario(scenario)).toBe(false);
+  });
+
   it("reuses exact canonical final bytes but does not alias the visual prompt", () => {
     expect(plans.visualMermaid.final).toBe(plans.mermaidValid.final);
     expect(plans.visualQuote.final).toBe(plans.markdown.final);

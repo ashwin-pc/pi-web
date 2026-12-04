@@ -8,7 +8,7 @@ import { isMarkdownScenario, type MarkdownScenario } from "../../fixtures/script
 import { isRevealScenario, assertRevealMappedEvents, type RevealScenario } from "../../fixtures/scriptedProviderReveal.js";
 
 import { attachmentPlans, isAttachmentScenario, type AttachmentBrowserScenario } from "../../fixtures/scriptedProviderAttachments.js";
-import { isNextFourScenario, nextFourChunks, assertSanitizedMappedEvents, type NextFourScenario } from "../../fixtures/scriptedProviderNextFour.js";
+import { isNextFourScenario, nextFourChunks, sanitizedMappedEvent, assertSanitizedMappedEvents, type NextFourScenario } from "../../fixtures/scriptedProviderNextFour.js";
 import { assertImageArtifactResponse, assertReportArtifactResponse, assertReportFamilyResources, assertReportFamilyMember, reportFamilyResponseLimit, reportArtifactRouteFacts, assertLongReportArtifactResponse, longReportArtifactRouteFacts, assertHtmlArtifactResponse, htmlArtifactRouteFacts, type ReportFamilyMode, type ReportFamilyProofPolicy, type ReportFamilyResource, type ReportArtifactResources } from "../../fixtures/scriptedProviderImageArtifact.js";
 import type { SessionDefaultsScenario } from "../../fixtures/scriptedProviderSessionDefaults.js";
 
@@ -272,8 +272,8 @@ export class ScriptedProviderPage {
               const text = typeof frame.payload === "string" ? frame.payload : frame.payload.toString("utf8");
               if (text.length > 128 * 1024) throw new Error("Sanitized actual frame bound");
               const wire = record(JSON.parse(text)); if (wire.type !== "agent_event") return;
-              const event = record(wire.event); const assistant = record(event.assistantMessageEvent);
-              if (event.type !== "tool_execution_start" && event.type !== "tool_execution_end" && !["text_start", "text_delta", "text_end"].includes(String(assistant.type))) return;
+              const event = sanitizedMappedEvent(wire.event);
+              if (!event) return;
               if (wire.sessionId !== binding.sessionId || events.length >= limit) throw new Error("Sanitized actual frame identity/count refused");
               events.push(event);
             } catch (error) { if (!failures.length) failures.push(error); }
@@ -282,7 +282,10 @@ export class ScriptedProviderPage {
       } };
     }, false);
     return { binding: owner.binding, drainAndVerify: async () => {
-      if (owner.failures.length || failures.length) throw new Error("Sanitized browser observation failed");
+      if (owner.failures.length || failures.length) {
+        const errors = [...owner.failures, ...failures];
+        throw new AggregateError(errors, `Sanitized browser observation failed; owner=${owner.failures.length}; collector=${failures.length}`, { cause: errors[0] });
+      }
       await app.nextFourDrain(owner.binding);
       assertSanitizedMappedEvents(events, owner.binding.sessionId);
     } };
