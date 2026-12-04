@@ -14,6 +14,7 @@ export type SettingsShellController = {
   init: () => void;
   prepareOpen: () => void;
   prepareClose: () => void;
+  setOpen: (open: boolean) => void;
   handleEscape: () => boolean;
   selectPage: (pageId: string, focus?: boolean) => void;
   setSummary: (pageId: string, summary: string) => void;
@@ -45,7 +46,7 @@ function pageTitle(button: HTMLButtonElement): string {
   return button.querySelector<HTMLElement>(".settingsNavTitle")?.textContent?.trim() || button.textContent?.trim() || "Settings";
 }
 
-export function createSettingsShell(panel: HTMLElement): SettingsShellController {
+export function createSettingsShell(panel: HTMLElement, onPageVisibilityChange?: (pageId: string | undefined) => void): SettingsShellController {
   const elements: SettingsShellElements = {
     panel,
     navigation: requiredWithin(panel, "#settingsNavigation"),
@@ -68,6 +69,20 @@ export function createSettingsShell(panel: HTMLElement): SettingsShellController
   let selectedId = entries.find((entry) => entry.button.getAttribute("aria-current") === "page")?.id || entries[0].id;
   let showingMobileDetail = false;
   let activeScope: "preferences" | "system" = "preferences";
+  let open = false;
+  let visiblePage: string | undefined;
+
+  function notifyPageVisibility() {
+    const next = open && (!mobile.matches || showingMobileDetail) ? selectedId : undefined;
+    if (next === visiblePage) return;
+    visiblePage = next;
+    onPageVisibilityChange?.(next);
+  }
+
+  function setOpen(value: boolean) {
+    open = value;
+    notifyPageVisibility();
+  }
 
   function updateMobilePresentation() {
     const showBack = mobile.matches && showingMobileDetail;
@@ -75,6 +90,7 @@ export function createSettingsShell(panel: HTMLElement): SettingsShellController
     elements.backButton.hidden = !showBack;
     const scopeLabel = activeScope === "system" ? "System" : "Preferences";
     elements.mobileTitle.textContent = showBack ? entriesById.get(selectedId)?.title || scopeLabel : scopeLabel;
+    notifyPageVisibility();
   }
 
   function applySelection(pageId: string, focus = false) {
@@ -225,6 +241,7 @@ export function createSettingsShell(panel: HTMLElement): SettingsShellController
     init,
     prepareOpen,
     prepareClose,
+    setOpen,
     handleEscape,
     selectPage: applySelection,
     setSummary,
