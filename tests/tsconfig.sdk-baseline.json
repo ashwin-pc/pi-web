@@ -43,6 +43,7 @@
     "e2e/sdk-provider-error-tree-bindings.spec.ts",
     "e2e/sdk-tree-message-actions-bindings.spec.ts",
     "e2e/sdk-streaming-reveal-bindings.spec.ts",
+    "e2e/sdk-historical-reveal-bindings.spec.ts",
     "e2e/sdk-attachment-bindings.spec.ts",
     "e2e/sdk-next-four-bindings.spec.ts",
     "e2e/sdk-session-defaults-bindings.spec.ts"
