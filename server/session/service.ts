@@ -45,6 +45,7 @@ import { branchMessages, sessionsReadTail, truncateSessionText, type SessionRead
 import { agentMessage, type AgentMessageInput } from "./agentMessages.js";
 import {
   conversationTreeForSession,
+  entryMessage,
   getSessionSlashCommands,
   isAssistantAbortedMessage,
   isAssistantFailureMessage,
@@ -54,6 +55,7 @@ import {
   textFromContent,
   toolCallName,
   sessionStats,
+  simplifyMessage,
   simplifyModel,
 } from "./projection.js";
 
@@ -199,10 +201,15 @@ function textForTail(value: string, limit: number, compact: boolean) {
 
 function textReference(entry: unknown, compact: boolean): SessionReadText | undefined {
   const record = entry && typeof entry === "object" ? entry as Record<string, unknown> : undefined;
-  if (!record || record.type !== "message" || !isSessionReferenceId(record.id) || !record.message || typeof record.message !== "object") return undefined;
-  const message = record.message as Record<string, unknown>;
+  if (!record || !isSessionReferenceId(record.id)) return undefined;
+  const message = entryMessage(record) as Record<string, unknown> | undefined;
+  if (!message || typeof message !== "object") return undefined;
   const role = typeof message.role === "string" ? message.role : "unknown";
-  const text = textForTail(textFromContent(message.content), role === "assistant" ? 700 : role === "toolResult" ? 200 : 400, compact);
+  const custom = role === "custom" ? simplifyMessage(message) : undefined;
+  if (role === "custom" && !custom) return undefined;
+  // Custom DTO text retains the original SDK envelope, not presentation.body.
+  // Keep existing raw text/attachment handling for all other message roles.
+  const text = textForTail(custom ? custom.text || "" : textFromContent(message.content), role === "assistant" ? 700 : role === "toolResult" ? 200 : 400, compact);
   if (role === "assistant") {
     const lines = text.text ? [`[assistant] ${text.text}`] : [];
     for (const part of Array.isArray(message.content) ? message.content : []) {
