@@ -11,7 +11,10 @@ describe("pinned API execution bindings through the public SDK provider", () => 
     app = await ScriptedProviderHostApp.start();
     root = await app.prepareInitial("legacyAbort");
   }, 70_000);
-  afterEach(async () => { await app?.close(); app = undefined; }, 70_000);
+  afterEach(async ({ task }) => {
+    try { await app?.close(); }
+    finally { if (task.result?.state === "fail") console.error(app?.failureDiagnostics()); app = undefined; }
+  }, 70_000);
 
   it("base-5774285dab83: legacy default-session abort preserves its immediate first state", async () => {
     if (!app) throw new Error("Missing owned host");
@@ -64,7 +67,10 @@ describe("pinned history-bearing API routing bindings", () => {
     older = await app.create("routingOlder");
     await seed(older);
   }, 70_000);
-  afterEach(async () => { await app?.close(); app = undefined; }, 70_000);
+  afterEach(async ({ task }) => {
+    try { await app?.close(); }
+    finally { if (task.result?.state === "fail") console.error(app?.failureDiagnostics()); app = undefined; }
+  }, 70_000);
   function exactRoutingAttempts(): void {
     if (!app) throw new Error("Missing owned host");
     expect(app.control.attempts().map(item => ({ sessionId: item.sessionId, admitted: item.admitted, outcome: item.outcome }))).toEqual([

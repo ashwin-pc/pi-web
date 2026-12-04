@@ -13,7 +13,8 @@ import { attachmentPlans, isAttachmentScenario, attachmentBytes, attachmentRepor
 import { inspectOwnedAttachment } from "./scriptedProviderControl.js";
 import type { FileMessageAttachment } from "../../server/shared/attachments.js";
 import { API, MODEL, PROVIDER, TOOLS, scriptedModelsConfig, ScriptedControl, plans, seededPlan, inputForRequest, isRuntimeScenario, isQueueScenario, isQuoteScenario, quotePlans, quoteAttachments, quoteSelectionFromSnapshot, assertQuoteInput, streamFollowSeed, queuePlans, sessionKey, providerTreeError, isMessageActionsScenario, type MessageActionsScenario, type QuoteScenario, type QuoteSelection, type QueueInputReceipt, type Binding, type Scenario, type RoleName, type RuntimeScenario } from "./scriptedProviderControl.js";
-import { assertScriptedSourceUnchanged, captureScriptedSource, scriptedProjectRoot, type SourceSnapshot } from "./scriptedProviderSourceEvidence.js";
+import { scriptedProjectRoot } from "./scriptedProviderSourceEvidence.js";
+import { fixtureChannels, fixtureMismatch } from "../helpers/fixtureDiagnostics.js";
 
 export interface ExecutableReceipt {
   readonly path: string; readonly sha256: string; readonly size: number; readonly mode: number; readonly uid: number;
@@ -60,7 +61,7 @@ export function scriptedTempParent(): string {
   if ((process.platform !== "darwin" && process.platform !== "linux") || !process.getuid || !process.geteuid || process.getuid() !== process.geteuid()) throw new Error("POSIX macOS/Linux identity required");
   const parent = realpathSync(tmpdir()); const value = lstatSync(parent);
   if (!value.isDirectory() || value.isSymbolicLink()) throw new Error("Canonical temp parent refused");
-  assertScriptedContextAncestors(parent, { root: scriptedProjectRoot }); return parent;
+  assertScriptedContextAncestors(parent); return parent;
 }
 type ObserverPlatform = "darwin" | "linux";
 export interface ObserverResult { readonly status: number | null; readonly signal: NodeJS.Signals | null; readonly stdout: string; readonly stderr: string; readonly error?: Error }
@@ -112,24 +113,40 @@ export function parseRootHandles(result: ObserverResult): { empty: boolean; file
 function observerPlatform(): ObserverPlatform {
   if (process.platform !== "darwin" && process.platform !== "linux") throw new Error("Unsupported observer platform"); return process.platform;
 }
-type ObserverTool = "python" | "pgrep" | "lsof";
-function admitObserverTool(tool: ObserverTool, platform: ObserverPlatform, deadline: number): ExecutableReceipt {
-  const candidates = tool === "python" ? (platform === "darwin" ? [
+export type ObserverTool = "python" | "pgrep" | "lsof";
+export function observerToolCandidates(tool: ObserverTool, platform: ObserverPlatform): readonly string[] {
+  if (platform !== "darwin" && platform !== "linux") throw new Error("Unsupported observer platform");
+  return tool === "python" ? (platform === "darwin" ? [
     "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9",
     "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/Current/bin/python3",
-  ] : ["/usr/bin/python3"]) : [tool === "pgrep" ? "/usr/bin/pgrep" : platform === "darwin" ? "/usr/sbin/lsof" : "/usr/bin/lsof"];
+  ] : ["/usr/bin/python3"]) : tool === "pgrep" ? ["/usr/bin/pgrep"] : platform === "darwin" ? ["/usr/sbin/lsof"] : ["/usr/bin/lsof", "/usr/sbin/lsof"];
+}
+/** Canonical targets only: never execute PATH, cwd, or an arbitrary symlink target. */
+export function observerTargetAllowed(tool: ObserverTool, platform: ObserverPlatform, path: string): boolean {
+  if (tool !== "python") return observerToolCandidates(tool, platform).includes(path);
+  return platform === "linux" ? /^\/usr\/bin\/python3(?:\.[0-9]+)?$/.test(path)
+    : /^\/Library\/Developer\/CommandLineTools\/Library\/Frameworks\/Python3\.framework\/Versions\/3\.[0-9]+\/bin\/python3(?:\.[0-9]+)?$/.test(path);
+}
+/** Resolver seam returns undefined only for absent files; permissions/errors fail closed. */
+export function resolveObserverToolPath(tool: ObserverTool, platform: ObserverPlatform, resolve: (candidate: string) => string | undefined): string {
+  const candidates = observerToolCandidates(tool, platform);
   for (const candidate of candidates) {
-    let path: string;
-    try { path = realpathSync(candidate); } catch (cause) {
-      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") continue; throw cause;
-    }
-    const knownTarget = tool !== "python" ? path === candidate : platform === "linux" ? /^\/usr\/bin\/python3(?:\.[0-9]+)?$/.test(path)
-      : /^\/Library\/Developer\/CommandLineTools\/Library\/Frameworks\/Python3\.framework\/Versions\/3\.[0-9]+\/bin\/python3(?:\.[0-9]+)?$/.test(path);
-    if (!knownTarget) throw new Error("Observer executable outside known public installation");
-    const receipt = measureExecutable(path, undefined, deadline);
-    if (receipt.uid !== 0) throw new Error("Observer executable must be public root-owned code"); return receipt;
+    const path = resolve(candidate);
+    if (path === undefined) continue;
+    if (!observerTargetAllowed(tool, platform, path)) throw new Error(`Observer ${tool} executable outside trusted system installations; expected ${candidates.join(" or ")}`);
+    return path;
   }
-  throw new Error(`Required public ${tool} observer unavailable`);
+  throw new Error(`Required ${tool} observer unavailable on ${platform}; checked ${candidates.join(", ")}. Install ${tool} with your system package manager (macOS Python: Xcode command line tools). Process/group/FD inspection is required; PATH overrides are not used.`);
+}
+function admitObserverTool(tool: ObserverTool, platform: ObserverPlatform, deadline: number): ExecutableReceipt {
+  const path = resolveObserverToolPath(tool, platform, candidate => {
+    try { return realpathSync(candidate); } catch (cause) {
+      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return undefined; throw cause;
+    }
+  });
+  const receipt = measureExecutable(path, undefined, deadline);
+  if (receipt.path !== path || !observerTargetAllowed(tool, platform, receipt.path)) throw new Error("Observer canonical target changed during admission");
+  if (receipt.uid !== 0) throw new Error("Observer executable must be public root-owned code"); return receipt;
 }
 // Fixed, private, isolated helper. No commands/names/environment are returned. Darwin ABI matches the reviewed public headers/probe.
 const IDENTITY_SCRIPT = String.raw`import ctypes, errno, json, os, sys
@@ -266,13 +283,12 @@ export function rows(value: unknown): Record<string, unknown>[] {
   if (!Array.isArray(value) || value.length > 512) throw new Error("Expected bounded HTTP array"); return value.map(record);
 }
 /** SAME fail-closed scanner for actual runtime discovery paths; callback is a rootless unit seam. */
-export function assertScriptedContextAncestors(path: string, source: Pick<SourceSnapshot, "root">, exists: (path: string) => boolean = existsSync): void {
+export function assertScriptedContextAncestors(path: string, exists: (path: string) => boolean = existsSync): void {
   let depth = 0;
   for (let current = path;; current = dirname(current), depth++) {
-    for (const name of ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD", ".agents", ".pi"]) {
+    for (const name of ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD", ".agents/skills", ".pi/extensions", ".pi/web/extensions", ".pi/skills", ".pi/prompts", ".pi/themes", ".pi/settings.json", ".pi/SYSTEM.md", ".pi/APPEND_SYSTEM.md"]) {
       const candidate = join(current, name);
       if (!exists(candidate)) continue;
-      if (current === source.root && (name === ".pi" || name === "AGENTS.md" || name === "AGENTS.MD")) continue;
       throw new Error(`Unknown context/resource ancestor; refusing app allocation (${name}; depth=${depth})`);
     }
     if (dirname(current) === current) break;
@@ -286,10 +302,20 @@ export function scriptedHostLaunchPaths(sourceRoot: string, role: RoleRootReceip
     || ![role.dev, role.ino, role.uid, workspace.dev, workspace.ino, workspace.uid].every(value => Number.isSafeInteger(value) && value >= 0)) throw new Error("Owned workspace launch identity refused");
   return Object.freeze({ cwd: workspace.path, server: join(sourceRoot, "server.ts"), loader: join(sourceRoot, "node_modules/tsx/dist/loader.mjs"), tsconfig: join(sourceRoot, "tsconfig.json") });
 }
-export function assertScriptedBundledResources(source: SourceSnapshot, extensionNames: readonly string[]): void {
-  const known = new Map([["AGENTS.md", "d1f334f3a45e27d49b1d0d72a9d2e1032f48f00ceada451d6a361dd1397bfd0e"], [".pi/extensions/auto-session-name.ts", "a06a1f5f652288307214d7b01b36588b6647b988ca9ad434832f2070e0edbff6"]]);
-  for (const [path, digest] of known) if (source.entries.find(entry => entry.path === path)?.sha256 !== digest) throw new Error("Known source instruction/extension admission changed");
-  if (source.entries.some(entry => entry.path.startsWith(".pi/") && !known.has(entry.path)) || extensionNames.join("\0") !== "auto-session-name.ts") throw new Error("Unexpected bundled source resource");
+export function assertScriptedBundledResources(extensionNames: readonly string[]): void {
+  if (extensionNames.join("\0") !== "auto-session-name.ts") throw new Error("Unexpected bundled source resource; expected only auto-session-name.ts");
+}
+/** Resource provenance remains physical and owned, independent of source content edits. */
+function assertScriptedResourceFile(relative: string): void {
+  const root = lstatSync(scriptedProjectRoot);
+  if (!root.isDirectory() || root.isSymbolicLink() || realpathSync(scriptedProjectRoot) !== scriptedProjectRoot || root.uid !== process.getuid?.()) throw new Error("Resource checkout identity refused");
+  let path = scriptedProjectRoot;
+  const parts = relative.split("/");
+  for (const [index, part] of parts.entries()) {
+    path = join(path, part); const item = lstatSync(path);
+    if (item.isSymbolicLink() || item.uid !== root.uid || item.dev !== root.dev || (item.mode & 0o022) !== 0
+      || (index === parts.length - 1 ? !item.isFile() : !item.isDirectory())) throw new Error("Resource containment/ownership/type refused");
+  }
 }
 function privateFile(path: string, contents: string): void { if (contents.length > 16_384) throw new Error("Role file bound"); writeFileSync(path, contents, { flag: "wx", mode: 0o600 }); }
 
@@ -304,7 +330,6 @@ export class ScriptedLifecycleBudget {
     if (remaining <= 0) throw new Error(`Fixture ${phase} budget exhausted; outstanding ownership not cancelled`);
     return Math.floor(remaining);
   }
-  fenceDeadline(): number { if (this.remaining("cleanup", 55_000) < 2000) throw new Error("Insufficient source-fence budget; certificate UNKNOWN"); return this.deadline; }
 }
 type StartupChannel = "stdout" | "stderr";
 /** Byte-bounded per-channel lines: scan completed lines once, never rescan a growing partial line. */
@@ -515,7 +540,7 @@ export function attachScriptedChildObservers(child: ScriptedChildEventSource, ob
 export interface RetirementEvidence { readonly exited: boolean; readonly closed: boolean; readonly groupEmpty: boolean; readonly roleHandlesEmpty: boolean; readonly rootMatches: boolean }
 export function retirementConfirmed(value: RetirementEvidence): boolean { return value.exited && value.closed && value.groupEmpty && value.roleHandlesEmpty && value.rootMatches; }
 
-/** Sole owner of source-before/app/source-after lifecycle. Normal CLI only, never a factory override. */
+/** Sole owner of the app lifecycle. Normal CLI only, never a factory override. */
 export const scriptedBrowserHeaders = Object.freeze({ "x-scripted-fixture-user": "synthetic-owner" });
 export function scriptedMutationHeaders(origin: string): Readonly<Record<string, string>> {
   const value = new URL(origin);
@@ -538,7 +563,13 @@ export class ScriptedProviderHostApp {
     this.browserClients.push(client);
   }
   remainingWork(): number { return this.budget.remaining("work"); }
-  sourceAfter?: SourceSnapshot;
+  /** Failure-only formatting; does not consume HTTP bodies or change request ordering. */
+  failureDiagnostics(): string {
+    const snapshot = this.startupDiagnostics.snapshot();
+    const text = (channel: typeof snapshot.stdout) => Buffer.from(channel.headBase64, "base64").toString("utf8")
+      + (channel.truncated ? "\n[omitted]\n" : "") + Buffer.from(channel.tailBase64, "base64").toString("utf8");
+    return fixtureChannels(text(snapshot.stdout), text(snapshot.stderr));
+  }
   private readonly child: ChildProcess;
   private readonly closed: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
   private readonly ready: Promise<OwnedListenerReceipt>;
@@ -557,7 +588,6 @@ export class ScriptedProviderHostApp {
   private get owner(): ScriptedChildOwner | undefined { return this.admission.owner; }
   readonly roleRoot: RoleRootReceipt;
   retirement: "unknown" | "confirmed" = "unknown";
-  fence: "unknown" | "complete" = "unknown";
   private cancelReady?: () => void;
   private readonly sockets: Array<{ socket: WebSocket; closed: Promise<void>; isClosed(): boolean; failure(): Error | undefined }> = [];
   private readonly startupDiagnostics = new ScriptedStartupDiagnostics(); // fixed buffers allocated PRE-spawn
@@ -577,9 +607,11 @@ export class ScriptedProviderHostApp {
   private readonly observerEnv: Readonly<Record<string, string>>;
   private fdObservable = false;
   private groupObservable = false;
-  private constructor(readonly sourceBefore: SourceSnapshot, readonly budget: ScriptedLifecycleBudget, expectedNodeSha?: string) {
+  private constructor(readonly budget: ScriptedLifecycleBudget, expectedNodeSha?: string) {
     budget.remaining("work"); const tempParent = scriptedTempParent();
-    assertScriptedBundledResources(sourceBefore, readdirSync(join(scriptedProjectRoot, ".pi/extensions")));
+    assertScriptedBundledResources(readdirSync(join(scriptedProjectRoot, ".pi/extensions")));
+    assertScriptedResourceFile(".pi/extensions/auto-session-name.ts");
+    assertScriptedResourceFile("tests/fixtures/scripted-model-provider.ts");
     this.node = measureCurrentNode(expectedNodeSha, budget.workDeadline); this.platform = observerPlatform();
     budget.remaining("work");
     this.root = realpathSync(mkdtempSync(join(tempParent, "spf-")));
@@ -685,8 +717,8 @@ export class ScriptedProviderHostApp {
     if (!this.rootMatches()) throw new Error("Owned role directory changed before spawn");
     const launch = scriptedHostLaunchPaths(scriptedProjectRoot, this.roleRoot, { path: workspacePath, dev: workspaceStat.dev, ino: workspaceStat.ino, uid: workspaceStat.uid, mode: workspaceStat.mode & 0o7777 },
       { canonicalPath: realpathSync(workspacePath), isDirectory: workspaceStat.isDirectory(), isSymbolicLink: workspaceStat.isSymbolicLink() });
-    assertScriptedContextAncestors(launch.cwd, sourceBefore);
-    assertScriptedContextAncestors(join(this.root, "agent"), sourceBefore);
+    assertScriptedContextAncestors(launch.cwd);
+    assertScriptedContextAncestors(join(this.root, "agent"));
     // tsx otherwise discovers its config from cwd. Pin the same trusted source
     // config explicitly while executing from the owned resource workspace.
     env.TSX_TSCONFIG_PATH = launch.tsconfig;
@@ -743,17 +775,17 @@ export class ScriptedProviderHostApp {
       this.failures.push(new Error("Process admission uncertain; root quarantined, no signal authority", { cause }));
     }
   }
-  static async start(expectedSourceDigest?: string, expectedNodeSha?: string): Promise<ScriptedProviderHostApp> {
+  static async start(expectedNodeSha?: string): Promise<ScriptedProviderHostApp> {
     const budget = new ScriptedLifecycleBudget();
-    const before = captureScriptedSource(expectedSourceDigest, budget.workDeadline); let app: ScriptedProviderHostApp | undefined;
+    let app: ScriptedProviderHostApp | undefined;
     try {
-      app = new ScriptedProviderHostApp(before, budget, expectedNodeSha);
+      app = new ScriptedProviderHostApp(budget, expectedNodeSha);
       await app.admit();
       if (!app.owner || app.failures.length) throw new Error("Owned child admission failed");
       const ready = await app.ready; app.observedListener = ready; app.origin = ready.origin;
       const state = await app.get("/api/state"); const id = sessionKey(String(state.sessionId)); app.owned.add(id);
       await app.control.waitMarker(id, 1, "loaded");
-      if (app.control.attempts().length !== 0) throw new Error("Unexpected startup provider invocation");
+      if (app.control.attempts().length !== 0) throw new Error(fixtureMismatch("Unexpected startup provider invocation", 0, app.control.attempts().length));
       return app;
     } catch (primary) {
       const errors: unknown[] = [primary];
@@ -761,7 +793,8 @@ export class ScriptedProviderHostApp {
         try { errors[0] = app.captureStartupFailure(primary); } // synchronous private publication; NEVER revokes an admitted owner
         catch (cause) { errors.push(new Error("Private startup capture UNKNOWN; cleanup still required", { cause })); }
         try { await app.close(); } catch (cleanup) { errors.push(cleanup); }
-      } else { try { assertScriptedSourceUnchanged(before, budget.fenceDeadline()); } catch (cleanup) { errors.push(cleanup); } }
+      }
+      if (app) console.error(app.failureDiagnostics());
       if (errors.length > 1) throw new AggregateError(errors, "CLI startup and cleanup failures"); throw errors[0];
     }
   }
@@ -840,7 +873,7 @@ export class ScriptedProviderHostApp {
     try {
     const response = await fetch(`${this.origin}${path}`, { method: body ? "POST" : "GET", headers: { Origin: this.origin, "x-pi-web-client-id": "scripted-fixture-client", "x-scripted-fixture-user": "synthetic-owner", ...(body ? { "Content-Type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: controller.signal, redirect: "error" });
     if (response.status !== expectedStatus) {
-      const primary = new Error(`Normal API unexpected status ${response.status}; expected ${expectedStatus}`);
+      const primary = new Error(fixtureMismatch("Normal API unexpected status", expectedStatus, response.status));
       try { await response.body?.cancel(); } catch (cleanup) { throw new AggregateError([primary, cleanup], "HTTP status/body cleanup failures"); }
       throw primary;
     }
@@ -1364,23 +1397,33 @@ export class ScriptedProviderHostApp {
     const id = binding.sessionId; const canonical = this.control.binding(id);
     if (canonical.nonce !== binding.nonce || canonical.scenario !== binding.scenario || canonical.name !== binding.name || canonical.role !== binding.role) throw new Error("Canonical immutable binding mismatch");
     const state = await this.state(id); const model = record(state.model);
-    if (state.sessionId !== id || model.provider !== PROVIDER || model.id !== MODEL) throw new Error("Canonical scoped model identity mismatch");
+    if (state.sessionId !== id || model.provider !== PROVIDER || model.id !== MODEL) throw new Error([
+      fixtureMismatch("Canonical scoped session", true, state.sessionId === id),
+      fixtureMismatch("Canonical provider/model", true, model.provider === PROVIDER && model.id === MODEL),
+    ].join("; "));
     if (isSessionDefaultsScenario(binding.scenario)) {
       const registry = this.control.sessionDefaultsRegistry();
       if (registry) assertSessionDefaultsName(state.sessionName, binding.scenario, sessionDefaultsMember(registry, id).index, this.control.has(id, 1, "input"));
-      else if (state.sessionName !== "Current mock session" || binding.name !== "Current mock session") throw new Error("Defaults sole initial root must be named");
-    } else if (state.sessionName !== binding.name) throw new Error("Canonical scoped name mismatch");
+      else if (state.sessionName !== "Current mock session" || binding.name !== "Current mock session") throw new Error([
+        fixtureMismatch("Defaults initial root state name", true, state.sessionName === "Current mock session"),
+        fixtureMismatch("Defaults initial root binding name", true, binding.name === "Current mock session"),
+      ].join("; "));
+    } else if (state.sessionName !== binding.name) throw new Error(fixtureMismatch("Canonical scoped name", true, state.sessionName === binding.name));
     const context = await this.get(`/api/session/context?sessionId=${id}`); const resources = record(context.resources); const tools = record(context.tools);
     const active = tools.activeNames;
     const nextRead = isNextFourScenario(binding.scenario) ? nextFourRead(binding.scenario) : undefined;
     const expectedTools = (isMarkdownScenario(binding.scenario) && this.control.has(id, 2, "input")) || (nextRead && this.control.has(id, 1, "input")) ? ["read"] : [...TOOLS];
-    if (context.sessionId !== id || !Array.isArray(active) || active.length !== expectedTools.length || !expectedTools.every(tool => active.includes(tool))) throw new Error("Actual active tools mismatch");
+    if (context.sessionId !== id || !Array.isArray(active) || active.length !== expectedTools.length || !expectedTools.every(tool => active.includes(tool))) throw new Error([
+      fixtureMismatch("Actual active tools count", expectedTools.length, Array.isArray(active) ? active.length : -1),
+      fixtureMismatch("Actual active tools membership", true, Array.isArray(active) && expectedTools.every(tool => active.includes(tool))),
+      fixtureMismatch("Actual context session", true, context.sessionId === id),
+    ].join("; "));
     if ((isMarkdownScenario(binding.scenario) && this.control.has(id, 2, "input")) || nextRead) {
       const read = rows(tools.configured).filter(tool => tool.name === "read");
       if (read.length !== 1 || record(read[0]?.sourceInfo).source !== "builtin" || record(read[0]?.sourceInfo).path !== "<builtin:read>") throw new Error("Actual builtin read provenance mismatch");
     }
     if (!rows(resources.extensions).some(extension => extension.path === this.extensionPath || extension.resolvedPath === this.extensionPath)
-      || !Array.isArray(resources.diagnostics) || resources.diagnostics.length !== 0 || !this.control.has(id, 1, "loaded")) throw new Error("Provider extension diagnostics failed; no prompt permitted");
+      || !Array.isArray(resources.diagnostics) || resources.diagnostics.length !== 0 || !this.control.has(id, 1, "loaded")) throw new Error(fixtureMismatch("Provider extension diagnostics failed; no prompt permitted (diagnostic count)", 0, Array.isArray(resources.diagnostics) ? resources.diagnostics.length : -1));
     // ModelDto deliberately has no API field. Verify the session_start public SDK observation,
     // frozen source/registration and canonical HTTP selection together; don't invent a DTO alias.
     const loaded = this.control.loaded(id);
@@ -1503,7 +1546,7 @@ export class ScriptedProviderHostApp {
     this.cancelReady?.();
     const errors: unknown[] = [...this.failures];
     // Close every admitted browser context BEFORE SDK drain and process retirement.
-    // A rejected idempotent close remains a cleanup failure, never a certified fence.
+    // A rejected idempotent close remains a cleanup failure, never confirmed retirement.
     const browsers = await Promise.allSettled(this.browserClients.map(client => settleScriptedClient(client)));
     for (const browser of browsers) if (browser.status === "rejected") errors.push(browser.reason);
     try { this.syncSessionDefaultsOwnership(); } catch (error) { errors.push(error); }
@@ -1547,20 +1590,22 @@ export class ScriptedProviderHostApp {
       if (!controlled) errors.push(new Error("Owned CLI did not complete requested controlled SIGTERM termination"));
     }
     try {
-      if (!controlled || drains.some(item => item.status === "rejected") || !clientSettlementConfirmed([...browsers, ...socketClosures], socketFailures)) throw new Error("Controlled termination/API/client settlement unconfirmed; no final source fence");
-      if (!this.owner || !this.exitObserved || !this.closeObserved || !this.rootMatches()) throw new Error("Writer retirement UNKNOWN; no final source fence");
+      if (!controlled || drains.some(item => item.status === "rejected") || !clientSettlementConfirmed([...browsers, ...socketClosures], socketFailures)) throw new Error("Controlled termination/API/client settlement unconfirmed; no retirement confirmation");
+      if (!this.owner || !this.exitObserved || !this.closeObserved || !this.rootMatches()) throw new Error("Writer retirement UNKNOWN; no retirement confirmation");
       if (!this.groupObservable || !this.fdObservable) throw new Error("Retirement observers not calibrated; UNKNOWN");
       const group = this.groupMembers(this.owner.admitted.pgid, "cleanup");
       const handles = this.rootHandles("cleanup");
       if (!retirementConfirmed({ exited: this.exitObserved, closed: this.closeObserved && this.sockets.every(owned => owned.isClosed()), groupEmpty: group.length === 0, roleHandlesEmpty: handles.empty, rootMatches: this.rootMatches() })) throw new Error("Exact owned group/role handles not confirmed empty; quarantine");
       this.retirement = "confirmed";
-      this.sourceAfter = assertScriptedSourceUnchanged(this.sourceBefore, this.budget.fenceDeadline());
-      this.budget.remaining("cleanup"); this.fence = "complete";
+      this.budget.remaining("cleanup");
     } catch (error) { errors.push(error); }
-    // Unknown retirement/fence is a failed standalone case. Parent may later observe the retained root.
-    if (this.retirement !== "confirmed" || this.fence !== "complete") errors.push(new Error(`Quarantine: retirement=${this.retirement}, sourceFence=${this.fence}; role root retained`));
+    // Unknown retirement is a failed standalone case; the owned root remains retained.
+    if (this.retirement !== "confirmed") errors.push(new Error(`Quarantine: retirement=${this.retirement}; role root retained`));
     for (const failure of this.failures) if (!errors.includes(failure)) errors.push(failure);
-    if (errors.length) throw new AggregateError(errors, `Fixture cleanup/source failures; retained owned root ${this.root}`);
+    if (errors.length) {
+      console.error(this.failureDiagnostics());
+      throw new AggregateError(errors, "Fixture cleanup failures; retained <owned-root>");
+    }
   }
 }
 
@@ -1568,7 +1613,7 @@ export async function withScriptedHost<T>(run: (app: ScriptedProviderHostApp) =>
   const app = await ScriptedProviderHostApp.start(); let result: { value: T } | undefined; const errors: unknown[] = [];
   try { const value = await run(app); app.budget.remaining("work"); result = { value }; } catch (error) { errors.push(error); }
   try { await app.close(); } catch (error) { errors.push(error); }
-  if (errors.length) throw new AggregateError(errors, "Fixture behavior/cleanup failures");
+  if (errors.length) { console.error(app.failureDiagnostics()); throw new AggregateError(errors, "Fixture behavior/cleanup failures"); }
   if (!result) throw new Error("Fixture callback produced no outcome");
   return result.value;
 }

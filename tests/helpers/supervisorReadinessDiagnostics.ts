@@ -1,4 +1,5 @@
 import type { Readable } from "node:stream";
+import { fixtureChannels } from "./fixtureDiagnostics.js";
 
 const CAP = 8 * 1024;
 const MARKERS = ["EADDRINUSE", "ERR_MODULE_NOT_FOUND"] as const;
@@ -113,5 +114,7 @@ export function readinessSnapshot(child: ReadinessChild) {
 }
 export function readinessSummary(child: ReadinessChild): string {
   const summary = JSON.stringify(readinessSnapshot(child));
-  return Buffer.byteLength(summary, "utf8") <= 2048 ? summary : '{"diagnostic":"SUMMARY_OVERFLOW"}';
+  const capture = state(child);
+  const metadata = Buffer.byteLength(summary, "utf8") <= 2048 ? summary : '{"diagnostic":"SUMMARY_OVERFLOW"}';
+  return `${metadata}\n${fixtureChannels(capture.stdout.tail.toString("utf8"), capture.stderr.tail.toString("utf8"))}`;
 }
