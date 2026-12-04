@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { plans, inputForRequest, maximumRequests, isClosedCommandScenario } from "./fixtures/scriptedProviderControl.js";
 import { attachmentReportInput, attachmentReportOutput } from "./fixtures/scriptedProviderAttachments.js";
 import { artifactPlan, isArtifactScenario, assertArtifactInput, assertArtifactContext, imageArtifactFiles,
-  assertImageArtifactInput, assertImageArtifactContext, assertImageArtifactResponse, assertReportArtifactResponse, assertReportArtifactResources } from "./fixtures/scriptedProviderImageArtifact.js";
+  assertImageArtifactInput, assertImageArtifactContext, assertImageArtifactResponse, assertReportArtifactResponse, assertReportArtifactResources, reportArtifactRouteFacts } from "./fixtures/scriptedProviderImageArtifact.js";
 
 // Rootless finite policy/data only: no filesystem, app, SDK or browser allocations.
 describe("single-prompt owned report artifact", () => {
@@ -42,22 +42,42 @@ describe("single-prompt owned report artifact", () => {
     expect(() => assertReportArtifactResources("report", ["png" as never])).toThrow();
     expect(() => assertReportArtifactResources("arbitrary" as never, ["report"])).toThrow();
   });
-  it("validates exact existing report/HTML bytes, native scoped actual SID, HTTP status and MIME", () => {
+  it("preserves actual-session report GET/header/full-byte proof for every retained response", () => {
     const origin = "http://127.0.0.1:12345"; const id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
-    expect(() => assertReportArtifactResponse("png" as never, origin, id, "", 200, "image/png", new Uint8Array())).toThrow();
-    for (const resource of ["report", "html"] as const) {
-      const name = resource === "report" ? "report.md" : "preview.html";
-      const mime = resource === "report" ? "text/markdown" : "text/html";
-      const bytes = imageArtifactFiles().find(file => file.name === name)!.bytes;
-      const url = `${origin}/api/session-artifacts/${id}/${name}`;
-      expect(() => assertReportArtifactResponse(resource, origin, id, url, 200, `${mime}; charset=utf-8`, bytes)).not.toThrow();
-      for (const foreign of [url.replace(id, "mock-current"), url.replace("12345", "12346"), url + "?sessionId=foreign", `${origin}/api/artifacts/${name}`]) {
-        expect(() => assertReportArtifactResponse(resource, origin, id, foreign, 200, mime, bytes)).toThrow();
-      }
-      expect(() => assertReportArtifactResponse(resource, origin, id, url, 404, mime, bytes)).toThrow();
-      expect(() => assertReportArtifactResponse(resource, origin, id, url, 200, "image/png", bytes)).toThrow();
-      expect(() => assertReportArtifactResponse(resource, origin, id, url, 200, mime, Buffer.from("substituted"))).toThrow();
-      expect(() => assertImageArtifactResponse(origin, id, url, 200, mime, bytes)).toThrow();
+    const bytes = imageArtifactFiles().find(file => file.name === "report.md")!.bytes;
+    const url = `${origin}/api/session-artifacts/${id}/report.md`;
+    const proof = { policy: "ActualSessionScopedReportBody" as const, method: "GET", url, status: 200, mediaType: "text/markdown; charset=utf-8", bytes };
+    expect(() => assertReportArtifactResponse(origin, id, proof)).not.toThrow();
+    expect(reportArtifactRouteFacts("report", origin, id, url)).toEqual({ policy: "ActualSessionScopedReportBody", actualSessionScoped: true, appWorkspaceUnscoped: false, routeMatches: true });
+    for (const foreign of [url.replace(id, "mock-current"), url.replace(id, "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee"), url.replace("12345", "12346"), url + "?sessionId=foreign", `${origin}/api/artifacts/report.md`]) {
+      expect(() => assertReportArtifactResponse(origin, id, { ...proof, url: foreign })).toThrow();
     }
+    for (const bad of [{ status: 404 }, { method: "POST" }, { mediaType: "text/html" }, { bytes: Buffer.from("substituted") }, { bytes: new Uint8Array() }]) {
+      expect(() => assertReportArtifactResponse(origin, id, { ...proof, ...bad })).toThrow();
+    }
+    expect(() => assertReportArtifactResponse(origin, id, { ...proof, bytes: undefined } as never)).toThrow();
+    // Repeated reports are not deduplicated: a later changed body must still fail.
+    assertReportArtifactResponse(origin, id, proof);
+    expect(() => assertReportArtifactResponse(origin, id, { ...proof, bytes: Buffer.from("changed later report") })).toThrow();
+    expect(() => assertImageArtifactResponse(origin, id, url, 200, proof.mediaType, bytes)).toThrow();
+  });
+  it("admits only exact app-workspace HTML headers and never claims completed HTML body bytes", () => {
+    const origin = "http://127.0.0.1:12345"; const id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    const url = `${origin}/api/artifacts/preview.html`;
+    const proof = { policy: "AppWorkspaceUnscopedHtmlHeaders" as const, method: "GET", url, status: 200, mediaType: "text/html; charset=utf-8" };
+    expect(() => assertReportArtifactResponse(origin, id, proof)).not.toThrow();
+    expect(reportArtifactRouteFacts("html", origin, id, url)).toEqual({ policy: "AppWorkspaceUnscopedHtmlHeaders", actualSessionScoped: false, appWorkspaceUnscoped: true, routeMatches: true });
+    const scoped = `${origin}/api/session-artifacts/${id}/preview.html`;
+    expect(reportArtifactRouteFacts("html", origin, id, scoped)).toEqual({ policy: "AppWorkspaceUnscopedHtmlHeaders", actualSessionScoped: true, appWorkspaceUnscoped: false, routeMatches: false });
+    for (const foreign of [scoped, scoped.replace(id, "mock-current"), url + "?", url + "?sessionId=" + id, url + "#preview", url.replace("12345", "12346"), `${origin}/api/artifacts/report.md`, `${origin}/api/artifacts/other.html`, `${origin}/preview.html`]) {
+      expect(() => assertReportArtifactResponse(origin, id, { ...proof, url: foreign })).toThrow();
+    }
+    for (const bad of [{ status: 404 }, { status: 500 }, { method: "POST" }, { method: "HEAD" }, { mediaType: "text/markdown" }, { mediaType: "" }]) {
+      expect(() => assertReportArtifactResponse(origin, id, { ...proof, ...bad })).toThrow();
+    }
+    expect(() => assertReportArtifactResponse(origin, id, { ...proof, bytes: imageArtifactFiles().find(file => file.name === "preview.html")!.bytes } as never)).toThrow("not part");
+    expect(() => assertReportArtifactResponse(origin, id, { ...proof, policy: "skip-body" } as never)).toThrow("Unknown");
+    expect(() => reportArtifactRouteFacts("other" as never, origin, id, url)).toThrow();
+    expect(() => assertReportArtifactResponse(origin, id, { ...proof, policy: "ActualSessionScopedReportBody" } as never)).toThrow();
   });
 });

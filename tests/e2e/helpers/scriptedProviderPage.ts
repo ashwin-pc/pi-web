@@ -9,24 +9,27 @@ import { isRevealScenario, assertRevealMappedEvents, type RevealScenario } from 
 
 import { attachmentPlans, isAttachmentScenario, type AttachmentBrowserScenario } from "../../fixtures/scriptedProviderAttachments.js";
 import { isNextFourScenario, type NextFourScenario } from "../../fixtures/scriptedProviderNextFour.js";
-import { assertImageArtifactResponse, assertReportArtifactResponse, assertReportArtifactResources, type ReportArtifactResources, type ReportArtifactResource } from "../../fixtures/scriptedProviderImageArtifact.js";
+import { assertImageArtifactResponse, assertReportArtifactResponse, assertReportArtifactResources, reportArtifactRouteFacts, type ReportArtifactProofPolicy, type ReportArtifactResources, type ReportArtifactResource } from "../../fixtures/scriptedProviderImageArtifact.js";
 import type { SessionDefaultsScenario } from "../../fixtures/scriptedProviderSessionDefaults.js";
 
 export type LegacyBrowserSettings = "stop" | "markdown" | "reset-only" | "quotes" | "attachment-preview" | "session-defaults";
 
 interface ReportReceiveRow {
   index: number; resource: ReportArtifactResource; status: number;
-  mime: "markdown" | "html" | "other" | "missing"; get: boolean; canonicalUrl: boolean;
+  mime: "markdown" | "html" | "other" | "missing"; get: boolean;
+  policy: ReportArtifactProofPolicy; routeMatches: boolean; actualSessionScoped: boolean; appWorkspaceUnscoped: boolean;
   finishedObserved: boolean; failedObserved: boolean;
-  body: "not-started" | "pending" | "resolved" | "rejected";
+  body: "not-started" | "pending" | "resolved" | "rejected" | "not-required-by-contract";
 }
 interface ReportReceiveLedger {
-  phase: "observing" | "host-drain" | "resource-check" | "body-read" | "byte-check" | "done";
+  phase: "observing" | "host-drain" | "resource-check" | "body-read" | "byte-check" | "header-check" | "done";
   observedCapped9: number; overflow: boolean; currentAwait: number | null; lastCompleted: number | null;
   rows: ReportReceiveRow[];
 }
 const reportReceiveLedgers = new WeakMap<Page, ReportReceiveLedger>();
-/** Synchronous pre-close snapshot: fresh closed scalar data, no native handles. */
+/** Snapshot before OUR close, not necessarily before Playwright timeout closure.
+ * False lifecycle flags mean NOT OBSERVED; HTML header proof claims no body completion.
+ * Fresh closed scalar data only, no native handles. */
 export function reportReceiveBeforeClose(page: Page): ReportReceiveLedger | undefined {
   const ledger = reportReceiveLedgers.get(page);
   return ledger ? { ...ledger, rows: ledger.rows.map(row => ({ ...row })) } : undefined;
@@ -143,11 +146,11 @@ export class ScriptedProviderPage {
           if (responses.length >= 8) { overflow = true; ledger.overflow = true; return; }
           const media = (response.headers()["content-type"] ?? "").split(";")[0]?.trim().toLowerCase();
           const status = response.status(); const request = response.request();
-          const filename = resource === "report" ? "report.md" : "preview.html";
+          const route = reportArtifactRouteFacts(resource, app.listenerReceipt.origin, binding.sessionId, response.url());
           const row: ReportReceiveRow = { index: responses.length, resource, status: Number.isInteger(status) && status >= 0 && status <= 599 ? status : -1,
             mime: media === "text/markdown" ? "markdown" : media === "text/html" ? "html" : media ? "other" : "missing",
-            get: request.method() === "GET", canonicalUrl: response.url() === `${app.listenerReceipt.origin}/api/session-artifacts/${encodeURIComponent(binding.sessionId)}/${filename}`,
-            finishedObserved: false, failedObserved: false, body: "not-started" };
+            get: request.method() === "GET", ...route,
+            finishedObserved: false, failedObserved: false, body: resource === "html" ? "not-required-by-contract" : "not-started" };
           ledger.rows.push(row); requests.set(request, row);
           responses.push({ resource, response, row }); // No body read before original UI oracles.
         });
@@ -160,15 +163,27 @@ export class ScriptedProviderPage {
       if (overflow) throw new Error("Finite report response observation bound");
       assertReportArtifactResources(expectedResources, responses.map(item => item.resource));
       for (const { resource, response, row } of responses) {
-        if (response.request().method() !== "GET") throw new Error("Report artifact must be a native GET");
-        // Same sequential body-read point, after Host drain and old UI oracles.
+        const method = response.request().method();
+        if (resource === "report" && method !== "GET") throw new Error("Report artifact must be a native GET");
         const url = response.url(); const status = response.status(); const media = response.headers()["content-type"] ?? "";
+        if (resource === "html") {
+          ledger.phase = "header-check";
+          try {
+            assertReportArtifactResponse(app.listenerReceipt.origin, owner.binding.sessionId,
+              { policy: "AppWorkspaceUnscopedHtmlHeaders", method, url, status, mediaType: media });
+          } catch (cause) { throw new Error(`Report header check failed; resource=html; index=${row.index}; status=${row.status}`, { cause }); }
+          // Original iframe sandbox -> Back does not require a completed HTML body.
+          // Host drain above proves only cooperative same-workspace owned file integrity.
+          continue;
+        }
+        // Every report body is still joined sequentially at its original post-oracle point.
         ledger.phase = "body-read"; ledger.currentAwait = row.index; row.body = "pending";
         let bytes: Awaited<ReturnType<Response["body"]>>;
         try { bytes = await response.body(); row.body = "resolved"; ledger.lastCompleted = row.index; ledger.currentAwait = null; }
         catch (cause) { row.body = "rejected"; ledger.currentAwait = null; throw new Error(`Report body read failed; resource=${resource}; index=${row.index}; status=${row.status}`, { cause }); }
         ledger.phase = "byte-check";
-        assertReportArtifactResponse(resource, app.listenerReceipt.origin, owner.binding.sessionId, url, status, media, bytes);
+        assertReportArtifactResponse(app.listenerReceipt.origin, owner.binding.sessionId,
+          { policy: "ActualSessionScopedReportBody", method, url, status, mediaType: media, bytes });
       }
       ledger.phase = "done";
     } };
