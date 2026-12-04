@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import WebSocket from "ws";
 import { dirname, isAbsolute, join } from "node:path";
 import { setImmediate as nextImmediate } from "node:timers/promises";
-import { imageArtifactPlan, prepareImageArtifacts, inspectImageArtifacts, assertImageArtifactSystem, type ImageArtifactOwnership } from "./scriptedProviderImageArtifact.js";
+import { artifactPlan, type ArtifactScenario, prepareImageArtifacts, inspectImageArtifacts, assertImageArtifactSystem, type ImageArtifactOwnership } from "./scriptedProviderImageArtifact.js";
 import { isRevealScenario, revealPlans, revealFinal } from "./scriptedProviderReveal.js";
 import { isMarkdownScenario, markdownRead, markdownToolCallId, streamingMarkdownFixtureBlocks, type MarkdownScenario } from "./scriptedProviderMarkdown.js";
 import { isNextFourScenario, nextFourPlans, nextFourRead, nextFourText, nextFourToolCallId, assertNextFourResourceClosure, type NextFourScenario } from "./scriptedProviderNextFour.js";
@@ -1205,18 +1205,28 @@ export class ScriptedProviderHostApp {
       || !nodes.some(item => item.id === user.entryId && item.isOnActivePath === true)) throw new Error("Actual SDK provider error tree attribution mismatch");
   }
   private nextFourFile?: { readonly dev: number; readonly ino: number; readonly uid: number };
-  private imageArtifactOwnership?: ImageArtifactOwnership;
-  async prepareImageArtifact(): Promise<Binding> {
-    if (this.imageArtifactOwnership || !this.rootMatches()) throw new Error("Image artifact preparation refused");
-    const binding = await this.create("imageArtifact", "current");
-    this.imageArtifactOwnership = prepareImageArtifacts(join(this.root, "workspace"), this.roleRoot.uid);
+  private artifactPreparation?: Readonly<{ scenario: ArtifactScenario; sessionId: string; ownership: ImageArtifactOwnership }>;
+  prepareImageArtifact(): Promise<Binding> { return this.prepareArtifact("imageArtifact"); }
+  prepareReportArtifact(): Promise<Binding> { return this.prepareArtifact("reportArtifact"); }
+  private async prepareArtifact(scenario: ArtifactScenario): Promise<Binding> {
+    artifactPlan(scenario); // Closed discriminator, not caller-supplied text/files.
+    if (this.artifactPreparation || !this.rootMatches()) throw new Error("Finite artifact preparation refused");
+    const binding = await this.create(scenario, "current");
+    const ownership = prepareImageArtifacts(join(this.root, "workspace"), this.roleRoot.uid);
+    this.artifactPreparation = Object.freeze({ scenario, sessionId: binding.sessionId, ownership });
     await this.preflight(binding);
-    inspectImageArtifacts(join(this.root, "workspace"), this.roleRoot.uid, this.imageArtifactOwnership);
-    if (rows((await this.messages(binding.sessionId)).messages).some(item => item.role !== "system") || this.control.attempts().length) throw new Error("Image artifact session not empty");
+    inspectImageArtifacts(join(this.root, "workspace"), this.roleRoot.uid, ownership);
+    const messages = rows((await this.messages(binding.sessionId)).messages);
+    messages.filter(item => item.role === "system").forEach(item => assertImageArtifactSystem(item.raw));
+    if (messages.some(item => item.role !== "system") || this.control.attempts().length) throw new Error("Finite artifact session not empty");
     return binding;
   }
-  async imageArtifactDrain(binding: Binding): Promise<void> {
-    if (binding.scenario !== "imageArtifact" || binding.role !== "current" || !this.imageArtifactOwnership || !this.rootMatches()) throw new Error("Image artifact binding/ownership refused");
+  imageArtifactDrain(binding: Binding): Promise<void> { return this.artifactDrain("imageArtifact", binding); }
+  reportArtifactDrain(binding: Binding): Promise<void> { return this.artifactDrain("reportArtifact", binding); }
+  private async artifactDrain(scenario: ArtifactScenario, binding: Binding): Promise<void> {
+    const plan = artifactPlan(scenario); const prepared = this.artifactPreparation;
+    if (binding.scenario !== scenario || binding.role !== "current" || !prepared || prepared.scenario !== scenario
+      || prepared.sessionId !== binding.sessionId || !this.rootMatches()) throw new Error("Finite artifact binding/ownership refused");
     await this.control.waitMarker(binding.sessionId, 1, "done"); await this.preflight(binding);
     const state = await this.idle(binding.sessionId, true); const queue = record(state.queue);
     if (!Array.isArray(queue.steering) || queue.steering.length || !Array.isArray(queue.followUp) || queue.followUp.length) throw new Error("Image artifact queues not empty");
@@ -1226,11 +1236,11 @@ export class ScriptedProviderHostApp {
     const all = rows((await this.messages(binding.sessionId)).messages);
     all.filter(item => item.role === "system").forEach(item => assertImageArtifactSystem(item.raw));
     const messages = all.filter(item => item.role !== "system");
-    if (messages.map(item => item.role).join(",") !== "user,assistant" || messages[0]?.text !== imageArtifactPlan.input || messages[1]?.text !== imageArtifactPlan.final) throw new Error("Image artifact conversational history mismatch");
+    if (messages.map(item => item.role).join(",") !== "user,assistant" || messages[0]?.text !== plan.input || messages[1]?.text !== plan.final) throw new Error("Image artifact conversational history mismatch");
     const user = record(messages[0]?.raw); const assistant = record(messages[1]?.raw);
-    if (user.role !== "user" || JSON.stringify(user.content) !== JSON.stringify([{ type: "text", text: imageArtifactPlan.input }])
+    if (user.role !== "user" || JSON.stringify(user.content) !== JSON.stringify([{ type: "text", text: plan.input }])
       || assistant.role !== "assistant" || assistant.provider !== PROVIDER || assistant.api !== API || assistant.model !== MODEL || assistant.stopReason !== "stop"
-      || JSON.stringify(assistant.content) !== JSON.stringify([{ type: "text", text: imageArtifactPlan.final }])) throw new Error("Image artifact actual model/source/text-only history mismatch");
+      || JSON.stringify(assistant.content) !== JSON.stringify([{ type: "text", text: plan.final }])) throw new Error("Image artifact actual model/source/text-only history mismatch");
     const entries = messages.map(item => item.entryId);
     if (entries.some(id => typeof id !== "string" || !/^[a-zA-Z0-9-]{1,128}$/.test(id)) || new Set(entries).size !== 2) throw new Error("Image artifact public entry identity missing");
     const tree = await this.get(`/api/session/tree?sessionId=${binding.sessionId}`); const nodes = rows(tree.nodes);
@@ -1247,7 +1257,7 @@ export class ScriptedProviderHostApp {
       parent = node.parentId;
     }
     if (!nodes.some(node => node.id === entries[0])) throw new Error("Image artifact actual user entry missing");
-    inspectImageArtifacts(join(this.root, "workspace"), this.roleRoot.uid, this.imageArtifactOwnership);
+    inspectImageArtifacts(join(this.root, "workspace"), this.roleRoot.uid, prepared.ownership);
   }
   async prepareNextFour(scenario: NextFourScenario): Promise<Binding> {
     if (!isNextFourScenario(scenario) || this.nextFourFile || !this.rootMatches()) throw new Error("Next-four preparation refused");

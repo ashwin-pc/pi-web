@@ -25,6 +25,7 @@
     "scripted-provider-next-four-protocol.test.ts",
     "scripted-provider-session-defaults-protocol.test.ts",
     "scripted-provider-image-artifact.test.ts",
+    "scripted-provider-report-artifact.test.ts",
     "session-sdk-attachment-bindings.test.ts",
     "helpers/supervisorReadinessDiagnostics.ts",
     "supervisor-readiness-diagnostics.test.ts",
@@ -48,6 +49,7 @@
     "e2e/sdk-historical-reveal-bindings.spec.ts",
     "e2e/sdk-image-preview-bindings.spec.ts",
     "e2e/sdk-image-overlay-bindings.spec.ts",
+    "e2e/sdk-report-preview-bindings.spec.ts",
     "e2e/sdk-attachment-bindings.spec.ts",
     "e2e/sdk-next-four-bindings.spec.ts",
     "e2e/sdk-session-defaults-bindings.spec.ts"

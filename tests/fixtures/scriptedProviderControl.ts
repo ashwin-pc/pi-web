@@ -3,7 +3,7 @@ import { constants, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, open
 import { dirname, join } from "node:path";
 import { attachmentFence, serializeAttachmentMarkup, type QuoteReplyMessageAttachment } from "../../server/shared/attachments.js";
 
-import { imageArtifactPlan } from "./scriptedProviderImageArtifact.js";
+import { artifactPlans, artifactPlan, isArtifactScenario, type ArtifactScenario } from "./scriptedProviderImageArtifact.js";
 import { isMarkdownScenario, markdownPlans, streamingMarkdownFixtureBlocks } from "./scriptedProviderMarkdown.js";
 import { isNextFourScenario, nextFourPlans, nextFourRequest, assertNextFourStartupCommands } from "./scriptedProviderNextFour.js";
 import { sessionDefaultsPlans, isSessionDefaultsScenario, sessionDefaultsName, sessionDefaultsInput, assertSessionDefaultsStartup, assertSessionDefaultsRegistry, assertSessionDefaultsJoins, sessionDefaultsMember, defaultsObject, type SessionDefaultsScenario, type SessionDefaultsPlan, type SessionDefaultsStartup, type SessionDefaultsAllocation, type SessionDefaultsRegistry, type SessionDefaultsJoin } from "./scriptedProviderSessionDefaults.js";
@@ -57,7 +57,7 @@ export function scriptedModelsConfig() { return { providers: { [syntheticProvide
 export const providerTreeError = 'Codex error: {"type":"error","error":{"type":"usage_limit_reached","message":"The usage limit has been reached","resets_in_seconds":120},"status_code":429}';
 export const TOOLS = ["fixture_echo", "fixture_fail"] as const;
 export const plans = Object.freeze({
-  imageArtifact: imageArtifactPlan,
+  ...artifactPlans,
   ...nextFourPlans,
   ...sessionDefaultsPlans,
   plain: Object.freeze({ input: "fixture:plain", final: "Plain fixture complete." }),
@@ -110,10 +110,10 @@ export const plans = Object.freeze({
   markdownAdjacent: Object.freeze({ input: "streaming markdown adjacent indexes", final: "## Adjacent block zero\n\nFirst independent buffer.\n\n## Adjacent block one\n\nSecond independent buffer." }),
 });
 export type Scenario = keyof typeof plans;
-export type ClosedCommandScenario = "imageArtifact" | keyof typeof nextFourPlans | SessionDefaultsScenario;
+export type ClosedCommandScenario = ArtifactScenario | keyof typeof nextFourPlans | SessionDefaultsScenario;
 /** Eligibility only; every eligible profile still requires the actual startup receipt and public closure. */
 export function isClosedCommandScenario(value: unknown): value is ClosedCommandScenario {
-  return value === "imageArtifact" || isNextFourScenario(value) || isSessionDefaultsScenario(value);
+  return isArtifactScenario(value) || isNextFourScenario(value) || isSessionDefaultsScenario(value);
 }
 export type MessageActionsScenario = "messageRerun" | "messageContinue";
 export function isMessageActionsScenario(value: unknown): value is MessageActionsScenario { return value === "messageRerun" || value === "messageContinue"; }
@@ -189,7 +189,7 @@ export function seededPlan(scenario: Scenario): SeededPlan | undefined {
   return undefined;
 }
 export function inputForRequest(scenario: Scenario, request: number): string {
-  if (scenario === "imageArtifact") { if (request !== 1) throw new Error("One image artifact request only"); return imageArtifactPlan.input; }
+  if (isArtifactScenario(scenario)) { if (request !== 1) throw new Error("One finite artifact request only"); return artifactPlan(scenario).input; }
   if (isSessionDefaultsScenario(scenario)) throw new Error("Defaults input requires actual owned role authority");
   if (isNextFourScenario(scenario)) { nextFourRequest(scenario, request); return nextFourPlans[scenario].wireInput; }
   if (isAttachmentScenario(scenario)) {

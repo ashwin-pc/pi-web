@@ -9,7 +9,7 @@ import { isRevealScenario, assertRevealMappedEvents, type RevealScenario } from 
 
 import { attachmentPlans, isAttachmentScenario, type AttachmentBrowserScenario } from "../../fixtures/scriptedProviderAttachments.js";
 import { isNextFourScenario, type NextFourScenario } from "../../fixtures/scriptedProviderNextFour.js";
-import { assertImageArtifactResponse } from "../../fixtures/scriptedProviderImageArtifact.js";
+import { assertImageArtifactResponse, assertReportArtifactResponse, assertReportArtifactResources, type ReportArtifactResources, type ReportArtifactResource } from "../../fixtures/scriptedProviderImageArtifact.js";
 import type { SessionDefaultsScenario } from "../../fixtures/scriptedProviderSessionDefaults.js";
 
 export type LegacyBrowserSettings = "stop" | "markdown" | "reset-only" | "quotes" | "attachment-preview" | "session-defaults";
@@ -98,6 +98,35 @@ export class ScriptedProviderPage {
       for (const response of responses) {
         if (response.request().method() !== "GET") throw new Error("Image artifact must be a native GET");
         assertImageArtifactResponse(app.listenerReceipt.origin, owner.binding.sessionId, response.url(), response.status(),
+          response.headers()["content-type"] ?? "", await response.body());
+      }
+    } };
+  }
+
+  static async openReportArtifact(app: ScriptedProviderHostApp, page: Page, expectedResources: ReportArtifactResources): Promise<{
+    owner: ScriptedProviderPage; binding: Binding; drainAndVerify(): Promise<void>;
+  }> {
+    if (expectedResources !== "report" && expectedResources !== "report-and-html") throw new Error("Unknown finite report resource expectation");
+    const responses: Array<{ resource: ReportArtifactResource; response: Response }> = []; let overflow = false;
+    const owner = await this.openWith(app, page, "markdown", async () => ({
+      binding: await app.prepareReportArtifact(), beforeNavigate: async () => {
+        page.on("response", response => {
+          const url = new URL(response.url());
+          const resource = url.pathname.endsWith("/report.md") ? "report"
+            : expectedResources === "report-and-html" && url.pathname.endsWith("/preview.html") ? "html" : undefined;
+          if (!resource) return;
+          if (responses.length >= 8) { overflow = true; return; }
+          responses.push({ resource, response }); // Passive: never join bodies before original UI oracles.
+        });
+      },
+    }));
+    return { owner, binding: owner.binding, drainAndVerify: async () => {
+      await app.reportArtifactDrain(owner.binding);
+      if (overflow) throw new Error("Finite report response observation bound");
+      assertReportArtifactResources(expectedResources, responses.map(item => item.resource));
+      for (const { resource, response } of responses) {
+        if (response.request().method() !== "GET") throw new Error("Report artifact must be a native GET");
+        assertReportArtifactResponse(resource, app.listenerReceipt.origin, owner.binding.sessionId, response.url(), response.status(),
           response.headers()["content-type"] ?? "", await response.body());
       }
     } };
