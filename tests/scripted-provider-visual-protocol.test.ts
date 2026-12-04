@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { API, MODEL, PROVIDER, plans, maximumRequests, inputForRequest, isClosedCommandScenario } from "./fixtures/scriptedProviderControl.js";
 import { visualInputs, visualQueuedInputs, visualInitialDelay, isVisualScenario, assertVisualContext, assertVisualRegistry, type VisualScenario, type VisualRegistry } from "./fixtures/scriptedProviderVisual.js";
-import { isFinalOnlyPresentationScenario } from "./fixtures/scripted-model-provider.js";
+import { isFinalOnlyPresentationScenario, assertAutomaticThinkingContext } from "./fixtures/scripted-model-provider.js";
 
 // Rootless validators only: data below are negative/positive unit fixtures, never SDK receipts.
 const identity = { provider: PROVIDER, model: MODEL, api: API, extensionPath: "/fixture/provider.ts" };
@@ -26,7 +26,17 @@ describe("finite visual contracts ROOTLESS", () => {
   });
   it("preserves complete-message delivery for original presentation branches, not streaming profiles", () => {
     for (const scenario of ["visualMermaid", "visualQuote", "visualQueue", "imageArtifact", "reportArtifact", "longReportArtifact", "htmlArtifact"] as const) expect(isFinalOnlyPresentationScenario(scenario)).toBe(true);
-    for (const scenario of ["stream", "sanitizedPaced", "collapsePaced", "revealRapid", "markdownAdjacent", "thinkingCard", "tool"] as const) expect(isFinalOnlyPresentationScenario(scenario)).toBe(false);
+    for (const scenario of ["stream", "sanitizedPaced", "collapsePaced", "revealRapid", "markdownAdjacent", "thinkingCard", "thinkingCardAutomatic", "tool"] as const) expect(isFinalOnlyPresentationScenario(scenario)).toBe(false);
+    const automatic = plans.thinkingCardAutomatic;
+    expect(automatic).toEqual({ ...plans.thinkingCard, automaticMilliseconds: 800 });
+    expect(Object.hasOwn(plans.thinkingCard, "automaticMilliseconds")).toBe(false);
+    expect(maximumRequests("thinkingCardAutomatic")).toBe(1);
+    expect(isClosedCommandScenario("thinkingCardAutomatic")).toBe(true);
+    expect(() => assertAutomaticThinkingContext(context([user(automatic.input)]), 1)).not.toThrow();
+    for (const messages of [[], [user(automatic.input), user(automatic.input)], [user("different")], [{ ...user(automatic.input), content: [...user(automatic.input).content, { type: "image", data: "forbidden", mimeType: "image/png" }] }]]) {
+      expect(() => assertAutomaticThinkingContext(context(messages), 1)).toThrow();
+    }
+    expect(() => assertAutomaticThinkingContext(context([user(automatic.input)]), 2)).toThrow();
   });
 
   it("reuses exact canonical final bytes but does not alias the visual prompt", () => {

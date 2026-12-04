@@ -22,7 +22,7 @@ const paths = { provider: "/fixture/scripted-model-provider.ts", bundled: "/fixt
 function closedResources(includeBundled = true) {
   const extension = (provider: boolean) => ({ path: provider ? paths.provider : paths.bundled, resolvedPath: provider ? paths.provider : paths.bundled,
     sourceInfo: { path: provider ? paths.provider : paths.bundled, source: provider ? "local" : "cli", scope: provider ? "user" : "temporary", origin: "top-level" },
-    contributions: { tools: provider ? 2 : 0, commands: 0, handlers: provider ? 6 : 1, renderers: 0, flags: 0, shortcuts: 0 } });
+    contributions: { tools: provider ? 2 : 0, commands: 0, handlers: provider ? 8 : 1, renderers: 0, flags: 0, shortcuts: 0 } });
   return { extensions: [extension(true), ...(includeBundled ? [extension(false)] : [])], skills: [], diagnostics: [] };
 }
 function closedCommands() {
