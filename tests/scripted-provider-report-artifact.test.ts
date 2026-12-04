@@ -6,7 +6,7 @@ import { artifactPlan, isArtifactScenario, assertArtifactInput, assertArtifactCo
 
 // Rootless finite policy/data only: no filesystem, app, SDK or browser allocations.
 describe("single-prompt owned report artifact", () => {
-  it("discriminates exactly two profiles without relaxing existing image literals or callback bounds", () => {
+  it("keeps the short report profile strict without relaxing image literals or callback bounds", () => {
     expect(plans.reportArtifact).toBe(artifactPlan("reportArtifact"));
     expect(artifactPlan("reportArtifact")).toEqual({ input: attachmentReportInput, final: attachmentReportOutput });
     expect(inputForRequest("reportArtifact", 1)).toBe("show markdown artifact");
