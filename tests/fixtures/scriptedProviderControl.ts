@@ -5,6 +5,7 @@ import { attachmentFence, serializeAttachmentMarkup, type QuoteReplyMessageAttac
 
 import { isMarkdownScenario, markdownPlans, streamingMarkdownFixtureBlocks } from "./scriptedProviderMarkdown.js";
 import { isNextFourScenario, nextFourPlans, nextFourRequest, assertNextFourStartupCommands } from "./scriptedProviderNextFour.js";
+import { sessionDefaultsPlans, isSessionDefaultsScenario, sessionDefaultsName, sessionDefaultsInput, assertSessionDefaultsStartup, assertSessionDefaultsRegistry, assertSessionDefaultsJoins, sessionDefaultsMember, defaultsObject, type SessionDefaultsScenario, type SessionDefaultsPlan, type SessionDefaultsStartup, type SessionDefaultsAllocation, type SessionDefaultsRegistry, type SessionDefaultsJoin } from "./scriptedProviderSessionDefaults.js";
 
 import { revealPlans, revealFinal, isRevealScenario } from "./scriptedProviderReveal.js";
 
@@ -56,6 +57,7 @@ export const providerTreeError = 'Codex error: {"type":"error","error":{"type":"
 export const TOOLS = ["fixture_echo", "fixture_fail"] as const;
 export const plans = Object.freeze({
   ...nextFourPlans,
+  ...sessionDefaultsPlans,
   plain: Object.freeze({ input: "fixture:plain", final: "Plain fixture complete." }),
   legacyAbort: Object.freeze({ input: "slow background task", final: "Prefix — **雪🙂**\nTail complete." }),
   routingRoot: Object.freeze({ input: "Can you add image attachments?", final: "Current routing setup complete.", secondInput: "slow background task", secondFinal: "Prefix — **雪🙂**\nTail complete." }),
@@ -180,6 +182,7 @@ export function seededPlan(scenario: Scenario): SeededPlan | undefined {
   return undefined;
 }
 export function inputForRequest(scenario: Scenario, request: number): string {
+  if (isSessionDefaultsScenario(scenario)) throw new Error("Defaults input requires actual owned role authority");
   if (isNextFourScenario(scenario)) { nextFourRequest(scenario, request); return nextFourPlans[scenario].wireInput; }
   if (isAttachmentScenario(scenario)) {
     if (request === 2 && attachmentPlans[scenario].requests === 2) return attachmentReportInput;
@@ -551,7 +554,7 @@ export class ScriptedControl {
       return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     } finally { closeSync(fd); }
   }
-  private write(key: string, value: Binding | LoadedReceipt | StartupCommandReceipt | AttemptReceipt | QueueInputReceipt | QuoteSourceReceipt | QuoteSelectionReceipt | QuoteInputReceipt | AttachmentInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
+  private write(key: string, value: Binding | LoadedReceipt | StartupCommandReceipt | SessionDefaultsPlan | SessionDefaultsStartup | SessionDefaultsAllocation | SessionDefaultsJoin | AttemptReceipt | QueueInputReceipt | QuoteSourceReceipt | QuoteSelectionReceipt | QuoteInputReceipt | AttachmentInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
     // Every variable-length field is bounded BEFORE JSON serialization.
     if (value.nonce !== this.nonce || ("name" in value && (value.name.length > 100 || value.sessionId.length > 36 || !isScenario(value.scenario)))
       || ("extensionPath" in value && (value.extensionPath.length > 512 || /[\p{Cc}]/u.test(value.extensionPath) || value.provider !== PROVIDER || value.model !== MODEL || value.api !== API))) throw new Error("Invalid control value");
@@ -606,8 +609,8 @@ export class ScriptedControl {
   }
   bind(sessionId: string, scenario: Scenario, role?: RoleName): Binding {
     this.admitSession(sessionId); if (!isScenario(scenario)) throw new Error("Unknown scenario");
-    if (role !== undefined && !isRoleName(role)) throw new Error("Unknown finite role");
-    const value: Binding = Object.freeze({ version: 1, nonce: this.nonce, sessionId, scenario, name: isAttachmentScenario(scenario) && attachmentPlans[scenario].title ? "Current mock session" : role === undefined ? `Fixture ${scenario}` : roleNames[role], ...(role === undefined ? {} : { role }) });
+    if (role !== undefined && (!isRoleName(role) || isSessionDefaultsScenario(scenario))) throw new Error("Unknown finite role");
+    const value: Binding = Object.freeze({ version: 1, nonce: this.nonce, sessionId, scenario, name: isSessionDefaultsScenario(scenario) ? this.defaultsBindingName(sessionId, scenario) : isAttachmentScenario(scenario) && attachmentPlans[scenario].title ? "Current mock session" : role === undefined ? `Fixture ${scenario}` : roleNames[role], ...(role === undefined ? {} : { role }) });
     this.write(`${sessionId}.binding.json`, value); return value;
   }
   loaded(sessionId: string, extensionPath?: string): LoadedReceipt {
@@ -623,8 +626,61 @@ export class ScriptedControl {
       source: "session_start:getCommands", available: Array.isArray(commands), empty: Array.isArray(commands) && commands.length === 0 });
   }
   requireStartupCommands(sessionId: string): void {
-    if (!isNextFourScenario(this.binding(sessionId).scenario)) throw new Error("Not a next-four command closure");
+    if (!isNextFourScenario(this.binding(sessionId).scenario) && !isSessionDefaultsScenario(this.binding(sessionId).scenario)) throw new Error("Not a closed-command profile");
     assertNextFourStartupCommands(this.read(`${sessionId}.startup-commands.json`), this.nonce, sessionId);
+  }
+  private defaultsBindingName(sessionId: string, scenario: SessionDefaultsScenario): string {
+    const registry = this.sessionDefaultsRegistry();
+    if (!registry) return sessionDefaultsName(scenario, 0); // sole initial root, configured before UI
+    if (registry.plan.scenario !== scenario) throw new Error("Wrong defaults case");
+    return sessionDefaultsName(scenario, sessionDefaultsMember(registry, sessionId).index);
+  }
+  configureSessionDefaults(scenario: SessionDefaultsScenario, rootId: string, cwd: string): void {
+    if (!isSessionDefaultsScenario(scenario) || this.sessionDefaultsRegistry() || this.loadedSessions().length !== 1 || this.attempts().length) throw new Error("Defaults initial allocation refused");
+    const root = this.read(`${sessionKey(rootId)}.sdk-start.json`); assertSessionDefaultsStartup(root, this.nonce);
+    const plan: SessionDefaultsPlan = { version: 1, nonce: this.nonce, scenario, rootId, cwd, sessionRoot: join(dirname(this.root), "agent/sessions") };
+    assertSessionDefaultsRegistry({ plan, root, allocations: [] }, { provider: PROVIDER, model: MODEL, api: API, extensionPath: this.loaded(rootId).extensionPath });
+    this.write("session-defaults-plan.json", plan);
+  }
+  sessionDefaultsRegistry(): SessionDefaultsRegistry | undefined {
+    if (!existsSync(this.path("session-defaults-plan.json"))) return undefined;
+    const candidate = this.read("session-defaults-plan.json");
+    if (!defaultsObject(candidate) || candidate.version !== 1 || candidate.nonce !== this.nonce || !isSessionDefaultsScenario(candidate.scenario)
+      || typeof candidate.rootId !== "string" || typeof candidate.cwd !== "string" || typeof candidate.sessionRoot !== "string") throw new Error("Invalid defaults plan receipt");
+    const plan = candidate as unknown as SessionDefaultsPlan;
+    const root = this.read(`${sessionKey(plan.rootId)}.sdk-start.json`); assertSessionDefaultsStartup(root, this.nonce);
+    const allocations: SessionDefaultsAllocation[] = []; let missing = false;
+    for (let index = 1; index <= sessionDefaultsPlans[plan.scenario].allocations; index++) {
+      const key = `session-defaults-${index}.json`;
+      if (!existsSync(this.path(key))) { missing = true; continue; }
+      const allocation = this.read(key);
+      if (missing || !defaultsObject(allocation) || !defaultsObject(allocation.startup)) throw new Error("Defaults allocation gap");
+      assertSessionDefaultsStartup(allocation.startup, this.nonce);
+      if (JSON.stringify(allocation.startup) !== JSON.stringify(this.read(`${sessionKey(allocation.startup.sessionId)}.sdk-start.json`))) throw new Error("Defaults allocation differs from actual SDK startup receipt");
+      allocations.push(allocation as unknown as SessionDefaultsAllocation);
+    }
+    const registry = { plan, root, allocations: Object.freeze(allocations) };
+    assertSessionDefaultsRegistry(registry, { provider: PROVIDER, model: MODEL, api: API, extensionPath: this.loaded(plan.rootId).extensionPath });
+    return Object.freeze(registry);
+  }
+  recordSessionDefaultsStartup(receipt: SessionDefaultsStartup): void {
+    this.admitSession(receipt.sessionId); assertSessionDefaultsStartup(receipt, this.nonce);
+    this.write(`${receipt.sessionId}.sdk-start.json`, receipt);
+    const registry = this.sessionDefaultsRegistry(); if (!registry) return;
+    const allocation: SessionDefaultsAllocation = { version: 1, nonce: this.nonce, index: registry.allocations.length + 1, startup: receipt };
+    assertSessionDefaultsRegistry({ ...registry, allocations: [...registry.allocations, allocation] }, { provider: PROVIDER, model: MODEL, api: API, extensionPath: this.loaded(registry.plan.rootId).extensionPath });
+    this.write(`session-defaults-${allocation.index}.json`, allocation);
+    this.bind(receipt.sessionId, registry.plan.scenario); // immediate finite membership before response/hello
+  }
+  joinSessionDefaultsResponse(joined: SessionDefaultsJoin): void {
+    const registry = this.sessionDefaultsRegistry(); if (!registry) throw new Error("Missing defaults registry");
+    const member = sessionDefaultsMember(registry, joined.sessionId);
+    if (joined.version !== 1 || joined.nonce !== this.nonce || joined.index !== member.index || member.index === 0) throw new Error("Invalid defaults response join");
+    this.write(`session-defaults-response-${member.index}.json`, joined);
+  }
+  requireSessionDefaultsJoins(): void {
+    const registry = this.sessionDefaultsRegistry(); if (!registry || registry.allocations.length !== sessionDefaultsPlans[registry.plan.scenario].allocations) throw new Error("Missing defaults allocations");
+    assertSessionDefaultsJoins(registry, registry.allocations.map(allocation => this.read(`session-defaults-response-${allocation.index}.json`)));
   }
   loadedSessions(): readonly LoadedReceipt[] {
     this.assertRoot(); const directory = opendirSync(this.root); const result: LoadedReceipt[] = []; let count = 0;
@@ -643,8 +699,8 @@ export class ScriptedControl {
   binding(sessionId: string): Binding {
     const value = this.read(`${this.admitSession(sessionId)}.binding.json`);
     if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || !isScenario(value.scenario)
-      || (value.role !== undefined && !isRoleName(value.role)) || typeof value.name !== "string"
-      || value.name !== (isAttachmentScenario(value.scenario) && attachmentPlans[value.scenario].title ? "Current mock session" : value.role === undefined ? `Fixture ${value.scenario}` : roleNames[value.role as RoleName])) throw new Error("Invalid session binding");
+      || (value.role !== undefined && (!isRoleName(value.role) || isSessionDefaultsScenario(value.scenario))) || typeof value.name !== "string"
+      || value.name !== (isSessionDefaultsScenario(value.scenario) ? this.defaultsBindingName(sessionId, value.scenario) : isAttachmentScenario(value.scenario) && attachmentPlans[value.scenario].title ? "Current mock session" : value.role === undefined ? `Fixture ${value.scenario}` : roleNames[value.role as RoleName])) throw new Error("Invalid session binding");
     return Object.freeze({ version: 1, nonce: this.nonce, sessionId, scenario: value.scenario, name: value.name, ...(isRoleName(value.role) ? { role: value.role } : {}) });
   }
   quoteSources(sessionId: string): readonly QuoteSource[] {
@@ -720,6 +776,11 @@ export class ScriptedControl {
   }
   expectedInput(sessionId: string, request: number): string {
     const binding = this.binding(sessionId);
+    if (isSessionDefaultsScenario(binding.scenario)) {
+      if (request !== 1) throw new Error("One defaults callback per prompted role");
+      const registry = this.sessionDefaultsRegistry(); if (!registry) throw new Error("Missing defaults registry");
+      return sessionDefaultsInput(binding.scenario, sessionDefaultsMember(registry, sessionId).index);
+    }
     if (isAttachmentScenario(binding.scenario)) return this.attachmentInputReceipt(sessionId, request).text;
     if (isQuoteScenario(binding.scenario) && request === quotePlans[binding.scenario].requests)
       return quoteInputText(binding.scenario, sessionId, this.quoteSources(sessionId), this.quoteSelections(sessionId));

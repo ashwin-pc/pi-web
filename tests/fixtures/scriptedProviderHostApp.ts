@@ -8,6 +8,7 @@ import { setImmediate as nextImmediate } from "node:timers/promises";
 import { isRevealScenario, revealPlans, revealFinal } from "./scriptedProviderReveal.js";
 import { isMarkdownScenario, markdownRead, markdownToolCallId, streamingMarkdownFixtureBlocks, type MarkdownScenario } from "./scriptedProviderMarkdown.js";
 import { isNextFourScenario, nextFourPlans, nextFourRead, nextFourText, nextFourToolCallId, assertNextFourResourceClosure, type NextFourScenario } from "./scriptedProviderNextFour.js";
+import { isSessionDefaultsScenario, sessionDefaultsPlans, sessionDefaultsMember, assertSessionDefaultsName, assertSessionDefaultsResponse, assertSessionDefaultsHistory, type SessionDefaultsScenario, type SessionDefaultsRegistry } from "./scriptedProviderSessionDefaults.js";
 import { attachmentPlans, isAttachmentScenario, attachmentBytes, attachmentReport, attachmentReportOutput, assertAttachmentDescriptor, type AttachmentBrowserScenario } from "./scriptedProviderAttachments.js";
 import { inspectOwnedAttachment } from "./scriptedProviderControl.js";
 import type { FileMessageAttachment } from "../../server/shared/attachments.js";
@@ -870,6 +871,74 @@ export class ScriptedProviderHostApp {
     if (!this.owned.has(id) || (await this.get("/api/state")).sessionId !== id) throw new Error("Unscoped default differs from startup SDK root");
     return this.prepare(id, scenario, role);
   }
+  async prepareSessionDefaults(scenario: SessionDefaultsScenario): Promise<Binding> {
+    if (!isSessionDefaultsScenario(scenario)) throw new Error("Unknown defaults case");
+    const root = await this.prepareInitial(scenario); // real named root; metadata, not invented conversation
+    this.control.configureSessionDefaults(scenario, root.sessionId, join(this.root, "workspace"));
+    await this.preflight(root);
+    assertSessionDefaultsHistory(rows((await this.messages(root.sessionId)).messages), null, { provider: PROVIDER, model: MODEL, api: API });
+    if (record((await this.state(root.sessionId)).stats).conversationMessages !== 0) throw new Error("Defaults root conversation not empty");
+    return root;
+  }
+  private defaultsRegistry(root: Binding): SessionDefaultsRegistry {
+    const registry = this.control.sessionDefaultsRegistry(); const canonical = this.control.binding(root.sessionId);
+    if (!registry || !isSessionDefaultsScenario(root.scenario) || registry.plan.rootId !== root.sessionId || registry.plan.scenario !== root.scenario
+      || canonical.nonce !== root.nonce || canonical.scenario !== root.scenario || canonical.name !== root.name || root.nonce !== this.control.nonce) throw new Error("Wrong defaults root ownership");
+    return registry;
+  }
+  /** Actual bounded startup membership only, before browser hello; never UUID adoption. */
+  isSessionDefaultsOwnedSession(root: Binding, id: string): boolean {
+    const registry = this.defaultsRegistry(root);
+    if (![registry.root.sessionId, ...registry.allocations.map(item => item.startup.sessionId)].includes(id)) return false;
+    if (!this.control.has(id, 1, "loaded") || this.control.loaded(id).extensionPath !== sessionDefaultsMember(registry, id).startup.extensionPath) throw new Error("Defaults member lacks actual SDK loaded receipt");
+    this.owned.add(id); return true;
+  }
+  /** Teardown may register startup-proven app sessions even when a UI assertion failed before hello. */
+  syncSessionDefaultsOwnership(): void {
+    const registry = this.control.sessionDefaultsRegistry(); if (!registry) return;
+    const errors: unknown[] = [];
+    for (const startup of [registry.root, ...registry.allocations.map(item => item.startup)]) {
+      try {
+        if (!this.control.has(startup.sessionId, 1, "loaded") || this.control.loaded(startup.sessionId).extensionPath !== startup.extensionPath) throw new Error("Defaults cleanup membership not loaded");
+        this.owned.add(startup.sessionId);
+      } catch (error) { errors.push(error); }
+    }
+    if (errors.length) throw new AggregateError(errors, "Defaults partial app-session registration failed");
+  }
+  async recordSessionDefaultsResponse(root: Binding, payload: unknown): Promise<void> {
+    const registry = this.defaultsRegistry(root);
+    const joined = assertSessionDefaultsResponse(registry, payload);
+    if (!this.isSessionDefaultsOwnedSession(root, joined.sessionId)) throw new Error("Unowned actual New response");
+    this.control.joinSessionDefaultsResponse(joined);
+  }
+  async sessionDefaultsDrain(root: Binding): Promise<void> {
+    const registry = this.defaultsRegistry(root); this.control.requireSessionDefaultsJoins(); this.syncSessionDefaultsOwnership();
+    const expected = sessionDefaultsPlans[registry.plan.scenario]; const loaded = this.control.loadedSessions();
+    const ids = [registry.root.sessionId, ...registry.allocations.map(item => item.startup.sessionId)];
+    if (loaded.length !== expected.allocations + 1 || loaded.some(item => !ids.includes(item.sessionId))) throw new Error("Extra/missing defaults actual SDK allocation");
+    const promptedIds: string[] = [];
+    for (const [index, startup] of [registry.root, ...registry.allocations.map(item => item.startup)].entries()) {
+      const input = index === 0 ? null : expected.inputs[index - 1] ?? null;
+      if (input !== null) { promptedIds.push(startup.sessionId); await this.control.waitMarker(startup.sessionId, 1, "done"); }
+      const binding = this.control.binding(startup.sessionId); await this.preflight(binding);
+      const state = await this.idle(startup.sessionId, true); const queue = record(state.queue);
+      if (state.cwd !== registry.plan.cwd || (state.sessionFile || null) !== startup.sessionFile || record(state.stats).conversationMessages !== (input === null ? 0 : 2)
+        || !Array.isArray(queue.steering) || !Array.isArray(queue.followUp) || queue.steering.length || queue.followUp.length) throw new Error("Defaults actual state/empty history/queue mismatch");
+      assertSessionDefaultsName(state.sessionName, registry.plan.scenario, index, input !== null);
+      assertSessionDefaultsHistory(rows((await this.messages(startup.sessionId)).messages), input, { provider: PROVIDER, model: MODEL, api: API });
+      if (this.control.has(startup.sessionId, 1, "input") !== (input !== null) || this.control.has(startup.sessionId, 2, "input")
+        || input !== null && !this.control.has(startup.sessionId, 1, "context")) throw new Error("Defaults blank/prompted phase mismatch");
+    }
+    const attempts = this.control.attempts();
+    if (attempts.length !== promptedIds.length || promptedIds.some(id => attempts.filter(item => item.sessionId === id && item.admitted === 1 && item.outcome === "done").length !== 1)) throw new Error("Defaults per-session actual callback attribution mismatch");
+    const ui = record((await this.get("/api/session-ui-state")).sessionUiState); const lanes = rows(ui.lanes);
+    const first = registry.allocations[0]!.startup.sessionId; const last = registry.allocations.at(-1)!.startup.sessionId;
+    if (lanes.find(item => item.sessionId === first)?.lane !== "pinned"
+      || (registry.plan.scenario === "sessionDefaultsPin" ? lanes.some(item => item.sessionId === last)
+        : lanes.find(item => item.sessionId === last)?.lane !== "pinned" || lanes.some(item => item.sessionId === registry.allocations[1]!.startup.sessionId))) throw new Error("Defaults final actual lane state mismatch");
+    const defaults = record(record((await this.get("/api/settings")).settings).defaults);
+    if (defaults.pinNewSessions !== (registry.plan.scenario === "sessionDefaultsReuse")) throw new Error("Defaults actual persisted preference mismatch");
+  }
   async prepareRuntimeRoles(scenario: RuntimeScenario): Promise<Readonly<{ current: Binding; older: Binding }>> {
     if (!isRuntimeScenario(scenario)) throw new Error("Unknown finite runtime-role scenario");
     const current = await this.prepareInitial(scenario, "current");
@@ -1295,7 +1364,12 @@ export class ScriptedProviderHostApp {
     const id = binding.sessionId; const canonical = this.control.binding(id);
     if (canonical.nonce !== binding.nonce || canonical.scenario !== binding.scenario || canonical.name !== binding.name || canonical.role !== binding.role) throw new Error("Canonical immutable binding mismatch");
     const state = await this.state(id); const model = record(state.model);
-    if (state.sessionId !== id || state.sessionName !== binding.name || model.provider !== PROVIDER || model.id !== MODEL) throw new Error("Canonical scoped model/name mismatch");
+    if (state.sessionId !== id || model.provider !== PROVIDER || model.id !== MODEL) throw new Error("Canonical scoped model identity mismatch");
+    if (isSessionDefaultsScenario(binding.scenario)) {
+      const registry = this.control.sessionDefaultsRegistry();
+      if (registry) assertSessionDefaultsName(state.sessionName, binding.scenario, sessionDefaultsMember(registry, id).index, this.control.has(id, 1, "input"));
+      else if (state.sessionName !== "Current mock session" || binding.name !== "Current mock session") throw new Error("Defaults sole initial root must be named");
+    } else if (state.sessionName !== binding.name) throw new Error("Canonical scoped name mismatch");
     const context = await this.get(`/api/session/context?sessionId=${id}`); const resources = record(context.resources); const tools = record(context.tools);
     const active = tools.activeNames;
     const nextRead = isNextFourScenario(binding.scenario) ? nextFourRead(binding.scenario) : undefined;
@@ -1311,7 +1385,7 @@ export class ScriptedProviderHostApp {
     // frozen source/registration and canonical HTTP selection together; don't invent a DTO alias.
     const loaded = this.control.loaded(id);
     if (loaded.api !== API || loaded.model !== MODEL || loaded.provider !== PROVIDER || loaded.extensionPath !== this.extensionPath) throw new Error("Loaded SDK model/API/source identity mismatch");
-    if (isNextFourScenario(binding.scenario)) {
+    if (isNextFourScenario(binding.scenario) || isSessionDefaultsScenario(binding.scenario)) {
       this.control.requireStartupCommands(id);
       const commands = await this.get(`/api/commands?sessionId=${id}`);
       assertNextFourResourceClosure(resources, commands, { provider: this.extensionPath, bundled: join(scriptedProjectRoot, ".pi/extensions/auto-session-name.ts") });
@@ -1432,6 +1506,7 @@ export class ScriptedProviderHostApp {
     // A rejected idempotent close remains a cleanup failure, never a certified fence.
     const browsers = await Promise.allSettled(this.browserClients.map(client => settleScriptedClient(client)));
     for (const browser of browsers) if (browser.status === "rejected") errors.push(browser.reason);
+    try { this.syncSessionDefaultsOwnership(); } catch (error) { errors.push(error); }
     // Concurrent independent aborts share ONE remaining budget. Fetch cancellation is not SDK idle.
     const drains = await Promise.allSettled([...this.owned].map(async id => {
       if (!this.origin || this.exitObserved) throw new Error("Owned SDK drain unobserved; quarantine");

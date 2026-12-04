@@ -8,6 +8,7 @@ import { API, MODEL, PROVIDER, TOOLS, scriptedProviderMetadataConfig, ScriptedCo
 import { isMarkdownScenario, streamingMarkdownFixtureBlocks, markdownRead, markdownToolCallId, markdownChunks, markdownChunkDelay, markdownBoundaryDelay, assertBuiltinReadTools, assertMarkdownReadCall, assertMarkdownReadPhase } from "./scriptedProviderMarkdown.js";
 
 import { isRevealScenario, revealPlans, revealFinal, revealChunk } from "./scriptedProviderReveal.js";
+import { isSessionDefaultsScenario, sessionDefaultsMember, sessionDefaultsInput, assertSessionDefaultsName, assertSessionDefaultsContext } from "./scriptedProviderSessionDefaults.js";
 import { isNextFourScenario, nextFourRead, nextFourText, nextFourChunks, nextFourChunkDelay, nextFourReadDelay, nextFourToolCallId, assertNextFourReadCall, assertNextFourReadPhase, assertNextFourContext, assertNextFourInput, assertNextFourSignal, assertEmptyPublicCommands } from "./scriptedProviderNextFour.js";
 
 import { isAttachmentScenario, attachmentPlans, attachmentReportOutput } from "./scriptedProviderAttachments.js";
@@ -203,6 +204,12 @@ export function makeScriptedStream(control: ScriptedControl) {
         const lastUser = users.at(-1);
         const expected = control.expectedInput(sessionId, request);
         if (!lastUser || text(lastUser.content) !== expected) throw new Error("Unexpected context marker");
+        if (isSessionDefaultsScenario(binding.scenario)) {
+          if (request !== 1) throw new Error("One defaults callback only");
+          assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
+          const registry = control.sessionDefaultsRegistry(); if (!registry) throw new Error("Missing defaults registry");
+          assertSessionDefaultsContext(context.messages, binding.scenario, sessionDefaultsMember(registry, sessionId).index); control.mark(sessionId, 1, "context");
+        }
         if (isNextFourScenario(binding.scenario)) {
           assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
           assertNextFourContext(context.messages, binding.scenario, request, sessionId, { provider: PROVIDER, model: MODEL, api: API });
@@ -275,6 +282,7 @@ export function makeScriptedStream(control: ScriptedControl) {
           isNextFourScenario(binding.scenario) ? nextFourText(binding.scenario, request).length
             : (binding.scenario === "streamFollow" || isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final.length
             : isMarkdownScenario(binding.scenario) ? streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1].length : 512);
+        if (isSessionDefaultsScenario(binding.scenario) && finalText !== "Mock response.") throw new Error("Defaults immutable ordinary payload refused");
         if (isNextFourScenario(binding.scenario) && finalText !== nextFourText(binding.scenario, request)) throw new Error("Next-four immutable payload replacement refused");
         if (isMarkdownScenario(binding.scenario) && finalText !== (request === 1 ? streamFollowSeed.final : streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1])) throw new Error("Rich immutable payload replacement refused");
         if (isAttachmentScenario(binding.scenario) && finalText !== (request === 2 ? attachmentReportOutput : "Mock response.")) throw new Error("Finite pointer payload replacement refused");
@@ -413,7 +421,7 @@ export function makeScriptedStream(control: ScriptedControl) {
 }
 
 export function fixtureInputGuard(
-  pi: Pick<ExtensionAPI, "getActiveTools" | "getSessionName"> & Partial<Pick<ExtensionAPI, "setActiveTools" | "getAllTools" | "getCommands">>,
+  pi: Pick<ExtensionAPI, "getActiveTools" | "getSessionName"> & Partial<Pick<ExtensionAPI, "setActiveTools" | "getAllTools" | "getCommands" | "setSessionName">>,
   control: ScriptedControl,
   event: InputEvent,
   ctx: Pick<ExtensionContext, "model" | "isIdle"> & { cwd?: string; sessionManager: Pick<ExtensionContext["sessionManager"], "getSessionId"> },
@@ -422,7 +430,19 @@ export function fixtureInputGuard(
     const id = ctx.sessionManager.getSessionId();
     assertFixtureModel(ctx.model);
     const binding = control.binding(id);
-    if (pi.getSessionName() !== binding.name || event.images?.length) return { action: "handled" };
+    if (event.images?.length) return { action: "handled" };
+    if (isSessionDefaultsScenario(binding.scenario)) {
+      const registry = control.sessionDefaultsRegistry(); if (!registry || registry.plan.scenario !== binding.scenario || ctx.cwd !== registry.plan.cwd) return { action: "handled" };
+      const member = sessionDefaultsMember(registry, id);
+      if (event.source !== "interactive" || event.streamingBehavior !== undefined || control.busy(id) || !ctx.isIdle() || control.has(id, 1, "input")) return { action: "handled" };
+      if (event.text !== sessionDefaultsInput(binding.scenario, member.index) || !pi.setSessionName) return { action: "handled" };
+      assertSessionDefaultsName(pi.getSessionName(), binding.scenario, member.index, false);
+      control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.()); assertFixtureTools(pi.getActiveTools());
+      pi.setSessionName(binding.name); // Approved sole blank->prompted transition, before before_agent_start.
+      assertSessionDefaultsName(pi.getSessionName(), binding.scenario, member.index, true);
+      control.mark(id, 1, "input"); return { action: "continue" };
+    }
+    if (pi.getSessionName() !== binding.name) return { action: "handled" };
     if (isNextFourScenario(binding.scenario)) {
       if (event.source !== "interactive" || event.streamingBehavior !== undefined || control.busy(id) || !ctx.isIdle() || control.has(id, 1, "input")) return { action: "handled" };
       control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.());
@@ -488,7 +508,7 @@ export function fixtureInputGuard(
   }
 }
 
-export type ScriptedRegistrationAPI = Pick<ExtensionAPI, "registerTool" | "on" | "setActiveTools" | "getActiveTools" | "getSessionName"> & Partial<Pick<ExtensionAPI, "getAllTools" | "getCommands">> & {
+export type ScriptedRegistrationAPI = Pick<ExtensionAPI, "registerTool" | "on" | "setActiveTools" | "getActiveTools" | "getSessionName"> & Partial<Pick<ExtensionAPI, "getAllTools" | "getCommands" | "setSessionName">> & {
   registerProvider(name: string, config: ProviderConfig): void;
 };
 export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: ScriptedControl): void {
@@ -568,13 +588,18 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
       control.mark(id, 2, "sdk-tool-end");
     } else if (event.toolCallId === `fixture-${id}` && TOOLS.some(name => name === event.toolName) && event.isError === (binding.scenario === "toolError")) control.mark(id, 1, "sdk-tool-end");
   });
-  pi.on("session_start", (_event, ctx) => {
+  pi.on("session_start", (event, ctx) => {
     const id = ctx.sessionManager.getSessionId(); control.mark(id, 1, "session-start-entered");
     control.recordStartupCommands(id, pi.getCommands?.());
     const model = ctx.model; control.mark(id, 1, `startup-model-${fixtureModelState(model)}`);
     pi.setActiveTools([...TOOLS]); assertFixtureTools(pi.getActiveTools()); control.mark(id, 1, "startup-tools-verified"); assertFixtureModel(ctx.model);
     control.loaded(id, realpathSync(fileURLToPath(import.meta.url)));
     control.mark(id, 1, "loaded");
+    if (ctx.cwd !== ctx.sessionManager.getCwd()) throw new Error("Actual SDK cwd disagreement");
+    control.recordSessionDefaultsStartup({ version: 1, nonce: control.nonce, sessionId: id, reason: event.reason, cwd: ctx.cwd,
+      previousSessionFile: event.previousSessionFile ?? null, sessionFile: ctx.sessionManager.getSessionFile() ?? null,
+      observedName: pi.getSessionName() ?? null, provider: ctx.model!.provider, model: ctx.model!.id, api: ctx.model!.api,
+      extensionPath: realpathSync(fileURLToPath(import.meta.url)) });
   });
   pi.on("input", (event, ctx) => fixtureInputGuard(pi, control, event, ctx));
 }
