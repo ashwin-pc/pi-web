@@ -9,7 +9,7 @@ import { isRevealScenario, assertRevealMappedEvents, type RevealScenario } from 
 
 import { attachmentPlans, isAttachmentScenario, type AttachmentBrowserScenario } from "../../fixtures/scriptedProviderAttachments.js";
 import { isNextFourScenario, type NextFourScenario } from "../../fixtures/scriptedProviderNextFour.js";
-import { assertImageArtifactResponse, assertReportArtifactResponse, assertReportFamilyResources, assertReportFamilyMember, reportArtifactRouteFacts, assertLongReportArtifactResponse, longReportArtifactRouteFacts, type ReportFamilyProofPolicy, type ReportFamilyResource, type ReportArtifactResources } from "../../fixtures/scriptedProviderImageArtifact.js";
+import { assertImageArtifactResponse, assertReportArtifactResponse, assertReportFamilyResources, assertReportFamilyMember, reportArtifactRouteFacts, assertLongReportArtifactResponse, longReportArtifactRouteFacts, assertHtmlArtifactResponse, htmlArtifactRouteFacts, type ReportFamilyMode, type ReportFamilyProofPolicy, type ReportFamilyResource, type ReportArtifactResources } from "../../fixtures/scriptedProviderImageArtifact.js";
 import type { SessionDefaultsScenario } from "../../fixtures/scriptedProviderSessionDefaults.js";
 
 export type LegacyBrowserSettings = "stop" | "markdown" | "reset-only" | "quotes" | "attachment-preview" | "session-defaults";
@@ -137,29 +137,38 @@ export class ScriptedProviderPage {
     return this.openReportFamily(app, page, "long-report");
   }
 
-  private static async openReportFamily(app: ScriptedProviderHostApp, page: Page, expectedResources: ReportArtifactResources | "long-report"): Promise<{
+  static async openHtmlArtifact(app: ScriptedProviderHostApp, page: Page): Promise<{
     owner: ScriptedProviderPage; binding: Binding; drainAndVerify(): Promise<void>;
   }> {
-    if (expectedResources !== "report" && expectedResources !== "report-and-html" && expectedResources !== "long-report") throw new Error("Unknown finite report family");
+    return this.openReportFamily(app, page, "html-artifact");
+  }
+
+  private static async openReportFamily(app: ScriptedProviderHostApp, page: Page, expectedResources: ReportFamilyMode): Promise<{
+    owner: ScriptedProviderPage; binding: Binding; drainAndVerify(): Promise<void>;
+  }> {
+    if (expectedResources !== "report" && expectedResources !== "report-and-html" && expectedResources !== "long-report" && expectedResources !== "html-artifact") throw new Error("Unknown finite report family");
     const responses: Array<{ resource: ReportFamilyResource; response: Response; row: ReportReceiveRow }> = []; let overflow = false;
     const ledger: ReportReceiveLedger = { phase: "observing", observedCapped9: 0, overflow: false, currentAwait: null, lastCompleted: null, rows: [] };
     reportReceiveLedgers.set(page, ledger);
     const requests = new WeakMap<Request, ReportReceiveRow>();
     const owner = await this.openWith(app, page, "markdown", async () => {
-      const binding = expectedResources === "long-report" ? await app.prepareLongReportArtifact() : await app.prepareReportArtifact();
+      const binding = expectedResources === "html-artifact" ? await app.prepareHtmlArtifact()
+        : expectedResources === "long-report" ? await app.prepareLongReportArtifact() : await app.prepareReportArtifact();
       return { binding, beforeNavigate: async () => {
         page.on("requestfinished", request => { const row = requests.get(request); if (row) row.finishedObserved = true; });
         page.on("requestfailed", request => { const row = requests.get(request); if (row) row.failedObserved = true; });
         page.on("response", response => {
           const url = new URL(response.url());
           const resource = url.pathname.endsWith("/long-report.md") ? "long-report" : url.pathname.endsWith("/report.md") ? "report"
-            : (expectedResources === "report-and-html" || expectedResources === "long-report") && url.pathname.endsWith("/preview.html") ? "html" : undefined;
+            : url.pathname.endsWith("/preview.html") ? (expectedResources === "html-artifact" ? "inline-html"
+              : expectedResources === "report-and-html" || expectedResources === "long-report" ? "html" : undefined) : undefined;
           if (!resource) return;
           ledger.observedCapped9 = Math.min(9, ledger.observedCapped9 + 1);
           if (responses.length >= 8) { overflow = true; ledger.overflow = true; return; }
           const media = (response.headers()["content-type"] ?? "").split(";")[0]?.trim().toLowerCase();
           const status = response.status(); const request = response.request();
-          const route = resource === "long-report" ? longReportArtifactRouteFacts(app.listenerReceipt.origin, binding.sessionId, response.url())
+          const route = resource === "inline-html" ? htmlArtifactRouteFacts(app.listenerReceipt.origin, binding.sessionId, response.url())
+            : resource === "long-report" ? longReportArtifactRouteFacts(app.listenerReceipt.origin, binding.sessionId, response.url())
             : reportArtifactRouteFacts(resource, app.listenerReceipt.origin, binding.sessionId, response.url());
           const row: ReportReceiveRow = { index: responses.length, resource, status: Number.isInteger(status) && status >= 0 && status <= 599 ? status : -1,
             mime: media === "text/markdown" ? "markdown" : media === "text/html" ? "html" : media ? "other" : "missing",
@@ -172,7 +181,8 @@ export class ScriptedProviderPage {
     });
     return { owner, binding: owner.binding, drainAndVerify: async () => {
       ledger.phase = "host-drain";
-      if (expectedResources === "long-report") await app.longReportArtifactDrain(owner.binding);
+      if (expectedResources === "html-artifact") await app.htmlArtifactDrain(owner.binding);
+      else if (expectedResources === "long-report") await app.longReportArtifactDrain(owner.binding);
       else await app.reportArtifactDrain(owner.binding);
       ledger.phase = "resource-check";
       if (overflow) throw new Error("Finite report response observation bound");
@@ -193,19 +203,24 @@ export class ScriptedProviderPage {
           // Host drain above proves only cooperative same-workspace owned file integrity.
           continue;
         }
-        // Every short/long report body is joined sequentially only after old UI oracles.
+        if (!row.routeMatches) throw new Error(`Finite artifact route refused before body join; resource=${resource}; policy=${row.policy}`);
+        // Full bodies (including inline HTML) are joined only after old UI oracles.
         ledger.phase = "body-read"; ledger.currentAwait = row.index; row.body = "pending";
         let bytes: Awaited<ReturnType<Response["body"]>>;
         try { bytes = await response.body(); row.body = "resolved"; ledger.lastCompleted = row.index; ledger.currentAwait = null; }
         catch (cause) { row.body = "rejected"; ledger.currentAwait = null; throw new Error(`Report body read failed; resource=${resource}; index=${row.index}; status=${row.status}`, { cause }); }
         if (overflow) throw new Error("Finite report response observation bound");
+        assertReportFamilyMember(expectedResources, resource);
         ledger.phase = "byte-check";
-        if (resource === "long-report") assertLongReportArtifactResponse(app.listenerReceipt.origin, owner.binding.sessionId,
+        if (resource === "inline-html") assertHtmlArtifactResponse(app.listenerReceipt.origin, owner.binding.sessionId,
+          { policy: "ActualSessionScopedHtmlBody", method, url, status, mediaType: media, bytes });
+        else if (resource === "long-report") assertLongReportArtifactResponse(app.listenerReceipt.origin, owner.binding.sessionId,
           { policy: "ActualSessionScopedLongReportBody", method, url, status, mediaType: media, bytes });
         else assertReportArtifactResponse(app.listenerReceipt.origin, owner.binding.sessionId,
           { policy: "ActualSessionScopedReportBody", method, url, status, mediaType: media, bytes });
       }
       if (overflow) throw new Error("Finite report response observation bound");
+      assertReportFamilyResources(expectedResources, responses.map(item => item.resource));
       ledger.phase = "done"; // Proof checkpoint only; not a claim about later page traffic.
     } };
   }

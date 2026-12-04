@@ -3,6 +3,7 @@ import { plans, inputForRequest, maximumRequests, isClosedCommandScenario, isSce
 import { artifactPlans, artifactPlan, isArtifactScenario, longReportArtifactPlan, imageArtifactFiles,
   assertArtifactInput, assertArtifactContext, assertLongReportArtifactResources, assertLongReportArtifactResponse,
   longReportArtifactRouteFacts, assertReportArtifactResources, assertReportArtifactResponse, reportArtifactRouteFacts,
+  htmlArtifactPlan, htmlArtifactRouteFacts, assertHtmlArtifactResponse,
   assertReportFamilyMember, assertReportFamilyResources, type ReportFamilyMode, type ReportFamilyResource,
 } from "./fixtures/scriptedProviderImageArtifact.js";
 
@@ -17,8 +18,8 @@ describe("closed single-prompt long report artifact", () => {
   const proof = () => ({ policy: "ActualSessionScopedLongReportBody" as const, method: "GET", url,
     status: 200, mediaType: "text/markdown; charset=utf-8", bytes: longBytes() });
 
-  it("adds exactly the third finite member with the original input/final and ordinal1 only", () => {
-    expect(Object.keys(artifactPlans).sort()).toEqual(["imageArtifact", "longReportArtifact", "reportArtifact"]);
+  it("retains the long member with the original input/final and ordinal1 only", () => {
+    expect(Object.keys(artifactPlans).sort()).toEqual(["htmlArtifact", "imageArtifact", "longReportArtifact", "reportArtifact"]);
     expect(longReportArtifactPlan).toEqual({ input, final });
     expect(Object.isFrozen(longReportArtifactPlan)).toBe(true);
     expect(plans.longReportArtifact).toBe(longReportArtifactPlan);
@@ -31,6 +32,39 @@ describe("closed single-prompt long report artifact", () => {
     for (const request of [0, 2, -1, 1.5, NaN]) expect(() => inputForRequest("longReportArtifact", request)).toThrow();
     for (const name of ["longReport", "long-report", "report", "constructor", undefined, {}, null]) expect(isArtifactScenario(name)).toBe(false);
     expect(() => artifactPlan("longReport" as never)).toThrow();
+  });
+
+  it("adds exact inline HTML input/context/ordinal without aliasing fenced or nested HTML", () => {
+    const input = "show html artifact";
+    expect(htmlArtifactPlan).toEqual({ input, final: "Here is an HTML artifact:\n\n[Interactive preview](/api/artifacts/preview.html)" });
+    expect(plans.htmlArtifact).toBe(htmlArtifactPlan); expect(isClosedCommandScenario("htmlArtifact")).toBe(true);
+    expect(maximumRequests("htmlArtifact")).toBe(1); expect(inputForRequest("htmlArtifact", 1)).toBe(input);
+    for (const request of [0, 2, NaN]) expect(() => inputForRequest("htmlArtifact", request)).toThrow();
+    expect(() => assertArtifactInput("htmlArtifact", input, "interactive", undefined)).not.toThrow();
+    for (const wrong of ["please return html preview", "show markdown artifact", input + " "]) expect(() => assertArtifactInput("htmlArtifact", wrong, "interactive", undefined)).toThrow();
+    expect(() => assertArtifactInput("htmlArtifact", input, "rpc", undefined)).toThrow();
+    expect(() => assertArtifactInput("htmlArtifact", input, "interactive", "steer")).toThrow();
+    const user = { role: "user", content: input };
+    expect(() => assertArtifactContext("htmlArtifact", [{ role: "system", timestamp: 1, content: "synthetic" }, user], 1)).not.toThrow();
+    for (const history of [[], [user, user], [{ role: "assistant", content: "prior" }, user], [{ role: "user", content: [{ type: "image", data: "foreign" }] }]]) expect(() => assertArtifactContext("htmlArtifact", history, 1)).toThrow();
+    expect(() => assertArtifactContext("htmlArtifact", [user], 2)).toThrow();
+  });
+
+  it("requires completed scoped inline HTML bytes and keeps nested A headers-only distinct", () => {
+    const url = `${origin}/api/session-artifacts/${id}/preview.html`;
+    const bytes = imageArtifactFiles().find(file => file.name === "preview.html")!.bytes;
+    const proof = { policy: "ActualSessionScopedHtmlBody" as const, method: "GET", url, status: 200, mediaType: "text/html; charset=utf-8", bytes };
+    expect(() => assertHtmlArtifactResponse(origin, id, proof)).not.toThrow();
+    expect(htmlArtifactRouteFacts(origin, id, url)).toEqual({ policy: "ActualSessionScopedHtmlBody", actualSessionScoped: true, appWorkspaceUnscoped: false, routeMatches: true });
+    for (const wrong of [`${origin}/api/artifacts/preview.html`, url + "?", url + "?sessionId=" + id, url.replace(id, "mock-current"), url.replace(id, "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee"), url.replace("12345", "12346"), url.replace("preview.html", "report.md")]) expect(() => assertHtmlArtifactResponse(origin, id, { ...proof, url: wrong })).toThrow();
+    for (const bad of [{ method: "POST" }, { status: 404 }, { mediaType: "text/markdown" }, { bytes: Buffer.from("substituted") }, { bytes: undefined }, { policy: "AppWorkspaceUnscopedHtmlHeaders" }]) expect(() => assertHtmlArtifactResponse(origin, id, { ...proof, ...bad } as never)).toThrow();
+    const nested = { policy: "AppWorkspaceUnscopedHtmlHeaders" as const, method: "GET", url: `${origin}/api/artifacts/preview.html`, status: 200, mediaType: "text/html" };
+    expect(() => assertReportArtifactResponse(origin, id, nested)).not.toThrow();
+    expect(() => assertReportArtifactResponse(origin, id, { ...nested, bytes } as never)).toThrow();
+    expect(() => assertReportArtifactResponse(origin, id, proof as never)).toThrow();
+    expect(() => assertReportFamilyResources("html-artifact", [])).toThrow();
+    expect(() => assertReportFamilyResources("html-artifact", ["inline-html"])).not.toThrow();
+    expect(() => assertReportFamilyResources("html-artifact", ["inline-html", "html"])).toThrow();
   });
 
   it("requires exact interactive text and rejects alternate source, queue, short alias and whitespace", () => {
@@ -92,10 +126,11 @@ describe("closed single-prompt long report artifact", () => {
   });
 
   it("uses one closed selected-mode eligibility rule for every known member and rejects unknown modes", () => {
-    for (const mode of ["report", "report-and-html", "long-report"] as const) {
-      for (const resource of ["report", "html", "long-report"] as const) {
+    for (const mode of ["report", "report-and-html", "long-report", "html-artifact"] as const) {
+      for (const resource of ["report", "html", "long-report", "inline-html"] as const) {
         const allowed = mode === "report" ? resource === "report"
-          : mode === "report-and-html" ? resource !== "long-report" : resource === "long-report";
+          : mode === "report-and-html" ? resource === "report" || resource === "html"
+          : mode === "html-artifact" ? resource === "inline-html" : resource === "long-report";
         if (allowed) expect(() => assertReportFamilyMember(mode, resource)).not.toThrow();
         else expect(() => assertReportFamilyMember(mode, resource)).toThrow();
       }
@@ -109,6 +144,8 @@ describe("closed single-prompt long report artifact", () => {
 
   it("denies late known foreign rows before any proof operation while retaining valid duplicate rows", async () => {
     const cases: Array<{ mode: ReportFamilyMode; initial: ReportFamilyResource[]; late: ReportFamilyResource }> = [
+      { mode: "html-artifact", initial: ["inline-html"], late: "html" },
+      { mode: "report-and-html", initial: ["report", "html"], late: "inline-html" },
       { mode: "long-report", initial: ["long-report"], late: "report" },
       { mode: "long-report", initial: ["long-report"], late: "html" },
       { mode: "report", initial: ["report"], late: "long-report" },
