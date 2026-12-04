@@ -13,6 +13,7 @@
     "fixtures/scriptedProviderReveal.ts",
     "fixtures/scriptedProviderAttachments.ts",
     "fixtures/scriptedProviderSessionDefaults.ts",
+    "fixtures/scriptedProviderImageArtifact.ts",
     "scripted-model-provider.test.ts",
     "scripted-provider-wait-completion.test.ts",
     "scripted-provider-resource-policy.test.ts",
@@ -23,6 +24,7 @@
     "scripted-provider-attachment-protocol.test.ts",
     "scripted-provider-next-four-protocol.test.ts",
     "scripted-provider-session-defaults-protocol.test.ts",
+    "scripted-provider-image-artifact.test.ts",
     "session-sdk-attachment-bindings.test.ts",
     "helpers/supervisorReadinessDiagnostics.ts",
     "supervisor-readiness-diagnostics.test.ts",
@@ -44,6 +46,7 @@
     "e2e/sdk-tree-message-actions-bindings.spec.ts",
     "e2e/sdk-streaming-reveal-bindings.spec.ts",
     "e2e/sdk-historical-reveal-bindings.spec.ts",
+    "e2e/sdk-image-preview-bindings.spec.ts",
     "e2e/sdk-attachment-bindings.spec.ts",
     "e2e/sdk-next-four-bindings.spec.ts",
     "e2e/sdk-session-defaults-bindings.spec.ts"

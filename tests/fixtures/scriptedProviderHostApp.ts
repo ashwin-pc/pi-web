@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import WebSocket from "ws";
 import { dirname, isAbsolute, join } from "node:path";
 import { setImmediate as nextImmediate } from "node:timers/promises";
+import { imageArtifactPlan, prepareImageArtifacts, inspectImageArtifacts, assertImageArtifactSystem, type ImageArtifactOwnership } from "./scriptedProviderImageArtifact.js";
 import { isRevealScenario, revealPlans, revealFinal } from "./scriptedProviderReveal.js";
 import { isMarkdownScenario, markdownRead, markdownToolCallId, streamingMarkdownFixtureBlocks, type MarkdownScenario } from "./scriptedProviderMarkdown.js";
 import { isNextFourScenario, nextFourPlans, nextFourRead, nextFourText, nextFourToolCallId, assertNextFourResourceClosure, type NextFourScenario } from "./scriptedProviderNextFour.js";
@@ -1204,6 +1205,50 @@ export class ScriptedProviderHostApp {
       || !nodes.some(item => item.id === user.entryId && item.isOnActivePath === true)) throw new Error("Actual SDK provider error tree attribution mismatch");
   }
   private nextFourFile?: { readonly dev: number; readonly ino: number; readonly uid: number };
+  private imageArtifactOwnership?: ImageArtifactOwnership;
+  async prepareImageArtifact(): Promise<Binding> {
+    if (this.imageArtifactOwnership || !this.rootMatches()) throw new Error("Image artifact preparation refused");
+    const binding = await this.create("imageArtifact", "current");
+    this.imageArtifactOwnership = prepareImageArtifacts(join(this.root, "workspace"), this.roleRoot.uid);
+    await this.preflight(binding);
+    inspectImageArtifacts(join(this.root, "workspace"), this.roleRoot.uid, this.imageArtifactOwnership);
+    if (rows((await this.messages(binding.sessionId)).messages).some(item => item.role !== "system") || this.control.attempts().length) throw new Error("Image artifact session not empty");
+    return binding;
+  }
+  async imageArtifactDrain(binding: Binding): Promise<void> {
+    if (binding.scenario !== "imageArtifact" || binding.role !== "current" || !this.imageArtifactOwnership || !this.rootMatches()) throw new Error("Image artifact binding/ownership refused");
+    await this.control.waitMarker(binding.sessionId, 1, "done"); await this.preflight(binding);
+    const state = await this.idle(binding.sessionId, true); const queue = record(state.queue);
+    if (!Array.isArray(queue.steering) || queue.steering.length || !Array.isArray(queue.followUp) || queue.followUp.length) throw new Error("Image artifact queues not empty");
+    const attempts = this.control.attempts();
+    if (attempts.length !== 1 || attempts[0]?.sessionId !== binding.sessionId || attempts[0].admitted !== 1 || attempts[0].outcome !== "done"
+      || !this.control.has(binding.sessionId, 1, "input") || !this.control.has(binding.sessionId, 1, "context") || this.control.has(binding.sessionId, 2, "input")) throw new Error("Image artifact actual admission/context/attempt mismatch");
+    const all = rows((await this.messages(binding.sessionId)).messages);
+    all.filter(item => item.role === "system").forEach(item => assertImageArtifactSystem(item.raw));
+    const messages = all.filter(item => item.role !== "system");
+    if (messages.map(item => item.role).join(",") !== "user,assistant" || messages[0]?.text !== imageArtifactPlan.input || messages[1]?.text !== imageArtifactPlan.final) throw new Error("Image artifact conversational history mismatch");
+    const user = record(messages[0]?.raw); const assistant = record(messages[1]?.raw);
+    if (user.role !== "user" || JSON.stringify(user.content) !== JSON.stringify([{ type: "text", text: imageArtifactPlan.input }])
+      || assistant.role !== "assistant" || assistant.provider !== PROVIDER || assistant.api !== API || assistant.model !== MODEL || assistant.stopReason !== "stop"
+      || JSON.stringify(assistant.content) !== JSON.stringify([{ type: "text", text: imageArtifactPlan.final }])) throw new Error("Image artifact actual model/source/text-only history mismatch");
+    const entries = messages.map(item => item.entryId);
+    if (entries.some(id => typeof id !== "string" || !/^[a-zA-Z0-9-]{1,128}$/.test(id)) || new Set(entries).size !== 2) throw new Error("Image artifact public entry identity missing");
+    const tree = await this.get(`/api/session/tree?sessionId=${binding.sessionId}`); const nodes = rows(tree.nodes);
+    const assistantNode = nodes.find(node => node.id === entries[1]);
+    if (tree.sessionId !== binding.sessionId || tree.leafId !== entries[1] || !assistantNode || assistantNode.parentId !== messages[1]?.parentEntryId) throw new Error("Image artifact actual assistant parent mismatch");
+    // SDK system metadata may be persisted between conversational entries. Join
+    // real public parents through only those validated system rows, never invent a direct edge.
+    let parent = assistantNode.parentId; const visited = new Set<unknown>();
+    while (parent !== entries[0]) {
+      if (typeof parent !== "string" || visited.has(parent) || visited.size >= all.length) throw new Error("Image artifact user ancestry missing");
+      visited.add(parent);
+      const system = all.find(item => item.entryId === parent && item.role === "system"); const node = nodes.find(item => item.id === parent);
+      if (!system || !node || node.parentId !== system.parentEntryId) throw new Error("Image artifact non-system ancestry refused");
+      parent = node.parentId;
+    }
+    if (!nodes.some(node => node.id === entries[0])) throw new Error("Image artifact actual user entry missing");
+    inspectImageArtifacts(join(this.root, "workspace"), this.roleRoot.uid, this.imageArtifactOwnership);
+  }
   async prepareNextFour(scenario: NextFourScenario): Promise<Binding> {
     if (!isNextFourScenario(scenario) || this.nextFourFile || !this.rootMatches()) throw new Error("Next-four preparation refused");
     const binding = await this.create(scenario); // Empty actual SDK session: no seeded prompt/history.
@@ -1449,7 +1494,7 @@ export class ScriptedProviderHostApp {
     // frozen source/registration and canonical HTTP selection together; don't invent a DTO alias.
     const loaded = this.control.loaded(id);
     if (loaded.api !== API || loaded.model !== MODEL || loaded.provider !== PROVIDER || loaded.extensionPath !== this.extensionPath) throw new Error("Loaded SDK model/API/source identity mismatch");
-    if (isNextFourScenario(binding.scenario) || isSessionDefaultsScenario(binding.scenario)) {
+    if (binding.scenario === "imageArtifact" || isNextFourScenario(binding.scenario) || isSessionDefaultsScenario(binding.scenario)) {
       this.control.requireStartupCommands(id);
       const commands = await this.get(`/api/commands?sessionId=${id}`);
       assertNextFourResourceClosure(resources, commands, { provider: this.extensionPath, bundled: join(scriptedProjectRoot, ".pi/extensions/auto-session-name.ts") });
