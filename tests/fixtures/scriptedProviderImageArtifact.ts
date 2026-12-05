@@ -7,9 +7,11 @@ export const imageArtifactPlan = Object.freeze({ input: "show artifact", final: 
 export const reportArtifactPlan = Object.freeze({ input: attachmentReportInput, final: attachmentReportOutput });
 export const longReportArtifactPlan = Object.freeze({ input: "show long markdown artifact", final: "Here is a long markdown artifact:\n\n[Long artifact report](/api/artifacts/long-report.md)" });
 export const htmlArtifactPlan = Object.freeze({ input: "show html artifact", final: "Here is an HTML artifact:\n\n[Interactive preview](/api/artifacts/preview.html)" });
-export const artifactPlans = Object.freeze({ imageArtifact: imageArtifactPlan, reportArtifact: reportArtifactPlan, longReportArtifact: longReportArtifactPlan, htmlArtifact: htmlArtifactPlan });
+export const videoArtifactPlan = Object.freeze({ input: "show video artifact", final: "Here is a video artifact:\n\n[e2e-video-artifact.webm](/api/artifacts/e2e-video-artifact.webm)" });
+export const audioArtifactPlan = Object.freeze({ input: "show audio artifact", final: "Here is an audio artifact:\n\n[e2e-audio-artifact.mp3](/api/artifacts/e2e-audio-artifact.mp3)" });
+export const artifactPlans = Object.freeze({ videoArtifact: videoArtifactPlan, audioArtifact: audioArtifactPlan, imageArtifact: imageArtifactPlan, reportArtifact: reportArtifactPlan, longReportArtifact: longReportArtifactPlan, htmlArtifact: htmlArtifactPlan });
 export type ArtifactScenario = keyof typeof artifactPlans;
-export function isArtifactScenario(value: unknown): value is ArtifactScenario { return value === "imageArtifact" || value === "reportArtifact" || value === "longReportArtifact" || value === "htmlArtifact"; }
+export function isArtifactScenario(value: unknown): value is ArtifactScenario { return value === "videoArtifact" || value === "audioArtifact" || value === "imageArtifact" || value === "reportArtifact" || value === "longReportArtifact" || value === "htmlArtifact"; }
 export function artifactPlan(scenario: ArtifactScenario) {
   if (!isArtifactScenario(scenario)) throw new Error("Unknown finite artifact profile");
   return artifactPlans[scenario];

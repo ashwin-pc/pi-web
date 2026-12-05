@@ -1,4 +1,5 @@
-import { expect, type Page, type Response, type Request } from "@playwright/test";
+import { expect, type Page, type Response, type Request, type Download } from "@playwright/test";
+import { assertInlineArtifactRoute, inlineArtifactCandidate, inlineArtifactLimit, assertAudioDownloadBody, assertAudioDownloadBytes, type InlineArtifactKind } from "../../fixtures/scriptedProviderInlineMedia.js";
 import { ScriptedProviderHostApp, record } from "../../fixtures/scriptedProviderHostApp.js";
 import { assertRetryWire, type RetryWire } from "../../fixtures/scriptedProviderRetry.js";
 import { API, MODEL, PROVIDER, quotePlans, quoteAttachments, type QuoteScenario, type Binding, type Scenario, type RuntimeScenario, type MessageActionsScenario } from "../../fixtures/scriptedProviderControl.js";
@@ -256,6 +257,77 @@ export class ScriptedProviderPage {
       }
       if (overflow || failed || owner.failures.length || uploads.length !== uploaded.length) throw new Error("Gallery live receive ledger changed");
       assertMembers();
+    } };
+  }
+  static async openInlineArtifact(app: ScriptedProviderHostApp, page: Page, kind: InlineArtifactKind): Promise<{
+    owner: ScriptedProviderPage; binding: Binding; drainAndVerify(download?: Download): Promise<void>;
+  }> {
+    const responses: Response[] = []; const requests: Request[] = []; let failed = false; let primary: unknown;
+    const fail = (cause: unknown) => { if (!failed) primary = cause; failed = true; };
+    const limit = inlineArtifactLimit(kind);
+    const owner = await this.openWith(app, page, "markdown", async () => {
+      const binding = kind === "markdown" ? await app.prepareReportArtifact() : kind === "image" ? await app.prepareImageArtifact()
+        : kind === "video" ? await app.prepareVideoArtifact() : await app.prepareAudioArtifact();
+      const inspect = (request: Request) => {
+        assertInlineArtifactRoute(app.listenerReceipt.origin, binding.sessionId, kind, request.url(), request.method());
+        if ((kind === "audio" || kind === "video") && !["media", "fetch"].includes(request.resourceType())) throw new Error("Unexpected inline media request kind");
+      };
+      return { binding, beforeNavigate: async () => {
+        page.on("request", request => {
+          if (!inlineArtifactCandidate(new URL(request.url()).pathname)) return;
+          try { inspect(request); if (requests.length >= limit) throw new Error("Inline request cap"); requests.push(request); } catch (error) { fail(error); }
+        });
+        page.on("response", response => {
+          if (!inlineArtifactCandidate(new URL(response.url()).pathname)) return;
+          try { inspect(response.request()); if (responses.length >= limit) throw new Error("Inline response cap"); responses.push(response); } catch (error) { fail(error); }
+        });
+        page.on("requestfailed", request => {
+          if (!inlineArtifactCandidate(new URL(request.url()).pathname)) return;
+          try { inspect(request); if (kind === "markdown" || kind === "image" || request.resourceType() === "fetch") fail(new Error(`Inline native ${kind}/${request.resourceType()} request failed: ${request.failure()?.errorText ?? "unknown failure"}`)); }
+          catch (error) { fail(error); }
+          // Native media preload cancellation is only an observation, never completed bytes/status evidence.
+        });
+      } };
+    });
+    await expect(page.locator("#statusTitle")).toHaveText("Current mock session");
+    await expect(page.locator("#connectionStatus")).toBeHidden();
+    return { owner, binding: owner.binding, drainAndVerify: async download => {
+      if (kind === "markdown") await app.reportArtifactDrain(owner.binding);
+      else if (kind === "image") await app.imageArtifactDrain(owner.binding);
+      else if (kind === "video") await app.videoArtifactDrain(owner.binding);
+      else await app.audioArtifactDrain(owner.binding);
+      const live = () => {
+        if (failed || owner.failures.length || requests.length > limit || responses.length > limit) {
+          throw new Error(`Inline passive route/receive failure (${kind}; requests=${requests.length}, responses=${responses.length}, ownerFailures=${owner.failures.length})`, { cause: failed ? primary : owner.failures[0] });
+        }
+      };
+      live();
+      if (kind === "audio") {
+        if (!download || !download.url().startsWith(`blob:${app.listenerReceipt.origin}/`) || download.suggestedFilename() !== "e2e-audio-artifact.mp3" || await download.failure() !== null) throw new Error("Actual native audio blob download refused");
+        const stream = await download.createReadStream(); if (!stream) throw new Error("Native download stream missing");
+        const chunks: Buffer[] = []; let length = 0;
+        for await (const chunk of stream) { const bytes = Buffer.from(chunk); length += bytes.length; if (length > 3) throw new Error("Native download exceeds canonical three bytes"); chunks.push(bytes); }
+        assertAudioDownloadBytes(Buffer.concat(chunks)); live();
+      } else if (download) throw new Error("Unexpected inline download");
+      let completed = 0; live();
+      for (let index = 0; index < responses.length; index++) {
+        live(); const response = responses[index]!; const request = response.request();
+        assertInlineArtifactRoute(app.listenerReceipt.origin, owner.binding.sessionId, kind, response.url(), request.method());
+        if (kind === "video" || kind === "audio") {
+          if (!["media", "fetch"].includes(request.resourceType())) throw new Error("Inline media live membership refused");
+          if (request.resourceType() === "media") continue; // No preload body/status/decoder/playback assertion.
+          if (kind !== "audio") throw new Error("Unexpected video fetch");
+          const bytes = await response.body(); live();
+          assertAudioDownloadBody(app.listenerReceipt.origin, owner.binding.sessionId, response.url(), request.method(), response.status(), response.headers()["content-type"] ?? "", bytes); completed++;
+        } else {
+          const bytes = await response.body(); live();
+          if (kind === "image") assertImageArtifactResponse(app.listenerReceipt.origin, owner.binding.sessionId, response.url(), response.status(), response.headers()["content-type"] ?? "", bytes);
+          else assertReportArtifactResponse(app.listenerReceipt.origin, owner.binding.sessionId, { policy: "ActualSessionScopedReportBody", method: "GET", url: response.url(), status: response.status(), mediaType: response.headers()["content-type"] ?? "", bytes });
+          completed++;
+        }
+      }
+      live(); if (kind !== "video" && completed === 0) throw new Error("Positive native inline fetch/PNG/report proof missing");
+      live();
     } };
   }
   static async openImageArtifact(app: ScriptedProviderHostApp, page: Page): Promise<{

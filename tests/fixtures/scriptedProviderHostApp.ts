@@ -1287,6 +1287,8 @@ export class ScriptedProviderHostApp {
   }
   private nextFourFile?: { readonly dev: number; readonly ino: number; readonly uid: number };
   private artifactPreparation?: Readonly<{ scenario: ArtifactScenario | GalleryScenario; sessionId: string; ownership: ImageArtifactOwnership }>;
+  prepareVideoArtifact(): Promise<Binding> { return this.prepareArtifact("videoArtifact"); }
+  prepareAudioArtifact(): Promise<Binding> { return this.prepareArtifact("audioArtifact"); }
   prepareImageArtifact(): Promise<Binding> { return this.prepareArtifact("imageArtifact"); }
   prepareReportArtifact(): Promise<Binding> { return this.prepareArtifact("reportArtifact"); }
   prepareLongReportArtifact(): Promise<Binding> { return this.prepareArtifact("longReportArtifact"); }
@@ -1470,6 +1472,8 @@ export class ScriptedProviderHostApp {
     inspectImageArtifacts(workspace, this.roleRoot.uid, prepared.ownership);
     if (uploadIdentity) inspectGalleryUpload(workspace, this.roleRoot.uid, uploads[0], uploadIdentity);
   }
+  videoArtifactDrain(binding: Binding): Promise<void> { return this.artifactDrain("videoArtifact", binding); }
+  audioArtifactDrain(binding: Binding): Promise<void> { return this.artifactDrain("audioArtifact", binding); }
   imageArtifactDrain(binding: Binding): Promise<void> { return this.artifactDrain("imageArtifact", binding); }
   reportArtifactDrain(binding: Binding): Promise<void> { return this.artifactDrain("reportArtifact", binding); }
   longReportArtifactDrain(binding: Binding): Promise<void> { return this.artifactDrain("longReportArtifact", binding); }
