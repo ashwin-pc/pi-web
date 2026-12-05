@@ -1,3 +1,5 @@
+import { websiteStoryPlan } from "./scriptedProviderWebsiteStory.js";
+import { assertWebsiteBootstrap, assertWebsiteStartups, type WebsiteBootstrap, type WebsiteOutputReceipt, type WebsiteOwnership } from "./scriptedProviderWebsiteStoryRuntime.js";
 import { recommendedAddonsPlan, recommendedAddonName, requiredRecommendedAddonTurn, assertRecommendedAddonsBootstrap, type RecommendedAddonsBootstrap } from "./recommendedAddonsRuntime.js";
 import { assertRecommendedAddonRegistry, recommendedAddonMember, type RecommendedAddonRegistry } from "./scriptedProviderRecommendedAddons.js";
 import { githubReferencePlan, assertGithubBootstrap, type GithubBootstrap } from "./scriptedProviderGithubReference.js";
@@ -74,6 +76,7 @@ const markdownPlan = Object.freeze({ input: "please return markdown", final: "He
 const mermaidPlan = Object.freeze({ input: "please return mermaid", final: "Here is a Mermaid diagram:\n\n```mermaid\ngraph TD\n  A[Default dark node] --> B[Pastel node]\n  style B fill:#dbeafe\n```" });
 const thinkingCardPlan = Object.freeze({ input: "please show a thinking card", heading: "**Inspecting request**\n\n", body: "First I will inspect the request and decide what to answer.", final: "Final answer after thinking." });
 export const plans = Object.freeze({
+  websiteStory: websiteStoryPlan,
   recommendedAddons: recommendedAddonsPlan,
   githubReference: githubReferencePlan,
   retryErrors: retryErrorPlan,
@@ -138,10 +141,10 @@ export const plans = Object.freeze({
   markdownAdjacent: Object.freeze({ input: "streaming markdown adjacent indexes", final: "## Adjacent block zero\n\nFirst independent buffer.\n\n## Adjacent block one\n\nSecond independent buffer." }),
 });
 export type Scenario = keyof typeof plans;
-export type ClosedCommandScenario = "recommendedAddons" | "githubReference" | "retryErrors" | "minimalScrollAutomatic" | "thinkingCardAutomatic" | "apiEventApproved" | "customMessageCard" | GalleryScenario | VisualScenario | ArtifactScenario | keyof typeof nextFourPlans | SessionDefaultsScenario;
+export type ClosedCommandScenario = "websiteStory" | "recommendedAddons" | "githubReference" | "retryErrors" | "minimalScrollAutomatic" | "thinkingCardAutomatic" | "apiEventApproved" | "customMessageCard" | GalleryScenario | VisualScenario | ArtifactScenario | keyof typeof nextFourPlans | SessionDefaultsScenario;
 /** Eligibility only; every eligible profile still requires the actual startup receipt and public closure. */
 export function isClosedCommandScenario(value: unknown): value is ClosedCommandScenario {
-  return value === "recommendedAddons" || value === "githubReference" || value === "retryErrors" || value === "minimalScrollAutomatic" || value === "thinkingCardAutomatic" || value === "apiEventApproved" || value === "customMessageCard" || isGalleryScenario(value) || isVisualScenario(value) || isArtifactScenario(value) || isNextFourScenario(value) || isSessionDefaultsScenario(value);
+  return value === "websiteStory" || value === "recommendedAddons" || value === "githubReference" || value === "retryErrors" || value === "minimalScrollAutomatic" || value === "thinkingCardAutomatic" || value === "apiEventApproved" || value === "customMessageCard" || isGalleryScenario(value) || isVisualScenario(value) || isArtifactScenario(value) || isNextFourScenario(value) || isSessionDefaultsScenario(value);
 }
 export type MessageActionsScenario = "messageRerun" | "messageContinue";
 export function isMessageActionsScenario(value: unknown): value is MessageActionsScenario { return value === "messageRerun" || value === "messageContinue"; }
@@ -260,7 +263,7 @@ export function inputForRequest(scenario: Scenario, request: number): string {
   const seeded = seededPlan(scenario);
   return seeded ? request === 1 ? seeded.seedInput : seeded.bodyInput : scenario === "twoTurn" && request === 2 ? "fixture:second" : plans[scenario].input;
 }
-const markers = ["custom-hook-entered", "custom-hook-returned", "custom-sdk-aborted", "custom-model-aborted", "loaded", "input", "request", "prefix", "held", "thinking-prefix", "tool-partial", "tool-final", "tool-result", "context", "done", "error", "aborted", "refused", "sdk-tool-start", "sdk-tool-update", "sdk-tool-end", "read-admitted", "read-boundary", "session-start-entered", "startup-model-absent", "startup-model-expected", "startup-model-unexpected", "startup-tools-verified"] as const;
+const markers = ["website-read-start", "website-read-admitted", "website-read-end", "website-write-start", "website-write-admitted", "website-write-end", "custom-hook-entered", "custom-hook-returned", "custom-sdk-aborted", "custom-model-aborted", "loaded", "input", "request", "prefix", "held", "thinking-prefix", "tool-partial", "tool-final", "tool-result", "context", "done", "error", "aborted", "refused", "sdk-tool-start", "sdk-tool-update", "sdk-tool-end", "read-admitted", "read-boundary", "session-start-entered", "startup-model-absent", "startup-model-expected", "startup-model-unexpected", "startup-tools-verified"] as const;
 export type Marker = typeof markers[number];
 export type Gate = "model" | "tool" | "finish";
 export interface RootIdentity { readonly dev: number; readonly ino: number; readonly uid: number }
@@ -280,6 +283,7 @@ export function sessionKey(value: string): string {
 export function isScenario(value: unknown): value is Scenario { return typeof value === "string" && Object.hasOwn(plans, value); }
 function object(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null && !Array.isArray(value); }
 export function maximumRequests(scenario: Scenario): number {
+  if (scenario === "websiteStory") return 2;
   if (scenario === "retryErrors") return retryErrorPlan.callbacks;
   return scenario === "minimalScrollAutomatic" ? 3 : isGalleryScenario(scenario) ? 2 : scenario === "visualQueue" ? 3 : isNextFourScenario(scenario) ? nextFourPlans[scenario].requests : isAttachmentScenario(scenario) ? attachmentPlans[scenario].requests : isMarkdownScenario(scenario) ? 3 : isQueueScenario(scenario) ? queuePlans[scenario].inputs.length + 1 : isQuoteScenario(scenario) ? quotePlans[scenario].requests
     : isMessageActionsScenario(scenario) || ["tool", "toolError", "twoTurn"].includes(scenario) || seededPlan(scenario) ? 2 : 1;
@@ -605,7 +609,7 @@ export class ScriptedControl {
       return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     } finally { closeSync(fd); }
   }
-  private write(key: string, value: RecommendedAddonsBootstrap | GithubBootstrap | RetrySnapshot | GalleryInputReceipt | GalleryReplyReceipt | VisualPlan | Binding | LoadedReceipt | StartupCommandReceipt | SessionDefaultsPlan | SessionDefaultsStartup | SessionDefaultsAllocation | SessionDefaultsJoin | AttemptReceipt | QueueInputReceipt | QuoteSourceReceipt | QuoteSelectionReceipt | QuoteInputReceipt | AttachmentInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
+  private write(key: string, value: WebsiteBootstrap | WebsiteOutputReceipt | RecommendedAddonsBootstrap | GithubBootstrap | RetrySnapshot | GalleryInputReceipt | GalleryReplyReceipt | VisualPlan | Binding | LoadedReceipt | StartupCommandReceipt | SessionDefaultsPlan | SessionDefaultsStartup | SessionDefaultsAllocation | SessionDefaultsJoin | AttemptReceipt | QueueInputReceipt | QuoteSourceReceipt | QuoteSelectionReceipt | QuoteInputReceipt | AttachmentInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
     // Every variable-length field is bounded BEFORE JSON serialization.
     if (value.nonce !== this.nonce || ("name" in value && (value.name.length > 100 || value.sessionId.length > 36 || !isScenario(value.scenario)))
       || ("extensionPath" in value && (value.extensionPath.length > 512 || /[\p{Cc}]/u.test(value.extensionPath) || value.provider !== PROVIDER || value.model !== MODEL || value.api !== API))) throw new Error("Invalid control value");
@@ -624,6 +628,36 @@ export class ScriptedControl {
     try { linkSync(temporary, destination); } catch (error) { primary = error; }
     try { unlinkSync(temporary); } catch (cleanup) { throw new AggregateError(primary ? [primary, cleanup] : [cleanup], "Control publication cleanup failed"); }
     if (primary) throw primary;
+  }
+  configureWebsiteStory(): void {
+    if (this.loadedSessions().length || this.attempts().length || this.githubReferenceBootstrap() || this.recommendedAddonsBootstrap()) throw new Error("Website preset must precede SDK startup");
+    this.write("website-bootstrap.json", { version: 1, nonce: this.nonce, preset: "websiteStory" });
+  }
+  websiteStoryBootstrap(): boolean {
+    if (!existsSync(this.path("website-bootstrap.json"))) return false;
+    assertWebsiteBootstrap(this.read("website-bootstrap.json"), this.nonce);
+    if (this.githubReferenceBootstrap() || this.recommendedAddonsBootstrap()) throw new Error("Website conflicting finite startup presets"); return true;
+  }
+  websiteStoryStartups(): readonly SessionDefaultsStartup[] {
+    if (!this.websiteStoryBootstrap()) throw new Error("Website startup preset missing");
+    const rows: SessionDefaultsStartup[] = [];
+    for (let index = 0; index < 2; index++) {
+      const key = `website-startup-${index}.json`; if (!existsSync(this.path(key))) continue;
+      const row = this.read(key); assertSessionDefaultsStartup(row, this.nonce);
+      if (rows.length !== index || JSON.stringify(row) !== JSON.stringify(this.read(`${sessionKey(row.sessionId)}.sdk-start.json`))) throw new Error("Website actual startup receipt disagreement"); rows.push(row);
+    }
+    if (rows.length) assertWebsiteStartups(rows, this.nonce, join(dirname(this.root), "workspace"), join(dirname(this.root), "agent/sessions"), { provider: PROVIDER, model: MODEL, api: API, extensionPath: this.loaded(rows[0]!.sessionId).extensionPath });
+    return Object.freeze(rows);
+  }
+  recordWebsiteOutput(sessionId: string, ownership: WebsiteOwnership): void {
+    if (this.websiteStoryStartups()[0]?.sessionId !== sessionId || !this.has(sessionId, 1, "website-write-admitted") || !ownership.write) throw new Error("Website actual output authority refused");
+    this.write("website-output.json", { version: 1, nonce: this.nonce, sessionId, ownership });
+  }
+  websiteOutput(sessionId: string): WebsiteOwnership {
+    const value = this.read("website-output.json");
+    if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || this.websiteStoryStartups()[0]?.sessionId !== sessionId
+      || !object(value.ownership) || !Array.isArray(value.ownership.directories) || !object(value.ownership.read) || !object(value.ownership.write)) throw new Error("Website native output receipt refused");
+    return value.ownership as unknown as WebsiteOwnership;
   }
   configureRecommendedAddons(): void {
     if (this.loadedSessions().length || this.attempts().length || this.githubReferenceBootstrap()) throw new Error("Recommended add-ons must be selected before SDK startup");
@@ -790,6 +824,11 @@ export class ScriptedControl {
   recordSessionDefaultsStartup(receipt: SessionDefaultsStartup): void {
     this.admitSession(receipt.sessionId); assertSessionDefaultsStartup(receipt, this.nonce);
     this.write(`${receipt.sessionId}.sdk-start.json`, receipt);
+    if (this.websiteStoryBootstrap()) {
+      const rows = [...this.websiteStoryStartups(), receipt];
+      assertWebsiteStartups(rows, this.nonce, join(dirname(this.root), "workspace"), join(dirname(this.root), "agent/sessions"), { provider: PROVIDER, model: MODEL, api: API, extensionPath: this.loaded(rows[0]!.sessionId).extensionPath });
+      this.write(`website-startup-${rows.length - 1}.json`, receipt); return;
+    }
     if (this.recommendedAddonsBootstrap()) {
       const registry = this.recommendedAddonsRegistry(); const startups = [...(registry?.startups ?? []), receipt];
       const candidate: RecommendedAddonRegistry = { nonce: this.nonce, cwd: join(dirname(this.root), "workspace"), sessionRoot: join(dirname(this.root), "agent/sessions"), startups };
@@ -1031,6 +1070,7 @@ export class ScriptedControl {
     sessionKey(sessionId); if (this.active.has(sessionId)) throw new Error("Overlapping fixture request");
     const binding = this.binding(sessionId); const request = this.next.get(sessionId) ?? 1;
     const maximum = maximumRequests(binding.scenario);
+    if (binding.scenario === "websiteStory" && (binding.role !== "current" || this.websiteStoryStartups()[0]?.sessionId !== sessionId)) throw new Error("Website older role cannot admit a model");
     if (binding.scenario === "recommendedAddons") requiredRecommendedAddonTurn(this.recommendedAddonIndex(sessionId));
     if (binding.scenario === "retryErrors" && request > 1 && (!this.has(sessionId, request - 1, "error") || this.has(sessionId, request - 1, "done") || this.has(sessionId, request - 1, "aborted"))) throw new Error("Retry continuation lacks actual prior model error");
     if (request > maximum) throw new Error("Fixture ordinal exhausted");

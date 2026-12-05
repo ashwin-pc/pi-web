@@ -1,3 +1,5 @@
+import { websiteStoryPlan, registerWebsiteStoryUi } from "./scriptedProviderWebsiteStory.js";
+import { websiteNames, websiteCalls, websiteToolMarker, assertWebsiteTools, assertWebsiteCall, assertWebsiteResult, assertWebsiteContext, inspectWebsiteFiles } from "./scriptedProviderWebsiteStoryRuntime.js";
 import { assertRecommendedAddonContext, recommendedAddonTurn, registerRecommendedAddonCore } from "./scriptedProviderRecommendedAddons.js";
 import { requiredRecommendedAddonTurn } from "./recommendedAddonsRuntime.js";
 import { assertGithubContext, registerGithubReference } from "./scriptedProviderGithubReference.js";
@@ -228,7 +230,9 @@ export function makeScriptedStream(control: ScriptedControl) {
       }
       const names = getCurrentTools(context.messages).map(tool => tool.name);
       const scenario = control.binding(sessionId).scenario;
-      if (((isMarkdownScenario(scenario) || scenario === "minimalScrollAutomatic") && control.has(sessionId, 2, "input")) || (isNextFourScenario(scenario) && nextFourRead(scenario))) {
+      if (scenario === "websiteStory") {
+        if (names.length !== 2 || !names.includes("read") || !names.includes("write")) throw new Error("Website actual model tools refused");
+      } else if (((isMarkdownScenario(scenario) || scenario === "minimalScrollAutomatic") && control.has(sessionId, 2, "input")) || (isNextFourScenario(scenario) && nextFourRead(scenario))) {
         if (names.length !== 1 || names[0] !== "read") throw new Error("Wrong Markdown model tools");
       } else assertFixtureTools(names);
       lease = control.acquire(sessionId); // Synchronous, including exclusive durable key, before hook/await.
@@ -241,7 +245,14 @@ export function makeScriptedStream(control: ScriptedControl) {
         if (!control.has(sessionId, 1, "input")) throw new Error("No public input admission");
         const users = context.messages.filter(item => item.role === "user");
         const lastUser = users.at(-1);
-        if (binding.scenario === "recommendedAddons") {
+        if (binding.scenario === "websiteStory") {
+          assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
+          if (options?.maxRetries !== 0 || binding.role !== "current" || control.websiteStoryStartups()[0]?.sessionId !== sessionId) throw new Error("Website callback authority refused");
+          assertWebsiteContext(context.messages, sessionId, request, { provider: PROVIDER, model: MODEL, api: API });
+          if (request === 2 && (!control.has(sessionId, 1, "website-read-end") || !control.has(sessionId, 1, "website-write-end"))) throw new Error("Website continuation precedes actual SDK results");
+          inspectWebsiteFiles(join(dirname(control.root), "workspace"), control.identity.uid, request === 2, request === 2 ? control.websiteOutput(sessionId) : undefined);
+          control.mark(sessionId, request, "context");
+        } else if (binding.scenario === "recommendedAddons") {
           assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
           if (options?.maxRetries !== 0) throw new Error("Recommended add-ons provider retries must remain disabled");
           assertRecommendedAddonContext(context.messages, control.recommendedAddonIndex(sessionId), request);
@@ -329,7 +340,7 @@ export function makeScriptedStream(control: ScriptedControl) {
             control.mark(sessionId, request, "context");
           }
         }
-        let finalText: string = binding.scenario === "recommendedAddons" ? requiredRecommendedAddonTurn(control.recommendedAddonIndex(sessionId)).final : binding.scenario === "minimalScrollAutomatic" ? (request === 1 ? streamFollowSeed.final : request === 2 ? plans.minimalScrollAutomatic.prefix : plans.minimalScrollAutomatic.final) : isGalleryScenario(binding.scenario) ? galleryReplyText(binding.scenario, control.galleryReply(sessionId, request)) : isNextFourScenario(binding.scenario) ? nextFourText(binding.scenario, request)
+        let finalText: string = binding.scenario === "websiteStory" ? (request === 1 ? websiteStoryPlan.intro : websiteStoryPlan.final) : binding.scenario === "recommendedAddons" ? requiredRecommendedAddonTurn(control.recommendedAddonIndex(sessionId)).final : binding.scenario === "minimalScrollAutomatic" ? (request === 1 ? streamFollowSeed.final : request === 2 ? plans.minimalScrollAutomatic.prefix : plans.minimalScrollAutomatic.final) : isGalleryScenario(binding.scenario) ? galleryReplyText(binding.scenario, control.galleryReply(sessionId, request)) : isNextFourScenario(binding.scenario) ? nextFourText(binding.scenario, request)
           : (isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final
           : isMarkdownScenario(binding.scenario) ? streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1]
           : isAttachmentScenario(binding.scenario) && request === 2 ? attachmentReportOutput : plan.final;
@@ -363,6 +374,7 @@ export function makeScriptedStream(control: ScriptedControl) {
           isNextFourScenario(binding.scenario) ? nextFourText(binding.scenario, request).length
             : (binding.scenario === "minimalScrollAutomatic" || binding.scenario === "streamFollow" || isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final.length
             : isMarkdownScenario(binding.scenario) ? streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1].length : 512);
+        if (binding.scenario === "websiteStory" && finalText !== (request === 1 ? websiteStoryPlan.intro : websiteStoryPlan.final)) throw new Error("Website immutable model text refused");
         if (binding.scenario === "recommendedAddons" && finalText !== requiredRecommendedAddonTurn(control.recommendedAddonIndex(sessionId)).final) throw new Error("Recommended add-ons immutable scene payload refused");
         if (binding.scenario === "minimalScrollAutomatic" && finalText !== (request === 1 ? streamFollowSeed.final : request === 2 ? plans.minimalScrollAutomatic.prefix : plans.minimalScrollAutomatic.final)) throw new Error("Minimal immutable model text refused");
         if ((binding.scenario === "thinkingCardAutomatic" || binding.scenario === "apiEventApproved") && finalText !== plans.thinkingCardAutomatic.final) throw new Error("Automatic thinking immutable final refused");
@@ -401,7 +413,19 @@ export function makeScriptedStream(control: ScriptedControl) {
           checkSignal(options?.signal);
           stream.push({ type: "thinking_end", contentIndex: 0, content: thought.thinking, partial: output }); thinkingOpen = false;
         }
-        if (binding.scenario === "minimalScrollAutomatic" && request > 1) {
+        if (binding.scenario === "websiteStory") {
+          const block = { type: "text" as const, text: "" }; output.content.push(block); textOpen = true;
+          stream.push({ type: "text_start", contentIndex: 0, partial: output }); block.text = finalText;
+          stream.push({ type: "text_delta", contentIndex: 0, delta: finalText, partial: output });
+          stream.push({ type: "text_end", contentIndex: 0, content: finalText, partial: output }); textOpen = false;
+          if (request === 1) for (const [index, expected] of websiteCalls(sessionId).entries()) {
+            const call: ToolCall = { type: "toolCall", id: expected.id, name: expected.name, arguments: {} }; output.content.push(call);
+            stream.push({ type: "toolcall_start", contentIndex: index + 1, partial: output }); call.arguments = expected.arguments;
+            stream.push({ type: "toolcall_delta", contentIndex: index + 1, delta: JSON.stringify(call.arguments), partial: output });
+            stream.push({ type: "toolcall_end", contentIndex: index + 1, toolCall: call, partial: output });
+          }
+          output.stopReason = request === 1 ? "toolUse" : "stop";
+        } else if (binding.scenario === "minimalScrollAutomatic" && request > 1) {
           const profile = plans.minimalScrollAutomatic;
           await markdownWait(request === 2 ? profile.prefixMilliseconds : profile.boundaryMilliseconds, control, options?.signal);
           const block = { type: "text" as const, text: "" }; output.content.push(block); textOpen = true;
@@ -558,6 +582,13 @@ export function fixtureInputGuard(
     assertFixtureModel(ctx.model);
     const binding = control.binding(id);
     if (event.images?.length) return { action: "handled" };
+    if (binding.scenario === "websiteStory") {
+      if (binding.role !== "current" || control.websiteStoryStartups()[0]?.sessionId !== id || pi.getSessionName() !== websiteNames.current
+        || ctx.cwd !== join(dirname(control.root), "workspace") || event.source !== "interactive" || event.streamingBehavior !== undefined
+        || event.text !== websiteStoryPlan.input || !ctx.isIdle() || control.busy(id) || control.has(id, 1, "input")) return { action: "handled" };
+      assertWebsiteTools(pi.getActiveTools(), pi.getAllTools?.() ?? []); assertEmptyPublicCommands(pi.getCommands?.()); control.requireStartupCommands(id);
+      inspectWebsiteFiles(ctx.cwd, control.identity.uid, false); control.mark(id, 1, "input"); return { action: "continue" };
+    }
     if (binding.scenario === "recommendedAddons") {
       const turn = recommendedAddonTurn(control.recommendedAddonIndex(id));
       if (!turn || pi.getSessionName() !== binding.name || ctx.cwd !== join(dirname(control.root), "workspace") || event.source !== "interactive"
@@ -744,6 +775,14 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
   });
   pi.on("tool_call", async (event, ctx) => {
     const id = ctx.sessionManager.getSessionId(); const binding = control.binding(id);
+    if (binding.scenario === "websiteStory") {
+      assertFixtureModel(ctx.model); assertWebsiteTools(pi.getActiveTools(), pi.getAllTools());
+      const ordinal = assertWebsiteCall(id, event.toolName, event.toolCallId, event.input);
+      if (binding.role !== "current" || control.websiteStoryStartups()[0]?.sessionId !== id || pi.getSessionName() !== websiteNames.current
+        || ctx.cwd !== join(dirname(control.root), "workspace") || !control.has(id, 1, "input") || !control.has(id, 1, "done") || !control.has(id, 1, websiteToolMarker(ordinal, "start"))) throw new Error("Website native tool admission phase refused");
+      inspectWebsiteFiles(ctx.cwd, control.identity.uid, false);
+      control.mark(id, 1, websiteToolMarker(ordinal, "admitted")); return; // Untouched SDK implementation executes; no result replacement.
+    }
     const minimal = binding.scenario === "minimalScrollAutomatic";
     const nextRead = minimal ? nextFourRead("interleavingRead") : isNextFourScenario(binding.scenario) ? nextFourRead(binding.scenario) : undefined;
     if (!isMarkdownScenario(binding.scenario) && !nextRead) return;
@@ -780,7 +819,11 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
   pi.on("tool_execution_start", (event, ctx) => {
     const id = ctx.sessionManager.getSessionId();
     const binding = control.binding(id);
-    if (binding.scenario === "minimalScrollAutomatic") {
+    if (binding.scenario === "websiteStory") {
+      const ordinal = assertWebsiteCall(id, event.toolName, event.toolCallId, event.args);
+      if (binding.role !== "current" || !control.has(id, 1, "input") || !control.has(id, 1, "done")) throw new Error("Website actual SDK tool start refused");
+      control.mark(id, 1, websiteToolMarker(ordinal, "start"));
+    } else if (binding.scenario === "minimalScrollAutomatic") {
       assertNextFourReadCall("interleavingRead", id, event.toolName, event.toolCallId, event.args); control.mark(id, 2, "sdk-tool-start");
     } else if (isNextFourScenario(binding.scenario) && nextFourRead(binding.scenario)) {
       assertNextFourReadCall(binding.scenario, id, event.toolName, event.toolCallId, event.args);
@@ -796,7 +839,13 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
   });
   pi.on("tool_execution_end", (event, ctx) => {
     const id = ctx.sessionManager.getSessionId(); const binding = control.binding(id);
-    if (binding.scenario === "minimalScrollAutomatic") {
+    if (binding.scenario === "websiteStory") {
+      assertWebsiteResult(id, event.toolName, event.toolCallId, event.result.content, event.isError);
+      const ordinal = event.toolName === "read" ? 1 : 2;
+      if (binding.role !== "current" || ctx.cwd !== join(dirname(control.root), "workspace") || !control.has(id, 1, websiteToolMarker(ordinal, "admitted")) || !control.has(id, 1, websiteToolMarker(ordinal, "start"))) throw new Error("Website actual SDK tool end phase refused");
+      if (ordinal === 2) control.recordWebsiteOutput(id, inspectWebsiteFiles(ctx.cwd, control.identity.uid, true));
+      control.mark(id, 1, websiteToolMarker(ordinal, "end"));
+    } else if (binding.scenario === "minimalScrollAutomatic") {
       const read = nextFourRead("interleavingRead")!;
       if (event.toolName !== "read" || event.toolCallId !== nextFourToolCallId(id) || event.isError || event.result.content.length !== 1
         || event.result.content[0]?.type !== "text" || event.result.content[0].text !== read.contents || !control.has(id, 2, "read-boundary")) throw new Error("Minimal actual builtin read result refused");
@@ -817,6 +866,11 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
     control.recordStartupCommands(id, pi.getCommands?.());
     const model = ctx.model; control.mark(id, 1, `startup-model-${fixtureModelState(model)}`);
     pi.setActiveTools([...TOOLS]); assertFixtureTools(pi.getActiveTools()); control.mark(id, 1, "startup-tools-verified"); assertFixtureModel(ctx.model);
+    if (control.websiteStoryBootstrap()) {
+      if (ctx.cwd !== join(dirname(control.root), "workspace") || !ctx.sessionManager.getSessionFile() || control.websiteStoryStartups().length >= 2) throw new Error("Website startup ownership refused");
+      assertWebsiteTools(["read", "write"], pi.getAllTools()); pi.setActiveTools(["read", "write"]); assertWebsiteTools(pi.getActiveTools(), pi.getAllTools());
+      registerWebsiteStoryUi(ctx.ui, id);
+    }
     control.loaded(id, realpathSync(fileURLToPath(import.meta.url)));
     control.mark(id, 1, "loaded");
     if (ctx.cwd !== ctx.sessionManager.getCwd()) throw new Error("Actual SDK cwd disagreement");

@@ -1,3 +1,4 @@
+import { websiteNames, websiteToolMarker, assertWebsiteStartups, assertWebsiteHistory, assertWebsiteTree, prepareWebsiteFiles, inspectWebsiteFiles, type WebsiteOwnership } from "./scriptedProviderWebsiteStoryRuntime.js";
 import { assertCustomMessageHistory } from "./scriptedProviderCustomMessage.js";
 import { recommendedAddonTurn, assertRecommendedAddonRegistry, type RecommendedAddonRegistry } from "./scriptedProviderRecommendedAddons.js";
 import { assertRecommendedAddonContributions, assertRecommendedAddonHistory, assertRecommendedAddonTree } from "./recommendedAddonsRuntime.js";
@@ -644,6 +645,7 @@ export class ScriptedProviderHostApp {
     this.control = ScriptedControl.create(this.root, budget.workDeadline);
     if (runtimePreset === "githubReference") this.control.configureGithubReference();
     if (runtimePreset === "recommendedAddons") this.control.configureRecommendedAddons();
+    if (runtimePreset === "websiteStory") this.control.configureWebsiteStory();
     privateFile(join(this.root, "npm-user"), ""); privateFile(join(this.root, "npm-global"), "");
     privateFile(join(this.root, "gitconfig"), "[core]\n hooksPath = /dev/null\n fsmonitor = false\n");
     privateFile(join(this.root, "inert.cjs"), "// Owned inert CommonJS role; no ambient preload.\n");
@@ -914,6 +916,7 @@ export class ScriptedProviderHostApp {
   state(id: string): Promise<Record<string, unknown>> { return this.get(`/api/state?sessionId=${sessionKey(id)}`); }
   messages(id: string): Promise<Record<string, unknown>> { return this.get(`/api/messages?sessionId=${sessionKey(id)}`); }
   async create(scenario: Scenario, role?: RoleName): Promise<Binding> {
+    if ((scenario === "websiteStory") !== (this.runtimePreset === "websiteStory") || scenario === "websiteStory" && (role !== "older" || this.owned.size !== 1 || this.control.websiteStoryStartups().length !== 1)) throw new Error("Website only permits its genuine older allocation");
     if (this.runtimePreset === "recommendedAddons" || scenario === "recommendedAddons") throw new Error("Recommended add-ons allocations must come from actual initial/public New startup");
     if (this.runtimePreset === "githubReference" || scenario === "githubReference") throw new Error("GitHub profile must use sole actual startup SDK root");
     if ((scenario === "retryErrors") !== (this.runtimePreset === "retryErrors")) throw new Error("SDK runtime preset/profile mismatch");
@@ -924,6 +927,7 @@ export class ScriptedProviderHostApp {
   }
   /** Independently bind the sole startup SDK receipt, never a session-list/default guess. */
   async prepareInitial(scenario: Scenario, role?: RoleName): Promise<Binding> {
+    if ((scenario === "websiteStory") !== (this.runtimePreset === "websiteStory") || scenario === "websiteStory" && role !== "current") throw new Error("Website startup preset/current role mismatch");
     if ((scenario === "recommendedAddons") !== (this.runtimePreset === "recommendedAddons")) throw new Error("Recommended add-ons startup preset/profile mismatch");
     if ((scenario === "githubReference") !== (this.runtimePreset === "githubReference")) throw new Error("GitHub startup preset/profile mismatch");
     const loaded = this.control.loadedSessions();
@@ -988,6 +992,70 @@ export class ScriptedProviderHostApp {
         || !this.control.has(binding.sessionId, request, "context") || !this.control.has(binding.sessionId, request, "done")) throw new Error("Visual stored assistant/source receipt mismatch");
     }
     inspectImageArtifacts(join(this.root, "workspace"), this.roleRoot.uid, prepared.ownership, "visual");
+  }
+  private websitePreparation?: Readonly<{ binding: Binding; older?: Binding; files: WebsiteOwnership; visual: ImageArtifactOwnership }>;
+  async prepareWebsiteStory(): Promise<Readonly<{ binding: Binding; older: Binding }>> {
+    if (this.runtimePreset !== "websiteStory" || this.websitePreparation) throw new Error("Website prepare once under its startup preset");
+    const workspace = join(this.root, "workspace");
+    const files = prepareWebsiteFiles(workspace, this.roleRoot.uid); const visual = prepareImageArtifacts(workspace, this.roleRoot.uid, "visual");
+    const binding = await this.prepareInitial("websiteStory", "current");
+    this.websitePreparation = Object.freeze({ binding, files, visual });
+    const older = await this.create("websiteStory", "older");
+    this.websitePreparation = Object.freeze({ binding, older, files, visual });
+    for (const role of [binding, older]) {
+      if (!this.isWebsiteStoryOwnedSession(binding, role.sessionId)) throw new Error("Website preparation startup join missing");
+      assertWebsiteHistory(rows((await this.messages(role.sessionId)).messages), role.sessionId, true, { provider: PROVIDER, model: MODEL, api: API });
+    }
+    if (this.control.attempts().length) throw new Error("Website cannot preexecute the story");
+    return Object.freeze({ binding, older });
+  }
+  isWebsiteStoryOwnedSession(binding: Binding, id: string): boolean {
+    const prepared = this.websitePreparation; const starts = this.control.websiteStoryStartups(); const canonical = this.control.binding(binding.sessionId);
+    if (!prepared || prepared.binding !== binding || this.runtimePreset !== "websiteStory" || binding.scenario !== "websiteStory" || binding.role !== "current"
+      || binding.nonce !== this.control.nonce || canonical.nonce !== binding.nonce || canonical.scenario !== binding.scenario || canonical.role !== binding.role
+      || starts[0]?.sessionId !== binding.sessionId) throw new Error("Website root ownership refused");
+    assertWebsiteStartups(starts, this.control.nonce, join(this.root, "workspace"), join(this.root, "agent/sessions"), { provider: PROVIDER, model: MODEL, api: API, extensionPath: this.extensionPath });
+    const row = starts.find(value => value.sessionId === id); if (!row) return false;
+    if (!this.control.has(id, 1, "loaded") || this.control.loaded(id).extensionPath !== this.extensionPath) throw new Error("Website startup not loaded");
+    this.owned.add(id); return true;
+  }
+  async websiteStoryDrain(binding: Binding, older: Binding): Promise<void> {
+    const prepared = this.websitePreparation; const starts = this.control.websiteStoryStartups(); const loaded = this.control.loadedSessions();
+    if (!prepared || prepared.binding !== binding || prepared.older !== older || starts.length !== 2 || starts[1]?.sessionId !== older.sessionId
+      || older.role !== "older" || older.scenario !== "websiteStory" || older.nonce !== this.control.nonce || loaded.length !== 2
+      || loaded.some(row => !starts.some(start => start.sessionId === row.sessionId))) throw new Error("Website exact actual two-role allocation refused");
+    await this.control.waitMarker(binding.sessionId, 2, "done");
+    for (const role of [binding, older]) {
+      if (!this.isWebsiteStoryOwnedSession(binding, role.sessionId)) throw new Error("Website unknown SDK role");
+      await this.preflight(role); const state = await this.idle(role.sessionId, true); const queue = record(state.queue);
+      if (state.sessionName !== websiteNames[role === binding ? "current" : "older"] || state.cwd !== join(this.root, "workspace")
+        || state.sessionFile !== starts.find(row => row.sessionId === role.sessionId)?.sessionFile || !Array.isArray(queue.steering) || queue.steering.length
+        || !Array.isArray(queue.followUp) || queue.followUp.length) throw new Error("Website actual rename/file/queue identity refused");
+      const contributions = rows(state.webContributions);
+      if (contributions.length !== 2 || !contributions.some(row => row.key === "website-launch-board" && row.slot === "panel" && row.kind === "rendered")
+        || !contributions.some(row => row.key === "website-launch-board-launcher" && row.slot === "fab" && row.kind === "static")) throw new Error("Website actual static UI registration refused");
+      const history = rows((await this.messages(role.sessionId)).messages); const branch = rows((await this.get(`/api/messages?sessionId=${role.sessionId}&scope=branch`)).messages);
+      assertWebsiteHistory(history, role.sessionId, role === older, { provider: PROVIDER, model: MODEL, api: API });
+      assertWebsiteHistory(branch, role.sessionId, role === older, { provider: PROVIDER, model: MODEL, api: API });
+      if (record(state.stats).conversationMessages !== history.length || branch.length !== history.length
+        || branch.some((row, index) => row.entryId !== history[index]?.entryId || row.parentEntryId !== history[index]?.parentEntryId || JSON.stringify(row.raw) !== JSON.stringify(history[index]?.raw))) throw new Error("Website raw/projected retained SDK history disagreement");
+      assertWebsiteTree(role.sessionId, history, await this.get(`/api/session/tree?sessionId=${role.sessionId}`));
+      if (this.control.has(role.sessionId, 1, "input") !== (role === binding) || this.control.has(role.sessionId, 2, "input")) throw new Error("Website exact one submitted input refused");
+      for (const ordinal of [1, 2]) {
+        for (const marker of ["request", "context", "done"] as const) if (this.control.has(role.sessionId, ordinal, marker) !== (role === binding)) throw new Error("Website actual callback/tool lifecycle evidence refused");
+        if (this.control.has(role.sessionId, ordinal, "error") || this.control.has(role.sessionId, ordinal, "aborted")) throw new Error("Website failure/abort not permitted");
+      }
+      // Both genuine tools belong to callback 1; do not relabel the write as callback 2's tool.
+      for (const tool of [1, 2] as const) for (const phase of ["start", "admitted", "end"] as const) {
+        if (this.control.has(role.sessionId, 1, websiteToolMarker(tool, phase)) !== (role === binding)) throw new Error("Website actual first-assistant tool lifecycle refused");
+      }
+    }
+    const attempts = this.control.attempts();
+    if (attempts.length !== 2 || attempts.some((row, index) => row.attempt !== index + 1 || row.admitted !== index + 1 || row.sessionId !== binding.sessionId || row.outcome !== "done")) throw new Error("Website exact natural two callbacks refused");
+    const workspace = join(this.root, "workspace");
+    inspectWebsiteFiles(workspace, this.roleRoot.uid, true, prepared.files);
+    inspectWebsiteFiles(workspace, this.roleRoot.uid, true, this.control.websiteOutput(binding.sessionId));
+    inspectImageArtifacts(workspace, this.roleRoot.uid, prepared.visual, "visual");
   }
   private recommendedAddonsPreparation?: Readonly<{ root: Binding; ownership: ImageArtifactOwnership }>;
   async prepareRecommendedAddons(): Promise<Binding> {
@@ -1066,6 +1134,7 @@ export class ScriptedProviderHostApp {
   }
   /** Teardown may register startup-proven app sessions even when a UI assertion failed before hello. */
   syncSessionDefaultsOwnership(): void {
+    if (this.websitePreparation) for (const row of this.control.websiteStoryStartups()) this.isWebsiteStoryOwnedSession(this.websitePreparation.binding, row.sessionId);
     if (this.recommendedAddonsPreparation) {
       const root = this.recommendedAddonsPreparation.root;
       for (const startup of this.recommendedAddonsRegistry(root).startups) this.isRecommendedAddonsOwnedSession(root, startup.sessionId);
@@ -1939,17 +2008,26 @@ export class ScriptedProviderHostApp {
         fixtureMismatch("Defaults initial root state name", true, state.sessionName === "Current mock session"),
         fixtureMismatch("Defaults initial root binding name", true, binding.name === "Current mock session"),
       ].join("; "));
+    } else if (binding.scenario === "websiteStory") {
+      if (binding.role !== "current" && binding.role !== "older") throw new Error("Website finite role missing");
+      const renamed = websiteNames[binding.role];
+      if (state.sessionName !== renamed && (state.sessionName !== binding.name || this.control.has(id, 1, "input"))) throw new Error("Website original rename lifecycle refused");
     } else if (state.sessionName !== binding.name) throw new Error(fixtureMismatch("Canonical scoped name", true, state.sessionName === binding.name));
     const context = await this.get(`/api/session/context?sessionId=${id}`); const resources = record(context.resources); const tools = record(context.tools);
     const active = tools.activeNames;
     const minimal = binding.scenario === "minimalScrollAutomatic";
     const nextRead = minimal ? nextFourRead("interleavingRead") : isNextFourScenario(binding.scenario) ? nextFourRead(binding.scenario) : undefined;
-    const expectedTools = ((isMarkdownScenario(binding.scenario) || minimal) && this.control.has(id, 2, "input")) || (!minimal && nextRead && this.control.has(id, 1, "input")) ? ["read"] : [...TOOLS];
+    const expectedTools = binding.scenario === "websiteStory" ? ["read", "write"] : ((isMarkdownScenario(binding.scenario) || minimal) && this.control.has(id, 2, "input")) || (!minimal && nextRead && this.control.has(id, 1, "input")) ? ["read"] : [...TOOLS];
     if (context.sessionId !== id || !Array.isArray(active) || active.length !== expectedTools.length || !expectedTools.every(tool => active.includes(tool))) throw new Error([
       fixtureMismatch("Actual active tools count", expectedTools.length, Array.isArray(active) ? active.length : -1),
       fixtureMismatch("Actual active tools membership", true, Array.isArray(active) && expectedTools.every(tool => active.includes(tool))),
       fixtureMismatch("Actual context session", true, context.sessionId === id),
     ].join("; "));
+    if (binding.scenario === "websiteStory") for (const name of ["read", "write"]) {
+      // The HTTP DTO intentionally omits schemas. Those are checked through real SDK getAllTools at startup/input/execution.
+      const entries = rows(tools.configured).filter(tool => tool.name === name);
+      if (entries.length !== 1 || record(entries[0]?.sourceInfo).source !== "builtin" || record(entries[0]?.sourceInfo).path !== `<builtin:${name}>`) throw new Error("Website native builtin HTTP provenance refused");
+    }
     if ((isMarkdownScenario(binding.scenario) && this.control.has(id, 2, "input")) || nextRead) {
       const read = rows(tools.configured).filter(tool => tool.name === "read");
       if (read.length !== 1 || record(read[0]?.sourceInfo).source !== "builtin" || record(read[0]?.sourceInfo).path !== "<builtin:read>") throw new Error("Actual builtin read provenance mismatch");
