@@ -1,3 +1,4 @@
+import { githubReferencePlan, assertGithubBootstrap, type GithubBootstrap } from "./scriptedProviderGithubReference.js";
 import { retryErrorPlan, retryOrdinal, assertRetrySnapshotNodes, type RetrySnapshot } from "./scriptedProviderRetry.js";
 import { customMessagePlan } from "./scriptedProviderCustomMessage.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -71,6 +72,7 @@ const markdownPlan = Object.freeze({ input: "please return markdown", final: "He
 const mermaidPlan = Object.freeze({ input: "please return mermaid", final: "Here is a Mermaid diagram:\n\n```mermaid\ngraph TD\n  A[Default dark node] --> B[Pastel node]\n  style B fill:#dbeafe\n```" });
 const thinkingCardPlan = Object.freeze({ input: "please show a thinking card", heading: "**Inspecting request**\n\n", body: "First I will inspect the request and decide what to answer.", final: "Final answer after thinking." });
 export const plans = Object.freeze({
+  githubReference: githubReferencePlan,
   retryErrors: retryErrorPlan,
   minimalScrollAutomatic: Object.freeze({ input: "slow pending tool refresh", prefix: "Let me check that for you. ", final: "Done reading.", prefixMilliseconds: 750, boundaryMilliseconds: 80, readMilliseconds: 3000 }),
   thinkingCardAutomatic: Object.freeze({ ...thinkingCardPlan, automaticMilliseconds: 800 }),
@@ -132,10 +134,10 @@ export const plans = Object.freeze({
   markdownAdjacent: Object.freeze({ input: "streaming markdown adjacent indexes", final: "## Adjacent block zero\n\nFirst independent buffer.\n\n## Adjacent block one\n\nSecond independent buffer." }),
 });
 export type Scenario = keyof typeof plans;
-export type ClosedCommandScenario = "retryErrors" | "minimalScrollAutomatic" | "thinkingCardAutomatic" | "customMessageCard" | GalleryScenario | VisualScenario | ArtifactScenario | keyof typeof nextFourPlans | SessionDefaultsScenario;
+export type ClosedCommandScenario = "githubReference" | "retryErrors" | "minimalScrollAutomatic" | "thinkingCardAutomatic" | "customMessageCard" | GalleryScenario | VisualScenario | ArtifactScenario | keyof typeof nextFourPlans | SessionDefaultsScenario;
 /** Eligibility only; every eligible profile still requires the actual startup receipt and public closure. */
 export function isClosedCommandScenario(value: unknown): value is ClosedCommandScenario {
-  return value === "retryErrors" || value === "minimalScrollAutomatic" || value === "thinkingCardAutomatic" || value === "customMessageCard" || isGalleryScenario(value) || isVisualScenario(value) || isArtifactScenario(value) || isNextFourScenario(value) || isSessionDefaultsScenario(value);
+  return value === "githubReference" || value === "retryErrors" || value === "minimalScrollAutomatic" || value === "thinkingCardAutomatic" || value === "customMessageCard" || isGalleryScenario(value) || isVisualScenario(value) || isArtifactScenario(value) || isNextFourScenario(value) || isSessionDefaultsScenario(value);
 }
 export type MessageActionsScenario = "messageRerun" | "messageContinue";
 export function isMessageActionsScenario(value: unknown): value is MessageActionsScenario { return value === "messageRerun" || value === "messageContinue"; }
@@ -211,6 +213,7 @@ export function seededPlan(scenario: Scenario): SeededPlan | undefined {
   return undefined;
 }
 export function inputForRequest(scenario: Scenario, request: number): string {
+  if (scenario === "githubReference") { if (request !== 1) throw new Error("One GitHub reference callback only"); return githubReferencePlan.input; }
   if (scenario === "retryErrors") { retryOrdinal(request); return retryErrorPlan.input; }
   if (scenario === "minimalScrollAutomatic") {
     if (request !== 1 && request !== 2 && request !== 3) throw new Error("Minimal seeded read ordinal refused");
@@ -276,6 +279,7 @@ export function maximumRequests(scenario: Scenario): number {
     : isMessageActionsScenario(scenario) || ["tool", "toolError", "twoTurn"].includes(scenario) || seededPlan(scenario) ? 2 : 1;
 }
 export function requestOrdinalForScenario(scenario: Scenario, request: number): number {
+  if (scenario === "githubReference") { if (request !== 1) throw new Error("One GitHub reference ordinal only"); return request; }
   if (scenario === "retryErrors") return retryOrdinal(request);
   if (request === 1 || request === 2 || ((request === 3 || request === 4) && scenario === "queueThree") || (request === 3 && (scenario === "minimalScrollAutomatic" || scenario === "visualQueue" || scenario === "quotePairs" || isMarkdownScenario(scenario)))) return request;
   throw new Error("Invalid scenario request ordinal");
@@ -594,7 +598,7 @@ export class ScriptedControl {
       return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     } finally { closeSync(fd); }
   }
-  private write(key: string, value: RetrySnapshot | GalleryInputReceipt | GalleryReplyReceipt | VisualPlan | Binding | LoadedReceipt | StartupCommandReceipt | SessionDefaultsPlan | SessionDefaultsStartup | SessionDefaultsAllocation | SessionDefaultsJoin | AttemptReceipt | QueueInputReceipt | QuoteSourceReceipt | QuoteSelectionReceipt | QuoteInputReceipt | AttachmentInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
+  private write(key: string, value: GithubBootstrap | RetrySnapshot | GalleryInputReceipt | GalleryReplyReceipt | VisualPlan | Binding | LoadedReceipt | StartupCommandReceipt | SessionDefaultsPlan | SessionDefaultsStartup | SessionDefaultsAllocation | SessionDefaultsJoin | AttemptReceipt | QueueInputReceipt | QuoteSourceReceipt | QuoteSelectionReceipt | QuoteInputReceipt | AttachmentInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
     // Every variable-length field is bounded BEFORE JSON serialization.
     if (value.nonce !== this.nonce || ("name" in value && (value.name.length > 100 || value.sessionId.length > 36 || !isScenario(value.scenario)))
       || ("extensionPath" in value && (value.extensionPath.length > 512 || /[\p{Cc}]/u.test(value.extensionPath) || value.provider !== PROVIDER || value.model !== MODEL || value.api !== API))) throw new Error("Invalid control value");
@@ -613,6 +617,13 @@ export class ScriptedControl {
     try { linkSync(temporary, destination); } catch (error) { primary = error; }
     try { unlinkSync(temporary); } catch (cleanup) { throw new AggregateError(primary ? [primary, cleanup] : [cleanup], "Control publication cleanup failed"); }
     if (primary) throw primary;
+  }
+  configureGithubReference(): void {
+    this.write("github-reference-bootstrap.json", { version: 1, nonce: this.nonce, preset: "githubReference" });
+  }
+  githubReferenceBootstrap(): boolean {
+    if (!existsSync(this.path("github-reference-bootstrap.json"))) return false;
+    assertGithubBootstrap(this.read("github-reference-bootstrap.json"), this.nonce); return true;
   }
   beginAttempt(candidate: unknown): AttemptReceipt {
     this.attemptedCalls = Math.min(65, this.attemptedCalls + 1); // before guards, including root/writer failures

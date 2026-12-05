@@ -10,7 +10,7 @@ import { isMarkdownScenario, type MarkdownScenario } from "../../fixtures/script
 import { isRevealScenario, assertRevealMappedEvents, type RevealScenario } from "../../fixtures/scriptedProviderReveal.js";
 
 import { attachmentPlans, isAttachmentScenario, type AttachmentBrowserScenario } from "../../fixtures/scriptedProviderAttachments.js";
-import { isNextFourScenario, nextFourChunks, sanitizedMappedEvent, assertSanitizedMappedEvents, type NextFourScenario } from "../../fixtures/scriptedProviderNextFour.js";
+import { isNextFourScenario, nextFourChunks, sanitizedMappedEvent, assertSanitizedMappedEvents, assertRunningTimerObservations, type RunningTimerRefresh, type NextFourScenario } from "../../fixtures/scriptedProviderNextFour.js";
 import { assertImageArtifactResponse, assertReportArtifactResponse, assertReportFamilyResources, assertReportFamilyMember, reportFamilyResponseLimit, reportArtifactRouteFacts, assertLongReportArtifactResponse, longReportArtifactRouteFacts, assertHtmlArtifactResponse, htmlArtifactRouteFacts, type ReportFamilyMode, type ReportFamilyProofPolicy, type ReportFamilyResource, type ReportArtifactResources } from "../../fixtures/scriptedProviderImageArtifact.js";
 import type { SessionDefaultsScenario } from "../../fixtures/scriptedProviderSessionDefaults.js";
 
@@ -101,6 +101,13 @@ export class ScriptedProviderPage {
     } };
   }
 
+  static async openGithubReference(app: ScriptedProviderHostApp, page: Page): Promise<{ owner: ScriptedProviderPage; binding: Binding; drainAndVerify(): Promise<void> }> {
+    const owner = await this.openWith(app, page, "reset-only", async () => ({ binding: await app.prepareGithubReference() }));
+    return { owner, binding: owner.binding, drainAndVerify: async () => {
+      await app.githubReferenceDrain(owner.binding);
+      if (owner.failures.length) throw new AggregateError(owner.failures, "GitHub actual browser ownership failures", { cause: owner.failures[0] });
+    } };
+  }
   static async openRetryErrors(app: ScriptedProviderHostApp, page: Page): Promise<{ owner: ScriptedProviderPage; binding: Binding; drainAndVerify(): Promise<void> }> {
     const observed: RetryWire[] = []; const responses: Response[] = []; let failed = false; let manualCount = 0;
     const push = (row: RetryWire) => { if (observed.length >= 16) failed = true; else observed.push(row); };
@@ -410,6 +417,89 @@ export class ScriptedProviderPage {
       await app.visualDrain(owner.binding);
     } };
   }
+  static async openScreenshots(app: ScriptedProviderHostApp, page: Page): Promise<{
+    binding: Binding; drainAndVerify(): Promise<void>;
+  }> {
+    // The original native fetch('/api/messages') resolves the initial session.
+    // Bind that real initial SDK session rather than rewriting the fetch/route.
+    const owner = await this.openWith(app, page, "reset-only", async () => ({ binding: await app.prepareScreenshots() }));
+    return { binding: owner.binding, drainAndVerify: async () => {
+      if (owner.failures.length) throw new AggregateError(owner.failures, "Screenshots browser ownership failed", { cause: owner.failures[0] });
+      await app.nextFourDrain(owner.binding);
+    } };
+  }
+
+  static async prepareRunningTimer(app: ScriptedProviderHostApp, page: Page): Promise<{
+    binding: Binding; older: Binding; drainAndVerify(): Promise<void>;
+  }> {
+    // Original global reset/settings precede the body-level desktop skip.
+    // No navigation: the original body owns goto/reload/role switches.
+    const events: unknown[] = [];
+    const refreshes: RunningTimerRefresh[] = [];
+    const pending: Promise<void>[] = [];
+    const failures: unknown[] = [];
+    const phases = new WeakMap<Request, "reload" | "return">();
+    let currentVisits = 0;
+    const owner = await this.openWith(app, page, "markdown", async () => {
+      const { binding, older } = await app.prepareRunningTimer();
+      return { binding, older, beforeNavigate: async () => {
+        page.on("request", request => {
+          const url = new URL(request.url());
+          if (url.origin !== app.listenerReceipt.origin) return;
+          if (request.isNavigationRequest() && request.frame() === page.mainFrame()
+            && url.pathname === "/" && url.searchParams.get("sessionId") === binding.sessionId) currentVisits += 1;
+          if (url.pathname === "/api/messages" && request.method() === "GET"
+            && url.searchParams.get("sessionId") === binding.sessionId) {
+            if (currentVisits === 2) phases.set(request, "reload");
+            else if (currentVisits === 3) phases.set(request, "return");
+          }
+        });
+        page.on("response", response => {
+          const phase = phases.get(response.request());
+          if (!phase) return;
+          if (!response.ok() || refreshes.length >= 16) { failures.push(new Error("Running timer native refresh status/count")); return; }
+          const row: RunningTimerRefresh = { phase, sessionId: new URL(response.url()).searchParams.get("sessionId") || "", payload: undefined };
+          const slot = refreshes.length;
+          refreshes.push(row);
+          // Passive parse only; never joined until after every original oracle.
+          pending.push(response.json().then(payload => { refreshes[slot] = { ...row, payload }; }).catch(error => { failures.push(error); }));
+        });
+        page.on("websocket", socket => {
+          const url = new URL(socket.url());
+          if (url.origin.replace(/^ws/, "http") !== app.listenerReceipt.origin || url.pathname !== "/ws") return;
+          socket.on("framereceived", frame => {
+            try {
+              const text = typeof frame.payload === "string" ? frame.payload : frame.payload.toString("utf8");
+              if (text.length > 128 * 1024) throw new Error("Running timer frame bound");
+              const wire = record(JSON.parse(text));
+              if (wire.type !== "agent_event" || wire.sessionId !== binding.sessionId) return;
+              const event = record(wire.event);
+              if (event.toolName !== "read" || (event.type !== "tool_execution_start" && event.type !== "tool_execution_end")) return;
+              if (events.length >= 2) throw new Error("Running timer native tool event bound");
+              events.push(wire); // Full native envelope, not a reconstructed event.
+            } catch (error) { failures.push(error); }
+          });
+        });
+      } };
+    }, false);
+    if (!owner.older) throw new Error("Running timer actual older role missing");
+    const older = owner.older;
+    return { binding: owner.binding, older, drainAndVerify: async () => {
+      await app.runningTimerDrain(owner.binding, older);
+      await Promise.all([...pending]);
+      if (owner.failures.length || failures.length) {
+        const errors = [...owner.failures, ...failures];
+        throw new AggregateError(errors, `Running timer browser ownership/observation failed (events=${events.length}, refreshes=${refreshes.length})`, { cause: errors[0] });
+      }
+      const history = record(await app.messages(owner.binding.sessionId));
+      if (!Array.isArray(history.messages)) throw new Error("Running timer final native history missing");
+      const assistant = history.messages.map(record).find(message => message.role === "assistant");
+      if (typeof assistant?.entryId !== "string") throw new Error("Running timer actual assistant entry missing");
+      assertRunningTimerObservations(owner.binding.sessionId, assistant.entryId, events, refreshes,
+        { provider: PROVIDER, model: MODEL, api: API });
+    } };
+  }
+
   static async prepareSanitizedStream(app: ScriptedProviderHostApp, page: Page): Promise<{ binding: Binding; drainAndVerify(): Promise<void> }> {
     const events: unknown[] = []; const failures: unknown[] = [];
     const limit = nextFourChunks("sanitizedPaced", 1).length + nextFourChunks("sanitizedPaced", 2).length + 6;
