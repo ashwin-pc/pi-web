@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { artifactFilterCanMatch, artifactKinds, artifactMatches, normalizeArtifactFilter } from "../shared/artifactMatching.js";
 import type { ExtensionUIDialogOptions, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import type { PiWebArtifactDeriveOptions, PiWebArtifactAction, PiWebArtifactPreview, PiWebContribution, PiWebFabAction, PiWebFooter, PiWebGitTab, PiWebHeaderAction, PiWebPanel, PiWebRegisterSettingsResult, PiWebSettingsRegistration, PiWebStoredSettings, PiWebUi } from "../../src/extensions.js";
 import type { createSettingsStore } from "../settings.js";
@@ -442,15 +443,6 @@ function normalizeAudioCapturePolicy(value: unknown): AudioCapturePolicy {
   return { media: "audio", maxSeconds: Math.min(maxSeconds, MAX_CAPTURE_SECONDS), maxBytes: Math.min(maxBytes, MAX_CAPTURE_BYTES), ...(mimeTypes ? { mimeTypes } : {}) };
 }
 
-const cleanArtifactExtensions = (value: unknown) => Array.isArray(value) ? value.flatMap((extension) => {
-  const cleaned = cleanHeaderActionText(extension, 30)?.toLowerCase();
-  return cleaned && /^\.[a-z0-9]+$/.test(cleaned) ? [cleaned] : [];
-}).slice(0, 20) : undefined;
-const artifactKinds = ["image", "markdown", "html", "video", "audio", "pdf", "file"] as const;
-const cleanArtifactKinds = (value: unknown) => Array.isArray(value)
-  ? value.filter((kind): kind is typeof artifactKinds[number] => artifactKinds.includes(kind as typeof artifactKinds[number])).slice(0, artifactKinds.length)
-  : undefined;
-
 // `allowedKinds`, budgets, and field limits are executable guards. `viewFields`
 // and `effects` document each slot's output contract; the slot-specific
 // sanitizers below enforce those structural shapes.
@@ -465,17 +457,11 @@ const contributionPolicies = {
   },
   "artifact-action": {
     allowedKinds: ["rendered"], viewFields: ["markdown", "message", "download"], viewBudget: 200_000,
-    descriptor: (entry: Extract<WebContribution, { slot: "artifact-action" }>) => ({ match: {
-      kinds: cleanArtifactKinds(entry.source.kinds),
-      extensions: cleanArtifactExtensions(entry.source.extensions),
-    } }),
+    descriptor: (entry: Extract<WebContribution, { slot: "artifact-action" }>) => ({ match: normalizeArtifactFilter(entry.source) }),
   },
   "artifact-preview": {
     allowedKinds: ["rendered"], viewFields: ["html"], viewBudget: 1_000_000,
-    descriptor: (entry: Extract<WebContribution, { slot: "artifact-preview" }>) => ({ match: {
-      kinds: cleanArtifactKinds(entry.source.kinds),
-      extensions: cleanArtifactExtensions(entry.source.extensions),
-    } }),
+    descriptor: (entry: Extract<WebContribution, { slot: "artifact-preview" }>) => ({ match: normalizeArtifactFilter(entry.source) }),
   },
   "git-tab": {
     allowedKinds: ["rendered"], viewFields: ["html", "composerContext"], viewBudget: 500_000,
@@ -511,6 +497,9 @@ const webCapabilities = Object.freeze({
 function webContributionEntries(value: any) {
   return Array.from(contributionState(value).values()).flatMap((entry) => {
     const source = "source" in entry ? entry.source : undefined;
+    // Older clients interpret [] as a wildcard; do not publish impossible filters.
+    // Direct invocations still pass through the same canonical matcher.
+    if ((entry.slot === "artifact-action" || entry.slot === "artifact-preview") && !artifactFilterCanMatch(entry.source)) return [];
     const descriptor = contributionPolicies[entry.slot].descriptor(entry as never);
     if (entry.slot === "fab" && !(descriptor as { opens?: string }).opens) return [];
     return [{
@@ -884,12 +873,6 @@ async function bindWebExtensions(value: any) {
     } catch { /* invalid encoded artifact path */ }
     if (!name || !path || !kind || pathName !== name) throw new Error("Invalid artifact context");
     return { name, path, kind };
-  }
-
-  function artifactMatches(source: { kinds?: readonly string[]; extensions?: readonly string[] }, artifact: { name: string; kind: string }) {
-    if (Array.isArray(source.kinds) && source.kinds.length && !source.kinds.includes(artifact.kind)) return false;
-    return !(Array.isArray(source.extensions) && source.extensions.length)
-      || source.extensions.some((extension) => typeof extension === "string" && artifact.name.toLowerCase().endsWith(extension.toLowerCase()));
   }
 
   async function invokeArtifactAction(value: any, input: { key?: unknown; name?: unknown; path?: unknown; kind?: unknown }) {

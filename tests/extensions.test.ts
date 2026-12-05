@@ -163,8 +163,9 @@ describe("bundled extension path discovery", () => {
       title: "Malformed filters", kinds: "html", extensions: ".html",
       invoke: () => ({ message: "invoked" }),
     } as any);
+    expect(bridge.entries(session).webContributions.some(entry => entry.key === "malformed")).toBe(false);
     await expect(bridge.invokeArtifactAction(session, { key: "malformed", name: "notes.md", path: "/api/artifacts/notes.md", kind: "markdown" }))
-      .resolves.toMatchObject({ message: "invoked" });
+      .rejects.toThrow("does not match this artifact");
   });
 
   it("serializes and invokes sandboxed artifact preview renderers", async () => {
