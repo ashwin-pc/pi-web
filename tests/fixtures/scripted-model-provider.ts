@@ -776,7 +776,7 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
   pi.on("tool_call", async (event, ctx) => {
     const id = ctx.sessionManager.getSessionId(); const binding = control.binding(id);
     if (binding.scenario === "websiteStory") {
-      assertFixtureModel(ctx.model); assertWebsiteTools(pi.getActiveTools(), pi.getAllTools());
+      assertFixtureModel(ctx.model); assertWebsiteTools(pi.getActiveTools(), pi.getAllTools?.() ?? []);
       const ordinal = assertWebsiteCall(id, event.toolName, event.toolCallId, event.input);
       if (binding.role !== "current" || control.websiteStoryStartups()[0]?.sessionId !== id || pi.getSessionName() !== websiteNames.current
         || ctx.cwd !== join(dirname(control.root), "workspace") || !control.has(id, 1, "input") || !control.has(id, 1, "done") || !control.has(id, 1, websiteToolMarker(ordinal, "start"))) throw new Error("Website native tool admission phase refused");
@@ -868,7 +868,7 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
     pi.setActiveTools([...TOOLS]); assertFixtureTools(pi.getActiveTools()); control.mark(id, 1, "startup-tools-verified"); assertFixtureModel(ctx.model);
     if (control.websiteStoryBootstrap()) {
       if (ctx.cwd !== join(dirname(control.root), "workspace") || !ctx.sessionManager.getSessionFile() || control.websiteStoryStartups().length >= 2) throw new Error("Website startup ownership refused");
-      assertWebsiteTools(["read", "write"], pi.getAllTools()); pi.setActiveTools(["read", "write"]); assertWebsiteTools(pi.getActiveTools(), pi.getAllTools());
+      assertWebsiteTools(["read", "write"], pi.getAllTools?.() ?? []); pi.setActiveTools(["read", "write"]); assertWebsiteTools(pi.getActiveTools(), pi.getAllTools?.() ?? []);
       registerWebsiteStoryUi(ctx.ui, id);
     }
     control.loaded(id, realpathSync(fileURLToPath(import.meta.url)));

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { ToolCall } from "@earendil-works/pi-ai";
 import { constants, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { websiteStoryPlan as plan } from "./scriptedProviderWebsiteStory.js";
@@ -36,7 +37,7 @@ export function assertWebsiteTools(active: readonly string[], infos: readonly un
     || !object(info.parameters.properties.content) || info.parameters.properties.content.type !== "string"
     || JSON.stringify(info.parameters.required) !== JSON.stringify(["path", "content"])) throw new Error("Website builtin write provenance/schema refused");
 }
-export function websiteCalls(sessionId: string) {
+export function websiteCalls(sessionId: string): readonly ToolCall[] {
   if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sessionId)) throw new Error("Website actual session ID refused");
   return [{ type: "toolCall" as const, id: `website-read-${sessionId}`, name: "read", arguments: { path: plan.readPath } },
     { type: "toolCall" as const, id: `website-write-${sessionId}`, name: "write", arguments: { path: plan.writePath, content: plan.writeText } }];
