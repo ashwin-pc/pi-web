@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isAbsolute, join, resolve } from "node:path";
-import { executablePermissionMask, executableRefusalDetails, assertScriptedBundledResources, assertScriptedContextAncestors, observerToolCandidates, observerTargetAllowed, resolveObserverToolPath, scriptedHostLaunchPaths, type RoleRootReceipt } from "./fixtures/scriptedProviderHostApp.js";
+import { rootHandleObserverArguments, parseRootHandles, executablePermissionMask, executableRefusalDetails, assertScriptedBundledResources, assertScriptedContextAncestors, observerToolCandidates, observerTargetAllowed, resolveObserverToolPath, scriptedHostLaunchPaths, type RoleRootReceipt } from "./fixtures/scriptedProviderHostApp.js";
 import { scriptedProjectRoot } from "./fixtures/scriptedProviderSourceEvidence.js";
 import { sanitizedFixtureStack } from "./helpers/fixtureDiagnostics.js";
 
@@ -52,6 +52,14 @@ describe("scripted Host actual resource scope and launch policy (rootless)", () 
 });
 
 describe("trusted observer installation policy (no execution)", () => {
+  it("requests both PID and FD fields required by the root-handle parser", () => {
+    expect(rootHandleObserverArguments("/owned/private-role")).toEqual(["-nP", "-a", "+D", "/owned/private-role", "-F", "pf"]);
+    const result = { status: 0, signal: null, stdout: "p123\nf7\n", stderr: "" };
+    expect(parseRootHandles(result)).toEqual({ empty: false, files: [{ pid: 123, fd: "7" }] });
+    expect(() => parseRootHandles({ ...result, stdout: "p123\n" })).toThrow("Missing mandatory lsof file record");
+    expect(parseRootHandles({ ...result, status: 1, stdout: "" })).toEqual({ empty: true, files: [] });
+    for (const path of ["", "relative-role", "/owned/\0role", `/${"x".repeat(4096)}`]) expect(() => rootHandleObserverArguments(path)).toThrow("Invalid owned observer root");
+  });
   it("relaxes write bits only for the exact already-running Node path", () => {
     const node = "/trusted/runtime/bin/node";
     expect(executablePermissionMask(node, node)).toBe(0o6000n);

@@ -122,6 +122,10 @@ export function parseGroupObservation(result: ObserverResult): number[] {
   if (pids.length > 2048 || pids.some(pid => !numericPid(pid)) || new Set(pids).size !== pids.length) throw new Error("Group observation bound/schema");
   return pids;
 }
+export function rootHandleObserverArguments(root: string): string[] {
+  if (!isAbsolute(root) || root.includes("\0") || root.length > 4096) throw new Error("Invalid owned observer root");
+  return ["-nP", "-a", "+D", root, "-F", "pf"];
+}
 export function parseRootHandles(result: ObserverResult): { empty: boolean; files: Array<{ pid: number; fd: string }> } {
   const text = observerText(result, [0, 1]);
   if (result.status === 1 && text === "") return { empty: true, files: [] };
@@ -868,7 +872,7 @@ export class ScriptedProviderHostApp {
     return parseGroupObservation(this.probe("pgrep", groupObserverArguments(this.platform, pgid), phase));
   }
   private rootHandles(phase: BudgetPhase) {
-    return parseRootHandles(this.probe("lsof", ["-nP", "-a", "+D", this.root, "-F", "p"], phase));
+    return parseRootHandles(this.probe("lsof", rootHandleObserverArguments(this.root), phase));
   }
   private preflightObservers(): void {
     const self = this.processIdentity(process.pid, "work");
