@@ -465,7 +465,8 @@ export class ScriptedProviderPage {
   static async prepareRecommendedAddons(app: ScriptedProviderHostApp, page: Page): Promise<{
     binding: Binding; drainAndVerify(sceneSessionIds: readonly string[]): Promise<void>;
   }> {
-    const responses: Array<{ response: Response; sessionId: string }> = [];
+    type BodyCapture = { ok: true; bytes: Buffer } | { ok: false; error: unknown };
+    const responses: Array<{ response: Response; sessionId: string; body: Promise<BodyCapture> }> = [];
     const failures: unknown[] = [];
     const limit = reportFamilyResponseLimit("html-artifact");
     let overflow = false;
@@ -493,8 +494,19 @@ export class ScriptedProviderPage {
           if (responses.length >= limit) { overflow = true; return; }
           const match = /^\/api\/session-artifacts\/([^/]+)\/preview\.html$/.exec(url.pathname);
           const sessionId = match?.[1] ?? "";
-          try { validate(binding, response, sessionId); } catch (error) { failures.push(error); }
-          responses.push({ response, sessionId }); // No body join before all five scenes finish.
+          let body: Promise<BodyCapture>;
+          try {
+            validate(binding, response, sessionId);
+            // Capture the existing native body while its document still owns the
+            // protocol resource. Never await or gate any original UI action here.
+            body = response.body().then<BodyCapture, BodyCapture>(
+              bytes => ({ ok: true, bytes }), error => ({ ok: false, error }),
+            );
+          } catch (error) {
+            failures.push(error);
+            body = Promise.resolve({ ok: false, error });
+          }
+          responses.push({ response, sessionId, body }); // Join/verify only after all five scenes finish.
         });
       } };
     }, false);
@@ -511,13 +523,15 @@ export class ScriptedProviderPage {
       await app.recommendedAddonsDrain(owner.binding, sceneSessionIds);
       check();
       if (!responses.length) throw new Error("Recommended add-ons missing positive actual HTML response");
-      for (const { response, sessionId } of responses) {
+      for (let index = 0; index < responses.length; index++) {
+        const { response, sessionId, body } = responses[index]!;
         check(); validate(owner.binding, response, sessionId);
-        const bytes = await response.body();
+        const captured = await body;
         check(); validate(owner.binding, response, sessionId);
+        if (!captured.ok) throw new Error(`Recommended add-ons native HTML body capture failed (row=${index}, type=${response.request().resourceType()}, status=${response.status()})`, { cause: captured.error });
         assertHtmlArtifactResponse(app.listenerReceipt.origin, sessionId, {
           policy: "ActualSessionScopedHtmlBody", method: response.request().method(), url: response.url(),
-          status: response.status(), mediaType: response.headers()["content-type"] ?? "", bytes,
+          status: response.status(), mediaType: response.headers()["content-type"] ?? "", bytes: captured.bytes,
         });
       }
       check();
