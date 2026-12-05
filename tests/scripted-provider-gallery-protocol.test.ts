@@ -28,9 +28,9 @@ describe("finite gallery protocol ROOTLESS", () => {
     for (const bad of [0, 3, NaN, 1.5]) expect(() => galleryInput(scenario, bad)).toThrow();
   });
   it.each(["galleryComposer", "galleryPanning"] as const)("%s accepts only coalesced or split natural contexts", scenario => {
-    const admitted = inputs(scenario); const first = user(galleryInput(scenario, 1)); const second = user(galleryInput(scenario, 2)); const prior = assistant(scenario, "image");
+    const admitted = inputs(scenario); const first = user(galleryInput(scenario, 1)); const second = user(galleryInput(scenario, 2)); const prior = assistant(scenario, "first");
     const check = (messages: unknown[], request: number, receipts = admitted) => galleryContextReply(context(messages), scenario, request, receipts, identity);
-    expect(check([first], 1, admitted.slice(0, 1))).toBe("image");
+    expect(check([first], 1, admitted.slice(0, 1))).toBe("first");
     expect(check([first, second], 1)).toBe("combined");
     expect(check([first, prior, second], 2)).toBe("second");
     expect(check([first, prior, second], 2, inputs(scenario, "idle"))).toBe("second");
@@ -42,7 +42,7 @@ describe("finite gallery protocol ROOTLESS", () => {
     expect(() => check([first], 3)).toThrow();
     expect(() => check([{ ...first, content: [...first.content, { type: "image", data: "forbidden", mimeType: "image/png" }] }], 1)).toThrow();
     expect(() => check([first, user("composer.png")], 1)).toThrow();
-    expect(() => assertGalleryAssistant({ ...prior, content: [...prior.content, { type: "image", data: "forbidden" }] }, scenario, "image", identity)).toThrow();
+    expect(() => assertGalleryAssistant({ ...prior, content: [...prior.content, { type: "image", data: "forbidden" }] }, scenario, "first", identity)).toThrow();
     expect(() => assertImageArtifactContext([first, second], 1)).toThrow(); // single-prompt guard was NOT widened
   });
   it("accepts only genuine interactive idle/steer admission states, not followUp or third inputs", () => {

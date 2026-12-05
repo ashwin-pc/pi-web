@@ -1,14 +1,15 @@
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import type { FileMessageAttachment } from "../../server/shared/attachments.js";
-import { imageArtifactPlan, reportArtifactPlan, assertImageArtifactSystem } from "./scriptedProviderImageArtifact.js";
+import { imageArtifactPlan, reportArtifactPlan, htmlArtifactPlan, assertImageArtifactSystem } from "./scriptedProviderImageArtifact.js";
 import { attachmentPngBase64 } from "./scriptedProviderAttachments.js";
 
 export const galleryPlans = Object.freeze({
   galleryComposer: Object.freeze({ input: imageArtifactPlan.input, secondInput: reportArtifactPlan.input, final: imageArtifactPlan.final, secondFinal: reportArtifactPlan.final }),
+  galleryRetainedHtml: Object.freeze({ input: htmlArtifactPlan.input, secondInput: imageArtifactPlan.input, final: htmlArtifactPlan.final, secondFinal: imageArtifactPlan.final }),
   galleryPanning: Object.freeze({ input: imageArtifactPlan.input, secondInput: "show video artifact", final: imageArtifactPlan.final, secondFinal: "Here is a video artifact:\n\n[e2e-video-artifact.webm](/api/artifacts/e2e-video-artifact.webm)" }),
 });
 export type GalleryScenario = keyof typeof galleryPlans;
-export type GalleryReply = "image" | "combined" | "second";
+export type GalleryReply = "first" | "combined" | "second";
 export function isGalleryScenario(value: unknown): value is GalleryScenario { return typeof value === "string" && Object.hasOwn(galleryPlans, value); }
 export interface GalleryInputReceipt { readonly version: 1; readonly nonce: string; readonly sessionId: string; readonly sequence: number; readonly text: string; readonly source: "interactive"; readonly mode: "idle" | "steer" }
 export interface GalleryReplyReceipt { readonly version: 1; readonly nonce: string; readonly sessionId: string; readonly request: number; readonly kind: GalleryReply }
@@ -17,9 +18,9 @@ export function galleryInput(scenario: GalleryScenario, sequence: number): strin
   return sequence === 1 ? galleryPlans[scenario].input : galleryPlans[scenario].secondInput;
 }
 export function galleryReplyText(scenario: GalleryScenario, kind: GalleryReply): string {
-  if (!isGalleryScenario(scenario) || !["image", "combined", "second"].includes(kind)) throw new Error("Finite gallery reply refused");
+  if (!isGalleryScenario(scenario) || !["first", "combined", "second"].includes(kind)) throw new Error("Finite gallery reply refused");
   const plan = galleryPlans[scenario];
-  return kind === "image" ? plan.final : kind === "second" ? plan.secondFinal : `${plan.final}\n\n${plan.secondFinal}`;
+  return kind === "first" ? plan.final : kind === "second" ? plan.secondFinal : `${plan.final}\n\n${plan.secondFinal}`;
 }
 export function assertGalleryAdmission(scenario: GalleryScenario, sequence: number, text: string, source: string, mode: unknown, idle: boolean, busy: boolean, priorDone: boolean): void {
   if (text !== galleryInput(scenario, sequence) || source !== "interactive"
@@ -42,17 +43,31 @@ export function galleryContextReply(messages: TranscriptContext["messages"], sce
   messages.filter(item => item.role === "system").forEach(assertImageArtifactSystem);
   const turns = messages.filter(item => item.role !== "system");
   if (!user(turns[0], galleryInput(scenario, 1))) throw new Error("Gallery first user missing or has attachments");
-  if (request === 1 && turns.length === 1) return "image";
+  if (request === 1 && turns.length === 1) return "first";
   if (request === 1 && turns.length === 2 && admissions.length === 2 && admissions[1]!.mode === "steer" && user(turns[1], galleryInput(scenario, 2))) return "combined";
   if (request === 2 && turns.length === 3 && admissions.length === 2 && user(turns[2], galleryInput(scenario, 2))) {
-    assertGalleryAssistant(turns[1], scenario, "image", identity); return "second";
+    assertGalleryAssistant(turns[1], scenario, "first", identity); return "second";
   }
   throw new Error("Unapproved natural gallery context shape");
 }
 export function assertGalleryResources(scenario: GalleryScenario, resources: readonly string[]): void {
   if (!isGalleryScenario(scenario) || resources.length < 1 || resources.length > 8 || !resources.includes("png")
-    || resources.some(item => item !== "png" && (scenario !== "galleryComposer" || item !== "report"))
-    || scenario === "galleryComposer" && !resources.includes("report")) throw new Error("Gallery full native resource membership refused");
+    || resources.some(item => item !== "png" && (scenario === "galleryComposer" ? item !== "report" : scenario === "galleryRetainedHtml" ? item !== "html-fetch" && item !== "html-document" : true))
+    || scenario === "galleryComposer" && !resources.includes("report") || scenario === "galleryRetainedHtml" && !resources.includes("html-fetch")) throw new Error("Gallery full native resource membership refused");
+}
+/** Include encoded same-file aliases for refusal, not silent counter omission. */
+export function retainedHtmlPathCandidate(pathname: string): boolean {
+  try { return decodeURIComponent(pathname).includes("/preview.html"); } catch { return pathname.includes("/preview.html"); }
+}
+/** Exact native request routes, not a completed-document or body proof. */
+export function retainedHtmlRequestKind(origin: string, sessionId: string, url: string, method: string, resourceType: string): "fetch" | "document" {
+  if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sessionId) || method !== "GET"
+    || (url !== `${origin}/api/session-artifacts/${encodeURIComponent(sessionId)}/preview.html` && url !== `${origin}/api/artifacts/preview.html`)
+    || resourceType !== "fetch" && resourceType !== "document") throw new Error("Retained HTML native request route/type refused");
+  return resourceType;
+}
+export function assertRetainedHtmlCheckpoint(before: number, after: number): void {
+  if (!Number.isSafeInteger(before) || !Number.isSafeInteger(after) || before <= 0 || after !== before) throw new Error("Retained HTML actual-route no-reload evidence refused");
 }
 export function galleryUploadBytes(): Buffer { return Buffer.from(attachmentPngBase64, "base64"); }
 /** Upload remains UNSENT; this descriptor is never SDK prompt markup. */

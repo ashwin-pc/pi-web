@@ -1,7 +1,8 @@
 import { expect, type Page, type Response, type Request } from "@playwright/test";
 import { ScriptedProviderHostApp, record } from "../../fixtures/scriptedProviderHostApp.js";
-import { quotePlans, quoteAttachments, type QuoteScenario, type Binding, type Scenario, type RuntimeScenario, type MessageActionsScenario } from "../../fixtures/scriptedProviderControl.js";
-import { assertGalleryResources } from "../../fixtures/scriptedProviderGallery.js";
+import { assertRetryWire, type RetryWire } from "../../fixtures/scriptedProviderRetry.js";
+import { API, MODEL, PROVIDER, quotePlans, quoteAttachments, type QuoteScenario, type Binding, type Scenario, type RuntimeScenario, type MessageActionsScenario } from "../../fixtures/scriptedProviderControl.js";
+import { assertGalleryResources, retainedHtmlRequestKind, retainedHtmlPathCandidate } from "../../fixtures/scriptedProviderGallery.js";
 import { seedSessionUiState } from "./sessionUiState.js";
 
 import { isMarkdownScenario, type MarkdownScenario } from "../../fixtures/scriptedProviderMarkdown.js";
@@ -100,6 +101,50 @@ export class ScriptedProviderPage {
     } };
   }
 
+  static async openRetryErrors(app: ScriptedProviderHostApp, page: Page): Promise<{ owner: ScriptedProviderPage; binding: Binding; drainAndVerify(): Promise<void> }> {
+    const observed: RetryWire[] = []; const responses: Response[] = []; let failed = false; let manualCount = 0;
+    const push = (row: RetryWire) => { if (observed.length >= 16) failed = true; else observed.push(row); };
+    const owner = await this.openWith(app, page, "reset-only", async () => {
+      const binding = await app.prepareRetryErrors();
+      return { binding, beforeNavigate: async () => {
+        page.on("websocket", socket => {
+          const url = new URL(socket.url()); if (url.origin.replace(/^ws/, "http") !== app.listenerReceipt.origin || url.pathname !== "/ws") return;
+          socket.on("framereceived", frame => {
+            try {
+              const text = typeof frame.payload === "string" ? frame.payload : frame.payload.toString("utf8");
+              if (text.length > 128 * 1024) throw new Error("Retry native frame bound");
+              const wire = record(JSON.parse(text)); if (wire.type !== "agent_event" || wire.sessionId !== binding.sessionId) return;
+              const event = record(wire.event);
+              if (event.type === "auto_retry_start" || event.type === "auto_retry_end") push({ kind: "retry", value: event });
+              else if (event.type === "message_end" && record(event.message).role === "assistant") push({ kind: "assistant", value: event.message });
+            } catch { failed = true; }
+          });
+        });
+        page.on("request", request => {
+          const url = new URL(request.url()); if (url.pathname !== "/api/session/retry") return;
+          try {
+            const body = record(request.postDataJSON()); manualCount++;
+            if (url.origin !== app.listenerReceipt.origin || url.search || url.hash || request.method() !== "POST" || Object.keys(body).join(",") !== "sessionId" || body.sessionId !== binding.sessionId || manualCount !== 1) throw new Error("Retry manual request identity refused");
+            push({ kind: "manual", value: true }); // Local observation of the actual request, NOT an emitted SDK event.
+          } catch { failed = true; }
+        });
+        page.on("response", response => {
+          if (new URL(response.url()).pathname !== "/api/session/retry") return;
+          if (responses.length >= 1) failed = true; else responses.push(response);
+        });
+        page.on("requestfailed", request => { if (new URL(request.url()).pathname === "/api/session/retry") failed = true; });
+      } };
+    });
+    return { owner, binding: owner.binding, drainAndVerify: async () => {
+      // Entire proof is after the unchanged Reload/Retry/recovery UI oracles.
+      await app.retryErrorsDrain(owner.binding);
+      if (failed || owner.failures.length || manualCount !== 1 || responses.length !== 1) throw new Error("Retry actual browser lifecycle observation failed");
+      const response = responses[0]!; const url = new URL(response.url()); const body = record(await response.json());
+      if (url.origin !== app.listenerReceipt.origin || url.search || url.hash || response.request().method() !== "POST" || response.status() !== 202 || body.ok !== true || body.sessionId !== owner.binding.sessionId) throw new Error("Retry normal continuation response refused");
+      if (failed || owner.failures.length || responses.length !== 1) throw new Error("Retry live observation changed");
+      assertRetryWire(observed, { provider: PROVIDER, model: MODEL, api: API });
+    } };
+  }
   static async openMinimal(app: ScriptedProviderHostApp, page: Page, kind: "scroll" | "thinking"): Promise<{
     owner: ScriptedProviderPage; binding: Binding; drainAndVerify(): Promise<void>;
   }> {
@@ -121,16 +166,33 @@ export class ScriptedProviderPage {
       else await app.minimalThinkingDrain(owner.binding);
     } };
   }
-  static async openGallery(app: ScriptedProviderHostApp, page: Page, kind: "composer" | "panning"): Promise<{
-    owner: ScriptedProviderPage; binding: Binding; drainAndVerify(): Promise<void>;
+  static async openGallery(app: ScriptedProviderHostApp, page: Page, kind: "composer" | "panning" | "retained-html"): Promise<{
+    owner: ScriptedProviderPage; binding: Binding; htmlRequestCount(): number; drainAndVerify(): Promise<void>;
   }> {
-    if (kind !== "composer" && kind !== "panning") throw new Error("Unknown finite gallery profile");
-    const responses: Array<{ resource: "png" | "report"; response: Response }> = []; const uploads: Response[] = []; let overflow = false; let failed = false;
-    const owner = await this.openWith(app, page, "markdown", async () => ({
-      binding: await app.prepareGallery(kind === "composer" ? "galleryComposer" : "galleryPanning"), beforeNavigate: async () => {
+    if (kind !== "composer" && kind !== "panning" && kind !== "retained-html") throw new Error("Unknown finite gallery profile");
+    const scenario = kind === "composer" ? "galleryComposer" : kind === "panning" ? "galleryPanning" : "galleryRetainedHtml";
+    const responses: Array<{ resource: "png" | "report" | "html-fetch" | "html-document"; response: Response }> = []; const uploads: Response[] = [];
+    let overflow = false; let failed = false; let htmlRequests = 0;
+    const owner = await this.openWith(app, page, "markdown", async () => {
+      const binding = await app.prepareGallery(scenario);
+      return { binding, beforeNavigate: async () => {
+        if (kind === "retained-html") page.on("request", request => {
+          if (!retainedHtmlPathCandidate(new URL(request.url()).pathname)) return;
+          try {
+            retainedHtmlRequestKind(app.listenerReceipt.origin, binding.sessionId, request.url(), request.method(), request.resourceType());
+            htmlRequests++;
+            if (!Number.isSafeInteger(htmlRequests)) failed = true;
+          } catch { failed = true; }
+        });
         page.on("requestfailed", request => {
           const path = new URL(request.url()).pathname;
           if (path.endsWith("/e2e-test.png") || path.endsWith("/report.md") || path === "/api/attachments" && request.method() === "POST") failed = true;
+          if (kind === "retained-html" && retainedHtmlPathCandidate(path)) {
+            try {
+              // A native document attempt is only counted, not asserted loaded.
+              if (retainedHtmlRequestKind(app.listenerReceipt.origin, binding.sessionId, request.url(), request.method(), request.resourceType()) === "fetch") failed = true;
+            } catch { failed = true; }
+          }
         });
         page.on("response", response => {
           const url = new URL(response.url());
@@ -138,14 +200,20 @@ export class ScriptedProviderPage {
             if (uploads.length >= 1) { overflow = true; return; }
             uploads.push(response); return; // Actual upload, never synthesized or sent to the model.
           }
-          const resource = url.pathname.endsWith("/e2e-test.png") ? "png" : url.pathname.endsWith("/report.md") ? "report" : undefined;
+          let resource: "png" | "report" | "html-fetch" | "html-document" | undefined = url.pathname.endsWith("/e2e-test.png") ? "png" : url.pathname.endsWith("/report.md") ? "report" : undefined;
+          if (kind === "retained-html" && retainedHtmlPathCandidate(url.pathname)) {
+            try {
+              const type = retainedHtmlRequestKind(app.listenerReceipt.origin, binding.sessionId, response.url(), response.request().method(), response.request().resourceType());
+              resource = type === "fetch" ? "html-fetch" : "html-document";
+            } catch { failed = true; return; }
+          }
           if (!resource) return; // Empty WEBM: DOM/navigation oracle only; no media-transfer claim.
           if (responses.length >= 8) { overflow = true; return; }
           responses.push({ resource, response }); // Retain every native match, including repeats.
         });
-      },
-    }));
-    return { owner, binding: owner.binding, drainAndVerify: async () => {
+      } };
+    });
+    return { owner, binding: owner.binding, htmlRequestCount: () => htmlRequests, drainAndVerify: async () => {
       if (overflow || failed || owner.failures.length || uploads.length !== (kind === "composer" ? 1 : 0)) throw new Error("Gallery receive/upload bound failed");
       const uploaded: unknown[] = [];
       for (const response of uploads) {
@@ -158,18 +226,24 @@ export class ScriptedProviderPage {
       await app.galleryDrain(owner.binding, uploaded);
       const assertMembers = () => {
         if (overflow || failed) throw new Error("Gallery native resource overflow/failure");
-        assertGalleryResources(kind === "composer" ? "galleryComposer" : "galleryPanning", responses.map(item => item.resource));
+        assertGalleryResources(scenario, responses.map(item => item.resource));
       };
       assertMembers();
       for (const { resource, response } of responses) {
         assertMembers();
+        if (resource === "html-document") {
+          // Exact native route/type was checked above. This is request-count
+          // evidence ONLY, not Doc200, completed transfer or cancellation-success.
+          continue;
+        }
         if (response.request().method() !== "GET") throw new Error("Gallery artifacts require native GET");
-        const url = new URL(response.url()); const filename = resource === "png" ? "e2e-test.png" : "report.md";
+        const url = new URL(response.url()); const filename = resource === "png" ? "e2e-test.png" : resource === "html-fetch" ? "preview.html" : "report.md";
         if (url.origin !== app.listenerReceipt.origin || url.search || url.hash || url.pathname !== `/api/session-artifacts/${owner.binding.sessionId}/${filename}`) throw new Error("Gallery native scoped resource route refused");
         const media = (response.headers()["content-type"] ?? "").split(";")[0]?.trim().toLowerCase();
-        if (response.status() !== 200 || media !== (resource === "png" ? "image/png" : "text/markdown")) throw new Error("Gallery native artifact headers refused");
+        if (response.status() !== 200 || media !== (resource === "png" ? "image/png" : resource === "html-fetch" ? "text/html" : "text/markdown")) throw new Error("Gallery native artifact headers refused");
         const bytes = await response.body();
         if (resource === "png") assertImageArtifactResponse(app.listenerReceipt.origin, owner.binding.sessionId, response.url(), response.status(), response.headers()["content-type"] ?? "", bytes);
+        else if (resource === "html-fetch") assertHtmlArtifactResponse(app.listenerReceipt.origin, owner.binding.sessionId, { policy: "ActualSessionScopedHtmlBody", method: "GET", url: response.url(), status: response.status(), mediaType: response.headers()["content-type"] ?? "", bytes });
         else assertReportArtifactResponse(app.listenerReceipt.origin, owner.binding.sessionId, { policy: "ActualSessionScopedReportBody", method: "GET", url: response.url(), status: response.status(), mediaType: response.headers()["content-type"] ?? "", bytes });
         assertMembers();
       }
