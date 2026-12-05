@@ -4,7 +4,12 @@ import { ScriptedProviderPage } from "./helpers/scriptedProviderPage.js";
 // Explicit finite SDK settings, selected before actual SDK startup; not title inference.
 test.use({ sdkRuntimePreset: "retryErrors" });
 
-test("base-21428207c489 retry-errors:8-40 shows retryable model errors live and terminal retry affordances", async ({ sdkApp: app, page }) => {
+// TODO(#167): Re-enable after multi-harness terminal-error presentation is wired
+// through settlement and Reload, with truthful attempt counts and real SDK manual
+// continuation verified. See https://github.com/ashwin-pc/pi-web/pull/167.
+// User-approved temporary deferral: keep the original retry-errors.spec.ts test
+// enabled, preserve this body, and do not count this skipped SDK port as migrated.
+test.skip("base-21428207c489 retry-errors:8-40 shows retryable model errors live and terminal retry affordances", async ({ sdkApp: app, page }) => {
   const fixture = await ScriptedProviderPage.openRetryErrors(app, page);
   await page.locator("#prompt").fill("retry failure");
   await page.locator("#primaryButton").click();
