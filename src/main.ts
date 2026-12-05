@@ -749,6 +749,7 @@ settings = createSettings({
   addMessage: messages.addMessage,
   saveBucketPreference: (patch, order) => sessions.saveBucketPreference(patch, order),
   canEditBucketPreference: () => sessions.canEditUiState(),
+  onSystemInfoVisibilityChange: active => systemInfo?.setActive(active),
   onAppearanceChange: () => {
     activeWorkerDock?.refresh();
     messages.reconcileActivity();

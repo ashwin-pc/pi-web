@@ -1028,9 +1028,10 @@ export function createMessageList(options: {
     if (flush && hadStreamingText) scrollToBottom();
   }
 
-  function clearInternal(invalidate = true, retained = new Set<HTMLElement>()) {
+  function clearInternal(invalidate = true, retained = new Set<HTMLElement>(), appendSessionId?: string) {
     if (invalidate) invalidatePendingRefreshes();
-    quoteReplies?.clear();
+    if (appendSessionId) quoteReplies?.retainTranscriptSources(appendSessionId, retained);
+    else quoteReplies?.clear(retained);
     clearStreamingText();
     for (const child of Array.from(messagesEl.children)) {
       if (!retained.has(child as HTMLElement)) child.remove();
@@ -1339,10 +1340,10 @@ export function createMessageList(options: {
       const allMessages = (data.messages || []) as MessageDto[];
       const blocks = allMessages.flatMap(message => assistantParts(message).flatMap(part =>
         part.kind === "text" ? [textBlockOwner(message, part.key, part.text)] : []));
-      const { reusable, retained } = planRetention(blocks, artifactOwners, sessionId, messagesEl);
-      clearInternal(false, retained);
+      const { reusable, retained, appendOnly, nextRegistry } = planRetention(blocks, artifactOwners, sessionId, messagesEl, allMessages);
+      clearInternal(false, retained, appendOnly ? sessionId : undefined);
       clearActiveToolCards();
-      artifactOwners = createArtifactOwnerRegistry(sessionId);
+      artifactOwners = nextRegistry;
       const orderedNodes: HTMLElement[] = [];
       const runtimeState = transcriptRuntimeState(allMessages, historyIsStreaming);
       bulkRendering = true;
@@ -1407,6 +1408,10 @@ export function createMessageList(options: {
       activityRestored = true;
       bulkRendering = false;
       reconcileAssistantMessageCollapse();
+      // Retained owners need not produce child-list mutations or a Markdown
+      // render callback (for example, an inert quote wrapper around an iframe).
+      // Reconcile anchors once against the completed authoritative transcript.
+      quoteReplies?.restoreSubmittedReferences();
       if (wasFollowing) scrollToBottom();
       else {
         programmaticScroll = true;

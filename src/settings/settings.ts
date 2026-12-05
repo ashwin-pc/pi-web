@@ -120,8 +120,9 @@ export function createSettings(options: {
   canEditBucketPreference: () => boolean;
   /** Called after an applied settings response changes the UI density. */
   onAppearanceChange?: (density: PiWebSettings["appearance"]["density"]) => void;
+  onSystemInfoVisibilityChange?: (active: boolean) => void;
 }): SettingsController {
-  const { state, elements, api, rightPanels, addMessage, saveBucketPreference, canEditBucketPreference, onAppearanceChange } = options;
+  const { state, elements, api, rightPanels, addMessage, saveBucketPreference, canEditBucketPreference, onAppearanceChange, onSystemInfoVisibilityChange } = options;
   const expandedStorageKey = "pi-web-composer-expanded";
   let hasAppliedSettings = false;
   let settingsPanelHandle: RightPanelHandle | undefined;
@@ -689,10 +690,12 @@ export function createSettings(options: {
   }
 
   function afterOpenSettings() {
+    settingsShell?.setOpen(true);
     elements.settingsCloseButton.focus();
   }
 
   function prepareCloseSettings() {
+    settingsShell?.setOpen(false);
     for (const trigger of [elements.sessionDrawerSettingsButton, elements.sessionDrawerInfoButton]) {
       trigger.setAttribute("aria-expanded", "false");
       trigger.classList.remove("active");
@@ -737,7 +740,7 @@ export function createSettings(options: {
 
   function init() {
     populateBucketColorSelect(elements.settingDefaultBucketColorSelect, state);
-    settingsShell = createSettingsShell(elements.settingsPanel);
+    settingsShell = createSettingsShell(elements.settingsPanel, pageId => onSystemInfoVisibilityChange?.(pageId === "overview"));
     identitySettings = createIdentitySettings(elements.settingsPanel, api, value => applySettings(value as PiWebSettings), message => setSettingsStatus(message, true), message => setSettingsStatus(message, false));
     settingsShell.init();
     document.addEventListener("pi-web-bucket-labels-changed", () => {
