@@ -119,14 +119,10 @@ jobs:
           npm run test:unit -- tests/scripted-provider-resource-policy.test.ts tests/fixture-diagnostics.test.ts tests/supervisor-readiness-diagnostics.test.ts tests/session-scripted-provider-http.test.ts tests/session-scripted-provider-bindings.test.ts tests/session-sdk-attachment-bindings.test.ts tests/session-sdk-api-event-approved-bindings.test.ts
           # Raw fixture captures are deliberately not uploaded as CI artifacts.
 
-  # TEMPORARY: creation candidates only, NOT regression approval. Remove this
-  # job/config together with the reviewed native Linux SDK baseline commit.
-  sdk-website-linux-baseline-capture:
-    name: SDK website Linux baseline creation candidates (not comparison)
-    if: github.event.pull_request.number == 300
+  sdk-website-linux:
+    name: SDK website (Linux)
     needs: sdk-api-linux
-    # Playwright 1.59.1 does not support Ubuntu 26.04 (ubuntu-latest).
-    # Keep the temporary native browser capture on its supported Ubuntu release.
+    # Playwright 1.59.1 supports Ubuntu 24.04, not ubuntu-latest's 26.04.
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -146,152 +142,18 @@ jobs:
       - name: Build native Linux application assets
         run: npm run build
 
-      - name: Require fresh private capture output
+      - name: Compare website SDK screenshots to committed native Linux baselines
         shell: bash
         run: |
-          test ! -e .pi/web/artifacts/sdk-linux-capture
-          test ! -L .pi/web/artifacts/sdk-linux-capture
-          mkdir -p .pi/web/artifacts
-          mkdir -m 700 .pi/web/artifacts/sdk-linux-capture
-
-      - name: Create only missing private Linux SDK candidates
-        id: capture
-        continue-on-error: true
-        shell: bash
-        run: |
-          set +e
-          npx playwright test --config .github/sdk-website-linux-capture.config.ts
-          status=$?
-          echo "exit_code=$status" >> "$GITHUB_OUTPUT"
-          exit "$status"
-
-      - name: Verify exactly six missing-baseline failures and six native PNGs
-        id: verify
-        if: always() && steps.capture.outcome != 'skipped'
-        env:
-          CAPTURE_OUTCOME: ${{ steps.capture.outcome }}
-          CAPTURE_EXIT_CODE: ${{ steps.capture.outputs.exit_code }}
-        shell: bash
-        run: |
-          node --input-type=module <<'NODE'
-          import assert from 'node:assert/strict';
-          import { lstatSync, readFileSync, readdirSync } from 'node:fs';
-          import { resolve, join } from 'node:path';
-          assert.equal(process.platform, 'linux');
-          assert.equal(process.env.CAPTURE_OUTCOME, 'failure');
-          assert.equal(process.env.CAPTURE_EXIT_CODE, '1');
-          const root = resolve('.pi/web/artifacts/sdk-linux-capture');
-          const candidates = join(root, 'candidates');
-          const reportPath = join(root, 'report.json');
-          assert(lstatSync(reportPath).isFile() && !lstatSync(reportPath).isSymbolicLink());
-          const report = JSON.parse(readFileSync(reportPath, 'utf8'));
-          assert.deepEqual(report.errors, []);
-          assert.equal(report.stats.unexpected, 6);
-          assert.equal(report.stats.skipped, 3);
-          assert.equal(report.stats.expected, 0);
-          assert.equal(report.stats.flaky, 0);
-          const cases = new Map([
-            ['base-f650046bb364', 'website-work'],
-            ['base-dc4392f0877a', 'website-extension'],
-            ['base-9fa498ff03c8', 'core-everyday'],
-          ]);
-          const projects = ['desktop', 'mobile', 'tablet'];
-          const records = [];
-          function visit(suite) {
-            for (const spec of suite.specs ?? []) {
-              assert.equal(spec.file.split('/').at(-1), 'sdk-website-story-bindings.spec.ts');
-              const id = spec.title.split(' ')[0];
-              assert(cases.has(id), 'Unexpected capture case');
-              for (const test of spec.tests) records.push({ id, test });
-            }
-            for (const child of suite.suites ?? []) visit(child);
-          }
-          for (const suite of report.suites) visit(suite);
-          assert.equal(records.length, 9);
-          const seen = new Set();
-          const expectedFiles = new Set();
-          for (const { id, test } of records) {
-            assert(projects.includes(test.projectName), 'Unexpected project');
-            const key = `${id}/${test.projectName}`;
-            assert(!seen.has(key), 'Duplicate capture record'); seen.add(key);
-            assert.equal(test.timeout, 30000);
-            assert.equal(test.results.length, 1, 'Retries/additional attempts forbidden');
-            const result = test.results[0];
-            assert.equal(result.retry, 0);
-            if (test.projectName === 'tablet') {
-              assert.equal(test.expectedStatus, 'skipped');
-              assert.equal(test.status, 'skipped');
-              assert.equal(result.status, 'skipped');
-              assert.deepEqual(result.errors, []);
-              assert.equal(result.error, undefined);
-              continue;
-            }
-            assert.equal(test.expectedStatus, 'passed');
-            assert.equal(test.status, 'unexpected');
-            assert.equal(result.status, 'failed');
-            const name = `${cases.get(id)}-${test.projectName}.png`;
-            const relative = `linux/${name}`;
-            expectedFiles.add(relative);
-            const expectedMessage = `Error: A snapshot doesn't exist at ${join(candidates, 'linux', name)}, writing actual.`;
-            assert.equal(result.errors.length, 1, 'Secondary/cleanup errors forbidden');
-            assert.equal(result.error?.message, expectedMessage);
-            assert.equal(result.error?.cause, undefined);
-            assert(result.errors[0].message.includes(expectedMessage));
-            function checkSteps(steps) {
-              for (const step of steps ?? []) {
-                if (step.error) assert.equal(step.error.message, expectedMessage, 'Unexpected step error');
-                checkSteps(step.steps);
-              }
-            }
-            checkSteps(result.steps);
-          }
-          assert.equal(seen.size, 9);
-          for (const id of cases.keys()) for (const project of projects) assert(seen.has(`${id}/${project}`));
-          const actualFiles = [];
-          function files(directory, prefix = '') {
-            const info = lstatSync(directory);
-            assert(info.isDirectory() && !info.isSymbolicLink(), 'Candidate directory must not be a symlink');
-            for (const entry of readdirSync(directory)) {
-              const relative = prefix ? `${prefix}/${entry}` : entry;
-              const path = join(directory, entry);
-              const stat = lstatSync(path);
-              assert(!stat.isSymbolicLink(), 'Candidate symlinks forbidden');
-              if (stat.isDirectory()) {
-                assert.equal(relative, 'linux', 'Unexpected candidate directory');
-                files(path, relative);
-              } else {
-                assert(stat.isFile() && stat.size > 24, 'Candidate must be a nonempty PNG');
-                assert(expectedFiles.has(relative), 'Unexpected candidate file');
-                const bytes = readFileSync(path);
-                assert.equal(bytes.length, stat.size);
-                assert(bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])));
-                assert.equal(bytes.subarray(12, 16).toString('ascii'), 'IHDR');
-                assert(bytes.readUInt32BE(16) > 0 && bytes.readUInt32BE(20) > 0);
-                actualFiles.push(relative);
-              }
-            }
-          }
-          files(candidates);
-          assert.deepEqual(actualFiles.sort(), [...expectedFiles].sort());
-          assert.equal(actualFiles.length, 6);
-          console.log('Verified six native Linux baseline CREATION candidates; not regression approval.');
-          NODE
-
-      - name: Upload only verified six Linux PNG candidates
-        if: success() && steps.verify.outcome == 'success'
-        uses: actions/upload-artifact@v7
-        with:
-          name: sdk-website-linux-baseline-candidates
-          include-hidden-files: true
-          path: |
-            .pi/web/artifacts/sdk-linux-capture/candidates/linux/website-work-desktop.png
-            .pi/web/artifacts/sdk-linux-capture/candidates/linux/website-work-mobile.png
-            .pi/web/artifacts/sdk-linux-capture/candidates/linux/website-extension-desktop.png
-            .pi/web/artifacts/sdk-linux-capture/candidates/linux/website-extension-mobile.png
-            .pi/web/artifacts/sdk-linux-capture/candidates/linux/core-everyday-desktop.png
-            .pi/web/artifacts/sdk-linux-capture/candidates/linux/core-everyday-mobile.png
-          if-no-files-found: error
-          retention-days: 7
+          # Do not let missing-baseline behavior create replacement expectations.
+          # Parent must first review and commit all six native Linux captures.
+          test -f tests/e2e/sdk-website-story-bindings.spec.ts-snapshots/linux/website-work-desktop.png
+          test -f tests/e2e/sdk-website-story-bindings.spec.ts-snapshots/linux/website-work-mobile.png
+          test -f tests/e2e/sdk-website-story-bindings.spec.ts-snapshots/linux/website-extension-desktop.png
+          test -f tests/e2e/sdk-website-story-bindings.spec.ts-snapshots/linux/website-extension-mobile.png
+          test -f tests/e2e/sdk-website-story-bindings.spec.ts-snapshots/linux/core-everyday-desktop.png
+          test -f tests/e2e/sdk-website-story-bindings.spec.ts-snapshots/linux/core-everyday-mobile.png
+          npx playwright test tests/e2e/sdk-website-story-bindings.spec.ts --project=mobile --project=tablet --project=desktop
 
   test:
     runs-on: macos-latest
