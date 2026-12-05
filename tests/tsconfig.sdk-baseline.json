@@ -44,6 +44,8 @@
     "scripted-provider-inline-media-protocol.test.ts",
     "scripted-provider-recommended-addons-protocol.test.ts",
     "scripted-provider-recommended-addons-runtime.test.ts",
+    "scripted-provider-api-event-approved-protocol.test.ts",
+    "session-sdk-api-event-approved-bindings.test.ts",
     "session-sdk-attachment-bindings.test.ts",
     "helpers/supervisorReadinessDiagnostics.ts",
     "supervisor-readiness-diagnostics.test.ts",

@@ -79,6 +79,7 @@ export const plans = Object.freeze({
   retryErrors: retryErrorPlan,
   minimalScrollAutomatic: Object.freeze({ input: "slow pending tool refresh", prefix: "Let me check that for you. ", final: "Done reading.", prefixMilliseconds: 750, boundaryMilliseconds: 80, readMilliseconds: 3000 }),
   thinkingCardAutomatic: Object.freeze({ ...thinkingCardPlan, automaticMilliseconds: 800 }),
+  apiEventApproved: Object.freeze({ ...thinkingCardPlan, input: "thinking card", automaticMilliseconds: 800 }),
   customMessageCard: customMessagePlan,
   ...galleryPlans,
   visualMermaid: Object.freeze({ input: visualInputs.visualMermaid, final: mermaidPlan.final }),
@@ -137,10 +138,10 @@ export const plans = Object.freeze({
   markdownAdjacent: Object.freeze({ input: "streaming markdown adjacent indexes", final: "## Adjacent block zero\n\nFirst independent buffer.\n\n## Adjacent block one\n\nSecond independent buffer." }),
 });
 export type Scenario = keyof typeof plans;
-export type ClosedCommandScenario = "recommendedAddons" | "githubReference" | "retryErrors" | "minimalScrollAutomatic" | "thinkingCardAutomatic" | "customMessageCard" | GalleryScenario | VisualScenario | ArtifactScenario | keyof typeof nextFourPlans | SessionDefaultsScenario;
+export type ClosedCommandScenario = "recommendedAddons" | "githubReference" | "retryErrors" | "minimalScrollAutomatic" | "thinkingCardAutomatic" | "apiEventApproved" | "customMessageCard" | GalleryScenario | VisualScenario | ArtifactScenario | keyof typeof nextFourPlans | SessionDefaultsScenario;
 /** Eligibility only; every eligible profile still requires the actual startup receipt and public closure. */
 export function isClosedCommandScenario(value: unknown): value is ClosedCommandScenario {
-  return value === "recommendedAddons" || value === "githubReference" || value === "retryErrors" || value === "minimalScrollAutomatic" || value === "thinkingCardAutomatic" || value === "customMessageCard" || isGalleryScenario(value) || isVisualScenario(value) || isArtifactScenario(value) || isNextFourScenario(value) || isSessionDefaultsScenario(value);
+  return value === "recommendedAddons" || value === "githubReference" || value === "retryErrors" || value === "minimalScrollAutomatic" || value === "thinkingCardAutomatic" || value === "apiEventApproved" || value === "customMessageCard" || isGalleryScenario(value) || isVisualScenario(value) || isArtifactScenario(value) || isNextFourScenario(value) || isSessionDefaultsScenario(value);
 }
 export type MessageActionsScenario = "messageRerun" | "messageContinue";
 export function isMessageActionsScenario(value: unknown): value is MessageActionsScenario { return value === "messageRerun" || value === "messageContinue"; }
@@ -216,6 +217,7 @@ export function seededPlan(scenario: Scenario): SeededPlan | undefined {
   return undefined;
 }
 export function inputForRequest(scenario: Scenario, request: number): string {
+  if (scenario === "apiEventApproved") { if (request !== 1) throw new Error("One approved API event input only"); return plans.apiEventApproved.input; }
   if (scenario === "recommendedAddons") throw new Error("Recommended add-ons input requires actual startup role");
   if (scenario === "githubReference") { if (request !== 1) throw new Error("One GitHub reference callback only"); return githubReferencePlan.input; }
   if (scenario === "retryErrors") { retryOrdinal(request); return retryErrorPlan.input; }
