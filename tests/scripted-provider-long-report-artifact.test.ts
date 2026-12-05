@@ -19,7 +19,7 @@ describe("closed single-prompt long report artifact", () => {
     status: 200, mediaType: "text/markdown; charset=utf-8", bytes: longBytes() });
 
   it("retains the long member with the original input/final and ordinal1 only", () => {
-    expect(Object.keys(artifactPlans).sort()).toEqual(["htmlArtifact", "imageArtifact", "longReportArtifact", "reportArtifact"]);
+    expect(Object.keys(artifactPlans).sort()).toEqual(["audioArtifact", "htmlArtifact", "imageArtifact", "longReportArtifact", "reportArtifact", "videoArtifact"]);
     expect(longReportArtifactPlan).toEqual({ input, final });
     expect(Object.isFrozen(longReportArtifactPlan)).toBe(true);
     expect(plans.longReportArtifact).toBe(longReportArtifactPlan);
