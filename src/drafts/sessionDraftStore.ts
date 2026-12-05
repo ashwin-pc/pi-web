@@ -4,6 +4,7 @@ export type StoredQuoteDraft = {
   id: number;
   quote: string;
   question: string;
+  editing?: boolean;
   sourceMessageId?: string;
   startOffset: number;
   endOffset: number;
@@ -38,6 +39,7 @@ function validQuote(item: unknown): item is StoredQuoteDraft {
   const value = item as Partial<StoredQuoteDraft>;
   return Number.isSafeInteger(value.id) && typeof value.quote === "string"
     && typeof value.question === "string"
+    && (value.editing === undefined || typeof value.editing === "boolean")
     && (value.sourceMessageId === undefined || typeof value.sourceMessageId === "string")
     && Number.isSafeInteger(value.startOffset) && Number.isSafeInteger(value.endOffset);
 }

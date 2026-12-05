@@ -56,11 +56,12 @@ export function createComposerCapture(options: {
   insertText: (text: string, placement: "selection" | "cursor" | "end", snapshot: EditorSnapshot) => boolean;
   onError: (message: string) => void;
   onRecovery?: (text: string) => void;
+  visualHost?: HTMLElement;
 }) {
   let descriptors: ComposerCaptureDescriptor[] = [];
   let operation: CaptureOperation | undefined;
   let generation = 0;
-  const visual = createComposerCaptureRenderer(options.container);
+  const visual = createComposerCaptureRenderer(options.container, options.visualHost, options.prompt);
 
   function releaseMedia(op: CaptureOperation) {
     if (op.timeout) window.clearTimeout(op.timeout);
@@ -320,12 +321,13 @@ export function createComposerCapture(options: {
   }
 
   window.addEventListener("pagehide", cancel);
-  document.addEventListener("visibilitychange", () => {
+  const onVisibilityChange = () => {
     if (document.visibilityState !== "hidden" || !operation) return;
     if (operation.phase === "recording") stopRecording(operation);
     else if (operation.phase === "permission") cancel();
     // Processing owns no microphone and is intentionally allowed to finish.
-  });
+  };
+  document.addEventListener("visibilitychange", onVisibilityChange);
 
   return {
     setContributions(next: ComposerCaptureDescriptor[], sessionId: string) {
@@ -336,6 +338,13 @@ export function createComposerCapture(options: {
       descriptors = next;
       render();
     },
+    start,
     cancel,
+    destroy() {
+      cancel();
+      window.removeEventListener("pagehide", cancel);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      visual.destroy();
+    },
   };
 }
