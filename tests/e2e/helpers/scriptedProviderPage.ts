@@ -539,6 +539,23 @@ export class ScriptedProviderPage {
     } };
   }
 
+  static async prepareWebsiteStory(app: ScriptedProviderHostApp, page: Page): Promise<{
+    binding: Binding; older: Binding; drainAndVerify(): Promise<void>;
+  }> {
+    // Original global setup precedes tablet skip; the copied helper owns the
+    // sole navigation/real UI renames. One owner admits exactly two real roles.
+    const owner = await this.openWith(app, page, "visual", async () => {
+      const { binding, older } = await app.prepareWebsiteStory();
+      return { binding, older, ownsAdditionalSession: id => app.isWebsiteStoryOwnedSession(binding, id) };
+    }, false);
+    if (!owner.older) throw new Error("Website story actual older role missing");
+    const older = owner.older;
+    return { binding: owner.binding, older, drainAndVerify: async () => {
+      if (owner.failures.length) throw new AggregateError(owner.failures, "Website story browser ownership failed", { cause: owner.failures[0] });
+      await app.websiteStoryDrain(owner.binding, older);
+    } };
+  }
+
   static async prepareVisual(app: ScriptedProviderHostApp, page: Page, kind: "mermaid" | "quote" | "queues"): Promise<{
     binding: Binding; bindNewSession(): Promise<void>; drainAndVerify(): Promise<void>;
   }> {

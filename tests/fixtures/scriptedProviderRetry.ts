@@ -1,11 +1,11 @@
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { assertImageArtifactSystem } from "./scriptedProviderImageArtifact.js";
-export type SdkRuntimePreset = "standard" | "retryErrors" | "githubReference" | "recommendedAddons";
+export type SdkRuntimePreset = "standard" | "retryErrors" | "githubReference" | "recommendedAddons" | "websiteStory";
 export const retryErrorPlan = Object.freeze({ input: "retry failure", final: "Recovered after manual continue.", callbacks: 5 });
 export const retry429 = 'Throttling error: 429: {"_events":{"close":[null,null],"error":[null,null]},"_readableState":{"highWaterMark":65536}}';
 export const retry503 = 'Service unavailable: 503: {"socket":true,"_readableState":{"highWaterMark":65536}}';
 export function sdkRetrySettings(preset: SdkRuntimePreset) {
-  if (preset === "standard" || preset === "githubReference" || preset === "recommendedAddons") return { enabled: false, maxRetries: 0, provider: { maxRetries: 0 } };
+  if (preset === "standard" || preset === "githubReference" || preset === "recommendedAddons" || preset === "websiteStory") return { enabled: false, maxRetries: 0, provider: { maxRetries: 0 } };
   if (preset !== "retryErrors") throw new Error("Unknown finite SDK runtime preset");
   return { enabled: true, maxRetries: 3, baseDelayMs: 1500, maxAgentDelayMs: 1500, provider: { maxRetries: 0 } };
 }
