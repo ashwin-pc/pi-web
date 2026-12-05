@@ -1,3 +1,4 @@
+import { artifactMatches } from "../../server/shared/artifactMatching.js";
 import { mountArtifactStream, selectedArtifactUrl } from "./artifactStream.js";
 import { mountArtifactBridge } from "./artifactBridge.js";
 
@@ -35,18 +36,10 @@ export function setArtifactPreviews(value: unknown) {
   descriptors = Array.isArray(value) ? value : [];
 }
 
-function stringList(value: unknown) {
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
-}
-
 export function matchingArtifactPreview(name: string, kind: ArtifactPreviewKind) {
-  const lowerName = name.toLowerCase();
   return descriptors.find((raw) => {
     if (typeof raw?.key !== "string" || !raw.key) return false;
-    const kinds = stringList(raw.match?.kinds ?? raw.kinds);
-    if (kinds.length && !kinds.includes(kind)) return false;
-    const extensions = stringList(raw.match?.extensions ?? raw.extensions);
-    return !extensions.length || extensions.some((extension) => lowerName.endsWith(extension.toLowerCase()));
+    return artifactMatches(raw.match ?? raw, { name, kind });
   });
 }
 

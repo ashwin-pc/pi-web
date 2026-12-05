@@ -3,6 +3,7 @@ import { marked } from "marked";
 import { Check, Copy, createElement, Download, MessageCircle, PanelRightOpen } from "lucide";
 import { attachImageActions } from "../components/imageActions.js";
 import { attachDiagramViewer } from "../components/diagramViewer.js";
+import { artifactMatches } from "../../server/shared/artifactMatching.js";
 import { matchingArtifactPreview, mountArtifactPreview } from "../extensions/artifactPreviews.js";
 import { artifactSessionId, scopeArtifactUrl } from "../artifacts/url.js";
 import { createStreamingBatch, type StreamingBatch } from "./streamingScheduler.js";
@@ -494,8 +495,7 @@ function mediaMimeType(pathname: string) {
 function matchingArtifactActions(name: string, kind: string) {
   return artifactPreviewActions.flatMap((raw) => {
     if (typeof raw.key !== "string" || !raw.key) return [];
-    if (Array.isArray(raw.kinds) && raw.kinds.length && !raw.kinds.includes(kind)) return [];
-    if (Array.isArray(raw.extensions) && raw.extensions.length && !raw.extensions.some((extension) => typeof extension === "string" && name.toLowerCase().endsWith(extension.toLowerCase()))) return [];
+    if (!artifactMatches(raw, { name, kind })) return [];
     return [{ key: raw.key, title: typeof raw.title === "string" ? raw.title : raw.key, label: typeof raw.label === "string" ? raw.label : undefined }];
   });
 }
