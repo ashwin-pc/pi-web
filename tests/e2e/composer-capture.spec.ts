@@ -146,6 +146,73 @@ test.beforeEach(async ({ page }) => {
   await prepare(page);
 });
 
+test("selected-text dictation opens a comment and inserts only into that comment", async ({ page, hasTouch }, testInfo) => {
+  await page.route("**/api/web-captures?**", fulfillUpload);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/web-contributions/invoke", async (route) => {
+    await gate;
+    await route.fulfill({ json: { effects: [{ type: "insert-composer-text", text: "My spoken comment" }] } });
+  });
+  await page.locator("#prompt").fill("Keep my main draft");
+  await page.locator("#prompt").blur();
+  const paragraph = page.locator(".message.assistant .body p").filter({ hasText: "Image attachment support" }).first();
+  await paragraph.scrollIntoViewIfNeeded();
+  await paragraph.evaluate((element) => {
+    const range = document.createRange();
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      if (walker.currentNode.textContent?.includes("Image attachment support")) break;
+    }
+    const node = walker.currentNode;
+    const start = node.textContent!.indexOf("Image attachment support");
+    range.setStart(node, start);
+    range.setEnd(node, start + "Image attachment support".length);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(range);
+    element.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+  });
+  const mic = page.getByRole("button", { name: `Record comment: ${contribution.title}` });
+  await expect(mic).toBeVisible();
+  await page.waitForTimeout(350);
+  await expect(mic).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("comment-actions.png") });
+  await mic.click();
+  const note = page.locator(".quoteFootnote.editing.open");
+  await expect(note).toBeVisible();
+  const surface = note.locator(".quoteFootnoteEditor");
+  await expect(surface).toHaveAttribute("data-capture-phase", "recording");
+  await expect(note.getByRole("button", { name: "Confirm question" })).toBeHidden();
+  await expect(note.locator("canvas")).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("comment-recording.png") });
+  await page.waitForTimeout(1_100);
+  await note.getByRole("button", { name: "Stop Dictation" }).click();
+  await expect(note.locator(".composerCaptureStatus")).toHaveText("Transcribing…");
+  await page.screenshot({ path: testInfo.outputPath("comment-transcribing.png") });
+  release();
+  await expect(note.locator("textarea")).toHaveValue("My spoken comment");
+  if (hasTouch) await expect(note.locator("textarea")).not.toBeFocused();
+  else await expect(note.locator("textarea")).toBeFocused();
+  await expect(note).not.toHaveClass(/saved/);
+  await expect(page.locator("#prompt")).toHaveValue("Keep my main draft");
+  await expect(note).toBeVisible();
+  await expect(surface).toHaveAttribute("data-capture-phase", "idle");
+  await expect(note.getByRole("button", { name: "Confirm question" })).toBeVisible();
+  if (hasTouch) await expect(note.locator("textarea")).not.toBeFocused();
+  await note.locator("textarea").click();
+  await expect(note.locator("textarea")).toBeFocused();
+  await note.locator("textarea").press("End");
+  await note.locator("textarea").pressSequentially(" with edits");
+  await expect(note.locator("textarea")).toHaveValue("My spoken comment with edits");
+  await page.screenshot({ path: testInfo.outputPath("dictated-comment.png") });
+  // Reloads must not infer confirmation merely from a non-empty transcript.
+  await page.reload();
+  const restored = page.locator(".quoteFootnote.editing.open textarea");
+  await expect(restored).toHaveValue("My spoken comment with edits");
+  await restored.fill("Still editing after reload");
+  await expect(restored).toHaveValue("Still editing after reload");
+});
+
 test("compact capture start, stop, and cancel remain genuine pointer targets", async ({ page }) => {
   let releaseInvocation!: () => void;
   const invocationGate = new Promise<void>((resolve) => { releaseInvocation = resolve; });
