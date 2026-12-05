@@ -3,7 +3,7 @@ import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { API, MODEL, PROVIDER, inputForRequest, maximumRequests } from "./fixtures/scriptedProviderControl.js";
 import { assertBuiltinReadTools, markdownChunks, streamingMarkdownFixtureBlocks } from "./fixtures/scriptedProviderMarkdown.js";
 import { nextFourPlans, isNextFourScenario, nextFourRead, nextFourText, nextFourChunks, nextFourChunkDelay, nextFourReadDelay, nextFourInteractionPause, sanitizedMappedEvent, assertSanitizedMappedEvents, nextFourToolCallId,
-  assertNextFourInput, assertNextFourContext, assertNextFourReadCall, assertNextFourReadPhase, assertNextFourSignal,
+  assertNextFourInput, assertNextFourContext, assertNextFourReadCall, assertNextFourReadPhase, assertNextFourSignal, assertRunningTimerObservations, type RunningTimerRefresh,
   assertEmptyPublicCommands, assertNextFourStartupCommands, assertNextFourResourceClosure, nextFourWebCommands, type NextFourScenario } from "./fixtures/scriptedProviderNextFour.js";
 
 // ROOTLESS finite validators, NOT a session/agent emulator, native tool run or command invocation.
@@ -107,6 +107,45 @@ describe("next-four finite transport/input contracts ROOTLESS", () => {
     expect(() => nextFourChunkDelay("interleavingRead", 1, 1)).toThrow();
     expect(() => nextFourReadDelay("whitespaceReload")).toThrow();
   });
+  it("keeps progress demo automatic15000ms read separate from the150ms screenshots profile", () => {
+    expect(nextFourPlans.runningTimerRead.input).toBe("progress demo");
+    expect(nextFourPlans.runningTimerRead.requests).toBe(2);
+    expect(nextFourChunks("runningTimerRead", 1)).toEqual(["Let me check that for you. "]);
+    expect(nextFourChunks("runningTimerRead", 2)).toEqual(["Done reading."]);
+    for (const request of [1, 2]) expect(nextFourChunkDelay("runningTimerRead", request, 0)).toBe(80);
+    expect(nextFourReadDelay("runningTimerRead")).toBe(15_000);
+    expect(nextFourRead("runningTimerRead")).toEqual({ path: "src/interleaving.txt", contents: "file contents here" });
+    for (const input of ["slow pending tool refresh", "interleaving test with tool", "quiet runtime", "slow progress demo"]) expect(() => assertNextFourInput("runningTimerRead", input)).toThrow();
+    expect(nextFourPlans.interleavingRead.input).toBe("interleaving test with tool");
+    expect(nextFourReadDelay("interleavingRead")).toBe(150);
+  });
+  it("joins native current-session start/end with the same persisted pending call after reload AND return", () => {
+    const startedAt = "2026-01-01T00:00:00.000Z"; const callId = nextFourToolCallId(id); const entryId = "assistant-entry";
+    const start = { type: "tool_execution_start", toolName: "read", toolCallId: callId, args: { path: "src/interleaving.txt" }, startedAt };
+    const end = { type: "tool_execution_end", toolName: "read", toolCallId: callId, isError: false, result: { content: [{ type: "text", text: "file contents here" }] }, startedAt };
+    const wire = (event: unknown) => ({ type: "agent_event", sessionId: id, event }); const events = [wire(start), wire(end)];
+    const refresh = (phase: "reload" | "return", change: { startedAt?: string; entryId?: string; path?: string; model?: string } = {}): RunningTimerRefresh => {
+      const call = { type: "toolCall", name: "read", id: callId, arguments: { path: change.path ?? "src/interleaving.txt" }, startedAt: change.startedAt ?? startedAt };
+      return { phase, sessionId: id, payload: { messages: [
+        { role: "user", raw: user("runningTimerRead") },
+        { role: "assistant", entryId: change.entryId ?? entryId, raw: { role: "assistant", ...identity, model: change.model ?? MODEL, stopReason: "toolUse", content: [{ type: "text", text: "Let me check that for you. " }, call] },
+          toolCalls: [{ id: callId, toolName: "read", args: call.arguments, startedAt: call.startedAt }] },
+      ] } };
+    };
+    const refreshes = [refresh("reload"), refresh("return")];
+    expect(() => assertRunningTimerObservations(id, entryId, events, refreshes, identity)).not.toThrow();
+    for (const changed of [events.slice(0, 1), [...events, wire(end)], [...events].reverse(), [{ ...wire(start), sessionId: "foreign" }, wire(end)],
+      [wire({ ...start, toolCallId: "foreign" }), wire(end)], [wire(start), wire({ ...end, startedAt: "2026-01-01T00:00:01.000Z" })], [wire(start), wire({ ...end, isError: true })]]) {
+      expect(() => assertRunningTimerObservations(id, entryId, changed, refreshes, identity)).toThrow();
+    }
+    for (const change of [{ startedAt: "2026-01-01T00:00:01.000Z" }, { entryId: "foreign-entry" }, { path: "/some/file" }, { model: "foreign" }]) {
+      expect(() => assertRunningTimerObservations(id, entryId, events, [refresh("reload"), refresh("return", change)], identity)).toThrow();
+    }
+    for (const changed of [[refresh("reload")], [refresh("reload"), refresh("reload")], [{ ...refresh("reload"), sessionId: "foreign" }, refresh("return")],
+      [refresh("reload"), { phase: "return" as const, sessionId: id, payload: { messages: [] } }], Array.from({ length: 17 }, () => refresh("return"))]) {
+      expect(() => assertRunningTimerObservations(id, entryId, events, changed, identity)).toThrow();
+    }
+  });
   it.each(scenarios)("%s requires exactly the unseeded first user and no images/extra context", scenario => {
     expect(() => assertNextFourContext(context([user(scenario)]), scenario, 1, id, identity)).not.toThrow();
     for (const messages of [[], [user(scenario), user(scenario)], [{ ...user(scenario), content: [{ type: "text", text: "different" }] }],
@@ -114,7 +153,7 @@ describe("next-four finite transport/input contracts ROOTLESS", () => {
       expect(() => assertNextFourContext(context(messages), scenario, 1, id, identity)).toThrow();
     }
   });
-  it.each(["collapsePaced", "sanitizedPaced", "interleavingRead"] as const)("%s validates actual natural assistant/read result continuation context", scenario => {
+  it.each(["collapsePaced", "sanitizedPaced", "interleavingRead", "runningTimerRead"] as const)("%s validates actual natural assistant/read result continuation context", scenario => {
     const messages = turns(scenario);
     expect(() => assertNextFourContext(context(messages), scenario, 2, id, identity)).not.toThrow();
     for (const changed of [messages.slice(0, 2), [messages[0], messages[2], messages[1]], [...messages, user(scenario)]]) {
@@ -129,7 +168,7 @@ describe("next-four finite transport/input contracts ROOTLESS", () => {
     }
   });
   it("requires exact builtin call name, session-derived call ID and owned relative path", () => {
-    for (const scenario of ["collapsePaced", "interleavingRead"] as const) {
+    for (const scenario of ["collapsePaced", "interleavingRead", "runningTimerRead"] as const) {
       const read = nextFourRead(scenario)!;
       expect(() => assertNextFourReadCall(scenario, id, "read", nextFourToolCallId(id), { path: read.path })).not.toThrow();
       for (const args of [{ path: "/some/file" }, { path: "../outside" }, { path: read.path, offset: 1 }]) expect(() => assertNextFourReadCall(scenario, id, "read", nextFourToolCallId(id), args)).toThrow();

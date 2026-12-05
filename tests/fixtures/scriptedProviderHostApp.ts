@@ -1,4 +1,5 @@
 import { assertCustomMessageHistory } from "./scriptedProviderCustomMessage.js";
+import { assertGithubDescriptor, assertGithubUser, githubReferencePlan } from "./scriptedProviderGithubReference.js";
 import { sdkRetrySettings, retryErrorPlan, assertRetryAssistant, type SdkRuntimePreset } from "./scriptedProviderRetry.js";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { isGalleryScenario, galleryContextReply, assertGalleryAssistant, type GalleryScenario } from "./scriptedProviderGallery.js";
@@ -14,7 +15,7 @@ import { artifactPlan, type ArtifactScenario, prepareImageArtifacts, inspectImag
 import { isRevealScenario, revealPlans, revealFinal } from "./scriptedProviderReveal.js";
 import { isMarkdownScenario, markdownRead, markdownToolCallId, streamingMarkdownFixtureBlocks, type MarkdownScenario } from "./scriptedProviderMarkdown.js";
 import { isNextFourScenario, nextFourPlans, nextFourRead, nextFourText, nextFourToolCallId, assertNextFourResourceClosure, type NextFourScenario } from "./scriptedProviderNextFour.js";
-import { isSessionDefaultsScenario, sessionDefaultsPlans, sessionDefaultsMember, assertSessionDefaultsName, assertSessionDefaultsResponse, assertSessionDefaultsHistory, type SessionDefaultsScenario, type SessionDefaultsRegistry } from "./scriptedProviderSessionDefaults.js";
+import { assertSessionDefaultsStartup, isSessionDefaultsScenario, sessionDefaultsPlans, sessionDefaultsMember, assertSessionDefaultsName, assertSessionDefaultsResponse, assertSessionDefaultsHistory, type SessionDefaultsScenario, type SessionDefaultsRegistry } from "./scriptedProviderSessionDefaults.js";
 import { attachmentPlans, isAttachmentScenario, attachmentBytes, attachmentReport, attachmentReportOutput, assertAttachmentDescriptor, type AttachmentBrowserScenario } from "./scriptedProviderAttachments.js";
 import { inspectOwnedAttachment, inspectGalleryUpload } from "./scriptedProviderControl.js";
 import type { FileMessageAttachment } from "../../server/shared/attachments.js";
@@ -639,6 +640,7 @@ export class ScriptedProviderHostApp {
     const roles = ["home", "agent", "workspace", "web", "auth", "ui", "settings", "bindings", "push", "notes", "xdg", "cache", "config", "state", "data", "tmp", "codex", "claude", "gemini"];
     for (const role of roles) mkdirSync(join(this.root, role), { mode: 0o700 });
     this.control = ScriptedControl.create(this.root, budget.workDeadline);
+    if (runtimePreset === "githubReference") this.control.configureGithubReference();
     privateFile(join(this.root, "npm-user"), ""); privateFile(join(this.root, "npm-global"), "");
     privateFile(join(this.root, "gitconfig"), "[core]\n hooksPath = /dev/null\n fsmonitor = false\n");
     privateFile(join(this.root, "inert.cjs"), "// Owned inert CommonJS role; no ambient preload.\n");
@@ -909,6 +911,7 @@ export class ScriptedProviderHostApp {
   state(id: string): Promise<Record<string, unknown>> { return this.get(`/api/state?sessionId=${sessionKey(id)}`); }
   messages(id: string): Promise<Record<string, unknown>> { return this.get(`/api/messages?sessionId=${sessionKey(id)}`); }
   async create(scenario: Scenario, role?: RoleName): Promise<Binding> {
+    if (this.runtimePreset === "githubReference" || scenario === "githubReference") throw new Error("GitHub profile must use sole actual startup SDK root");
     if ((scenario === "retryErrors") !== (this.runtimePreset === "retryErrors")) throw new Error("SDK runtime preset/profile mismatch");
     if (this.owned.size >= 8) throw new Error("Owned fixture session bound exceeded");
     const created = await this.request("/api/sessions/new", { cwd: join(this.root, "workspace") });
@@ -917,6 +920,7 @@ export class ScriptedProviderHostApp {
   }
   /** Independently bind the sole startup SDK receipt, never a session-list/default guess. */
   async prepareInitial(scenario: Scenario, role?: RoleName): Promise<Binding> {
+    if ((scenario === "githubReference") !== (this.runtimePreset === "githubReference")) throw new Error("GitHub startup preset/profile mismatch");
     const loaded = this.control.loadedSessions();
     if (loaded.length !== 1 || this.control.attempts().length !== 0 || this.owned.size !== 1) throw new Error("Initial SDK root no longer sole/unprompted");
     const id = sessionKey(loaded[0]!.sessionId);
@@ -1287,6 +1291,49 @@ export class ScriptedProviderHostApp {
   prepareReportArtifact(): Promise<Binding> { return this.prepareArtifact("reportArtifact"); }
   prepareLongReportArtifact(): Promise<Binding> { return this.prepareArtifact("longReportArtifact"); }
   prepareHtmlArtifact(): Promise<Binding> { return this.prepareArtifact("htmlArtifact"); }
+  private async githubRegistration(binding: Binding): Promise<void> {
+    if (binding.scenario !== "githubReference" || this.runtimePreset !== "githubReference" || !this.control.githubReferenceBootstrap()) throw new Error("GitHub profile/startup selection refused");
+    const startup = this.control.read(`${binding.sessionId}.sdk-start.json`); assertSessionDefaultsStartup(startup, this.control.nonce);
+    const state = await this.state(binding.sessionId); const loaded = this.control.loaded(binding.sessionId);
+    if (this.control.loadedSessions().length !== 1 || startup.sessionId !== binding.sessionId || startup.cwd !== join(this.root, "workspace") || state.cwd !== startup.cwd
+      || state.sessionFile !== startup.sessionFile || !startup.sessionFile || !startup.sessionFile.startsWith(`${join(this.root, "agent", "sessions")}/`) || startup.reason !== "startup" || startup.previousSessionFile !== null || startup.extensionPath !== this.extensionPath || loaded.extensionPath !== startup.extensionPath
+      || startup.provider !== PROVIDER || startup.model !== MODEL || startup.api !== API) throw new Error("GitHub actual SDK root/registration lineage refused");
+    assertGithubDescriptor(state.webContributions);
+  }
+  async prepareGithubReference(): Promise<Binding> {
+    if (this.runtimePreset !== "githubReference") throw new Error("GitHub requires selected startup preset");
+    const binding = await this.prepareInitial("githubReference", "current"); await this.preflight(binding); await this.githubRegistration(binding);
+    if (this.control.attempts().length || rows((await this.messages(binding.sessionId)).messages).some(item => item.role !== "system")) throw new Error("GitHub initial SDK conversation not empty");
+    return binding;
+  }
+  async githubReferenceDrain(binding: Binding): Promise<void> {
+    await this.control.waitMarker(binding.sessionId, 1, "done"); const state = await this.idle(binding.sessionId, true);
+    await this.preflight(binding); await this.githubRegistration(binding);
+    const queue = record(state.queue); const attempts = this.control.attempts();
+    if (!Array.isArray(queue.steering) || queue.steering.length || !Array.isArray(queue.followUp) || queue.followUp.length || attempts.length !== 1
+      || attempts[0]?.sessionId !== binding.sessionId || attempts[0].admitted !== 1 || attempts[0].outcome !== "done"
+      || !this.control.has(binding.sessionId, 1, "input") || !this.control.has(binding.sessionId, 1, "context") || this.control.has(binding.sessionId, 2, "input")) throw new Error("GitHub actual callback/input/queue accounting refused");
+    const history = rows((await this.messages(binding.sessionId)).messages); history.filter(item => item.role === "system").forEach(item => assertImageArtifactSystem(item.raw));
+    const turns = history.filter(item => item.role !== "system"); if (turns.length !== 2) throw new Error("GitHub SDK conversation cardinality refused");
+    assertGithubUser(turns[0]);
+    const branch = rows((await this.get(`/api/messages?sessionId=${binding.sessionId}&scope=branch`)).messages).filter(item => item.role !== "system");
+    if (branch.length !== 2 || branch.some((item, index) => item.entryId !== turns[index]?.entryId || JSON.stringify(item.raw) !== JSON.stringify(turns[index]?.raw))) throw new Error("GitHub retained/projected SDK history disagreement");
+    const assistant = record(turns[1]?.raw);
+    if (turns[1]?.role !== "assistant" || assistant.provider !== PROVIDER || assistant.model !== MODEL || assistant.api !== API || assistant.stopReason !== "stop" || assistant.errorMessage !== undefined
+      || JSON.stringify(assistant.content) !== JSON.stringify([{ type: "text", text: githubReferencePlan.final }])) throw new Error("GitHub actual SDK completion source/bytes refused");
+    const tree = await this.get(`/api/session/tree?sessionId=${binding.sessionId}`); const nodes = rows(tree.nodes);
+    if (tree.sessionId !== binding.sessionId || tree.leafId !== turns[1]?.entryId) throw new Error("GitHub actual SDK leaf refused");
+    for (const turn of turns) {
+      const node = nodes.find(item => item.id === turn.entryId);
+      if (typeof turn.entryId !== "string" || !node || node.parentId !== turn.parentEntryId || node.role !== turn.role || node.isOnActivePath !== true) throw new Error("GitHub actual SDK entry join refused");
+    }
+    let parent = turns[1]?.parentEntryId; const seen = new Set<unknown>();
+    while (parent !== turns[0]?.entryId) {
+      if (typeof parent !== "string" || seen.has(parent) || seen.size >= history.length) throw new Error("GitHub SDK user/completion ancestry refused"); seen.add(parent);
+      const row = history.find(item => item.entryId === parent); const node = nodes.find(item => item.id === parent);
+      if (row?.role !== "system" || !node || node.parentId !== row.parentEntryId) throw new Error("GitHub unexpected intervening SDK entry"); parent = node.parentId;
+    }
+  }
   async prepareRetryErrors(): Promise<Binding> {
     const binding = await this.create("retryErrors"); await this.preflight(binding);
     if (this.control.attempts().length || rows((await this.messages(binding.sessionId)).messages).some(item => item.role !== "system")) throw new Error("Retry profile must start with empty actual conversation");
@@ -1463,9 +1510,36 @@ export class ScriptedProviderHostApp {
     if (!nodes.some(node => node.id === entries[0])) throw new Error("Image artifact actual user entry missing");
     inspectImageArtifacts(join(this.root, "workspace"), this.roleRoot.uid, prepared.ownership);
   }
+  async prepareRunningTimer(): Promise<Readonly<{ binding: Binding; older: Binding }>> {
+    if (this.nextFourFile || !this.rootMatches()) throw new Error("Running timer preparation refused");
+    const binding = await this.prepareInitial("runningTimerRead", "current");
+    this.nextFourFile = this.prepareOwnedReadFile(nextFourRead("runningTimerRead")!);
+    const older = await this.create("runningTimerRead", "older");
+    if (binding.sessionId === older.sessionId || this.control.attempts().length
+      || rows((await this.messages(binding.sessionId)).messages).length || rows((await this.messages(older.sessionId)).messages).length) throw new Error("Running timer requires distinct genuinely empty SDK roles");
+    await this.preflight(binding); await this.preflight(older);
+    return Object.freeze({ binding, older });
+  }
+  async runningTimerDrain(binding: Binding, older: Binding): Promise<void> {
+    if (binding.scenario !== "runningTimerRead" || older.scenario !== "runningTimerRead" || binding.role !== "current" || older.role !== "older"
+      || binding.name !== "Current mock session" || older.name !== "Older mock session" || binding.sessionId === older.sessionId) throw new Error("Running timer role ownership refused");
+    await this.nextFourDrain(binding); // Natural completion only, after the final original timer oracle.
+    await this.preflight(older);
+    const state = await this.idle(older.sessionId, true); const queue = record(state.queue);
+    if (!Array.isArray(queue.steering) || queue.steering.length || !Array.isArray(queue.followUp) || queue.followUp.length
+      || this.control.has(older.sessionId, 1, "input") || this.control.has(older.sessionId, 1, "request")
+      || rows((await this.messages(older.sessionId)).messages).length) throw new Error("Empty older role gained fabricated or unexpected work");
+  }
+  async prepareScreenshots(): Promise<Binding> {
+    // Preserve the original native unscoped /api/messages dump: it addresses the initial SDK session.
+    return this.prepareNextFourSession("interleavingRead", true);
+  }
   async prepareNextFour(scenario: NextFourScenario): Promise<Binding> {
+    return this.prepareNextFourSession(scenario, false);
+  }
+  private async prepareNextFourSession(scenario: NextFourScenario, initial: boolean): Promise<Binding> {
     if (!isNextFourScenario(scenario) || this.nextFourFile || !this.rootMatches()) throw new Error("Next-four preparation refused");
-    const binding = await this.create(scenario); // Empty actual SDK session: no seeded prompt/history.
+    const binding = initial ? await this.prepareInitial(scenario) : await this.create(scenario); // Empty actual SDK session: no seeded prompt/history.
     const read = nextFourRead(scenario);
     if (read) this.nextFourFile = this.prepareOwnedReadFile(read);
     await this.preflight(binding); // Public commands/resources closed BEFORE browser navigation/Send.

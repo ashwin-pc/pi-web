@@ -1,3 +1,4 @@
+import { assertGithubContext, registerGithubReference } from "./scriptedProviderGithubReference.js";
 import { retryErrorPlan, retryError, assertRetryContext, assertRetryAssistant, captureRetrySnapshot } from "./scriptedProviderRetry.js";
 import { customMessagePlan, customMessagePayload, customMessageWait, assertCustomMessageInput, assertCustomMessageHook, assertCustomMessageContext, assertCustomAbortedAssistant } from "./scriptedProviderCustomMessage.js";
 import { lstatSync, realpathSync } from "node:fs";
@@ -21,7 +22,7 @@ import { inspectOwnedAttachment } from "./scriptedProviderControl.js";
 
 /** Original mock presentation/artifact branches append a complete message, not live text deltas. */
 export function isFinalOnlyPresentationScenario(scenario: Scenario): boolean {
-  return scenario === "retryErrors" || isGalleryScenario(scenario) || isArtifactScenario(scenario) || isVisualScenario(scenario);
+  return scenario === "githubReference" || scenario === "retryErrors" || isGalleryScenario(scenario) || isArtifactScenario(scenario) || isVisualScenario(scenario);
 }
 
 export function assertAutomaticThinkingContext(messages: TranscriptContext["messages"], request: number): void {
@@ -238,7 +239,11 @@ export function makeScriptedStream(control: ScriptedControl) {
         if (!control.has(sessionId, 1, "input")) throw new Error("No public input admission");
         const users = context.messages.filter(item => item.role === "user");
         const lastUser = users.at(-1);
-        if (binding.scenario === "retryErrors") {
+        if (binding.scenario === "githubReference") {
+          assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
+          if (!control.githubReferenceBootstrap()) throw new Error("GitHub startup authority missing");
+          assertGithubContext(context.messages, request, options?.maxRetries); control.mark(sessionId, request, "context");
+        } else if (binding.scenario === "retryErrors") {
           assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
           assertRetryContext(context.messages, request, options?.maxRetries); control.mark(sessionId, request, "context");
         } else if (binding.scenario === "customMessageCard") {
@@ -403,8 +408,9 @@ export function makeScriptedStream(control: ScriptedControl) {
             stream.push({ type: "toolcall_end", contentIndex: 1, toolCall: call, partial: output }); output.stopReason = "toolUse";
           } else output.stopReason = "stop";
         } else if (isNextFourScenario(binding.scenario)) {
+          // Exact interleaving/progress inputs do not match the mock's /slow|running/750ms branch.
           if (binding.scenario === "sanitizedPaced" && request === 2) await markdownWait(nextFourInteractionPause(binding.scenario, "after-read"), control, options?.signal);
-          if (binding.scenario === "interleavingRead" && request === 2) await markdownWait(nextFourChunkDelay(binding.scenario, request, 0), control, options?.signal);
+          if ((binding.scenario === "interleavingRead" || binding.scenario === "runningTimerRead") && request === 2) await markdownWait(nextFourChunkDelay(binding.scenario, request, 0), control, options?.signal);
           const block = { type: "text" as const, text: "" }; output.content.push(block); textOpen = true;
           stream.push({ type: "text_start", contentIndex: 0, partial: output });
           const chunks = nextFourChunks(binding.scenario, request);
@@ -416,7 +422,7 @@ export function makeScriptedStream(control: ScriptedControl) {
           }
           if (binding.scenario === "sanitizedPaced" && request === 1) await markdownWait(nextFourInteractionPause(binding.scenario, "before-first-text-end"), control, options?.signal);
           stream.push({ type: "text_end", contentIndex: 0, content: block.text, partial: output }); textOpen = false;
-          if (binding.scenario === "interleavingRead") await markdownWait(nextFourChunkDelay(binding.scenario, request, 0), control, options?.signal);
+          if (binding.scenario === "interleavingRead" || binding.scenario === "runningTimerRead") await markdownWait(nextFourChunkDelay(binding.scenario, request, 0), control, options?.signal);
           const read = nextFourRead(binding.scenario);
           if (read && request === 1) {
             const toolCall: ToolCall = { type: "toolCall", id: nextFourToolCallId(sessionId), name: "read", arguments: {} };
@@ -556,7 +562,7 @@ export function fixtureInputGuard(
       control.mark(id, 1, "input"); return { action: "continue" };
     }
     if (pi.getSessionName() !== binding.name) return { action: "handled" };
-    if (binding.scenario === "thinkingCardAutomatic" || binding.scenario === "customMessageCard" || binding.scenario === "retryErrors") {
+    if (binding.scenario === "thinkingCardAutomatic" || binding.scenario === "customMessageCard" || binding.scenario === "retryErrors" || binding.scenario === "githubReference") {
       if (ctx.cwd !== join(dirname(control.root), "workspace")) return { action: "handled" };
       if (binding.scenario === "customMessageCard") {
         assertCustomMessageInput(event.text, event.source, event.streamingBehavior, ctx.isIdle(), control.busy(id), control.has(id, 1, "input"));
@@ -747,7 +753,10 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
     if (minimal) {
       if (!control.has(id, 2, "sdk-tool-start")) throw new Error("Minimal running-read boundary requires actual SDK start");
       delay = plans.minimalScrollAutomatic.readMilliseconds;
-    } else if (isNextFourScenario(binding.scenario)) delay = nextFourReadDelay(binding.scenario);
+    } else if (isNextFourScenario(binding.scenario)) {
+      if (binding.scenario === "runningTimerRead" && !control.has(id, 1, "sdk-tool-start")) throw new Error("Running timer boundary requires the actual SDK tool start");
+      delay = nextFourReadDelay(binding.scenario);
+    }
     else if (isMarkdownScenario(binding.scenario)) delay = markdownBoundaryDelay(binding.scenario);
     else throw new Error("Unknown finite builtin read boundary");
     await markdownWait(delay, control);
@@ -796,6 +805,10 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
     control.loaded(id, realpathSync(fileURLToPath(import.meta.url)));
     control.mark(id, 1, "loaded");
     if (ctx.cwd !== ctx.sessionManager.getCwd()) throw new Error("Actual SDK cwd disagreement");
+    if (control.githubReferenceBootstrap()) {
+      if (ctx.cwd !== join(dirname(control.root), "workspace") || !ctx.sessionManager.getSessionFile() || control.loadedSessions().length !== 1) throw new Error("GitHub startup root/cwd authority refused");
+      registerGithubReference(ctx.ui);
+    }
     control.recordSessionDefaultsStartup({ version: 1, nonce: control.nonce, sessionId: id, reason: event.reason, cwd: ctx.cwd,
       previousSessionFile: event.previousSessionFile ?? null, sessionFile: ctx.sessionManager.getSessionFile() ?? null,
       observedName: pi.getSessionName() ?? null, provider: ctx.model!.provider, model: ctx.model!.id, api: ctx.model!.api,
