@@ -27,11 +27,11 @@ export function isFinalOnlyPresentationScenario(scenario: Scenario): boolean {
   return scenario === "recommendedAddons" || scenario === "githubReference" || scenario === "retryErrors" || isGalleryScenario(scenario) || isArtifactScenario(scenario) || isVisualScenario(scenario);
 }
 
-export function assertAutomaticThinkingContext(messages: TranscriptContext["messages"], request: number): void {
+export function assertAutomaticThinkingContext(messages: TranscriptContext["messages"], request: number, scenario: "thinkingCardAutomatic" | "apiEventApproved" = "thinkingCardAutomatic"): void {
   messages.filter(item => item.role === "system").forEach(assertImageArtifactSystem);
   const turns = messages.filter(item => item.role !== "system"); const user = turns[0];
-  if (request !== 1 || turns.length !== 1 || user?.role !== "user" || (typeof user.content === "string" ? user.content !== plans.thinkingCardAutomatic.input
-    : JSON.stringify(user.content) !== JSON.stringify([{ type: "text", text: plans.thinkingCardAutomatic.input }]))) throw new Error("Automatic thinking requires exact empty-history first input");
+  if (request !== 1 || turns.length !== 1 || user?.role !== "user" || (typeof user.content === "string" ? user.content !== plans[scenario].input
+    : JSON.stringify(user.content) !== JSON.stringify([{ type: "text", text: plans[scenario].input }]))) throw new Error("Automatic thinking requires exact empty-history first input");
 }
 export function fixtureModelState(model: Pick<Model<Api>, "id" | "provider" | "api"> | undefined): "absent" | "expected" | "unexpected" {
   return !model ? "absent" : model.id === MODEL && model.provider === PROVIDER && model.api === API ? "expected" : "unexpected";
@@ -272,9 +272,9 @@ export function makeScriptedStream(control: ScriptedControl) {
           const expected = control.expectedInput(sessionId, request);
           if (!lastUser || text(lastUser.content) !== expected) throw new Error("Unexpected context marker");
         }
-        if (binding.scenario === "thinkingCardAutomatic") {
+        if (binding.scenario === "thinkingCardAutomatic" || binding.scenario === "apiEventApproved") {
           assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
-          assertAutomaticThinkingContext(context.messages, request); control.mark(sessionId, request, "context");
+          assertAutomaticThinkingContext(context.messages, request, binding.scenario); control.mark(sessionId, request, "context");
         }
         if (isSessionDefaultsScenario(binding.scenario)) {
           if (request !== 1) throw new Error("One defaults callback only");
@@ -365,7 +365,7 @@ export function makeScriptedStream(control: ScriptedControl) {
             : isMarkdownScenario(binding.scenario) ? streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1].length : 512);
         if (binding.scenario === "recommendedAddons" && finalText !== requiredRecommendedAddonTurn(control.recommendedAddonIndex(sessionId)).final) throw new Error("Recommended add-ons immutable scene payload refused");
         if (binding.scenario === "minimalScrollAutomatic" && finalText !== (request === 1 ? streamFollowSeed.final : request === 2 ? plans.minimalScrollAutomatic.prefix : plans.minimalScrollAutomatic.final)) throw new Error("Minimal immutable model text refused");
-        if (binding.scenario === "thinkingCardAutomatic" && finalText !== plans.thinkingCardAutomatic.final) throw new Error("Automatic thinking immutable final refused");
+        if ((binding.scenario === "thinkingCardAutomatic" || binding.scenario === "apiEventApproved") && finalText !== plans.thinkingCardAutomatic.final) throw new Error("Automatic thinking immutable final refused");
         if (binding.scenario === "retryErrors" && finalText !== retryErrorPlan.final) throw new Error("Retry immutable recovery payload refused");
         if (binding.scenario === "customMessageCard" && finalText !== customMessagePlan.final) throw new Error("Custom immutable payload refused");
         if (isGalleryScenario(binding.scenario) && finalText !== galleryReplyText(binding.scenario, control.galleryReply(sessionId, request))) throw new Error("Gallery immutable final-only payload refused");
@@ -388,7 +388,7 @@ export function makeScriptedStream(control: ScriptedControl) {
           control.mark(sessionId, request, "held");
           await control.waitGate(sessionId, request, "model", options?.signal); checkSignal(options?.signal);
         }
-        if (binding.scenario === "thinkingCard" || binding.scenario === "thinkingCardAutomatic") {
+        if (binding.scenario === "thinkingCard" || binding.scenario === "thinkingCardAutomatic" || binding.scenario === "apiEventApproved") {
           const thought = { type: "thinking" as const, thinking: "" }; output.content.push(thought);
           thinkingOpen = true; stream.push({ type: "thinking_start", contentIndex: 0, partial: output });
           thought.thinking = plans.thinkingCard.heading;
@@ -396,7 +396,7 @@ export function makeScriptedStream(control: ScriptedControl) {
           thought.thinking += plans.thinkingCard.body;
           stream.push({ type: "thinking_delta", contentIndex: 0, delta: plans.thinkingCard.body, partial: output });
           control.mark(sessionId, request, "thinking-prefix");
-          if (binding.scenario === "thinkingCardAutomatic") await markdownWait(plans.thinkingCardAutomatic.automaticMilliseconds, control, options?.signal);
+          if (binding.scenario === "thinkingCardAutomatic" || binding.scenario === "apiEventApproved") await markdownWait(plans.thinkingCardAutomatic.automaticMilliseconds, control, options?.signal);
           else await control.waitGate(sessionId, request, "model", options?.signal);
           checkSignal(options?.signal);
           stream.push({ type: "thinking_end", contentIndex: 0, content: thought.thinking, partial: output }); thinkingOpen = false;
@@ -577,7 +577,7 @@ export function fixtureInputGuard(
       control.mark(id, 1, "input"); return { action: "continue" };
     }
     if (pi.getSessionName() !== binding.name) return { action: "handled" };
-    if (binding.scenario === "thinkingCardAutomatic" || binding.scenario === "customMessageCard" || binding.scenario === "retryErrors" || binding.scenario === "githubReference") {
+    if (binding.scenario === "thinkingCardAutomatic" || binding.scenario === "apiEventApproved" || binding.scenario === "customMessageCard" || binding.scenario === "retryErrors" || binding.scenario === "githubReference") {
       if (ctx.cwd !== join(dirname(control.root), "workspace")) return { action: "handled" };
       if (binding.scenario === "customMessageCard") {
         assertCustomMessageInput(event.text, event.source, event.streamingBehavior, ctx.isIdle(), control.busy(id), control.has(id, 1, "input"));

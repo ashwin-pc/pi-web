@@ -1742,6 +1742,50 @@ export class ScriptedProviderHostApp {
     if (rows((await this.messages(binding.sessionId)).messages).some(item => item.role !== "system") || this.control.attempts().length) throw new Error("Minimal pre-seed history not empty");
     await this.seedHistory(binding); await this.verifyMinimalWorkers(binding); return binding;
   }
+  private apiEventApprovedPrompted = false;
+  async prepareApiEventApproved(): Promise<Binding> {
+    const binding = await this.create("apiEventApproved");
+    await this.preflight(binding); await this.verifyMinimalWorkers(binding);
+    if (rows((await this.messages(binding.sessionId)).messages).some(item => item.role !== "system") || this.control.attempts().length) throw new Error("API event initial history not empty");
+    return binding;
+  }
+  async apiEventApprovedFetch(binding: Binding, init: RequestInit): Promise<Response> {
+    const canonical = this.control.binding(binding.sessionId);
+    if (this.closePromise || this.exitObserved || this.closeObserved || !this.rootMatches() || this.apiEventApprovedPrompted
+      || canonical.scenario !== "apiEventApproved" || binding.scenario !== canonical.scenario || binding.nonce !== canonical.nonce || binding.name !== canonical.name
+      || Object.keys(init).some(key => !["method", "headers", "body", "signal"].includes(key)) || init.method !== "POST"
+      || init.body !== JSON.stringify({ sessionId: binding.sessionId, message: "thinking card", mode: "steer", attachments: [] })) throw new Error("Exact owned API event prompt required");
+    init.signal?.throwIfAborted(); this.apiEventApprovedPrompted = true;
+    const headers = new Headers(init.headers);
+    headers.set("Origin", this.listenerReceipt.origin); headers.set("x-pi-web-client-id", "scripted-fixture-client");
+    headers.set("x-scripted-fixture-user", "synthetic-owner"); headers.set("x-pi-web-test-client-intent", "api-test");
+    const workSignal = AbortSignal.timeout(this.remainingWork());
+    return fetch(new URL("/api/prompt", this.listenerReceipt.origin), { ...init, headers, redirect: "error", signal: init.signal ? AbortSignal.any([init.signal, workSignal]) : workSignal });
+  }
+  async apiEventApprovedDrain(binding: Binding): Promise<void> {
+    if (binding.scenario !== "apiEventApproved" || !this.apiEventApprovedPrompted) throw new Error("API event proof phase refused");
+    await this.minimalThinkingDrain(binding);
+    const canonical = this.control.binding(binding.sessionId);
+    if (canonical.nonce !== binding.nonce || canonical.name !== binding.name) throw new Error("API event canonical nonce changed");
+    const state = await this.idle(binding.sessionId, true); const queue = record(state.queue);
+    if (!Array.isArray(queue.steering) || !Array.isArray(queue.followUp) || queue.steering.length || queue.followUp.length) throw new Error("API event queues not empty");
+    const all = rows((await this.messages(binding.sessionId)).messages);
+    const messages = all.filter(item => item.role !== "system");
+    const tree = await this.get(`/api/session/tree?sessionId=${binding.sessionId}`); const nodes = rows(tree.nodes);
+    const user = nodes.find(item => item.id === messages[0]?.entryId); const assistant = nodes.find(item => item.id === messages[1]?.entryId);
+    if (tree.sessionId !== binding.sessionId || !user || !assistant || user.isOnActivePath !== true || assistant.isOnActivePath !== true || tree.leafId !== assistant.id) throw new Error("API event actual tree/history mismatch");
+    let parent = assistant.parentId; const seen = new Set<unknown>();
+    while (parent !== user.id) {
+      if (typeof parent !== "string" || seen.has(parent) || seen.size >= nodes.length) throw new Error("API event actual user ancestry missing"); seen.add(parent);
+      const node = nodes.find(item => item.id === parent); const message = all.find(item => item.entryId === parent);
+      if (!node || node.isOnActivePath !== true) throw new Error("API event foreign ancestor");
+      if (node.type === "message") {
+        if (!message || message.role !== "system" || message.parentEntryId !== node.parentId) throw new Error("API event unexpected conversation ancestor");
+        assertImageArtifactSystem(message.raw);
+      } else if (!["session_info", "model_change", "thinking_level_change"].includes(String(node.type))) throw new Error("API event unknown SDK metadata ancestor");
+      parent = node.parentId;
+    }
+  }
   async prepareMinimalThinking(): Promise<Binding> {
     const binding = await this.create("thinkingCardAutomatic");
     await this.preflight(binding); await this.verifyMinimalWorkers(binding);
@@ -1777,7 +1821,7 @@ export class ScriptedProviderHostApp {
     if (ids.some(id => typeof id !== "string" || !/^[a-zA-Z0-9-]{1,128}$/.test(id)) || new Set(ids).size !== messages.length) throw new Error("Minimal actual public entry identities missing");
   }
   async minimalThinkingDrain(binding: Binding): Promise<void> {
-    if (binding.scenario !== "thinkingCardAutomatic") throw new Error("Wrong minimal thinking binding");
+    if (binding.scenario !== "thinkingCardAutomatic" && binding.scenario !== "apiEventApproved") throw new Error("Wrong minimal thinking binding");
     // AFTER the last original live oracle: allow original800ms to finish normally.
     // No abort-first cleanup, gate release or extra browser settlement wait.
     await this.control.waitMarker(binding.sessionId, 1, "done"); await this.idle(binding.sessionId, true);
@@ -1789,7 +1833,7 @@ export class ScriptedProviderHostApp {
     if (this.control.has(binding.sessionId, 2, "input")) throw new Error("Automatic thinking extra input refused");
     const all = rows((await this.messages(binding.sessionId)).messages);
     all.filter(item => item.role === "system").forEach(item => assertImageArtifactSystem(item.raw));
-    const messages = all.filter(item => item.role !== "system"); const user = record(messages[0]?.raw); const assistant = record(messages[1]?.raw); const plan = plans.thinkingCardAutomatic;
+    const messages = all.filter(item => item.role !== "system"); const user = record(messages[0]?.raw); const assistant = record(messages[1]?.raw); const plan = plans[binding.scenario];
     if (messages.map(item => item.role).join(",") !== "user,assistant" || user.role !== "user" || JSON.stringify(user.content) !== JSON.stringify([{ type: "text", text: plan.input }])
       || assistant.role !== "assistant" || assistant.provider !== PROVIDER || assistant.model !== MODEL || assistant.api !== API || assistant.stopReason !== "stop"
       || JSON.stringify(assistant.content) !== JSON.stringify([{ type: "thinking", thinking: plan.heading + plan.body }, { type: "text", text: plan.final }])) throw new Error("Automatic thinking native history/source mismatch");
@@ -1922,8 +1966,8 @@ export class ScriptedProviderHostApp {
       assertNextFourResourceClosure(resources, commands, { provider: this.extensionPath, bundled: join(scriptedProjectRoot, ".pi/extensions/auto-session-name.ts") });
     }
   }
-  async observePrefix(binding: Binding): Promise<{ prefix(): Promise<{ sessionId: string; text: string; deltas: number; cumulativePartial: false }> }> {
-    await this.preflight(binding);
+  async observePrefix(binding: Binding, capture?: (wire: Record<string, unknown>) => void): Promise<{ close(): void; prefix(): Promise<{ sessionId: string; text: string; deltas: number; cumulativePartial: false }> }> {
+    if (binding.scenario !== "apiEventApproved") await this.preflight(binding);
     const ticket = await this.request("/api/ws-ticket", {}, 201);
     if (typeof ticket.ticket !== "string" || ticket.ticket.length > 512) throw new Error("Invalid normal WS ticket");
     const url = new URL("/ws", this.origin); url.protocol = "ws:";
@@ -1941,6 +1985,7 @@ export class ScriptedProviderHostApp {
         this.budget.remaining(this.closePromise ? "cleanup" : "work");
         if (binary || !Buffer.isBuffer(data) || data.length > 128 * 1024 || ++count > 512) throw new Error("Owned WS receipt bound exceeded");
         const wire = record(JSON.parse(data.toString("utf8")));
+        capture?.(wire); // retain every native wire event, including user/system starts
         if (wire.type === "hello") { if (wire.sessionId !== binding.sessionId) throw new Error("Wrong actual-session hello"); hello = true; notify(); return; }
         if (!hello || wire.type !== "agent_event" || wire.sessionId !== binding.sessionId) return;
         const event = record(wire.event);
@@ -1962,8 +2007,11 @@ export class ScriptedProviderHostApp {
         changed.add(inspect); inspect();
       });
     };
-    await until(() => hello); // normal authenticated subscription is established BEFORE any prompt
-    return { prefix: async () => { await until(() => prefix !== undefined); if (!prefix) throw new Error("Missing actual prefix receipt"); return prefix; } };
+    if (binding.scenario === "apiEventApproved") {
+      socket.once("open", notify);
+      await until(() => socket.readyState === WebSocket.OPEN); // original open checkpoint only
+    } else await until(() => hello); // existing prefix callers retain their hello checkpoint
+    return { close: () => socket.close(), prefix: async () => { await until(() => prefix !== undefined); if (!prefix) throw new Error("Missing actual prefix receipt"); return prefix; } };
   }
   /** Check input-hook admissions while initial gate is still CLOSED, not delivery. */
   requireQueueInputs(binding: Binding): readonly QueueInputReceipt[] {

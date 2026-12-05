@@ -114,7 +114,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/.agents"
           mkdir -m 700 "$RUNNER_TEMP/.agents/sdk-smoke"
           export TMPDIR="$RUNNER_TEMP/.agents/sdk-smoke"
-          npm run test:unit -- tests/scripted-provider-resource-policy.test.ts tests/fixture-diagnostics.test.ts tests/supervisor-readiness-diagnostics.test.ts tests/session-scripted-provider-http.test.ts tests/session-scripted-provider-bindings.test.ts tests/session-sdk-attachment-bindings.test.ts
+          npm run test:unit -- tests/scripted-provider-resource-policy.test.ts tests/fixture-diagnostics.test.ts tests/supervisor-readiness-diagnostics.test.ts tests/session-scripted-provider-http.test.ts tests/session-scripted-provider-bindings.test.ts tests/session-sdk-attachment-bindings.test.ts tests/session-sdk-api-event-approved-bindings.test.ts
           # Raw fixture captures are deliberately not uploaded as CI artifacts.
 
   test:
