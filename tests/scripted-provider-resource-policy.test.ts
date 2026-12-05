@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isAbsolute, join, resolve } from "node:path";
-import { executableRefusalDetails, assertScriptedBundledResources, assertScriptedContextAncestors, observerToolCandidates, observerTargetAllowed, resolveObserverToolPath, scriptedHostLaunchPaths, type RoleRootReceipt } from "./fixtures/scriptedProviderHostApp.js";
+import { executablePermissionMask, executableRefusalDetails, assertScriptedBundledResources, assertScriptedContextAncestors, observerToolCandidates, observerTargetAllowed, resolveObserverToolPath, scriptedHostLaunchPaths, type RoleRootReceipt } from "./fixtures/scriptedProviderHostApp.js";
 import { scriptedProjectRoot } from "./fixtures/scriptedProviderSourceEvidence.js";
 import { sanitizedFixtureStack } from "./helpers/fixtureDiagnostics.js";
 
@@ -52,6 +52,31 @@ describe("scripted Host actual resource scope and launch policy (rootless)", () 
 });
 
 describe("trusted observer installation policy (no execution)", () => {
+  it("relaxes write bits only for the exact already-running Node path", () => {
+    const node = "/trusted/runtime/bin/node";
+    expect(executablePermissionMask(node, node)).toBe(0o6000n);
+    for (const path of ["/trusted/runtime/bin/other-node", "/usr/bin/python3", "/usr/bin/pgrep", "/usr/sbin/lsof"]) {
+      expect(executablePermissionMask(path, node)).toBe(0o6022n);
+      expect(0o100777n & executablePermissionMask(path, node)).toBe(0o22n);
+    }
+    for (const mode of [0o100755n, 0o100775n, 0o100757n, 0o100777n]) expect(mode & executablePermissionMask(node, node)).toBe(0n);
+    for (const path of ["", "node", "relative/node", "/trusted/\0node"]) {
+      expect(() => executablePermissionMask(path, node)).toThrow("Canonical executable paths required");
+      expect(() => executablePermissionMask(node, path)).toThrow("Canonical executable paths required");
+    }
+  });
+  it("retains set-ID refusal and type/size/execute diagnostics for the trusted current runtime", () => {
+    const mask = executablePermissionMask("/trusted/node", "/trusted/node");
+    for (const [mode, forbidden] of [[0o104777n, "4000"], [0o102777n, "2000"]] as const) {
+      expect(executableRefusalDetails({ size: 100n, mode }, mask)).toContain(`forbiddenBitsOctal=${forbidden}`);
+    }
+    const writable = executableRefusalDetails({ size: 167772161n, mode: 0o100777n }, mask);
+    expect(writable).toContain("permissionOctal=0777; forbiddenBitsOctal=0000");
+    expect(writable).toContain("sizeBytes=167772161; limitBytes=167772160");
+    expect(executableRefusalDetails({ size: 100n, mode: 0o100666n }, mask)).toContain("hasExecuteBit; expected=true, actual=false");
+    expect(executableRefusalDetails({ size: 100n, mode: 0o040777n }, mask)).toContain("regularFile; expected=true, actual=false");
+    expect(executableRefusalDetails({ size: 100n, mode: 0o120777n }, mask)).toContain("symbolicLink; expected=false, actual=true");
+  });
   it("projects each executable refusal fact from synthetic stat values without admitting or probing a binary", () => {
     const valid = { size: 126891984n, mode: 0o100755n };
     const text = executableRefusalDetails(valid);
