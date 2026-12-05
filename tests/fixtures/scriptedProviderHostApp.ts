@@ -36,22 +36,30 @@ function checkpoint(deadline: number): void { if (Date.now() >= deadline) throw 
 function sameFile(a: BigIntStats, b: BigIntStats): boolean {
   return a.dev === b.dev && a.ino === b.ino && a.uid === b.uid && a.mode === b.mode && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
 }
+/** Trust the caller's already-running Node runtime, not an arbitrary executable.
+ * Identity/hash/change checks still apply; other binaries keep the strict mask.
+ * This cooperative test harness is not a sandbox against concurrent hostile writers. */
+export function executablePermissionMask(canonicalPath: string, canonicalCurrentNode: string): bigint {
+  if (!isAbsolute(canonicalPath) || !isAbsolute(canonicalCurrentNode) || canonicalPath.includes("\0") || canonicalCurrentNode.includes("\0")) throw new Error("Canonical executable paths required");
+  return canonicalPath === canonicalCurrentNode ? 0o6000n : 0o6022n;
+}
 /** Failure-only projection of the existing stat snapshot; no path, I/O or admission decision. */
-export function executableRefusalDetails(stat: Pick<BigIntStats, "size" | "mode">): string {
+export function executableRefusalDetails(stat: Pick<BigIntStats, "size" | "mode">, forbiddenMask = 0o6022n): string {
   const type = stat.mode & BigInt(constants.S_IFMT); const size = stat.size.toString();
   return [
     fixtureMismatch("regularFile", true, type === BigInt(constants.S_IFREG)),
     fixtureMismatch("symbolicLink", false, type === BigInt(constants.S_IFLNK)),
     `sizeBytes=${size.length <= 24 ? size : "out-of-range"}; limitBytes=167772160`,
     fixtureMismatch("hasExecuteBit", true, (stat.mode & 0o111n) !== 0n),
-    `permissionOctal=${(stat.mode & 0o7777n).toString(8).padStart(4, "0")}; forbiddenBitsOctal=${(stat.mode & 0o6022n).toString(8).padStart(4, "0")}`,
+    `permissionOctal=${(stat.mode & 0o7777n).toString(8).padStart(4, "0")}; forbiddenBitsOctal=${(stat.mode & forbiddenMask).toString(8).padStart(4, "0")}`,
   ].join("; ");
 }
 function measureExecutable(path: string, expectedSha?: string, deadline = Infinity): ExecutableReceipt {
   if (expectedSha !== undefined && !/^[a-f0-9]{64}$/.test(expectedSha)) throw new Error("Invalid expected executable digest");
   checkpoint(deadline); const canonical = realpathSync(path); const before = lstatSync(canonical, { bigint: true });
+  const forbiddenMask = executablePermissionMask(canonical, realpathSync(process.execPath));
   if (!before.isFile() || before.isSymbolicLink() || before.size < 1n || before.size > 160n * 1024n * 1024n
-    || (before.mode & 0o111n) === 0n || (before.mode & 0o6022n) !== 0n) throw new Error(`Executable type/size/mode refused; ${executableRefusalDetails(before)}`);
+    || (before.mode & 0o111n) === 0n || (before.mode & forbiddenMask) !== 0n) throw new Error(`Executable type/size/mode refused; ${executableRefusalDetails(before, forbiddenMask)}`);
   const fd = openSync(canonical, constants.O_RDONLY | constants.O_NOFOLLOW); let failed = false; let primary: unknown;
   try {
     if (!sameFile(before, fstatSync(fd, { bigint: true }))) throw new Error("Executable FD identity changed");
