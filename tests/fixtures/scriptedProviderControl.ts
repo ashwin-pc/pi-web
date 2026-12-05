@@ -1,3 +1,4 @@
+import { retryErrorPlan, retryOrdinal, assertRetrySnapshotNodes, type RetrySnapshot } from "./scriptedProviderRetry.js";
 import { customMessagePlan } from "./scriptedProviderCustomMessage.js";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, opendirSync, readSync, realpathSync, writeFileSync, linkSync, unlinkSync } from "node:fs";
@@ -70,6 +71,7 @@ const markdownPlan = Object.freeze({ input: "please return markdown", final: "He
 const mermaidPlan = Object.freeze({ input: "please return mermaid", final: "Here is a Mermaid diagram:\n\n```mermaid\ngraph TD\n  A[Default dark node] --> B[Pastel node]\n  style B fill:#dbeafe\n```" });
 const thinkingCardPlan = Object.freeze({ input: "please show a thinking card", heading: "**Inspecting request**\n\n", body: "First I will inspect the request and decide what to answer.", final: "Final answer after thinking." });
 export const plans = Object.freeze({
+  retryErrors: retryErrorPlan,
   minimalScrollAutomatic: Object.freeze({ input: "slow pending tool refresh", prefix: "Let me check that for you. ", final: "Done reading.", prefixMilliseconds: 750, boundaryMilliseconds: 80, readMilliseconds: 3000 }),
   thinkingCardAutomatic: Object.freeze({ ...thinkingCardPlan, automaticMilliseconds: 800 }),
   customMessageCard: customMessagePlan,
@@ -130,10 +132,10 @@ export const plans = Object.freeze({
   markdownAdjacent: Object.freeze({ input: "streaming markdown adjacent indexes", final: "## Adjacent block zero\n\nFirst independent buffer.\n\n## Adjacent block one\n\nSecond independent buffer." }),
 });
 export type Scenario = keyof typeof plans;
-export type ClosedCommandScenario = "minimalScrollAutomatic" | "thinkingCardAutomatic" | "customMessageCard" | GalleryScenario | VisualScenario | ArtifactScenario | keyof typeof nextFourPlans | SessionDefaultsScenario;
+export type ClosedCommandScenario = "retryErrors" | "minimalScrollAutomatic" | "thinkingCardAutomatic" | "customMessageCard" | GalleryScenario | VisualScenario | ArtifactScenario | keyof typeof nextFourPlans | SessionDefaultsScenario;
 /** Eligibility only; every eligible profile still requires the actual startup receipt and public closure. */
 export function isClosedCommandScenario(value: unknown): value is ClosedCommandScenario {
-  return value === "minimalScrollAutomatic" || value === "thinkingCardAutomatic" || value === "customMessageCard" || isGalleryScenario(value) || isVisualScenario(value) || isArtifactScenario(value) || isNextFourScenario(value) || isSessionDefaultsScenario(value);
+  return value === "retryErrors" || value === "minimalScrollAutomatic" || value === "thinkingCardAutomatic" || value === "customMessageCard" || isGalleryScenario(value) || isVisualScenario(value) || isArtifactScenario(value) || isNextFourScenario(value) || isSessionDefaultsScenario(value);
 }
 export type MessageActionsScenario = "messageRerun" | "messageContinue";
 export function isMessageActionsScenario(value: unknown): value is MessageActionsScenario { return value === "messageRerun" || value === "messageContinue"; }
@@ -209,6 +211,7 @@ export function seededPlan(scenario: Scenario): SeededPlan | undefined {
   return undefined;
 }
 export function inputForRequest(scenario: Scenario, request: number): string {
+  if (scenario === "retryErrors") { retryOrdinal(request); return retryErrorPlan.input; }
   if (scenario === "minimalScrollAutomatic") {
     if (request !== 1 && request !== 2 && request !== 3) throw new Error("Minimal seeded read ordinal refused");
     return request === 1 ? streamFollowSeed.input : plans.minimalScrollAutomatic.input;
@@ -268,10 +271,12 @@ export function sessionKey(value: string): string {
 export function isScenario(value: unknown): value is Scenario { return typeof value === "string" && Object.hasOwn(plans, value); }
 function object(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null && !Array.isArray(value); }
 export function maximumRequests(scenario: Scenario): number {
+  if (scenario === "retryErrors") return retryErrorPlan.callbacks;
   return scenario === "minimalScrollAutomatic" ? 3 : isGalleryScenario(scenario) ? 2 : scenario === "visualQueue" ? 3 : isNextFourScenario(scenario) ? nextFourPlans[scenario].requests : isAttachmentScenario(scenario) ? attachmentPlans[scenario].requests : isMarkdownScenario(scenario) ? 3 : isQueueScenario(scenario) ? queuePlans[scenario].inputs.length + 1 : isQuoteScenario(scenario) ? quotePlans[scenario].requests
     : isMessageActionsScenario(scenario) || ["tool", "toolError", "twoTurn"].includes(scenario) || seededPlan(scenario) ? 2 : 1;
 }
 export function requestOrdinalForScenario(scenario: Scenario, request: number): number {
+  if (scenario === "retryErrors") return retryOrdinal(request);
   if (request === 1 || request === 2 || ((request === 3 || request === 4) && scenario === "queueThree") || (request === 3 && (scenario === "minimalScrollAutomatic" || scenario === "visualQueue" || scenario === "quotePairs" || isMarkdownScenario(scenario)))) return request;
   throw new Error("Invalid scenario request ordinal");
 }
@@ -589,7 +594,7 @@ export class ScriptedControl {
       return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     } finally { closeSync(fd); }
   }
-  private write(key: string, value: GalleryInputReceipt | GalleryReplyReceipt | VisualPlan | Binding | LoadedReceipt | StartupCommandReceipt | SessionDefaultsPlan | SessionDefaultsStartup | SessionDefaultsAllocation | SessionDefaultsJoin | AttemptReceipt | QueueInputReceipt | QuoteSourceReceipt | QuoteSelectionReceipt | QuoteInputReceipt | AttachmentInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
+  private write(key: string, value: RetrySnapshot | GalleryInputReceipt | GalleryReplyReceipt | VisualPlan | Binding | LoadedReceipt | StartupCommandReceipt | SessionDefaultsPlan | SessionDefaultsStartup | SessionDefaultsAllocation | SessionDefaultsJoin | AttemptReceipt | QueueInputReceipt | QuoteSourceReceipt | QuoteSelectionReceipt | QuoteInputReceipt | AttachmentInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
     // Every variable-length field is bounded BEFORE JSON serialization.
     if (value.nonce !== this.nonce || ("name" in value && (value.name.length > 100 || value.sessionId.length > 36 || !isScenario(value.scenario)))
       || ("extensionPath" in value && (value.extensionPath.length > 512 || /[\p{Cc}]/u.test(value.extensionPath) || value.provider !== PROVIDER || value.model !== MODEL || value.api !== API))) throw new Error("Invalid control value");
@@ -882,6 +887,18 @@ export class ScriptedControl {
     if (request === 1 || request === 2) return ordinal(request);
     return requestOrdinalForScenario(this.binding(sessionId).scenario, request);
   }
+  recordRetrySnapshot(value: RetrySnapshot): void {
+    if (value.version !== 1 || value.nonce !== this.nonce || value.source !== "agent_end:getEntries" || this.binding(value.sessionId).scenario !== "retryErrors") throw new Error("Retry actual SDK snapshot authority refused");
+    assertRetrySnapshotNodes(value.nodes, value.leafId, value.request, { provider: PROVIDER, model: MODEL, api: API });
+    this.write(`${value.sessionId}.retry-sdk-${value.request}.json`, value);
+  }
+  retrySnapshot(sessionId: string, request: 4 | 5): RetrySnapshot {
+    if (this.binding(sessionId).scenario !== "retryErrors") throw new Error("Not a retry profile");
+    const value = this.read(`${sessionId}.retry-sdk-${request}.json`);
+    if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || value.request !== request || value.source !== "agent_end:getEntries" || typeof value.leafId !== "string" || !Array.isArray(value.nodes)) throw new Error("Retry SDK receipt refused");
+    const snapshot = value as unknown as RetrySnapshot;
+    assertRetrySnapshotNodes(snapshot.nodes, snapshot.leafId, request, { provider: PROVIDER, model: MODEL, api: API }); return snapshot;
+  }
   galleryInputs(sessionId: string): readonly GalleryInputReceipt[] {
     const binding = this.binding(sessionId); if (!isGalleryScenario(binding.scenario)) throw new Error("Not a gallery binding");
     const result: GalleryInputReceipt[] = [];
@@ -906,12 +923,12 @@ export class ScriptedControl {
     if (!isGalleryScenario(this.binding(sessionId).scenario) || request !== 1 && request !== 2) throw new Error("Gallery reply ordinal refused");
     const key = `${sessionId}.gallery-reply-${request}.json`;
     if (kind !== undefined) {
-      if (request === 1 ? kind !== "image" && kind !== "combined" : kind !== "second" || this.galleryReply(sessionId, 1) !== "image") throw new Error("Gallery reply lineage refused");
+      if (request === 1 ? kind !== "first" && kind !== "combined" : kind !== "second" || this.galleryReply(sessionId, 1) !== "first") throw new Error("Gallery reply lineage refused");
       this.write(key, { version: 1, nonce: this.nonce, sessionId, request, kind });
     }
     const value = this.read(key);
     if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || value.request !== request
-      || (request === 1 ? value.kind !== "image" && value.kind !== "combined" : value.kind !== "second")) throw new Error("Gallery reply receipt refused");
+      || (request === 1 ? value.kind !== "first" && value.kind !== "combined" : value.kind !== "second")) throw new Error("Gallery reply receipt refused");
     return value.kind as GalleryReply;
   }
   /** Durable input-hook admissions, separate from model request ordinals. */
@@ -956,13 +973,14 @@ export class ScriptedControl {
     sessionKey(sessionId); if (this.active.has(sessionId)) throw new Error("Overlapping fixture request");
     const binding = this.binding(sessionId); const request = this.next.get(sessionId) ?? 1;
     const maximum = maximumRequests(binding.scenario);
+    if (binding.scenario === "retryErrors" && request > 1 && (!this.has(sessionId, request - 1, "error") || this.has(sessionId, request - 1, "done") || this.has(sessionId, request - 1, "aborted"))) throw new Error("Retry continuation lacks actual prior model error");
     if (request > maximum) throw new Error("Fixture ordinal exhausted");
     if (seededPlan(binding.scenario) && request === 2
       && (!this.has(sessionId, 1, "done") || !this.has(sessionId, 2, "input")
         || this.has(sessionId, 1, "error") || this.has(sessionId, 1, "aborted"))) throw new Error("Routing seed incomplete/unadmitted followup");
     if (isQuoteScenario(binding.scenario) && (!this.has(sessionId, request, "input") || (request > 1
       && (!this.has(sessionId, request - 1, "done") || this.has(sessionId, request - 1, "error") || this.has(sessionId, request - 1, "aborted"))))) throw new Error("Quote request not admitted after completed history");
-    if (isGalleryScenario(binding.scenario) && request === 2 && (this.galleryInputs(sessionId).length !== 2 || this.galleryReply(sessionId, 1) !== "image"
+    if (isGalleryScenario(binding.scenario) && request === 2 && (this.galleryInputs(sessionId).length !== 2 || this.galleryReply(sessionId, 1) !== "first"
       || !this.has(sessionId, 1, "done") || this.has(sessionId, 1, "error") || this.has(sessionId, 1, "aborted"))) throw new Error("Gallery continuation not naturally admitted");
     if (binding.scenario === "visualQueue" && request > 1
       && (this.visualQueuedInputs(sessionId).length < request - 1 || !this.has(sessionId, request - 1, "done")

@@ -2,15 +2,17 @@ import { expect, test as base } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { reportReceiveBeforeClose } from "./scriptedProviderPage.js";
 import { plans, type Binding } from "../../fixtures/scriptedProviderControl.js";
+import type { SdkRuntimePreset } from "../../fixtures/scriptedProviderRetry.js";
 import { rows, ScriptedProviderHostApp } from "../../fixtures/scriptedProviderHostApp.js";
 
 export { expect };
 
 // Additive replacements awaiting review/runtime evidence: legacy tests remain intact.
 // Inherit all maintained projects, devices, retries, service-worker policy and 30s body deadline.
-export const test = base.extend<{ sdkApp: ScriptedProviderHostApp }>({
-  sdkApp: async ({ page }, use, testInfo) => {
-    const app = await ScriptedProviderHostApp.start();
+export const test = base.extend<{ sdkApp: ScriptedProviderHostApp; sdkRuntimePreset: SdkRuntimePreset }>({
+  sdkRuntimePreset: ["standard", { option: true }],
+  sdkApp: async ({ page, sdkRuntimePreset }, use, testInfo) => {
+    const app = await ScriptedProviderHostApp.start(undefined, sdkRuntimePreset);
     const errors: unknown[] = [];
     try { await use(app); app.remainingWork(); } catch (cause) { errors.push(cause); }
     // Snapshot synchronously BEFORE our close, even after a passing body: close

@@ -1,3 +1,4 @@
+import { retryErrorPlan, retryError, assertRetryContext, assertRetryAssistant, captureRetrySnapshot } from "./scriptedProviderRetry.js";
 import { customMessagePlan, customMessagePayload, customMessageWait, assertCustomMessageInput, assertCustomMessageHook, assertCustomMessageContext, assertCustomAbortedAssistant } from "./scriptedProviderCustomMessage.js";
 import { lstatSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -20,7 +21,7 @@ import { inspectOwnedAttachment } from "./scriptedProviderControl.js";
 
 /** Original mock presentation/artifact branches append a complete message, not live text deltas. */
 export function isFinalOnlyPresentationScenario(scenario: Scenario): boolean {
-  return isGalleryScenario(scenario) || isArtifactScenario(scenario) || isVisualScenario(scenario);
+  return scenario === "retryErrors" || isGalleryScenario(scenario) || isArtifactScenario(scenario) || isVisualScenario(scenario);
 }
 
 export function assertAutomaticThinkingContext(messages: TranscriptContext["messages"], request: number): void {
@@ -206,7 +207,7 @@ export function makeScriptedStream(control: ScriptedControl) {
     let lease: ReturnType<ScriptedControl["acquire"]> | undefined;
     let sessionId: string | undefined;
     let setupError: unknown;
-    let textOpen = false; let thinkingOpen = false; let finiteTreeError = false;
+    let textOpen = false; let thinkingOpen = false; let finiteTreeError = false; let finiteRetryError: string | undefined;
     let attempt: AttemptReceipt | undefined;
     try {
       attempt = control.beginAttempt(options?.sessionId); // Invocation observation precedes all request admission guards.
@@ -237,7 +238,10 @@ export function makeScriptedStream(control: ScriptedControl) {
         if (!control.has(sessionId, 1, "input")) throw new Error("No public input admission");
         const users = context.messages.filter(item => item.role === "user");
         const lastUser = users.at(-1);
-        if (binding.scenario === "customMessageCard") {
+        if (binding.scenario === "retryErrors") {
+          assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
+          assertRetryContext(context.messages, request, options?.maxRetries); control.mark(sessionId, request, "context");
+        } else if (binding.scenario === "customMessageCard") {
           if (options?.signal !== undefined && !(options.signal instanceof AbortSignal)) throw new Error("Custom callback signal is not native");
           control.requireStartupCommands(sessionId);
           if (!control.has(sessionId, 1, "custom-hook-returned")) throw new Error("Custom public hook not observed");
@@ -349,6 +353,7 @@ export function makeScriptedStream(control: ScriptedControl) {
             : isMarkdownScenario(binding.scenario) ? streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1].length : 512);
         if (binding.scenario === "minimalScrollAutomatic" && finalText !== (request === 1 ? streamFollowSeed.final : request === 2 ? plans.minimalScrollAutomatic.prefix : plans.minimalScrollAutomatic.final)) throw new Error("Minimal immutable model text refused");
         if (binding.scenario === "thinkingCardAutomatic" && finalText !== plans.thinkingCardAutomatic.final) throw new Error("Automatic thinking immutable final refused");
+        if (binding.scenario === "retryErrors" && finalText !== retryErrorPlan.final) throw new Error("Retry immutable recovery payload refused");
         if (binding.scenario === "customMessageCard" && finalText !== customMessagePlan.final) throw new Error("Custom immutable payload refused");
         if (isGalleryScenario(binding.scenario) && finalText !== galleryReplyText(binding.scenario, control.galleryReply(sessionId, request))) throw new Error("Gallery immutable final-only payload refused");
         if (isVisualScenario(binding.scenario) && finalText !== plan.final) throw new Error("Visual immutable payload refused");
@@ -362,6 +367,7 @@ export function makeScriptedStream(control: ScriptedControl) {
         // There is no HTTP response; do not fabricate an onResponse callback.
         if (binding.scenario === "providerError") throw new Error("fixture provider failure");
         if (binding.scenario === "providerErrorTree") { finiteTreeError = true; throw new Error("finite provider tree presentation error"); }
+        if (binding.scenario === "retryErrors" && request < 5) { finiteRetryError = retryError(request); throw new Error("finite retryable model failure"); }
         stream.push({ type: "start", partial: output });
         if (binding.scenario === "attachmentCorrelation") await markdownWait(750, control, options?.signal);
         if (binding.scenario === "visualQueue" && request === 1) await markdownWait(visualInitialDelay, control, options?.signal);
@@ -506,7 +512,7 @@ export function makeScriptedStream(control: ScriptedControl) {
         if (thinkingOpen && thought?.type === "thinking") { stream.push({ type: "thinking_end", contentIndex: 0, content: thought.thinking, partial: output }); thinkingOpen = false; }
         output.stopReason = options?.signal?.aborted ? "aborted" : "error";
         // Never export arbitrary thrown data (which could contain input/hook secrets).
-        output.errorMessage = output.stopReason === "aborted" ? "fixture aborted" : finiteTreeError ? providerTreeError : error instanceof Error && error.message === "fixture provider failure" ? error.message : "fixture request refused";
+        output.errorMessage = output.stopReason === "aborted" ? "fixture aborted" : finiteTreeError ? providerTreeError : finiteRetryError !== undefined ? finiteRetryError : error instanceof Error && error.message === "fixture provider failure" ? error.message : "fixture request refused";
         if (lease && sessionId) {
           try {
             if (control.binding(sessionId).scenario === "customMessageCard" && options?.signal instanceof AbortSignal && options.signal.aborted) control.mark(sessionId, 1, "custom-model-aborted");
@@ -550,11 +556,11 @@ export function fixtureInputGuard(
       control.mark(id, 1, "input"); return { action: "continue" };
     }
     if (pi.getSessionName() !== binding.name) return { action: "handled" };
-    if (binding.scenario === "thinkingCardAutomatic" || binding.scenario === "customMessageCard") {
+    if (binding.scenario === "thinkingCardAutomatic" || binding.scenario === "customMessageCard" || binding.scenario === "retryErrors") {
       if (ctx.cwd !== join(dirname(control.root), "workspace")) return { action: "handled" };
       if (binding.scenario === "customMessageCard") {
         assertCustomMessageInput(event.text, event.source, event.streamingBehavior, ctx.isIdle(), control.busy(id), control.has(id, 1, "input"));
-      } else if (event.source !== "interactive" || event.streamingBehavior !== undefined || event.text !== plans.thinkingCardAutomatic.input
+      } else if (event.source !== "interactive" || event.streamingBehavior !== undefined || event.text !== plans[binding.scenario].input
         || control.busy(id) || !ctx.isIdle() || control.has(id, 1, "input")) return { action: "handled" };
       control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.()); assertFixtureTools(pi.getActiveTools());
       control.mark(id, 1, "input"); return { action: "continue" };
@@ -693,6 +699,20 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
   });
   pi.on("agent_end", (event, ctx) => {
     const id = ctx.sessionManager.getSessionId(); const binding = control.binding(id);
+    if (binding.scenario === "retryErrors") {
+      assertFixtureModel(ctx.model); assertFixtureTools(pi.getActiveTools()); control.requireStartupCommands(id);
+      if (pi.getSessionName() !== binding.name || ctx.cwd !== join(dirname(control.root), "workspace") || !control.has(id, 1, "input")) throw new Error("Retry SDK read receipt ownership refused");
+      const attempts = control.attempts(); const request = attempts.length;
+      if (request < 1 || request > 5 || attempts.some((item, index) => item.sessionId !== id || item.admitted !== index + 1 || item.outcome !== (index < 4 ? "error" : "done"))) throw new Error("Retry SDK completion/transport disagreement");
+      const assistants = event.messages.filter(item => item.role === "assistant");
+      if (assistants.length !== 1) throw new Error("Retry actual agent-end assistant count refused");
+      assertRetryAssistant(assistants[0], request, { provider: PROVIDER, model: MODEL, api: API });
+      if (request === 4 || request === 5) {
+        const snapshot = captureRetrySnapshot(ctx.sessionManager.getEntries(), ctx.sessionManager.getLeafId(), request, { provider: PROVIDER, model: MODEL, api: API });
+        control.recordRetrySnapshot({ version: 1, nonce: control.nonce, sessionId: id, request, source: "agent_end:getEntries", ...snapshot });
+      }
+      return; // Read-only public SDK evidence, never lifecycle emission/history mutation.
+    }
     if (binding.scenario !== "customMessageCard") return;
     assertFixtureModel(ctx.model); assertFixtureTools(pi.getActiveTools());
     const assistants = event.messages.filter(item => item.role === "assistant");

@@ -1,4 +1,5 @@
 import { assertCustomMessageHistory } from "./scriptedProviderCustomMessage.js";
+import { sdkRetrySettings, retryErrorPlan, assertRetryAssistant, type SdkRuntimePreset } from "./scriptedProviderRetry.js";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { isGalleryScenario, galleryContextReply, assertGalleryAssistant, type GalleryScenario } from "./scriptedProviderGallery.js";
 import { visualInputs, visualQueuedInputs, isVisualScenario, assertVisualContext, type VisualScenario } from "./scriptedProviderVisual.js";
@@ -623,7 +624,8 @@ export class ScriptedProviderHostApp {
   private readonly observerEnv: Readonly<Record<string, string>>;
   private fdObservable = false;
   private groupObservable = false;
-  private constructor(readonly budget: ScriptedLifecycleBudget, expectedNodeSha?: string) {
+  private constructor(readonly budget: ScriptedLifecycleBudget, expectedNodeSha?: string, readonly runtimePreset: SdkRuntimePreset = "standard") {
+    const retry = sdkRetrySettings(runtimePreset);
     budget.remaining("work"); const tempParent = scriptedTempParent();
     assertScriptedBundledResources(readdirSync(join(scriptedProjectRoot, ".pi/extensions")));
     assertScriptedResourceFile(".pi/extensions/auto-session-name.ts");
@@ -642,7 +644,7 @@ export class ScriptedProviderHostApp {
     privateFile(join(this.root, "inert.cjs"), "// Owned inert CommonJS role; no ambient preload.\n");
     privateFile(join(this.root, "agent/auth.json"), "{}");
     privateFile(join(this.root, "agent/models.json"), JSON.stringify(scriptedModelsConfig()));
-    privateFile(join(this.root, "agent/settings.json"), JSON.stringify({ defaultProvider: PROVIDER, defaultModel: MODEL, enabledModels: [`${PROVIDER}/${MODEL}`], defaultThinkingLevel: "off", defaultTools: [], cacheWarming: "off", compaction: { enabled: false }, retry: { enabled: false, maxRetries: 0, provider: { maxRetries: 0 } }, packages: [], extensions: [this.extensionPath], skills: [], prompts: [], themes: [], defaultProjectTrust: "never", enableInstallTelemetry: false, enableAnalytics: false }));
+    privateFile(join(this.root, "agent/settings.json"), JSON.stringify({ defaultProvider: PROVIDER, defaultModel: MODEL, enabledModels: [`${PROVIDER}/${MODEL}`], defaultThinkingLevel: "off", defaultTools: [], cacheWarming: "off", compaction: { enabled: false }, retry, packages: [], extensions: [this.extensionPath], skills: [], prompts: [], themes: [], defaultProjectTrust: "never", enableInstallTelemetry: false, enableAnalytics: false }));
     const privateNodeBin = createScriptedNodeBin(this.roleRoot, this.node); // bin is deliberately absent from roles above
     this.tools = { python: admitObserverTool("python", this.platform, budget.workDeadline), pgrep: admitObserverTool("pgrep", this.platform, budget.workDeadline), lsof: admitObserverTool("lsof", this.platform, budget.workDeadline) };
     this.observerEnv = Object.freeze({ PATH: privateNodeBin.path, HOME: join(this.root, "home"), LC_ALL: "C", TMPDIR: join(this.root, "tmp") });
@@ -791,11 +793,11 @@ export class ScriptedProviderHostApp {
       this.failures.push(new Error("Process admission uncertain; root quarantined, no signal authority", { cause }));
     }
   }
-  static async start(expectedNodeSha?: string): Promise<ScriptedProviderHostApp> {
+  static async start(expectedNodeSha?: string, runtimePreset: SdkRuntimePreset = "standard"): Promise<ScriptedProviderHostApp> {
     const budget = new ScriptedLifecycleBudget();
     let app: ScriptedProviderHostApp | undefined;
     try {
-      app = new ScriptedProviderHostApp(budget, expectedNodeSha);
+      app = new ScriptedProviderHostApp(budget, expectedNodeSha, runtimePreset);
       await app.admit();
       if (!app.owner || app.failures.length) throw new Error("Owned child admission failed");
       const ready = await app.ready; app.observedListener = ready; app.origin = ready.origin;
@@ -907,6 +909,7 @@ export class ScriptedProviderHostApp {
   state(id: string): Promise<Record<string, unknown>> { return this.get(`/api/state?sessionId=${sessionKey(id)}`); }
   messages(id: string): Promise<Record<string, unknown>> { return this.get(`/api/messages?sessionId=${sessionKey(id)}`); }
   async create(scenario: Scenario, role?: RoleName): Promise<Binding> {
+    if ((scenario === "retryErrors") !== (this.runtimePreset === "retryErrors")) throw new Error("SDK runtime preset/profile mismatch");
     if (this.owned.size >= 8) throw new Error("Owned fixture session bound exceeded");
     const created = await this.request("/api/sessions/new", { cwd: join(this.root, "workspace") });
     const id = sessionKey(String(created.sessionId)); this.owned.add(id);
@@ -1284,6 +1287,46 @@ export class ScriptedProviderHostApp {
   prepareReportArtifact(): Promise<Binding> { return this.prepareArtifact("reportArtifact"); }
   prepareLongReportArtifact(): Promise<Binding> { return this.prepareArtifact("longReportArtifact"); }
   prepareHtmlArtifact(): Promise<Binding> { return this.prepareArtifact("htmlArtifact"); }
+  async prepareRetryErrors(): Promise<Binding> {
+    const binding = await this.create("retryErrors"); await this.preflight(binding);
+    if (this.control.attempts().length || rows((await this.messages(binding.sessionId)).messages).some(item => item.role !== "system")) throw new Error("Retry profile must start with empty actual conversation");
+    return binding;
+  }
+  async retryErrorsDrain(binding: Binding): Promise<void> {
+    if (binding.scenario !== "retryErrors" || this.runtimePreset !== "retryErrors") throw new Error("Retry ownership/preset refused");
+    await this.control.waitMarker(binding.sessionId, 5, "done"); const state = await this.idle(binding.sessionId, true); await this.preflight(binding);
+    const queue = record(state.queue);
+    if (!Array.isArray(queue.steering) || queue.steering.length || !Array.isArray(queue.followUp) || queue.followUp.length) throw new Error("Retry queues not empty");
+    const attempts = this.control.attempts();
+    if (attempts.length !== 5 || attempts.some((item, index) => item.sessionId !== binding.sessionId || item.admitted !== index + 1 || item.outcome !== (index < 4 ? "error" : "done"))) throw new Error("Actual SDK retry/manual callback accounting refused");
+    if (!this.control.has(binding.sessionId, 1, "input")) throw new Error("Retry original input missing");
+    for (const request of [1, 2, 3, 4, 5]) {
+      if (!this.control.has(binding.sessionId, request, "context") || this.control.has(binding.sessionId, request, "aborted") || request > 1 && this.control.has(binding.sessionId, request, "input")) throw new Error("Retry context/input/signal receipt refused");
+    }
+    const terminal = this.control.retrySnapshot(binding.sessionId, 4); const recovered = this.control.retrySnapshot(binding.sessionId, 5);
+    for (const previous of terminal.nodes) if (JSON.stringify(recovered.nodes.find(node => node.id === previous.id)) !== JSON.stringify(previous)) throw new Error("SDK retained retry entry changed across manual continuation");
+    const tree = await this.get(`/api/session/tree?sessionId=${binding.sessionId}`); const nodes = rows(tree.nodes);
+    if (tree.sessionId !== binding.sessionId || tree.leafId !== recovered.leafId || nodes.length !== recovered.nodes.length) throw new Error("Retry public tree/SDK snapshot disagreement");
+    const failures = recovered.nodes.filter(node => node.role === "assistant").slice(0, 4);
+    for (const entry of recovered.nodes) {
+      const node = nodes.find(item => item.id === entry.id);
+      if (!node || node.type !== entry.type || node.parentId !== entry.parentId || entry.role !== undefined && node.role !== entry.role) throw new Error("Retry actual public entry join refused");
+    }
+    if (nodes.find(node => node.id === terminal.leafId)?.isOnActivePath !== false || failures.slice(0, 3).some(entry => nodes.find(node => node.id === entry.id)?.isOnActivePath !== true)) throw new Error("Manual retry did not branch only the failed tail");
+    const projected = rows((await this.messages(binding.sessionId)).messages); projected.filter(item => item.role === "system").forEach(item => assertImageArtifactSystem(item.raw));
+    const conversation = projected.filter(item => item.role !== "system");
+    if (conversation.map(item => item.role).join(",") !== "user,assistant" || JSON.stringify(record(conversation[0]?.raw).content) !== JSON.stringify([{ type: "text", text: retryErrorPlan.input }])) throw new Error("Retry projected history/new-user omission refused");
+    assertRetryAssistant(conversation[1]?.raw, 5, { provider: PROVIDER, model: MODEL, api: API });
+    const user = recovered.nodes.find(node => node.role === "user");
+    if (conversation[0]?.entryId !== user?.id || conversation[1]?.entryId !== recovered.leafId) throw new Error("Retry projection retained source IDs refused");
+    const branch = rows((await this.get(`/api/messages?sessionId=${binding.sessionId}&scope=branch`)).messages).filter(item => item.role !== "system");
+    if (branch.map(item => item.role).join(",") !== "user,assistant,assistant,assistant,assistant" || branch[0]?.entryId !== user?.id) throw new Error("Retry raw active branch lost failed attempts");
+    for (let index = 0; index < 4; index++) {
+      const ordinal = index === 3 ? 5 : index + 1;
+      assertRetryAssistant(branch[index + 1]?.raw, ordinal, { provider: PROVIDER, model: MODEL, api: API });
+      if (branch[index + 1]?.entryId !== (index === 3 ? recovered.leafId : failures[index]?.id)) throw new Error("Retry raw failed-entry/source ID mismatch");
+    }
+  }
   async customMessageDrain(binding: Binding): Promise<void> {
     if (binding.scenario !== "customMessageCard" || !this.owned.has(binding.sessionId)) throw new Error("Custom actual session ownership refused");
     await this.preflight(binding);
