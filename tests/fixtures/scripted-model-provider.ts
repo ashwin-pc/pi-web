@@ -1,3 +1,5 @@
+import { assertRecommendedAddonContext, recommendedAddonTurn, registerRecommendedAddonCore } from "./scriptedProviderRecommendedAddons.js";
+import { requiredRecommendedAddonTurn } from "./recommendedAddonsRuntime.js";
 import { assertGithubContext, registerGithubReference } from "./scriptedProviderGithubReference.js";
 import { retryErrorPlan, retryError, assertRetryContext, assertRetryAssistant, captureRetrySnapshot } from "./scriptedProviderRetry.js";
 import { customMessagePlan, customMessagePayload, customMessageWait, assertCustomMessageInput, assertCustomMessageHook, assertCustomMessageContext, assertCustomAbortedAssistant } from "./scriptedProviderCustomMessage.js";
@@ -22,7 +24,7 @@ import { inspectOwnedAttachment } from "./scriptedProviderControl.js";
 
 /** Original mock presentation/artifact branches append a complete message, not live text deltas. */
 export function isFinalOnlyPresentationScenario(scenario: Scenario): boolean {
-  return scenario === "githubReference" || scenario === "retryErrors" || isGalleryScenario(scenario) || isArtifactScenario(scenario) || isVisualScenario(scenario);
+  return scenario === "recommendedAddons" || scenario === "githubReference" || scenario === "retryErrors" || isGalleryScenario(scenario) || isArtifactScenario(scenario) || isVisualScenario(scenario);
 }
 
 export function assertAutomaticThinkingContext(messages: TranscriptContext["messages"], request: number): void {
@@ -239,7 +241,12 @@ export function makeScriptedStream(control: ScriptedControl) {
         if (!control.has(sessionId, 1, "input")) throw new Error("No public input admission");
         const users = context.messages.filter(item => item.role === "user");
         const lastUser = users.at(-1);
-        if (binding.scenario === "githubReference") {
+        if (binding.scenario === "recommendedAddons") {
+          assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
+          if (options?.maxRetries !== 0) throw new Error("Recommended add-ons provider retries must remain disabled");
+          assertRecommendedAddonContext(context.messages, control.recommendedAddonIndex(sessionId), request);
+          inspectImageArtifacts(join(dirname(control.root), "workspace"), control.identity.uid, undefined, "visual"); control.mark(sessionId, request, "context");
+        } else if (binding.scenario === "githubReference") {
           assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
           if (!control.githubReferenceBootstrap()) throw new Error("GitHub startup authority missing");
           assertGithubContext(context.messages, request, options?.maxRetries); control.mark(sessionId, request, "context");
@@ -322,7 +329,7 @@ export function makeScriptedStream(control: ScriptedControl) {
             control.mark(sessionId, request, "context");
           }
         }
-        let finalText: string = binding.scenario === "minimalScrollAutomatic" ? (request === 1 ? streamFollowSeed.final : request === 2 ? plans.minimalScrollAutomatic.prefix : plans.minimalScrollAutomatic.final) : isGalleryScenario(binding.scenario) ? galleryReplyText(binding.scenario, control.galleryReply(sessionId, request)) : isNextFourScenario(binding.scenario) ? nextFourText(binding.scenario, request)
+        let finalText: string = binding.scenario === "recommendedAddons" ? requiredRecommendedAddonTurn(control.recommendedAddonIndex(sessionId)).final : binding.scenario === "minimalScrollAutomatic" ? (request === 1 ? streamFollowSeed.final : request === 2 ? plans.minimalScrollAutomatic.prefix : plans.minimalScrollAutomatic.final) : isGalleryScenario(binding.scenario) ? galleryReplyText(binding.scenario, control.galleryReply(sessionId, request)) : isNextFourScenario(binding.scenario) ? nextFourText(binding.scenario, request)
           : (isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final
           : isMarkdownScenario(binding.scenario) ? streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1]
           : isAttachmentScenario(binding.scenario) && request === 2 ? attachmentReportOutput : plan.final;
@@ -356,6 +363,7 @@ export function makeScriptedStream(control: ScriptedControl) {
           isNextFourScenario(binding.scenario) ? nextFourText(binding.scenario, request).length
             : (binding.scenario === "minimalScrollAutomatic" || binding.scenario === "streamFollow" || isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final.length
             : isMarkdownScenario(binding.scenario) ? streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1].length : 512);
+        if (binding.scenario === "recommendedAddons" && finalText !== requiredRecommendedAddonTurn(control.recommendedAddonIndex(sessionId)).final) throw new Error("Recommended add-ons immutable scene payload refused");
         if (binding.scenario === "minimalScrollAutomatic" && finalText !== (request === 1 ? streamFollowSeed.final : request === 2 ? plans.minimalScrollAutomatic.prefix : plans.minimalScrollAutomatic.final)) throw new Error("Minimal immutable model text refused");
         if (binding.scenario === "thinkingCardAutomatic" && finalText !== plans.thinkingCardAutomatic.final) throw new Error("Automatic thinking immutable final refused");
         if (binding.scenario === "retryErrors" && finalText !== retryErrorPlan.final) throw new Error("Retry immutable recovery payload refused");
@@ -550,6 +558,13 @@ export function fixtureInputGuard(
     assertFixtureModel(ctx.model);
     const binding = control.binding(id);
     if (event.images?.length) return { action: "handled" };
+    if (binding.scenario === "recommendedAddons") {
+      const turn = recommendedAddonTurn(control.recommendedAddonIndex(id));
+      if (!turn || pi.getSessionName() !== binding.name || ctx.cwd !== join(dirname(control.root), "workspace") || event.source !== "interactive"
+        || event.streamingBehavior !== undefined || event.text !== turn.input || !ctx.isIdle() || control.busy(id) || control.has(id, 1, "input")) return { action: "handled" };
+      control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.()); assertFixtureTools(pi.getActiveTools());
+      inspectImageArtifacts(ctx.cwd, control.identity.uid, undefined, "visual"); control.mark(id, 1, "input"); return { action: "continue" };
+    }
     if (isSessionDefaultsScenario(binding.scenario)) {
       const registry = control.sessionDefaultsRegistry(); if (!registry || registry.plan.scenario !== binding.scenario || ctx.cwd !== registry.plan.cwd) return { action: "handled" };
       const member = sessionDefaultsMember(registry, id);
@@ -808,6 +823,10 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
     if (control.githubReferenceBootstrap()) {
       if (ctx.cwd !== join(dirname(control.root), "workspace") || !ctx.sessionManager.getSessionFile() || control.loadedSessions().length !== 1) throw new Error("GitHub startup root/cwd authority refused");
       registerGithubReference(ctx.ui);
+    }
+    if (control.recommendedAddonsBootstrap()) {
+      if (ctx.cwd !== join(dirname(control.root), "workspace") || !ctx.sessionManager.getSessionFile() || (control.recommendedAddonsRegistry()?.startups.length ?? 0) >= 6) throw new Error("Recommended add-ons startup ownership refused");
+      registerRecommendedAddonCore(ctx.ui, id);
     }
     control.recordSessionDefaultsStartup({ version: 1, nonce: control.nonce, sessionId: id, reason: event.reason, cwd: ctx.cwd,
       previousSessionFile: event.previousSessionFile ?? null, sessionFile: ctx.sessionManager.getSessionFile() ?? null,

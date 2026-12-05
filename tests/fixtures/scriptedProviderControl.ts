@@ -1,3 +1,5 @@
+import { recommendedAddonsPlan, recommendedAddonName, requiredRecommendedAddonTurn, assertRecommendedAddonsBootstrap, type RecommendedAddonsBootstrap } from "./recommendedAddonsRuntime.js";
+import { assertRecommendedAddonRegistry, recommendedAddonMember, type RecommendedAddonRegistry } from "./scriptedProviderRecommendedAddons.js";
 import { githubReferencePlan, assertGithubBootstrap, type GithubBootstrap } from "./scriptedProviderGithubReference.js";
 import { retryErrorPlan, retryOrdinal, assertRetrySnapshotNodes, type RetrySnapshot } from "./scriptedProviderRetry.js";
 import { customMessagePlan } from "./scriptedProviderCustomMessage.js";
@@ -72,6 +74,7 @@ const markdownPlan = Object.freeze({ input: "please return markdown", final: "He
 const mermaidPlan = Object.freeze({ input: "please return mermaid", final: "Here is a Mermaid diagram:\n\n```mermaid\ngraph TD\n  A[Default dark node] --> B[Pastel node]\n  style B fill:#dbeafe\n```" });
 const thinkingCardPlan = Object.freeze({ input: "please show a thinking card", heading: "**Inspecting request**\n\n", body: "First I will inspect the request and decide what to answer.", final: "Final answer after thinking." });
 export const plans = Object.freeze({
+  recommendedAddons: recommendedAddonsPlan,
   githubReference: githubReferencePlan,
   retryErrors: retryErrorPlan,
   minimalScrollAutomatic: Object.freeze({ input: "slow pending tool refresh", prefix: "Let me check that for you. ", final: "Done reading.", prefixMilliseconds: 750, boundaryMilliseconds: 80, readMilliseconds: 3000 }),
@@ -134,10 +137,10 @@ export const plans = Object.freeze({
   markdownAdjacent: Object.freeze({ input: "streaming markdown adjacent indexes", final: "## Adjacent block zero\n\nFirst independent buffer.\n\n## Adjacent block one\n\nSecond independent buffer." }),
 });
 export type Scenario = keyof typeof plans;
-export type ClosedCommandScenario = "githubReference" | "retryErrors" | "minimalScrollAutomatic" | "thinkingCardAutomatic" | "customMessageCard" | GalleryScenario | VisualScenario | ArtifactScenario | keyof typeof nextFourPlans | SessionDefaultsScenario;
+export type ClosedCommandScenario = "recommendedAddons" | "githubReference" | "retryErrors" | "minimalScrollAutomatic" | "thinkingCardAutomatic" | "customMessageCard" | GalleryScenario | VisualScenario | ArtifactScenario | keyof typeof nextFourPlans | SessionDefaultsScenario;
 /** Eligibility only; every eligible profile still requires the actual startup receipt and public closure. */
 export function isClosedCommandScenario(value: unknown): value is ClosedCommandScenario {
-  return value === "githubReference" || value === "retryErrors" || value === "minimalScrollAutomatic" || value === "thinkingCardAutomatic" || value === "customMessageCard" || isGalleryScenario(value) || isVisualScenario(value) || isArtifactScenario(value) || isNextFourScenario(value) || isSessionDefaultsScenario(value);
+  return value === "recommendedAddons" || value === "githubReference" || value === "retryErrors" || value === "minimalScrollAutomatic" || value === "thinkingCardAutomatic" || value === "customMessageCard" || isGalleryScenario(value) || isVisualScenario(value) || isArtifactScenario(value) || isNextFourScenario(value) || isSessionDefaultsScenario(value);
 }
 export type MessageActionsScenario = "messageRerun" | "messageContinue";
 export function isMessageActionsScenario(value: unknown): value is MessageActionsScenario { return value === "messageRerun" || value === "messageContinue"; }
@@ -213,6 +216,7 @@ export function seededPlan(scenario: Scenario): SeededPlan | undefined {
   return undefined;
 }
 export function inputForRequest(scenario: Scenario, request: number): string {
+  if (scenario === "recommendedAddons") throw new Error("Recommended add-ons input requires actual startup role");
   if (scenario === "githubReference") { if (request !== 1) throw new Error("One GitHub reference callback only"); return githubReferencePlan.input; }
   if (scenario === "retryErrors") { retryOrdinal(request); return retryErrorPlan.input; }
   if (scenario === "minimalScrollAutomatic") {
@@ -279,6 +283,7 @@ export function maximumRequests(scenario: Scenario): number {
     : isMessageActionsScenario(scenario) || ["tool", "toolError", "twoTurn"].includes(scenario) || seededPlan(scenario) ? 2 : 1;
 }
 export function requestOrdinalForScenario(scenario: Scenario, request: number): number {
+  if (scenario === "recommendedAddons") { if (request !== 1) throw new Error("One recommended add-ons role ordinal only"); return request; }
   if (scenario === "githubReference") { if (request !== 1) throw new Error("One GitHub reference ordinal only"); return request; }
   if (scenario === "retryErrors") return retryOrdinal(request);
   if (request === 1 || request === 2 || ((request === 3 || request === 4) && scenario === "queueThree") || (request === 3 && (scenario === "minimalScrollAutomatic" || scenario === "visualQueue" || scenario === "quotePairs" || isMarkdownScenario(scenario)))) return request;
@@ -598,7 +603,7 @@ export class ScriptedControl {
       return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     } finally { closeSync(fd); }
   }
-  private write(key: string, value: GithubBootstrap | RetrySnapshot | GalleryInputReceipt | GalleryReplyReceipt | VisualPlan | Binding | LoadedReceipt | StartupCommandReceipt | SessionDefaultsPlan | SessionDefaultsStartup | SessionDefaultsAllocation | SessionDefaultsJoin | AttemptReceipt | QueueInputReceipt | QuoteSourceReceipt | QuoteSelectionReceipt | QuoteInputReceipt | AttachmentInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
+  private write(key: string, value: RecommendedAddonsBootstrap | GithubBootstrap | RetrySnapshot | GalleryInputReceipt | GalleryReplyReceipt | VisualPlan | Binding | LoadedReceipt | StartupCommandReceipt | SessionDefaultsPlan | SessionDefaultsStartup | SessionDefaultsAllocation | SessionDefaultsJoin | AttemptReceipt | QueueInputReceipt | QuoteSourceReceipt | QuoteSelectionReceipt | QuoteInputReceipt | AttachmentInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
     // Every variable-length field is bounded BEFORE JSON serialization.
     if (value.nonce !== this.nonce || ("name" in value && (value.name.length > 100 || value.sessionId.length > 36 || !isScenario(value.scenario)))
       || ("extensionPath" in value && (value.extensionPath.length > 512 || /[\p{Cc}]/u.test(value.extensionPath) || value.provider !== PROVIDER || value.model !== MODEL || value.api !== API))) throw new Error("Invalid control value");
@@ -617,6 +622,34 @@ export class ScriptedControl {
     try { linkSync(temporary, destination); } catch (error) { primary = error; }
     try { unlinkSync(temporary); } catch (cleanup) { throw new AggregateError(primary ? [primary, cleanup] : [cleanup], "Control publication cleanup failed"); }
     if (primary) throw primary;
+  }
+  configureRecommendedAddons(): void {
+    if (this.loadedSessions().length || this.attempts().length || this.githubReferenceBootstrap()) throw new Error("Recommended add-ons must be selected before SDK startup");
+    this.write("recommended-addons-bootstrap.json", { version: 1, nonce: this.nonce, preset: "recommendedAddons" });
+  }
+  recommendedAddonsBootstrap(): boolean {
+    if (!existsSync(this.path("recommended-addons-bootstrap.json"))) return false;
+    assertRecommendedAddonsBootstrap(this.read("recommended-addons-bootstrap.json"), this.nonce);
+    if (this.githubReferenceBootstrap()) throw new Error("Conflicting finite startup presets"); return true;
+  }
+  recommendedAddonsRegistry(): RecommendedAddonRegistry | undefined {
+    if (!this.recommendedAddonsBootstrap()) return undefined;
+    const startups: SessionDefaultsStartup[] = []; let missing = false;
+    for (let index = 0; index < 6; index++) {
+      const key = `recommended-addons-${index}.json`;
+      if (!existsSync(this.path(key))) { missing = true; continue; }
+      const row = this.read(key); assertSessionDefaultsStartup(row, this.nonce);
+      if (missing || JSON.stringify(row) !== JSON.stringify(this.read(`${sessionKey(row.sessionId)}.sdk-start.json`))) throw new Error("Recommended add-ons startup gap/source disagreement");
+      startups.push(row);
+    }
+    if (!startups.length) return undefined;
+    const registry: RecommendedAddonRegistry = { nonce: this.nonce, cwd: join(dirname(this.root), "workspace"), sessionRoot: join(dirname(this.root), "agent/sessions"), startups: Object.freeze(startups) };
+    assertRecommendedAddonRegistry(registry, { provider: PROVIDER, model: MODEL, api: API, extensionPath: this.loaded(startups[0]!.sessionId).extensionPath });
+    return Object.freeze(registry);
+  }
+  recommendedAddonIndex(sessionId: string): number {
+    const registry = this.recommendedAddonsRegistry(); if (!registry) throw new Error("Recommended add-ons startup registry missing");
+    return recommendedAddonMember(registry, { provider: PROVIDER, model: MODEL, api: API, extensionPath: this.loaded(registry.startups[0]!.sessionId).extensionPath }, sessionId);
   }
   configureGithubReference(): void {
     this.write("github-reference-bootstrap.json", { version: 1, nonce: this.nonce, preset: "githubReference" });
@@ -660,8 +693,8 @@ export class ScriptedControl {
   }
   bind(sessionId: string, scenario: Scenario, role?: RoleName): Binding {
     this.admitSession(sessionId); if (!isScenario(scenario)) throw new Error("Unknown scenario");
-    if (role !== undefined && (!isRoleName(role) || isSessionDefaultsScenario(scenario))) throw new Error("Unknown finite role");
-    const value: Binding = Object.freeze({ version: 1, nonce: this.nonce, sessionId, scenario, name: isVisualScenario(scenario) ? visualName : isSessionDefaultsScenario(scenario) ? this.defaultsBindingName(sessionId, scenario) : isAttachmentScenario(scenario) && attachmentPlans[scenario].title ? "Current mock session" : role === undefined ? `Fixture ${scenario}` : roleNames[role], ...(role === undefined ? {} : { role }) });
+    if (role !== undefined && (!isRoleName(role) || isSessionDefaultsScenario(scenario) || scenario === "recommendedAddons")) throw new Error("Unknown finite role");
+    const value: Binding = Object.freeze({ version: 1, nonce: this.nonce, sessionId, scenario, name: scenario === "recommendedAddons" ? recommendedAddonName(this.recommendedAddonIndex(sessionId)) : isVisualScenario(scenario) ? visualName : isSessionDefaultsScenario(scenario) ? this.defaultsBindingName(sessionId, scenario) : isAttachmentScenario(scenario) && attachmentPlans[scenario].title ? "Current mock session" : role === undefined ? `Fixture ${scenario}` : roleNames[role], ...(role === undefined ? {} : { role }) });
     this.write(`${sessionId}.binding.json`, value); return value;
   }
   loaded(sessionId: string, extensionPath?: string): LoadedReceipt {
@@ -755,6 +788,14 @@ export class ScriptedControl {
   recordSessionDefaultsStartup(receipt: SessionDefaultsStartup): void {
     this.admitSession(receipt.sessionId); assertSessionDefaultsStartup(receipt, this.nonce);
     this.write(`${receipt.sessionId}.sdk-start.json`, receipt);
+    if (this.recommendedAddonsBootstrap()) {
+      const registry = this.recommendedAddonsRegistry(); const startups = [...(registry?.startups ?? []), receipt];
+      const candidate: RecommendedAddonRegistry = { nonce: this.nonce, cwd: join(dirname(this.root), "workspace"), sessionRoot: join(dirname(this.root), "agent/sessions"), startups };
+      assertRecommendedAddonRegistry(candidate, { provider: PROVIDER, model: MODEL, api: API, extensionPath: this.loaded(startups[0]!.sessionId).extensionPath });
+      this.write(`recommended-addons-${startups.length - 1}.json`, receipt);
+      if (startups.length > 1) this.bind(receipt.sessionId, "recommendedAddons"); // Genuine New membership before response/hello; no SDK rename here.
+      return;
+    }
     const visual = this.visualRegistry();
     if (visual) {
       if (visual.created) throw new Error("Only one actual visual New session permitted");
@@ -794,8 +835,8 @@ export class ScriptedControl {
   binding(sessionId: string): Binding {
     const value = this.read(`${this.admitSession(sessionId)}.binding.json`);
     if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || !isScenario(value.scenario)
-      || (value.role !== undefined && (!isRoleName(value.role) || isSessionDefaultsScenario(value.scenario))) || typeof value.name !== "string"
-      || value.name !== (isVisualScenario(value.scenario) ? visualName : isSessionDefaultsScenario(value.scenario) ? this.defaultsBindingName(sessionId, value.scenario) : isAttachmentScenario(value.scenario) && attachmentPlans[value.scenario].title ? "Current mock session" : value.role === undefined ? `Fixture ${value.scenario}` : roleNames[value.role as RoleName])) throw new Error("Invalid session binding");
+      || (value.role !== undefined && (!isRoleName(value.role) || isSessionDefaultsScenario(value.scenario) || value.scenario === "recommendedAddons")) || typeof value.name !== "string"
+      || value.name !== (value.scenario === "recommendedAddons" ? recommendedAddonName(this.recommendedAddonIndex(sessionId)) : isVisualScenario(value.scenario) ? visualName : isSessionDefaultsScenario(value.scenario) ? this.defaultsBindingName(sessionId, value.scenario) : isAttachmentScenario(value.scenario) && attachmentPlans[value.scenario].title ? "Current mock session" : value.role === undefined ? `Fixture ${value.scenario}` : roleNames[value.role as RoleName])) throw new Error("Invalid session binding");
     return Object.freeze({ version: 1, nonce: this.nonce, sessionId, scenario: value.scenario, name: value.name, ...(isRoleName(value.role) ? { role: value.role } : {}) });
   }
   quoteSources(sessionId: string): readonly QuoteSource[] {
@@ -871,6 +912,10 @@ export class ScriptedControl {
   }
   expectedInput(sessionId: string, request: number): string {
     const binding = this.binding(sessionId);
+    if (binding.scenario === "recommendedAddons") {
+      if (request !== 1) throw new Error("One recommended add-ons callback per prompted role");
+      return requiredRecommendedAddonTurn(this.recommendedAddonIndex(sessionId)).input;
+    }
     if (isSessionDefaultsScenario(binding.scenario)) {
       if (request !== 1) throw new Error("One defaults callback per prompted role");
       const registry = this.sessionDefaultsRegistry(); if (!registry) throw new Error("Missing defaults registry");
@@ -984,6 +1029,7 @@ export class ScriptedControl {
     sessionKey(sessionId); if (this.active.has(sessionId)) throw new Error("Overlapping fixture request");
     const binding = this.binding(sessionId); const request = this.next.get(sessionId) ?? 1;
     const maximum = maximumRequests(binding.scenario);
+    if (binding.scenario === "recommendedAddons") requiredRecommendedAddonTurn(this.recommendedAddonIndex(sessionId));
     if (binding.scenario === "retryErrors" && request > 1 && (!this.has(sessionId, request - 1, "error") || this.has(sessionId, request - 1, "done") || this.has(sessionId, request - 1, "aborted"))) throw new Error("Retry continuation lacks actual prior model error");
     if (request > maximum) throw new Error("Fixture ordinal exhausted");
     if (seededPlan(binding.scenario) && request === 2

@@ -462,6 +462,69 @@ export class ScriptedProviderPage {
     } };
   }
 
+  static async prepareRecommendedAddons(app: ScriptedProviderHostApp, page: Page): Promise<{
+    binding: Binding; drainAndVerify(sceneSessionIds: readonly string[]): Promise<void>;
+  }> {
+    const responses: Array<{ response: Response; sessionId: string }> = [];
+    const failures: unknown[] = [];
+    const limit = reportFamilyResponseLimit("html-artifact");
+    let overflow = false;
+    const candidate = (url: URL) => {
+      let path: string;
+      try { path = decodeURIComponent(url.pathname); } catch { return /\/api\/(?:session-artifacts|artifacts)\//.test(url.pathname); }
+      return /\/api\/(?:session-artifacts\/[^/]+|artifacts)\//.test(path) && /\.html$/i.test(path);
+    };
+    const validate = (binding: Binding, response: Response, sessionId: string) => {
+      if (!app.isRecommendedAddonsOwnedSession(binding, sessionId)
+        || !htmlArtifactRouteFacts(app.listenerReceipt.origin, sessionId, response.url()).routeMatches
+        || response.request().method() !== "GET" || response.status() !== 200
+        || (response.headers()["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() !== "text/html")
+        throw new Error("Recommended add-ons actual scoped HTML route/owner/headers refused");
+    };
+    const owner = await this.openWith(app, page, "visual", async () => {
+      const binding = await app.prepareRecommendedAddons();
+      return { binding, ownsAdditionalSession: id => app.isRecommendedAddonsOwnedSession(binding, id), beforeNavigate: async () => {
+        page.on("requestfailed", request => {
+          if (candidate(new URL(request.url()))) failures.push(new Error("Recommended add-ons selected HTML request failed"));
+        });
+        page.on("response", response => {
+          const url = new URL(response.url());
+          if (!candidate(url)) return;
+          if (responses.length >= limit) { overflow = true; return; }
+          const match = /^\/api\/session-artifacts\/([^/]+)\/preview\.html$/.exec(url.pathname);
+          const sessionId = match?.[1] ?? "";
+          try { validate(binding, response, sessionId); } catch (error) { failures.push(error); }
+          responses.push({ response, sessionId }); // No body join before all five scenes finish.
+        });
+      } };
+    }, false);
+    const check = () => {
+      if (overflow || owner.failures.length || failures.length) {
+        const errors = [...owner.failures, ...failures];
+        throw new AggregateError(errors,
+          `Recommended add-ons native HTML observation failed/bounded; owner=${owner.failures.length}; collector=${failures.length}; responses=${responses.length}; overflow=${overflow}`,
+          { cause: errors[0] });
+      }
+    };
+    return { binding: owner.binding, drainAndVerify: async sceneSessionIds => {
+      check();
+      await app.recommendedAddonsDrain(owner.binding, sceneSessionIds);
+      check();
+      if (!responses.length) throw new Error("Recommended add-ons missing positive actual HTML response");
+      for (const { response, sessionId } of responses) {
+        check(); validate(owner.binding, response, sessionId);
+        const bytes = await response.body();
+        check(); validate(owner.binding, response, sessionId);
+        assertHtmlArtifactResponse(app.listenerReceipt.origin, sessionId, {
+          policy: "ActualSessionScopedHtmlBody", method: response.request().method(), url: response.url(),
+          status: response.status(), mediaType: response.headers()["content-type"] ?? "", bytes,
+        });
+      }
+      check();
+      for (const { response, sessionId } of responses) validate(owner.binding, response, sessionId);
+    } };
+  }
+
   static async prepareVisual(app: ScriptedProviderHostApp, page: Page, kind: "mermaid" | "quote" | "queues"): Promise<{
     binding: Binding; bindNewSession(): Promise<void>; drainAndVerify(): Promise<void>;
   }> {
