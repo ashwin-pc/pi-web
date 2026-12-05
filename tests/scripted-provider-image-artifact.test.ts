@@ -9,7 +9,7 @@ describe("owned image artifact finite profile", () => {
   it("uses one exact plain-text profile and only request ordinal1", () => {
     expect(plans.imageArtifact).toBe(imageArtifactPlan);
     expect(Object.keys(plans).filter(isClosedCommandScenario).sort()).toEqual([
-      "audioArtifact", "collapsePaced", "customMessageCard", "galleryComposer", "galleryPanning", "galleryRetainedHtml", "githubReference", "htmlArtifact", "imageArtifact", "interleavingRead", "longReportArtifact", "minimalScrollAutomatic", "reportArtifact", "retryErrors", "runningTimerRead", "sanitizedPaced", "sessionDefaultsPin", "sessionDefaultsReuse", "thinkingCardAutomatic", "videoArtifact", "visualMermaid", "visualQueue", "visualQuote", "whitespaceReload", "whitespaceShell",
+      "audioArtifact", "collapsePaced", "customMessageCard", "galleryComposer", "galleryPanning", "galleryRetainedHtml", "githubReference", "htmlArtifact", "imageArtifact", "interleavingRead", "longReportArtifact", "minimalScrollAutomatic", "recommendedAddons", "reportArtifact", "retryErrors", "runningTimerRead", "sanitizedPaced", "sessionDefaultsPin", "sessionDefaultsReuse", "thinkingCardAutomatic", "videoArtifact", "visualMermaid", "visualQueue", "visualQuote", "whitespaceReload", "whitespaceShell",
     ]);
     for (const value of ["plain", "markdown", "unknown", "imageArtifactOther", "constructor", null, undefined, {}]) expect(isClosedCommandScenario(value)).toBe(false);
     // Eligibility does not substitute for the real per-session startup receipt.

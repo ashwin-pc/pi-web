@@ -1,4 +1,6 @@
 import { assertCustomMessageHistory } from "./scriptedProviderCustomMessage.js";
+import { recommendedAddonTurn, assertRecommendedAddonRegistry, type RecommendedAddonRegistry } from "./scriptedProviderRecommendedAddons.js";
+import { assertRecommendedAddonContributions, assertRecommendedAddonHistory, assertRecommendedAddonTree } from "./recommendedAddonsRuntime.js";
 import { assertGithubDescriptor, assertGithubUser, githubReferencePlan } from "./scriptedProviderGithubReference.js";
 import { sdkRetrySettings, retryErrorPlan, assertRetryAssistant, type SdkRuntimePreset } from "./scriptedProviderRetry.js";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
@@ -641,6 +643,7 @@ export class ScriptedProviderHostApp {
     for (const role of roles) mkdirSync(join(this.root, role), { mode: 0o700 });
     this.control = ScriptedControl.create(this.root, budget.workDeadline);
     if (runtimePreset === "githubReference") this.control.configureGithubReference();
+    if (runtimePreset === "recommendedAddons") this.control.configureRecommendedAddons();
     privateFile(join(this.root, "npm-user"), ""); privateFile(join(this.root, "npm-global"), "");
     privateFile(join(this.root, "gitconfig"), "[core]\n hooksPath = /dev/null\n fsmonitor = false\n");
     privateFile(join(this.root, "inert.cjs"), "// Owned inert CommonJS role; no ambient preload.\n");
@@ -911,6 +914,7 @@ export class ScriptedProviderHostApp {
   state(id: string): Promise<Record<string, unknown>> { return this.get(`/api/state?sessionId=${sessionKey(id)}`); }
   messages(id: string): Promise<Record<string, unknown>> { return this.get(`/api/messages?sessionId=${sessionKey(id)}`); }
   async create(scenario: Scenario, role?: RoleName): Promise<Binding> {
+    if (this.runtimePreset === "recommendedAddons" || scenario === "recommendedAddons") throw new Error("Recommended add-ons allocations must come from actual initial/public New startup");
     if (this.runtimePreset === "githubReference" || scenario === "githubReference") throw new Error("GitHub profile must use sole actual startup SDK root");
     if ((scenario === "retryErrors") !== (this.runtimePreset === "retryErrors")) throw new Error("SDK runtime preset/profile mismatch");
     if (this.owned.size >= 8) throw new Error("Owned fixture session bound exceeded");
@@ -920,6 +924,7 @@ export class ScriptedProviderHostApp {
   }
   /** Independently bind the sole startup SDK receipt, never a session-list/default guess. */
   async prepareInitial(scenario: Scenario, role?: RoleName): Promise<Binding> {
+    if ((scenario === "recommendedAddons") !== (this.runtimePreset === "recommendedAddons")) throw new Error("Recommended add-ons startup preset/profile mismatch");
     if ((scenario === "githubReference") !== (this.runtimePreset === "githubReference")) throw new Error("GitHub startup preset/profile mismatch");
     const loaded = this.control.loadedSessions();
     if (loaded.length !== 1 || this.control.attempts().length !== 0 || this.owned.size !== 1) throw new Error("Initial SDK root no longer sole/unprompted");
@@ -984,6 +989,59 @@ export class ScriptedProviderHostApp {
     }
     inspectImageArtifacts(join(this.root, "workspace"), this.roleRoot.uid, prepared.ownership, "visual");
   }
+  private recommendedAddonsPreparation?: Readonly<{ root: Binding; ownership: ImageArtifactOwnership }>;
+  async prepareRecommendedAddons(): Promise<Binding> {
+    if (this.runtimePreset !== "recommendedAddons" || this.recommendedAddonsPreparation) throw new Error("Recommended add-ons startup preset required once");
+    const root = await this.prepareInitial("recommendedAddons");
+    const ownership = prepareImageArtifacts(join(this.root, "workspace"), this.roleRoot.uid, "visual");
+    this.recommendedAddonsPreparation = Object.freeze({ root, ownership });
+    const registry = this.recommendedAddonsRegistry(root);
+    if (registry.startups.length !== 1 || this.control.attempts().length) throw new Error("Recommended add-ons starter must be sole/unprompted");
+    assertRecommendedAddonHistory(rows((await this.messages(root.sessionId)).messages), 0, { provider: PROVIDER, model: MODEL, api: API, tools: TOOLS });
+    return root;
+  }
+  private recommendedAddonsRegistry(root: Binding): RecommendedAddonRegistry {
+    const registry = this.control.recommendedAddonsRegistry(); const canonical = this.control.binding(root.sessionId);
+    if (!registry || this.runtimePreset !== "recommendedAddons" || root.scenario !== "recommendedAddons" || root.nonce !== this.control.nonce
+      || canonical.nonce !== root.nonce || canonical.scenario !== root.scenario || canonical.name !== root.name
+      || this.recommendedAddonsPreparation?.root !== root || registry.startups[0]?.sessionId !== root.sessionId) throw new Error("Recommended add-ons actual root authority refused");
+    assertRecommendedAddonRegistry(registry, { provider: PROVIDER, model: MODEL, api: API, extensionPath: this.extensionPath }); return registry;
+  }
+  isRecommendedAddonsOwnedSession(root: Binding, sessionId: string): boolean {
+    const registry = this.recommendedAddonsRegistry(root); const startup = registry.startups.find(row => row.sessionId === sessionId);
+    if (!startup) return false;
+    if (!this.control.has(sessionId, 1, "loaded") || this.control.loaded(sessionId).extensionPath !== startup.extensionPath) throw new Error("Recommended add-ons actual startup not loaded");
+    this.owned.add(sessionId); return true;
+  }
+  async recommendedAddonsDrain(root: Binding, sceneSessionIds: readonly string[]): Promise<void> {
+    const registry = this.recommendedAddonsRegistry(root); const loaded = this.control.loadedSessions();
+    if (registry.startups.length !== 6 || sceneSessionIds.length !== 5 || new Set(sceneSessionIds).size !== 5
+      || sceneSessionIds.some((id, index) => id !== registry.startups[index + 1]?.sessionId)
+      || loaded.length !== 6 || loaded.some(row => !registry.startups.some(startup => startup.sessionId === row.sessionId))) throw new Error("Recommended add-ons five actual New/SDK allocations disagree");
+    const prompted: string[] = [];
+    for (const [index, startup] of registry.startups.entries()) {
+      if (!this.isRecommendedAddonsOwnedSession(root, startup.sessionId)) throw new Error("Recommended add-ons unowned scene");
+      const turn = recommendedAddonTurn(index); const binding = this.control.binding(startup.sessionId);
+      if (turn) { prompted.push(startup.sessionId); await this.control.waitMarker(startup.sessionId, 1, "done"); }
+      await this.preflight(binding); const state = await this.idle(startup.sessionId, true); const queue = record(state.queue);
+      assertRecommendedAddonContributions(state.webContributions);
+      if (state.cwd !== registry.cwd || state.sessionFile !== startup.sessionFile || !Array.isArray(queue.steering) || queue.steering.length
+        || !Array.isArray(queue.followUp) || queue.followUp.length) throw new Error("Recommended add-ons actual file/cwd/queue identity refused");
+      const history = rows((await this.messages(startup.sessionId)).messages);
+      const count = assertRecommendedAddonHistory(history, index, { provider: PROVIDER, model: MODEL, api: API, tools: TOOLS });
+      const branch = rows((await this.get(`/api/messages?sessionId=${startup.sessionId}&scope=branch`)).messages);
+      assertRecommendedAddonHistory(branch, index, { provider: PROVIDER, model: MODEL, api: API, tools: TOOLS });
+      if (record(state.stats).conversationMessages !== count || branch.length !== history.length
+        || branch.some((row, ordinal) => row.entryId !== history[ordinal]?.entryId || row.parentEntryId !== history[ordinal]?.parentEntryId || JSON.stringify(row.raw) !== JSON.stringify(history[ordinal]?.raw))) throw new Error("Recommended add-ons raw/projected SDK persistence disagreement");
+      assertRecommendedAddonTree(startup.sessionId, history, await this.get(`/api/session/tree?sessionId=${startup.sessionId}`), index);
+      if (this.control.has(startup.sessionId, 1, "input") !== !!turn || this.control.has(startup.sessionId, 1, "request") !== !!turn
+        || this.control.has(startup.sessionId, 1, "context") !== !!turn || this.control.has(startup.sessionId, 1, "done") !== !!turn
+        || this.control.has(startup.sessionId, 2, "input") || this.control.has(startup.sessionId, 1, "error") || this.control.has(startup.sessionId, 1, "aborted")) throw new Error("Recommended add-ons empty/prompted actual admission refused");
+    }
+    const attempts = this.control.attempts();
+    if (prompted.length !== 2 || attempts.length !== 2 || attempts.some((attempt, index) => attempt.attempt !== index + 1 || attempt.sessionId !== prompted[index] || attempt.admitted !== 1 || attempt.outcome !== "done")) throw new Error("Recommended add-ons exact two actual callbacks refused");
+    inspectImageArtifacts(join(this.root, "workspace"), this.roleRoot.uid, this.recommendedAddonsPreparation!.ownership, "visual");
+  }
   async prepareSessionDefaults(scenario: SessionDefaultsScenario): Promise<Binding> {
     if (!isSessionDefaultsScenario(scenario)) throw new Error("Unknown defaults case");
     const root = await this.prepareInitial(scenario); // real named root; metadata, not invented conversation
@@ -1008,6 +1066,10 @@ export class ScriptedProviderHostApp {
   }
   /** Teardown may register startup-proven app sessions even when a UI assertion failed before hello. */
   syncSessionDefaultsOwnership(): void {
+    if (this.recommendedAddonsPreparation) {
+      const root = this.recommendedAddonsPreparation.root;
+      for (const startup of this.recommendedAddonsRegistry(root).startups) this.isRecommendedAddonsOwnedSession(root, startup.sessionId);
+    }
     const visual = this.control.visualRegistry();
     if (visual && this.visualPreparation) for (const startup of [visual.root, ...(visual.created ? [visual.created] : [])]) this.isVisualOwnedSession(this.visualPreparation.root, startup.sessionId);
     const registry = this.control.sessionDefaultsRegistry(); if (!registry) return;
