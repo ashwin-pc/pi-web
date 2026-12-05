@@ -125,7 +125,9 @@ jobs:
     name: SDK website Linux baseline creation candidates (not comparison)
     if: github.event.pull_request.number == 300
     needs: sdk-api-linux
-    runs-on: ubuntu-latest
+    # Playwright 1.59.1 does not support Ubuntu 26.04 (ubuntu-latest).
+    # Keep the temporary native browser capture on its supported Ubuntu release.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
