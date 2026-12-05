@@ -5,6 +5,7 @@
     "incremental": false
   },
   "include": [
+    "../.github/sdk-website-linux-capture.config.ts",
     "fixtures/scripted-model-provider.ts",
     "fixtures/scriptedProviderControl.ts",
     "fixtures/scriptedProviderHostApp.ts",
