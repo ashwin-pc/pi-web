@@ -8,7 +8,7 @@ import { seedSessionUiState } from "./sessionUiState.js";
 
 import { isMarkdownScenario, type MarkdownScenario } from "../../fixtures/scriptedProviderMarkdown.js";
 
-import { isRevealScenario, assertRevealMappedEvents, type RevealScenario } from "../../fixtures/scriptedProviderReveal.js";
+import { isRevealScenario, assertRevealMappedEvents, type RevealScenario, type ControlledRevealKind } from "../../fixtures/scriptedProviderReveal.js";
 
 import { attachmentPlans, isAttachmentScenario, type AttachmentBrowserScenario } from "../../fixtures/scriptedProviderAttachments.js";
 import { isNextFourScenario, nextFourChunks, sanitizedMappedEvent, assertSanitizedMappedEvents, assertRunningTimerObservations, type RunningTimerRefresh, type NextFourScenario } from "../../fixtures/scriptedProviderNextFour.js";
@@ -747,6 +747,67 @@ export class ScriptedProviderPage {
     } };
   }
 
+  static async prepareControlledReveal(app: ScriptedProviderHostApp, page: Page, kind: ControlledRevealKind): Promise<{
+    binding: Binding; start(): Promise<void>; release(phase: "model" | "finish"): Promise<void>; drainAndVerify(): Promise<void>;
+  }> {
+    let verifyReceive: (() => void) | undefined;
+    const lifecycle: unknown[] = [];
+    const failures: unknown[] = [];
+    const owner = await this.openWith(app, page, "reset-only", async () => {
+      const binding = await app.prepareControlledReveal(kind);
+      if (!isRevealScenario(binding.scenario)) throw new Error("Unknown controlled reveal profile");
+      const scenario = binding.scenario;
+      return { binding, beforeNavigate: async current => {
+        verifyReceive = current.observeReveal(scenario); // Existing assistant-only eight-event projection.
+        page.on("websocket", socket => {
+          const url = new URL(socket.url());
+          if (url.origin.replace(/^ws/, "http") !== app.listenerReceipt.origin || url.pathname !== "/ws") return;
+          socket.on("framereceived", frame => {
+            try {
+              const text = typeof frame.payload === "string" ? frame.payload : frame.payload.toString("utf8");
+              if (text.length > 128 * 1024) throw new Error("Controlled reveal native frame bound");
+              const wire = record(JSON.parse(text));
+              if (wire.type !== "agent_event" || wire.sessionId !== binding.sessionId) return;
+              const event = record(wire.event);
+              const user = (event.type === "message_start" || event.type === "message_end") && record(event.message).role === "user";
+              if (!user && event.type !== "agent_start" && event.type !== "agent_end" && event.type !== "agent_settled") return;
+              if (lifecycle.length >= 5) throw new Error("Controlled reveal user/lifecycle projection bound");
+              lifecycle.push(wire); // Native user frames are retained, never intercepted or suppressed.
+            } catch (cause) { failures.push(cause); }
+          });
+        });
+      } };
+    }, false);
+    return { binding: owner.binding,
+      start: () => app.startControlledReveal(owner.binding),
+      release: phase => app.releaseControlledReveal(owner.binding, phase),
+      drainAndVerify: async () => {
+        await app.controlledRevealDrain(owner.binding);
+        if (!verifyReceive) throw new Error("Missing controlled reveal native receive observation");
+        if (failures.length) throw new AggregateError(failures, "Controlled reveal native lifecycle observation failed", { cause: failures[0] });
+        verifyReceive();
+        const events = lifecycle.map(value => record(record(value).event));
+        const one = (type: string) => {
+          const matches = events.filter(event => event.type === type);
+          if (matches.length !== 1) throw new Error("Controlled reveal native lifecycle cardinality refused");
+          return matches[0]!;
+        };
+        const start = one("agent_start"), end = one("agent_end"), settled = one("agent_settled");
+        const userStart = one("message_start"), userEnd = one("message_end");
+        for (const event of [userStart, userEnd]) {
+          const message = record(event.message);
+          const content = message.content;
+          if (message.role !== "user" || (typeof content === "string" ? content !== "streaming reveal fixture"
+            : JSON.stringify(content) !== JSON.stringify([{ type: "text", text: "streaming reveal fixture" }])))
+            throw new Error("Controlled reveal actual user content refused");
+        }
+        if (lifecycle.length !== 5 || events.indexOf(userStart) >= events.indexOf(userEnd)
+          || events.indexOf(start) >= events.indexOf(end) || events.indexOf(end) >= events.indexOf(settled)
+          || end.willRetry !== false || end.aborted !== false) throw new Error("Controlled reveal native user/settlement order refused");
+      },
+    };
+  }
+
   static async openReveal(app: ScriptedProviderHostApp, page: Page, scenario: RevealScenario): Promise<{
     owner: ScriptedProviderPage; binding: Binding; drainAndVerify(): Promise<void>;
   }> {
@@ -780,11 +841,11 @@ export class ScriptedProviderPage {
             received.push({ type: "message_end", role: "assistant", content: message.content, stopReason: message.stopReason });
           }
           if (received.length > 8) throw new Error("Finite reveal receive bound");
-        } catch { this.failures.push(new Error("Actual reveal mapped receive observation failed")); }
+        } catch (cause) { this.failures.push(new Error("Actual reveal mapped receive observation failed", { cause })); }
       });
     });
     // Read-only actual frames; no clock, interception, producer release or replacement event.
-    return () => { if (this.failures.length) throw new AggregateError(this.failures, "Reveal browser observation failed"); assertRevealMappedEvents(scenario, received); };
+    return () => { if (this.failures.length) throw new AggregateError(this.failures, "Reveal browser observation failed", { cause: this.failures[0] }); assertRevealMappedEvents(scenario, received); };
   }
 
   static async openProviderError(app: ScriptedProviderHostApp, page: Page, density: "compact" | "comfortable"): Promise<{

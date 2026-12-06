@@ -17,7 +17,7 @@ import { isGalleryScenario, galleryContextReply, galleryReplyText } from "./scri
 import { isVisualScenario, visualInputs, visualInitialDelay, assertVisualContext } from "./scriptedProviderVisual.js";
 import { isMarkdownScenario, streamingMarkdownFixtureBlocks, markdownRead, markdownToolCallId, markdownChunks, markdownChunkDelay, markdownBoundaryDelay, assertBuiltinReadTools, assertMarkdownReadCall, assertMarkdownReadPhase } from "./scriptedProviderMarkdown.js";
 
-import { isRevealScenario, revealPlans, revealFinal, revealChunk } from "./scriptedProviderReveal.js";
+import { isRevealScenario, isControlledRevealScenario, revealPlans, revealFinal, revealChunk, assertControlledRevealMessages } from "./scriptedProviderReveal.js";
 import { artifactPlan, isArtifactScenario, assertArtifactContext, assertArtifactInput, assertImageArtifactSystem, inspectImageArtifacts } from "./scriptedProviderImageArtifact.js";
 import { isSessionDefaultsScenario, sessionDefaultsMember, sessionDefaultsInput, assertSessionDefaultsName, assertSessionDefaultsContext } from "./scriptedProviderSessionDefaults.js";
 import { isNextFourScenario, nextFourRead, nextFourText, nextFourChunks, nextFourChunkDelay, nextFourInteractionPause, nextFourReadDelay, nextFourToolCallId, assertNextFourReadCall, assertNextFourReadPhase, assertNextFourContext, assertNextFourInput, assertNextFourSignal, assertEmptyPublicCommands } from "./scriptedProviderNextFour.js";
@@ -122,6 +122,7 @@ export function assertGenericMarkdownContext(messages: TranscriptContext["messag
     : content.length !== 1 || content[0]?.type !== "text" || content[0].text !== plans.markdown.input) throw new Error("Wrong generic markdown user input");
 }
 export function assertRevealContext(messages: TranscriptContext["messages"], scenario: Scenario, request: number): void {
+  if (isControlledRevealScenario(scenario)) messages.filter(item => item.role === "system").forEach(assertImageArtifactSystem);
   const turns = messages.filter(item => item.role !== "system"); const user = turns[0];
   if (!isRevealScenario(scenario) || request !== 1 || turns.length !== 1 || user?.role !== "user") throw new Error("Unexpected finite reveal context");
   const content = user.content;
@@ -323,7 +324,14 @@ export function makeScriptedStream(control: ScriptedControl) {
           control.mark(sessionId, 1, "context");
         }
         if (binding.scenario === "markdown") { assertGenericMarkdownContext(context.messages, request); control.mark(sessionId, 1, "context"); }
-        if (isRevealScenario(binding.scenario)) { assertRevealContext(context.messages, binding.scenario, request); control.mark(sessionId, 1, "context"); }
+        if (isRevealScenario(binding.scenario)) {
+          assertRevealContext(context.messages, binding.scenario, request);
+          if (isControlledRevealScenario(binding.scenario)) {
+            assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
+            if (options?.maxRetries !== 0) throw new Error("Controlled reveal provider retries must remain disabled");
+          }
+          control.mark(sessionId, 1, "context");
+        }
         if (binding.scenario === "providerErrorTree" || isMessageActionsScenario(binding.scenario)) {
           assertTreeProfileContext(context.messages, binding.scenario, request);
           if (request === 2) {
@@ -469,10 +477,17 @@ export function makeScriptedStream(control: ScriptedControl) {
           stream.push({ type: "text_start", contentIndex: 0, partial: output });
           for (let index = 0; index < revealPlans[binding.scenario].chunks.length; index++) {
             checkSignal(options?.signal); control.remaining();
-            const chunk = revealChunk(binding.scenario, index); block.text += chunk.text;
-            stream.push({ type: "text_delta", contentIndex: 0, delta: chunk.text, partial: output });
-            // Fixed AUTOMATIC original wait, including final delta -> text_end. No browser handshake.
-            await markdownWait(chunk.wait, control, options?.signal);
+            const delta = revealPlans[binding.scenario].chunks[index]!; block.text += delta;
+            stream.push({ type: "text_delta", contentIndex: 0, delta, partial: output });
+            if (isControlledRevealScenario(binding.scenario)) {
+              // ACK means model publication, never a DOM observation or fabricated SDK event.
+              control.mark(sessionId, 1, index === 0 ? "prefix" : "reveal-continuation");
+              await control.waitGate(sessionId, 1, index === 0 ? "model" : "finish", options?.signal);
+              checkSignal(options?.signal);
+            } else {
+              // Original automatic profiles keep every original wait unchanged.
+              await markdownWait(revealChunk(binding.scenario, index).wait, control, options?.signal);
+            }
           }
           stream.push({ type: "text_end", contentIndex: 0, content: block.text, partial: output }); textOpen = false;
           output.stopReason = "stop";
@@ -583,6 +598,13 @@ export function fixtureInputGuard(
     assertFixtureModel(ctx.model);
     const binding = control.binding(id);
     if (event.images?.length) return { action: "handled" };
+    if (isControlledRevealScenario(binding.scenario)) {
+      if (binding.role !== "current" || pi.getSessionName() !== binding.name || ctx.cwd !== join(dirname(control.root), "workspace")
+        || event.source !== "interactive" || event.streamingBehavior !== undefined || event.text !== revealPlans[binding.scenario].input
+        || !ctx.isIdle() || control.busy(id) || control.has(id, 1, "input")) return { action: "handled" };
+      assertFixtureTools(pi.getActiveTools()); assertEmptyPublicCommands(pi.getCommands?.()); control.requireStartupCommands(id);
+      control.mark(id, 1, "input"); return { action: "continue" };
+    }
     if (binding.scenario === "websiteStory") {
       if (binding.role !== "current" || control.websiteStoryStartups()[0]?.sessionId !== id || pi.getSessionName() !== websiteNames.current
         || ctx.cwd !== join(dirname(control.root), "workspace") || event.source !== "interactive" || event.streamingBehavior !== undefined
@@ -752,6 +774,13 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
   });
   pi.on("agent_end", (event, ctx) => {
     const id = ctx.sessionManager.getSessionId(); const binding = control.binding(id);
+    if (isControlledRevealScenario(binding.scenario)) {
+      assertFixtureModel(ctx.model); assertFixtureTools(pi.getActiveTools()); assertEmptyPublicCommands(pi.getCommands?.()); control.requireStartupCommands(id);
+      if (binding.role !== "current" || pi.getSessionName() !== binding.name || ctx.cwd !== join(dirname(control.root), "workspace")
+        || !control.has(id, 1, "input") || !control.has(id, 1, "context") || !control.has(id, 1, "reveal-continuation") || !control.has(id, 1, "done")) throw new Error("Controlled reveal actual SDK end phase refused");
+      assertControlledRevealMessages(event.messages, binding.scenario, { provider: PROVIDER, model: MODEL, api: API });
+      control.mark(id, 1, "reveal-sdk-ended"); return; // Read-only actual SDK lifecycle receipt; no new hook.
+    }
     if (binding.scenario === "retryErrors") {
       assertFixtureModel(ctx.model); assertFixtureTools(pi.getActiveTools()); control.requireStartupCommands(id);
       if (pi.getSessionName() !== binding.name || ctx.cwd !== join(dirname(control.root), "workspace") || !control.has(id, 1, "input")) throw new Error("Retry SDK read receipt ownership refused");

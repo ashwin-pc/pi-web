@@ -16,7 +16,7 @@ import WebSocket from "ws";
 import { dirname, isAbsolute, join } from "node:path";
 import { setImmediate as nextImmediate } from "node:timers/promises";
 import { artifactPlan, type ArtifactScenario, prepareImageArtifacts, inspectImageArtifacts, assertImageArtifactSystem, type ImageArtifactOwnership } from "./scriptedProviderImageArtifact.js";
-import { isRevealScenario, revealPlans, revealFinal } from "./scriptedProviderReveal.js";
+import { isRevealScenario, isControlledRevealScenario, controlledRevealScenario, assertControlledRevealMessages, assertControlledRevealTree, revealPlans, revealFinal, type ControlledRevealKind, type ControlledRevealPhase, type ControlledRevealScenario } from "./scriptedProviderReveal.js";
 import { isMarkdownScenario, markdownRead, markdownToolCallId, streamingMarkdownFixtureBlocks, type MarkdownScenario } from "./scriptedProviderMarkdown.js";
 import { isNextFourScenario, nextFourPlans, nextFourRead, nextFourText, nextFourToolCallId, assertNextFourResourceClosure, type NextFourScenario } from "./scriptedProviderNextFour.js";
 import { assertSessionDefaultsStartup, isSessionDefaultsScenario, sessionDefaultsPlans, sessionDefaultsMember, assertSessionDefaultsName, assertSessionDefaultsResponse, assertSessionDefaultsHistory, type SessionDefaultsScenario, type SessionDefaultsRegistry } from "./scriptedProviderSessionDefaults.js";
@@ -1340,6 +1340,63 @@ export class ScriptedProviderHostApp {
       const response = await fetch(`${this.listenerReceipt.origin}/api/session-artifacts/${binding.sessionId}/report.md`, { headers: { ...this.browserHeaders }, signal: AbortSignal.timeout(this.remainingWork()) });
       if (response.status !== 200 || await response.text() !== attachmentReport) throw new Error("Actual owned report serving/source mismatch");
     }
+  }
+  private controlledRevealBinding?: Binding;
+  /** Non-navigating and unprompted: the original browser producer-start owns admission. */
+  async prepareControlledReveal(kind: ControlledRevealKind): Promise<Binding> {
+    if (this.runtimePreset !== "standard" || this.controlledRevealBinding) throw new Error("Controlled reveal requires one ordinary startup preparation");
+    const binding = await this.prepareInitial(controlledRevealScenario(kind), "current");
+    this.controlledRevealBinding = binding; this.controlledRevealOwner(binding);
+    const history = rows((await this.messages(binding.sessionId)).messages);
+    if (history.some(row => row.role !== "system") || this.control.attempts().length || this.control.has(binding.sessionId, 1, "input")) throw new Error("Controlled reveal must begin genuinely empty");
+    history.forEach(row => assertImageArtifactSystem(row.raw)); return binding;
+  }
+  private controlledRevealOwner(binding: Binding): ControlledRevealScenario {
+    const canonical = this.control.binding(binding.sessionId); const loaded = this.control.loadedSessions();
+    if (this.runtimePreset !== "standard" || this.controlledRevealBinding !== binding || !isControlledRevealScenario(binding.scenario)
+      || binding.role !== "current" || binding.nonce !== this.control.nonce || canonical.nonce !== binding.nonce || canonical.scenario !== binding.scenario
+      || canonical.role !== binding.role || canonical.name !== binding.name || this.owned.size !== 1 || !this.owned.has(binding.sessionId)
+      || loaded.length !== 1 || loaded[0]?.sessionId !== binding.sessionId) throw new Error("Controlled reveal actual sole current binding refused");
+    const startup = this.control.read(`${sessionKey(binding.sessionId)}.sdk-start.json`); assertSessionDefaultsStartup(startup, this.control.nonce);
+    if (startup.sessionId !== binding.sessionId || startup.reason !== "startup" || startup.previousSessionFile !== null || startup.observedName !== null
+      || startup.cwd !== join(this.root, "workspace") || !startup.sessionFile?.startsWith(`${join(this.root, "agent/sessions")}/`)
+      || startup.provider !== PROVIDER || startup.model !== MODEL || startup.api !== API || startup.extensionPath !== this.extensionPath) throw new Error("Controlled reveal actual SDK startup provenance refused");
+    return binding.scenario;
+  }
+  async startControlledReveal(binding: Binding): Promise<void> {
+    try {
+      this.controlledRevealOwner(binding);
+      if (this.control.attempts().length || this.control.has(binding.sessionId, 1, "input")) throw new Error("Controlled reveal cannot start twice");
+      const admitted = await this.prompt(binding);
+      if (admitted.ok !== true || admitted.admission !== "confirmed") throw new Error("Controlled reveal genuine user admission not confirmed");
+      await this.control.waitMarker(binding.sessionId, 1, "prefix"); // ACK actual model publication, never DOM readiness.
+    } catch (error) { throw new AggregateError([error], "Controlled reveal start failed"); }
+  }
+  async releaseControlledReveal(binding: Binding, phase: ControlledRevealPhase): Promise<void> {
+    try {
+      this.controlledRevealOwner(binding);
+      if (phase !== "model" && phase !== "finish") throw new Error("Controlled reveal unknown publication phase");
+      this.control.release(binding.sessionId, 1, phase);
+      if (phase === "model") await this.control.waitMarker(binding.sessionId, 1, "reveal-continuation");
+    } catch (error) { throw new AggregateError([error], "Controlled reveal publication release failed"); }
+  }
+  async controlledRevealDrain(binding: Binding): Promise<void> {
+    try {
+      const scenario = this.controlledRevealOwner(binding);
+      await this.revealDrain(binding); // Canonical one-input/one-callback reveal provenance/queue/history proof.
+      await this.control.waitMarker(binding.sessionId, 1, "reveal-sdk-ended");
+      const history = rows((await this.messages(binding.sessionId)).messages);
+      const branch = rows((await this.get(`/api/messages?sessionId=${binding.sessionId}&scope=branch`)).messages);
+      const identity = { provider: PROVIDER, model: MODEL, api: API };
+      assertControlledRevealMessages(history.map(row => row.raw), scenario, identity);
+      assertControlledRevealMessages(branch.map(row => row.raw), scenario, identity);
+      if (history.length !== branch.length || branch.some((row, index) => row.entryId !== history[index]?.entryId || row.parentEntryId !== history[index]?.parentEntryId || JSON.stringify(row.raw) !== JSON.stringify(history[index]?.raw))) throw new Error("Controlled reveal raw/projected SDK history disagrees");
+      assertControlledRevealTree(binding.sessionId, history, await this.get(`/api/session/tree?sessionId=${binding.sessionId}`));
+      const state = await this.idle(binding.sessionId, true); const startup = this.control.read(`${binding.sessionId}.sdk-start.json`); assertSessionDefaultsStartup(startup, this.control.nonce);
+      if (state.cwd !== startup.cwd || state.sessionFile !== startup.sessionFile || record(state.stats).conversationMessages !== history.length
+        || !this.control.has(binding.sessionId, 1, "prefix") || !this.control.has(binding.sessionId, 1, "reveal-continuation")
+        || this.control.has(binding.sessionId, 2, "input") || this.control.has(binding.sessionId, 2, "request")) throw new Error("Controlled reveal native file/count/publication evidence refused");
+    } catch (error) { throw new AggregateError([error], "Controlled reveal native drain failed"); }
   }
   async revealDrain(binding: Binding): Promise<void> {
     if (!isRevealScenario(binding.scenario)) throw new Error("Not a finite reveal profile");
