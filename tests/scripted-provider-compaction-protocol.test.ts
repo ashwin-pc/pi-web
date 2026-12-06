@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { estimateTokens, findCutPoint, type SessionEntry } from "@earendil-works/pi-coding-agent";
-import type { TranscriptContext, AssistantMessage } from "@earendil-works/pi-ai";
+import { normalizeContext, type TranscriptContext, type AssistantMessage } from "@earendil-works/pi-ai";
 import { compactionPlans, isCompactionScenario, summaryReadIndexes, summaryReadPath, summaryReadText, summaryReadCallId, summaryReadIndex, summaryReadMarker, assertSummaryReadCall, assertSummaryReadResult, summaryOrdinal, summaryInput, summaryOutput, assertSummaryProof, matchesSummaryContext, assertSummaryRoutingHistory, nativeSummarySystem, nativeTurnPrefixInstructions, nativeBranchInstructions, fixtureEstimatedUsage, type SummaryProof } from "./fixtures/scriptedProviderCompaction.js";
 import { inputForRequest, maximumRequests, requestOrdinalForScenario, isClosedCommandScenario, API, MODEL, PROVIDER } from "./fixtures/scriptedProviderControl.js";
 import { sdkRetrySettings } from "./fixtures/scriptedProviderRetry.js";
@@ -55,14 +55,14 @@ describe("approved finite native compaction/branch summary protocol ROOTLESS", (
       conversationSha256: createHash("sha256").update(conversation).digest("hex"), conversationBytes: Buffer.byteLength(conversation), entryIds: ["user", "assistant"] };
     expect(() => assertSummaryProof(proof, "unit-nonce", sid, "branchSummaryRetry")).not.toThrow();
     for (const bad of [{ ...proof, nonce: "foreign" }, { ...proof, ownerSessionId: "foreign" }, { ...proof, source: "invented" }, { ...proof, mode: "turn-prefix" }, { ...proof, tokensBefore: 0 }, { ...proof, entryIds: ["same", "same"] }, { ...proof, extra: "unbounded" }]) expect(() => assertSummaryProof(bad, "unit-nonce", sid, "branchSummaryRetry")).toThrow();
-    const context = (body: string, instructions: string): TranscriptContext => ({ messages: [{ role: "system", content: nativeSummarySystem, timestamp: 0 }, { role: "user", content: [{ type: "text", text: `<conversation>\n${body}\n</conversation>\n\n${instructions}` }], timestamp: 1 }] });
+    const context = (body: string, instructions: string): TranscriptContext => normalizeContext({ messages: [{ role: "system", content: nativeSummarySystem, timestamp: 0 }, { role: "user", content: [{ type: "text", text: `<conversation>\n${body}\n</conversation>\n\n${instructions}` }], timestamp: 1 }] });
     expect(matchesSummaryContext(context(conversation, nativeBranchInstructions), proof)).toBe(true);
     expect(matchesSummaryContext(context(conversation + " ", nativeBranchInstructions), proof)).toBe(false);
     expect(matchesSummaryContext(context(conversation, nativeBranchInstructions + " "), proof)).toBe(false);
     expect(matchesSummaryContext(context(conversation, nativeTurnPrefixInstructions), proof)).toBe(false);
-    expect(matchesSummaryContext({ messages: context(conversation, nativeBranchInstructions).messages.slice(1) }, proof)).toBe(false);
+    expect(matchesSummaryContext(normalizeContext({ messages: context(conversation, nativeBranchInstructions).messages.slice(1) }), proof)).toBe(false);
     const prefixProof: SummaryProof = { ...proof, scenario: "compactionSummary", mode: "turn-prefix", tokensBefore: 24576 };
-    const prefixContext: TranscriptContext = { messages: [{ role: "system", content: nativeSummarySystem, timestamp: 0 }, { role: "user", content: [{ type: "text", text: `# Conversation\n${conversation}\n\n# Instructions\n${nativeTurnPrefixInstructions}` }], timestamp: 1 }] };
+    const prefixContext = normalizeContext({ messages: [{ role: "system", content: nativeSummarySystem, timestamp: 0 }, { role: "user", content: [{ type: "text", text: `# Conversation\n${conversation}\n\n# Instructions\n${nativeTurnPrefixInstructions}` }], timestamp: 1 }] });
     expect(matchesSummaryContext(prefixContext, prefixProof)).toBe(true);
     expect(matchesSummaryContext(context(conversation, nativeTurnPrefixInstructions), prefixProof)).toBe(false);
   });
@@ -76,7 +76,7 @@ describe("approved finite native compaction/branch summary protocol ROOTLESS", (
     expect(() => assertSummaryRoutingHistory(sid, sid, [started])).toThrow();
   });
   it("derives fixture usage from public SDK estimates rather than choosing a UI count", () => {
-    const context: TranscriptContext = { messages: [{ role: "user", content: [{ type: "text", text: "actual fixture data" }], timestamp: 1 }] };
+    const context = normalizeContext({ messages: [{ role: "user", content: [{ type: "text", text: "actual fixture data" }], timestamp: 1 }] });
     const output = assistant([{ type: "text", text: "actual fixture reply" }]); const usage = fixtureEstimatedUsage(context, output);
     expect(usage.input).toBe(context.messages.reduce((sum, message) => sum + estimateTokens(message), 0)); expect(usage.output).toBe(estimateTokens(output));
     expect(usage.totalTokens).toBe(usage.input + usage.output); expect(usage.totalTokens).toBeGreaterThan(0);

@@ -981,7 +981,7 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
       const index = assertSummaryReadCall(id, event.toolCallId, event.toolName, event.input);
       if (binding.scenario === "branchSummaryRetry" || binding.role !== "current" || ctx.cwd !== join(dirname(control.root), "workspace") || pi.getSessionName() !== binding.name
         || !control.has(id, 1, "input") || !control.has(id, 1, "done") || !control.has(id, 1, summaryReadMarker(index, "start"))) throw new Error("Summary actual read phase refused");
-      assertFixtureModel(ctx.model); assertBuiltinReadTools(pi.getActiveTools(), pi.getAllTools()); inspectSummaryFiles(ctx.cwd, control.identity.uid, id);
+      assertFixtureModel(ctx.model); assertBuiltinReadTools(pi.getActiveTools(), pi.getAllTools?.() ?? []); inspectSummaryFiles(ctx.cwd, control.identity.uid, id);
       control.mark(id, 1, summaryReadMarker(index, "admitted")); return;
     }
     if (binding.scenario === "websiteStory") {
