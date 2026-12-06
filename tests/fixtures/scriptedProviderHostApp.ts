@@ -17,7 +17,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { setImmediate as nextImmediate } from "node:timers/promises";
 import { artifactPlan, type ArtifactScenario, prepareImageArtifacts, inspectImageArtifacts, assertImageArtifactSystem, type ImageArtifactOwnership } from "./scriptedProviderImageArtifact.js";
 import { isRevealScenario, isControlledRevealScenario, controlledRevealScenario, assertControlledRevealMessages, assertControlledRevealTree, revealPlans, revealFinal, type ControlledRevealKind, type ControlledRevealPhase, type ControlledRevealScenario } from "./scriptedProviderReveal.js";
-import { isMarkdownScenario, markdownRead, markdownToolCallId, streamingMarkdownFixtureBlocks, type MarkdownScenario } from "./scriptedProviderMarkdown.js";
+import { isMarkdownScenario, markdownRead, markdownToolCallId, streamingMarkdownFixtureBlocks, benchmarkTrial, markdownResponse, type MarkdownScenario } from "./scriptedProviderMarkdown.js";
 import { isNextFourScenario, nextFourPlans, nextFourRead, nextFourText, nextFourToolCallId, assertNextFourResourceClosure, type NextFourScenario } from "./scriptedProviderNextFour.js";
 import { assertSessionDefaultsStartup, isSessionDefaultsScenario, sessionDefaultsPlans, sessionDefaultsMember, assertSessionDefaultsName, assertSessionDefaultsResponse, assertSessionDefaultsHistory, type SessionDefaultsScenario, type SessionDefaultsRegistry } from "./scriptedProviderSessionDefaults.js";
 import { attachmentPlans, isAttachmentScenario, attachmentBytes, attachmentReport, attachmentReportOutput, assertAttachmentDescriptor, type AttachmentBrowserScenario } from "./scriptedProviderAttachments.js";
@@ -1825,8 +1825,85 @@ export class ScriptedProviderHostApp {
     }
   }
   private markdownFile?: { readonly dev: number; readonly ino: number; readonly uid: number };
+  private benchmarkState?: { readonly sessionId: string; readonly metadataLeaf: string; completed: number; readonly retained: Set<string> };
+  async prepareMarkdownBenchmark(): Promise<Binding> {
+    if (this.benchmarkState || this.markdownFile) throw new Error("One benchmark session owner only");
+    const binding = await this.prepareInitial("markdownBenchmark");
+    this.markdownFile = this.prepareOwnedReadFile(markdownRead); this.verifyMarkdownFile();
+    const initial = rows((await this.messages(binding.sessionId)).messages);
+    initial.filter(item => item.role === "system").forEach(item => assertImageArtifactSystem(item.raw));
+    if (initial.some(item => item.role !== "system") || this.control.attempts().length) throw new Error("Benchmark must have no warmup conversation/callback");
+    const tree = await this.get(`/api/session/tree?sessionId=${binding.sessionId}`); const nodes = rows(tree.nodes);
+    const leaf = nodes.find(item => item.id === tree.leafId);
+    if (tree.sessionId !== binding.sessionId || !leaf || typeof leaf.id !== "string" || !/^[a-zA-Z0-9-]{1,128}$/.test(leaf.id)
+      || !["model_change", "thinking_level_change", "session_info"].includes(String(leaf.type)) || !leaf.isCurrentLeaf
+      || nodes.some(item => item.type === "message" && item.role !== "system" || item.type === "compaction" || item.type === "branch_summary" || item.type === "custom_message")) throw new Error("Expected real pre-conversation metadata leaf");
+    this.benchmarkState = { sessionId: binding.sessionId, metadataLeaf: leaf.id, completed: 0, retained: new Set(nodes.map(item => String(item.id))) };
+    return binding;
+  }
+  async markdownBenchmarkReset(binding: Binding, trial: number): Promise<void> {
+    const state = this.requireBenchmark(binding); benchmarkTrial(trial * 2 + 1);
+    if (state.completed !== trial || this.control.attempts().length !== trial * 2) throw new Error("Benchmark reset trial accounting refused");
+    await this.request("/api/session/tree/navigate", { sessionId: binding.sessionId, targetId: state.metadataLeaf, summarize: false });
+    const tree = await this.get(`/api/session/tree?sessionId=${binding.sessionId}`); const nodes = rows(tree.nodes);
+    if (tree.sessionId !== binding.sessionId || tree.leafId !== state.metadataLeaf || [...state.retained].some(id => !nodes.some(item => item.id === id))) throw new Error("Real benchmark branch reset lost metadata/prior branches");
+    const active = rows((await this.messages(binding.sessionId)).messages);
+    active.filter(item => item.role === "system").forEach(item => assertImageArtifactSystem(item.raw));
+    if (nodes.some(item => item.isOnActivePath && (item.type === "message" && item.role !== "system" || ["compaction", "branch_summary", "custom_message"].includes(String(item.type))))
+      || active.some(item => item.role !== "system")) throw new Error("Benchmark active conversation not empty after real navigation");
+    const current = await this.state(binding.sessionId); const queue = record(current.queue);
+    if (current.isStreaming !== false || current.isRetrying !== false || current.isCompacting !== false || !Array.isArray(queue.steering) || !Array.isArray(queue.followUp) || queue.steering.length || queue.followUp.length) throw new Error("Benchmark reset runtime/queue not idle");
+  }
+  private requireBenchmark(binding: Binding) {
+    const state = this.benchmarkState; const canonical = this.control.binding(binding.sessionId); const loaded = this.control.loaded(binding.sessionId);
+    if (!state || state.sessionId !== binding.sessionId || binding.scenario !== "markdownBenchmark" || canonical.scenario !== binding.scenario || canonical.nonce !== binding.nonce || canonical.name !== binding.name
+      || loaded.provider !== PROVIDER || loaded.model !== MODEL || loaded.api !== API || loaded.extensionPath !== this.extensionPath) throw new Error("Benchmark actual source/model/nonce owner mismatch");
+    this.verifyMarkdownFile(); return state;
+  }
+  async markdownBenchmarkTrialProof(binding: Binding, trial: number): Promise<void> {
+    const state = this.requireBenchmark(binding); const plan = benchmarkTrial(trial * 2 + 1); const last = plan.first + 1;
+    if (state.completed !== trial) throw new Error("Benchmark proof order refused");
+    await this.control.waitMarker(binding.sessionId, last, "done"); const runtime = await this.idle(binding.sessionId, true); const queue = record(runtime.queue);
+    if (!Array.isArray(queue.steering) || !Array.isArray(queue.followUp) || queue.steering.length || queue.followUp.length) throw new Error("Benchmark natural queues not empty");
+    const attempts = this.control.attempts();
+    if (attempts.length !== last || attempts.some((item, index) => item.sessionId !== binding.sessionId || item.admitted !== index + 1 || item.outcome !== "done")) throw new Error("Benchmark must have two natural successful callbacks per UI user");
+    for (const request of [plan.first, last]) {
+      for (const marker of ["context", "done"] as const) if (!this.control.has(binding.sessionId, request, marker)) throw new Error("Benchmark genuine context/completion receipt missing");
+      for (const marker of ["error", "aborted", "held"] as const) if (this.control.has(binding.sessionId, request, marker)) throw new Error("Benchmark transport held/failed");
+    }
+    if (!this.control.has(binding.sessionId, plan.first, "input") || this.control.has(binding.sessionId, last, "input")) throw new Error("Benchmark must have exactly one actual admitted UI input per trial");
+    for (const marker of ["sdk-tool-start", "read-admitted", "read-boundary", "sdk-tool-end"] as const) if (!this.control.has(binding.sessionId, plan.first, marker)) throw new Error("Benchmark real builtin read lifecycle missing");
+    const all = rows((await this.messages(binding.sessionId)).messages); all.filter(item => item.role === "system").forEach(item => assertImageArtifactSystem(item.raw));
+    const messages = all.filter(item => item.role !== "system"); const raw = messages.map(item => record(item.raw));
+    if (messages.map(item => item.role).join(",") !== "user,assistant,toolResult,assistant" || JSON.stringify(raw[0]?.content) !== JSON.stringify([{ type: "text", text: plan.input }])) throw new Error("Benchmark actual current branch conversation refused");
+    const call = { type: "toolCall", id: markdownToolCallId(binding.sessionId), name: "read", arguments: { path: markdownRead.path } };
+    for (const [index, request] of [[1, plan.first], [3, last]] as const) {
+      const item = raw[index]; const content = [{ type: "text", text: markdownResponse("markdownBenchmark", request) }, ...(index === 1 ? [call] : [])];
+      if (item?.provider !== PROVIDER || item.model !== MODEL || item.api !== API || item.stopReason !== (index === 1 ? "toolUse" : "stop") || JSON.stringify(item.content) !== JSON.stringify(content)) throw new Error("Benchmark real assistant source/content mismatch");
+    }
+    if (raw[2]?.toolName !== "read" || raw[2].toolCallId !== call.id || raw[2].isError !== false || JSON.stringify(raw[2].content) !== JSON.stringify([{ type: "text", text: markdownRead.contents }])) throw new Error("Benchmark real builtin read result mismatch");
+    const tree = await this.get(`/api/session/tree?sessionId=${binding.sessionId}`); const nodes = rows(tree.nodes); const ids = messages.map(item => item.entryId);
+    if (tree.sessionId !== binding.sessionId || new Set(ids).size !== 4 || ids.some(id => typeof id !== "string" || !/^[a-zA-Z0-9-]{1,128}$/.test(id)) || tree.leafId !== ids[3]
+      || [...state.retained].some(id => !nodes.some(item => item.id === id))) throw new Error("Benchmark actual entry/retained-branch identities refused");
+    for (let index = 0; index < ids.length; index++) {
+      const node = nodes.find(item => item.id === ids[index]);
+      if (!node || !node.isOnActivePath || index > 0 && node.parentId !== ids[index - 1]) throw new Error("Benchmark actual source tree chain refused");
+    }
+    let parent = nodes.find(item => item.id === ids[0])?.parentId; const seen = new Set<string>();
+    while (parent !== state.metadataLeaf) {
+      if (typeof parent !== "string" || seen.has(parent)) throw new Error("Benchmark source metadata ancestry missing"); seen.add(parent);
+      const node = nodes.find(item => item.id === parent);
+      if (!node || node.type === "message" && node.role !== "system" || ["compaction", "branch_summary", "custom_message"].includes(String(node.type))) throw new Error("Benchmark unrequested ancestor conversation"); parent = node.parentId;
+    }
+    for (const node of nodes) state.retained.add(String(node.id)); state.completed++;
+  }
+  async markdownBenchmarkFinalProof(binding: Binding, trials: number): Promise<void> {
+    const state = this.requireBenchmark(binding);
+    if (state.completed !== trials || this.control.attempts().length !== trials * 2) throw new Error("Benchmark final exact trial/callback count refused");
+    await this.preflight(binding); await this.verifyMinimalWorkers(binding);
+  }
   async prepareMarkdown(scenario: MarkdownScenario): Promise<Binding> {
-    if (!isMarkdownScenario(scenario) || this.markdownFile || !this.rootMatches()) throw new Error("Owned Markdown preparation refused");
+    if (!isMarkdownScenario(scenario) || scenario === "markdownBenchmark" || this.markdownFile || !this.rootMatches()) throw new Error("Owned seeded Markdown preparation refused");
     const binding = await this.create(scenario);
     const workspace = join(this.root, "workspace"); const src = join(workspace, "src");
     mkdirSync(src, { mode: 0o700 }); // Exclusive fixed child; never adopt an existing directory.
@@ -1866,7 +1943,7 @@ export class ScriptedProviderHostApp {
     } finally { closeSync(fd); }
   }
   async markdownDrain(binding: Binding): Promise<void> {
-    if (!isMarkdownScenario(binding.scenario)) throw new Error("Not a finite rich Markdown plan");
+    if (!isMarkdownScenario(binding.scenario) || binding.scenario === "markdownBenchmark") throw new Error("Not a finite seeded rich Markdown plan");
     await this.control.waitMarker(binding.sessionId, 3, "done"); await this.preflight(binding);
     const state = await this.idle(binding.sessionId, true); this.verifyMarkdownFile();
     const queue = record(state.queue);
@@ -2116,7 +2193,7 @@ export class ScriptedProviderHostApp {
     const active = tools.activeNames;
     const minimal = binding.scenario === "minimalScrollAutomatic";
     const nextRead = minimal ? nextFourRead("interleavingRead") : isNextFourScenario(binding.scenario) ? nextFourRead(binding.scenario) : undefined;
-    const expectedTools = binding.scenario === "websiteStory" ? ["read", "write"] : ((isMarkdownScenario(binding.scenario) || minimal) && this.control.has(id, 2, "input")) || (!minimal && nextRead && this.control.has(id, 1, "input")) ? ["read"] : [...TOOLS];
+    const expectedTools = binding.scenario === "websiteStory" ? ["read", "write"] : ((isMarkdownScenario(binding.scenario) || minimal) && this.control.has(id, binding.scenario === "markdownBenchmark" ? 1 : 2, "input")) || (!minimal && nextRead && this.control.has(id, 1, "input")) ? ["read"] : [...TOOLS];
     if (context.sessionId !== id || !Array.isArray(active) || active.length !== expectedTools.length || !expectedTools.every(tool => active.includes(tool))) throw new Error([
       fixtureMismatch("Actual active tools count", expectedTools.length, Array.isArray(active) ? active.length : -1),
       fixtureMismatch("Actual active tools membership", true, Array.isArray(active) && expectedTools.every(tool => active.includes(tool))),
@@ -2127,7 +2204,7 @@ export class ScriptedProviderHostApp {
       const entries = rows(tools.configured).filter(tool => tool.name === name);
       if (entries.length !== 1 || record(entries[0]?.sourceInfo).source !== "builtin" || record(entries[0]?.sourceInfo).path !== `<builtin:${name}>`) throw new Error("Website native builtin HTTP provenance refused");
     }
-    if ((isMarkdownScenario(binding.scenario) && this.control.has(id, 2, "input")) || nextRead) {
+    if ((isMarkdownScenario(binding.scenario) && this.control.has(id, binding.scenario === "markdownBenchmark" ? 1 : 2, "input")) || nextRead) {
       const read = rows(tools.configured).filter(tool => tool.name === "read");
       if (read.length !== 1 || record(read[0]?.sourceInfo).source !== "builtin" || record(read[0]?.sourceInfo).path !== "<builtin:read>") throw new Error("Actual builtin read provenance mismatch");
     }

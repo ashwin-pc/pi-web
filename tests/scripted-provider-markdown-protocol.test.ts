@@ -134,7 +134,7 @@ describe("finite rich Markdown protocol ROOTLESS (no owners, tools or SDK runs)"
     expect(() => assertMarkdownReadCall("markdownCorePaced", id, "read", "call-streaming-benchmark", { path: markdownRead.path })).toThrow();
   });
   it("validates seed/body/actual-tool-result continuation without a fabricated third user", () => {
-    for (const scenario of Object.keys(markdownPlans) as Array<keyof typeof markdownPlans>) for (const request of [1, 2, 3]) {
+    for (const scenario of (Object.keys(markdownPlans) as Array<keyof typeof markdownPlans>).filter(scenario => scenario !== "markdownBenchmark")) for (const request of [1, 2, 3]) {
       expect(() => assertMarkdownContext(context(request, scenario), request, scenario, id)).not.toThrow();
     }
   });

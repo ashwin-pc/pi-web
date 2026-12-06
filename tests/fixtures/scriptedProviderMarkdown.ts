@@ -1,3 +1,5 @@
+import type { Binding } from "./scriptedProviderControl.js";
+
 /** Finite data copied byte-for-byte from server/mock.ts's non-stress rich fixture. */
 export const streamingMarkdownFixtureBlocks = Object.freeze([
   [
@@ -23,20 +25,57 @@ export const streamingMarkdownFixtureBlocks = Object.freeze([
 export const markdownPlans = Object.freeze({
   markdownCorePaced: Object.freeze({ input: "streaming markdown benchmark paced ", wireInput: "streaming markdown benchmark paced", bursty: false }),
   markdownCoreBursty: Object.freeze({ input: "streaming markdown benchmark bursty ", wireInput: "streaming markdown benchmark bursty", bursty: true }),
+  markdownBenchmark: Object.freeze({ input: "streaming markdown benchmark paced ", wireInput: "streaming markdown benchmark paced", bursty: false }),
   markdownSelectionPaced: Object.freeze({ input: "streaming markdown benchmark paced", wireInput: "streaming markdown benchmark paced", bursty: false }),
 });
 export type MarkdownScenario = keyof typeof markdownPlans;
+/** User-approved observer allowance ONLY for the actual closed benchmark binding.
+ * Same finite ceiling is applied independently to decoded UTF16 units and UTF8 bytes.
+ * No caller maximum, env/URL switch or new Control/prototype capability field. */
+export const markdownFrameBounds = Object.freeze({ ordinary: 131072, benchmark: 262144 } as const);
+export function markdownFrameBound(binding: Readonly<Binding>): 131072 | 262144 {
+  return binding.scenario === "markdownBenchmark" ? markdownFrameBounds.benchmark : markdownFrameBounds.ordinary;
+}
 export function isMarkdownScenario(value: unknown): value is MarkdownScenario { return typeof value === "string" && Object.hasOwn(markdownPlans, value); }
 export const markdownRead = Object.freeze({ path: "src/demo.ts", contents: "benchmark reference contents" });
+export function benchmarkTrial(request: number): { trial: number; first: number; block: 0 | 1; bursty: boolean; input: string } {
+  if (!Number.isSafeInteger(request) || request < 1 || request > 64) throw new Error("Benchmark actual callback cap64 exceeded");
+  const trial = Math.floor((request - 1) / 2); const bursty = Math.floor(trial / 2) % 2 === 1;
+  return { trial, first: trial * 2 + 1, block: (request % 2 === 1 ? 0 : 1), bursty,
+    input: `streaming markdown benchmark ${bursty ? "bursty large stress" : "paced"}` };
+}
+/** Exact original stress data; pure transport data, never imported from server/mock. */
+export const benchmarkStressBlocks = Object.freeze((() => {
+  const prose = Array.from({ length: 320 }, (_, index) => `Stress paragraph ${index + 1} carries realistic prose about rendering, reconciliation, layout, and responsiveness. It includes deterministic value ${index * 31}, **emphasis**, and a [late reference][stress-ref].`).join("\n\n");
+  const code = Array.from({ length: 900 }, (_, index) => `const benchmarkValue${index} = ${index} * 31;`).join("\n");
+  const table = Array.from({ length: 420 }, (_, index) => `| Row ${index + 1} | ${index * 7} | deterministic table payload |`).join("\n");
+  return [
+    `${streamingMarkdownFixtureBlocks[0]}\n\n## Large prose stress\n\n${prose}\n\n[stress-ref]: https://example.com/stress\n`,
+    `${streamingMarkdownFixtureBlocks[1]}\n\n## Large code and table stress\n\n\`\`\`ts\n${code}\n\`\`\`\n\n| Entry | Value | Note |\n|---|---:|---|\n${table}\n`,
+  ] as const;
+})());
+export const benchmarkWidths = Object.freeze([97, 211, 53, 389, 144, 610] as const);
+export function markdownResponse(scenario: MarkdownScenario, request: number): string {
+  if (scenario === "markdownBenchmark") { const trial = benchmarkTrial(request); return (trial.bursty ? benchmarkStressBlocks : streamingMarkdownFixtureBlocks)[trial.block]; }
+  if (request !== 2 && request !== 3) throw new Error("Invalid Markdown body response ordinal");
+  return streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1];
+}
 export const markdownWidths = Object.freeze([1, 2, 5, 3, 13, 8, 21, 34, 7, 55] as const);
-const chunks = streamingMarkdownFixtureBlocks.map(text => {
+function splitMarkdown(text: string, widths: readonly number[]): readonly string[] {
   const values: string[] = [];
   for (let offset = 0, index = 0; offset < text.length; index++) {
-    const width = markdownWidths[index % markdownWidths.length]!;
+    const width = widths[index % widths.length]!;
     values.push(text.slice(offset, offset + width)); offset += width;
   }
   return Object.freeze(values);
-});
+}
+const chunks = streamingMarkdownFixtureBlocks.map(text => splitMarkdown(text, markdownWidths));
+const stressChunks = benchmarkStressBlocks.map(text => splitMarkdown(text, benchmarkWidths));
+export function markdownResponseChunks(scenario: MarkdownScenario, request: number): readonly string[] {
+  if (scenario !== "markdownBenchmark") return markdownChunks(request === 2 ? 0 : 1);
+  const trial = benchmarkTrial(request);
+  return trial.bursty ? stressChunks[trial.block]! : chunks[trial.block]!;
+}
 export function markdownChunks(block: number): readonly string[] {
   if (block !== 0 && block !== 1) throw new Error("Invalid finite Markdown block");
   return chunks[block]!;
@@ -45,9 +84,15 @@ export function markdownChunkDelay(scenario: MarkdownScenario, block: number, in
   if (!isMarkdownScenario(scenario) || !Number.isSafeInteger(index) || index < 0 || index >= markdownChunks(block).length) throw new Error("Invalid finite Markdown chunk");
   return markdownPlans[scenario].bursty ? (index + 1) % 24 === 0 ? 12 : 0 : 4;
 }
-export function markdownBoundaryDelay(scenario: MarkdownScenario): number {
+export function markdownResponseDelay(scenario: MarkdownScenario, request: number, index: number): number {
+  if (scenario !== "markdownBenchmark") return markdownChunkDelay(scenario, request === 2 ? 0 : 1, index);
+  const trial = benchmarkTrial(request);
+  if (!Number.isSafeInteger(index) || index < 0 || index >= markdownResponseChunks(scenario, request).length) throw new Error("Invalid finite benchmark chunk index");
+  return trial.bursty ? (index + 1) % 24 === 0 ? 12 : 0 : 4;
+}
+export function markdownBoundaryDelay(scenario: MarkdownScenario, request = 2): number {
   if (!isMarkdownScenario(scenario)) throw new Error("Invalid finite Markdown profile");
-  return markdownPlans[scenario].bursty ? 12 : 40;
+  return (scenario === "markdownBenchmark" ? benchmarkTrial(request).bursty : markdownPlans[scenario].bursty) ? 12 : 40;
 }
 function object(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null && !Array.isArray(value); }
 export function markdownToolCallId(sessionId: string): string {
