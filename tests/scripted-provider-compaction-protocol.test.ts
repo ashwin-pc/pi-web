@@ -5,6 +5,8 @@ import { normalizeContext, type TranscriptContext, type AssistantMessage } from 
 import { compactionPlans, isCompactionScenario, summaryReadIndexes, summaryReadPath, summaryReadText, summaryReadCallId, summaryReadIndex, summaryReadMarker, assertSummaryReadCall, assertSummaryReadResult, summaryOrdinal, summaryInput, summaryOutput, assertSummaryProof, matchesSummaryContext, assertSummaryRoutingHistory, nativeSummarySystem, nativeTurnPrefixInstructions, nativeBranchInstructions, fixtureEstimatedUsage, type SummaryProof } from "./fixtures/scriptedProviderCompaction.js";
 import { inputForRequest, maximumRequests, requestOrdinalForScenario, isClosedCommandScenario, API, MODEL, PROVIDER } from "./fixtures/scriptedProviderControl.js";
 import { sdkRetrySettings } from "./fixtures/scriptedProviderRetry.js";
+import { branchMessages } from "../server/session/referenceTools.js";
+import { simplifyMessage } from "../server/session/projection.js";
 
 // ROOTLESS protocol/data tests. Synthetic values below are schema examples, NOT SDK sessions, actual entries, callbacks or migration evidence.
 const sid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
@@ -65,6 +67,13 @@ describe("approved finite native compaction/branch summary protocol ROOTLESS", (
     const prefixContext = normalizeContext({ messages: [{ role: "system", content: nativeSummarySystem, timestamp: 0 }, { role: "user", content: [{ type: "text", text: `# Conversation\n${conversation}\n\n# Instructions\n${nativeTurnPrefixInstructions}` }], timestamp: 1 }] });
     expect(matchesSummaryContext(prefixContext, prefixProof)).toBe(true);
     expect(matchesSummaryContext(context(conversation, nativeTurnPrefixInstructions), prefixProof)).toBe(false);
+  });
+  it("distinguishes raw branch message scope from SDK-projected summary history", () => {
+    const entry = { type: "branch_summary", id: "summary-entry", parentId: "target", fromId: "from", summary: "Synthetic schema example", timestamp: "1970-01-01T00:00:00.001Z" };
+    expect(branchMessages([entry])).toEqual([]); // That endpoint deliberately projects only stored message/custom-message entries.
+    const projected = simplifyMessage({ role: "branchSummary", summary: entry.summary, fromId: entry.fromId, timestamp: 1 }, { entryId: entry.id, parentEntryId: entry.parentId });
+    expect(projected?.raw).toEqual({ role: "branchSummary", summary: entry.summary, fromId: entry.fromId, timestamp: 1 });
+    expect(projected?.entryId).toBe(entry.id); expect(projected?.parentEntryId).toBe(entry.parentId);
   });
   it("keeps native routing and owner IDs separate, allowing only errors-to-retry within one operation", () => {
     const route = "aaaaaaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee"; const started = { sessionId: route, outcome: "started" };
