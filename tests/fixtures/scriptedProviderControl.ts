@@ -13,7 +13,7 @@ import { attachmentFence, serializeAttachmentMarkup, type QuoteReplyMessageAttac
 import { galleryPlans, isGalleryScenario, galleryInput, assertGalleryAdmission, assertGalleryUpload, galleryUploadBytes, type GalleryScenario, type GalleryInputReceipt, type GalleryReplyReceipt, type GalleryReply } from "./scriptedProviderGallery.js";
 import { visualInputs, visualName, visualQueuedInputs, isVisualScenario, assertVisualRegistry, type VisualScenario, type VisualPlan, type VisualRegistry } from "./scriptedProviderVisual.js";
 import { artifactPlans, artifactPlan, isArtifactScenario, type ArtifactScenario } from "./scriptedProviderImageArtifact.js";
-import { isMarkdownScenario, markdownPlans, streamingMarkdownFixtureBlocks } from "./scriptedProviderMarkdown.js";
+import { isMarkdownScenario, markdownPlans, streamingMarkdownFixtureBlocks, benchmarkTrial } from "./scriptedProviderMarkdown.js";
 import { isNextFourScenario, nextFourPlans, nextFourRequest, assertNextFourStartupCommands } from "./scriptedProviderNextFour.js";
 import { sessionDefaultsPlans, isSessionDefaultsScenario, sessionDefaultsName, sessionDefaultsInput, assertSessionDefaultsStartup, assertSessionDefaultsRegistry, assertSessionDefaultsJoins, sessionDefaultsMember, defaultsObject, type SessionDefaultsScenario, type SessionDefaultsPlan, type SessionDefaultsStartup, type SessionDefaultsAllocation, type SessionDefaultsRegistry, type SessionDefaultsJoin } from "./scriptedProviderSessionDefaults.js";
 
@@ -139,16 +139,17 @@ export const plans = Object.freeze({
   revealSplitFamily: Object.freeze({ input: revealPlans.revealSplitFamily.input, final: revealFinal("revealSplitFamily") }),
   revealSplitSurrogate: Object.freeze({ input: revealPlans.revealSplitSurrogate.input, final: revealFinal("revealSplitSurrogate") }),
   revealSettledSelection: Object.freeze({ input: revealPlans.revealSettledSelection.input, final: revealFinal("revealSettledSelection") }),
+  markdownBenchmark: Object.freeze({ input: markdownPlans.markdownBenchmark.input, final: streamingMarkdownFixtureBlocks[1] }),
   markdownCorePaced: Object.freeze({ input: markdownPlans.markdownCorePaced.input, final: streamingMarkdownFixtureBlocks[1] }),
   markdownCoreBursty: Object.freeze({ input: markdownPlans.markdownCoreBursty.input, final: streamingMarkdownFixtureBlocks[1] }),
   markdownSelectionPaced: Object.freeze({ input: markdownPlans.markdownSelectionPaced.input, final: streamingMarkdownFixtureBlocks[1] }),
   markdownAdjacent: Object.freeze({ input: "streaming markdown adjacent indexes", final: "## Adjacent block zero\n\nFirst independent buffer.\n\n## Adjacent block one\n\nSecond independent buffer." }),
 });
 export type Scenario = keyof typeof plans;
-export type ClosedCommandScenario = ControlledRevealScenario | "websiteStory" | "recommendedAddons" | "githubReference" | "retryErrors" | "minimalScrollAutomatic" | "thinkingCardAutomatic" | "apiEventApproved" | "customMessageCard" | GalleryScenario | VisualScenario | ArtifactScenario | keyof typeof nextFourPlans | SessionDefaultsScenario;
+export type ClosedCommandScenario = ControlledRevealScenario | "websiteStory" | "recommendedAddons" | "githubReference" | "retryErrors" | "minimalScrollAutomatic" | "thinkingCardAutomatic" | "markdownBenchmark" | "apiEventApproved" | "customMessageCard" | GalleryScenario | VisualScenario | ArtifactScenario | keyof typeof nextFourPlans | SessionDefaultsScenario;
 /** Eligibility only; every eligible profile still requires the actual startup receipt and public closure. */
 export function isClosedCommandScenario(value: unknown): value is ClosedCommandScenario {
-  return isControlledRevealScenario(value) || value === "websiteStory" || value === "recommendedAddons" || value === "githubReference" || value === "retryErrors" || value === "minimalScrollAutomatic" || value === "thinkingCardAutomatic" || value === "apiEventApproved" || value === "customMessageCard" || isGalleryScenario(value) || isVisualScenario(value) || isArtifactScenario(value) || isNextFourScenario(value) || isSessionDefaultsScenario(value);
+  return isControlledRevealScenario(value) || value === "websiteStory" || value === "recommendedAddons" || value === "githubReference" || value === "retryErrors" || value === "minimalScrollAutomatic" || value === "thinkingCardAutomatic" || value === "markdownBenchmark" || value === "apiEventApproved" || value === "customMessageCard" || isGalleryScenario(value) || isVisualScenario(value) || isArtifactScenario(value) || isNextFourScenario(value) || isSessionDefaultsScenario(value);
 }
 export type MessageActionsScenario = "messageRerun" | "messageContinue";
 export function isMessageActionsScenario(value: unknown): value is MessageActionsScenario { return value === "messageRerun" || value === "messageContinue"; }
@@ -224,6 +225,7 @@ export function seededPlan(scenario: Scenario): SeededPlan | undefined {
   return undefined;
 }
 export function inputForRequest(scenario: Scenario, request: number): string {
+  if (scenario === "markdownBenchmark") return benchmarkTrial(request).input;
   if (scenario === "apiEventApproved") { if (request !== 1) throw new Error("One approved API event input only"); return plans.apiEventApproved.input; }
   if (scenario === "recommendedAddons") throw new Error("Recommended add-ons input requires actual startup role");
   if (scenario === "githubReference") { if (request !== 1) throw new Error("One GitHub reference callback only"); return githubReferencePlan.input; }
@@ -287,6 +289,7 @@ export function sessionKey(value: string): string {
 export function isScenario(value: unknown): value is Scenario { return typeof value === "string" && Object.hasOwn(plans, value); }
 function object(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null && !Array.isArray(value); }
 export function maximumRequests(scenario: Scenario): number {
+  if (scenario === "markdownBenchmark") return 64;
   if (scenario === "websiteStory") return 2;
   if (scenario === "retryErrors") return retryErrorPlan.callbacks;
   return scenario === "minimalScrollAutomatic" ? 3 : isGalleryScenario(scenario) ? 2 : scenario === "visualQueue" ? 3 : isNextFourScenario(scenario) ? nextFourPlans[scenario].requests : isAttachmentScenario(scenario) ? attachmentPlans[scenario].requests : isMarkdownScenario(scenario) ? 3 : isQueueScenario(scenario) ? queuePlans[scenario].inputs.length + 1 : isQuoteScenario(scenario) ? quotePlans[scenario].requests
@@ -294,6 +297,7 @@ export function maximumRequests(scenario: Scenario): number {
 }
 export function requestOrdinalForScenario(scenario: Scenario, request: number): number {
   if (isControlledRevealScenario(scenario)) { if (request !== 1) throw new Error("Controlled reveal has one callback ordinal"); return request; }
+  if (scenario === "markdownBenchmark") { benchmarkTrial(request); return request; }
   if (scenario === "recommendedAddons") { if (request !== 1) throw new Error("One recommended add-ons role ordinal only"); return request; }
   if (scenario === "githubReference") { if (request !== 1) throw new Error("One GitHub reference ordinal only"); return request; }
   if (scenario === "retryErrors") return retryOrdinal(request);
@@ -956,6 +960,14 @@ export class ScriptedControl {
     this.write(`${sessionId}.attachment-input-${request}.json`, { version: 1, nonce: this.nonce, sessionId, request, text, mode: mode === "steer" ? "steer" : "idle", ...(file && physical ? { file, physical } : {}) });
     this.mark(sessionId, request, "input");
   }
+  benchmarkFirst(sessionId: string, next = false): number {
+    if (this.binding(sessionId).scenario !== "markdownBenchmark") throw new Error("Not the finite benchmark owner");
+    let first = 1;
+    while (first <= 63 && this.has(sessionId, first, "input")) first += 2;
+    const current = next ? first : first - 2;
+    benchmarkTrial(current); if (current % 2 !== 1) throw new Error("Benchmark first callback required");
+    return current;
+  }
   expectedInput(sessionId: string, request: number): string {
     const binding = this.binding(sessionId);
     if (binding.scenario === "recommendedAddons") {
@@ -1079,6 +1091,11 @@ export class ScriptedControl {
     if (binding.scenario === "recommendedAddons") requiredRecommendedAddonTurn(this.recommendedAddonIndex(sessionId));
     if (binding.scenario === "retryErrors" && request > 1 && (!this.has(sessionId, request - 1, "error") || this.has(sessionId, request - 1, "done") || this.has(sessionId, request - 1, "aborted"))) throw new Error("Retry continuation lacks actual prior model error");
     if (request > maximum) throw new Error("Fixture ordinal exhausted");
+    if (binding.scenario === "markdownBenchmark") {
+      const trial = benchmarkTrial(request);
+      if (!this.has(sessionId, trial.first, "input") || (request > 1 && (!this.has(sessionId, request - 1, "done") || this.has(sessionId, request - 1, "error") || this.has(sessionId, request - 1, "aborted")))
+        || (trial.block === 1 && !this.has(sessionId, trial.first, "sdk-tool-end"))) throw new Error("Benchmark natural input/read continuation not admitted");
+    }
     if (seededPlan(binding.scenario) && request === 2
       && (!this.has(sessionId, 1, "done") || !this.has(sessionId, 2, "input")
         || this.has(sessionId, 1, "error") || this.has(sessionId, 1, "aborted"))) throw new Error("Routing seed incomplete/unadmitted followup");
