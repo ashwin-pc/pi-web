@@ -29,6 +29,11 @@ export function assertSessionDefaultsStartup(value: unknown, nonce: string): ass
     || ![value.provider, value.model, value.api].every(item => typeof item === "string" && item.length > 0 && item.length <= 128)) throw new Error("Invalid actual defaults startup receipt");
   defaultsId(value.sessionId);
 }
+export function defaultsBindingName(registry: SessionDefaultsRegistry | undefined, sessionId: string, scenario: SessionDefaultsScenario): string {
+  if (!registry) return sessionDefaultsName(scenario, 0); // sole initial root, configured before UI
+  if (registry.plan.scenario !== scenario) throw new Error("Wrong defaults case");
+  return sessionDefaultsName(scenario, sessionDefaultsMember(registry, sessionId).index);
+}
 export function sessionDefaultsName(scenario: SessionDefaultsScenario, index: number): string {
   if (!isSessionDefaultsScenario(scenario) || !Number.isSafeInteger(index) || index < 0 || index > sessionDefaultsPlans[scenario].allocations) throw new Error("Invalid defaults role index");
   return index === 0 ? "Current mock session" : `Fixture ${scenario} role ${index}`;

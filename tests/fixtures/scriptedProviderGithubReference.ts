@@ -1,8 +1,15 @@
+import type { ScriptedControlQueryView } from "./scriptedProviderControl.js";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import type { PiWebUi } from "../../src/extensions.js";
 import { serializeAttachmentMarkup } from "../../server/shared/attachments.js";
 import { assertImageArtifactSystem } from "./scriptedProviderImageArtifact.js";
 
+export function githubReferenceBootstrap(control: ScriptedControlQueryView): boolean {
+  control.assertRoot(); if (!existsSync(join(control.root, "github-reference-bootstrap.json"))) return false;
+  assertGithubBootstrap(control.read("github-reference-bootstrap.json"), control.nonce); return true;
+}
 export const githubReference = Object.freeze({ type: "reference" as const, id: "github:ashwin-pc/pi-web:issue:123", label: "GitHub issue #123", title: "Fix the mobile composer", reference: { provider: "github" as const, repository: "ashwin-pc/pi-web", resource: "issue" as const, number: 123, url: "https://github.com/ashwin-pc/pi-web/issues/123" } });
 export const githubPrompt = "Please implement this.";
 export const githubReferencePlan = Object.freeze({ input: serializeAttachmentMarkup(githubPrompt, [githubReference]), final: "Reference received." });

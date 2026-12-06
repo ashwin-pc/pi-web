@@ -1,12 +1,36 @@
+import type { ScriptedControlQueryView } from "./scriptedProviderControl.js";
+import { githubReferenceBootstrap } from "./scriptedProviderGithubReference.js";
 import { createHash } from "node:crypto";
 import type { ToolCall } from "@earendil-works/pi-ai";
-import { constants, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { constants, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { websiteStoryPlan as plan } from "./scriptedProviderWebsiteStory.js";
 import { assertImageArtifactIdentity, assertImageArtifactSystem, type ImageArtifactIdentity } from "./scriptedProviderImageArtifact.js";
 import { assertSessionDefaultsStartup, type SessionDefaultsStartup } from "./scriptedProviderSessionDefaults.js";
 import { assertBuiltinReadTools } from "./scriptedProviderMarkdown.js";
 
+export function websiteStoryBootstrap(control: ScriptedControlQueryView): boolean {
+  control.assertRoot(); if (!existsSync(join(control.root, "website-bootstrap.json"))) return false;
+  assertWebsiteBootstrap(control.read("website-bootstrap.json"), control.nonce);
+  if (githubReferenceBootstrap(control) || control.recommendedAddonsBootstrap()) throw new Error("Website conflicting finite startup presets"); return true;
+}
+export function websiteStoryStartups(control: ScriptedControlQueryView): readonly SessionDefaultsStartup[] {
+  if (!websiteStoryBootstrap(control)) throw new Error("Website startup preset missing");
+  const rows: SessionDefaultsStartup[] = [];
+  for (let index = 0; index < 2; index++) {
+    const key = `website-startup-${index}.json`; control.assertRoot(); if (!existsSync(join(control.root, key))) continue;
+    const row = control.read(key); assertSessionDefaultsStartup(row, control.nonce);
+    if (rows.length !== index || JSON.stringify(row) !== JSON.stringify(control.read(`${row.sessionId}.sdk-start.json`))) throw new Error("Website actual startup receipt disagreement"); rows.push(row);
+  }
+  if (rows.length) { const loaded = control.loaded(rows[0]!.sessionId); assertWebsiteStartups(rows, control.nonce, join(dirname(control.root), "workspace"), join(dirname(control.root), "agent/sessions"), { provider: loaded.provider, model: loaded.model, api: loaded.api, extensionPath: loaded.extensionPath }); }
+  return Object.freeze(rows);
+}
+export function websiteOutput(control: ScriptedControlQueryView, sessionId: string): WebsiteOwnership {
+  const value = control.read("website-output.json");
+  if (!object(value) || value.version !== 1 || value.nonce !== control.nonce || value.sessionId !== sessionId || websiteStoryStartups(control)[0]?.sessionId !== sessionId
+    || !object(value.ownership) || !Array.isArray(value.ownership.directories) || !object(value.ownership.read) || !object(value.ownership.write)) throw new Error("Website native output receipt refused");
+  return value.ownership as unknown as WebsiteOwnership;
+}
 export interface WebsiteBootstrap { readonly version: 1; readonly nonce: string; readonly preset: "websiteStory" }
 export interface WebsiteFileIdentity extends ImageArtifactIdentity { readonly mode: number }
 export interface WebsiteOwnership { readonly directories: readonly ImageArtifactIdentity[]; readonly read: WebsiteFileIdentity; readonly write?: WebsiteFileIdentity }
