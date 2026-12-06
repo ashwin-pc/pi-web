@@ -1481,7 +1481,7 @@ export class ScriptedProviderHostApp {
           || olderStart.sessionId !== prepared.older.sessionId || olderStart.reason !== "new" || olderStart.previousSessionFile !== startup.sessionFile || older.sessionFile !== olderStart.sessionFile || olderStart.sessionFile === startup.sessionFile) throw new Error("Actual older role/history/lineage refused");
         // Empty older has a genuine live path; this is explicitly NOT a disk-flush claim.
       }
-    } catch (error) { throw new AggregateError([error], "Native compaction/summary post-oracle proof failed"); }
+    } catch (error) { throw new AggregateError([error], "Native compaction/summary post-oracle proof failed", { cause: error }); }
   }
   private controlledRevealBinding?: Binding;
   /** Non-navigating and unprompted: the original browser producer-start owns admission. */
