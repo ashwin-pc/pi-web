@@ -161,7 +161,7 @@ async function assertFinalConversation(page: Page) {
   await expect(page.locator(".message.assistant script")).toHaveCount(0);
 }
 
-test("base-3d511e0cfecf streaming-markdown:277-319 diagnostic alternating A/B browser benchmark", async ({ sdkApp: app, page }) => {
+test("base-3d511e0cfecf streaming-markdown:277-319 diagnostic alternating A/B browser benchmark", async ({ sdkApp: app, page }, testInfo) => {
   await configureBenchmark(page);
   // One initial SDK session and Page owner for ALL trials. No seed/warmup user.
   const owner = await ScriptedProviderPage.prepareMarkdownBenchmark(app, page);
@@ -196,9 +196,13 @@ test("base-3d511e0cfecf streaming-markdown:277-319 diagnostic alternating A/B br
   }
   const outputDir = resolve(".pi/web/artifacts/streaming-markdown");
   await mkdir(outputDir, { recursive: true });
-  await writeFile(resolve(outputDir, "raw-results.json"), JSON.stringify({ generatedAt: new Date().toISOString(), repeats, trials }, null, 2));
+  const rawResults = JSON.stringify({ generatedAt: new Date().toISOString(), repeats, trials }, null, 2);
+  await writeFile(resolve(outputDir, "raw-results.json"), rawResults);
   expect(trials).toHaveLength(repeats * 2);
   if (trials.length) await app.markdownBenchmarkTrialProof(owner.binding, trials.length - 1);
   owner.assertMarkdownBenchmarkObservation();
   await app.markdownBenchmarkFinalProof(owner.binding, trials.length);
+  // Preserve each project's actual metrics after all original oracles/proofs;
+  // the original shared raw-results path may be overwritten by another project.
+  await testInfo.attach("sdk-markdown-benchmark-raw-results", { body: Buffer.from(rawResults), contentType: "application/json" });
 });
