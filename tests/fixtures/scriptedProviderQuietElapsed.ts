@@ -56,8 +56,9 @@ export function assertQuietObservations(current: string, older: string, inputAt:
       const delta = event.assistantMessageEvent;
       if (!object(delta) || delta.type !== "start") throw new Error("Quiet model emitted activity while held");
     }
-    if (row.receivedAt < stopAt && (event.type === "message_end" && (!object(event.message) || event.message.role !== "user")
-      || ["turn_end", "agent_end", "agent_settled", "tool_execution_start", "tool_execution_update", "tool_execution_end"].includes(String(event.type)))) throw new Error("Quiet ended/updated before original Stop");
+    if (event.type === "message_end" && object(event.message) && event.message.role === "system") assertImageArtifactSystem(event.message);
+    if (row.receivedAt < stopAt && (event.type === "message_end" && (!object(event.message) || !["user", "system"].includes(String(event.message.role)))
+      || ["turn_end", "agent_end", "agent_settled", "tool_execution_start", "tool_execution_update", "tool_execution_end"].includes(String(event.type)))) throw new Error(`Quiet ended/updated before original Stop: type=${String(event.type)}; role=${object(event.message) ? String(event.message.role) : "none"}; receivedAt=${row.receivedAt}; inputAt=${inputAt}; stopAt=${stopAt}`);
   }
   if (starts !== 1) throw new Error("Quiet genuine single agent start missing");
 }

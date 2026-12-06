@@ -44,6 +44,12 @@ describe("finite quiet elapsed protocol ROOTLESS", () => {
     const events: QuietEvent[] = [{ receivedAt: 1150, payload: { sessionId: "current", event: { type: "agent_start", startedAt } } }];
     const verify = (h = hellos, e = events) => assertQuietObservations("current", "older", input, 31_600, h, e);
     expect(() => verify()).not.toThrow();
+    // Native declareToolChanges emits real system metadata start/end before the model.
+    const systemEnd: QuietEvent = { receivedAt: 1155, payload: { sessionId: "current", event: { type: "message_end", message: { role: "system", content: "", timestamp: 1120, toolsAdded: [{ name: "fixture_echo" }] } } } };
+    expect(() => verify(hellos, [...events, systemEnd])).not.toThrow();
+    expect(() => verify(hellos, [...events, { ...systemEnd, payload: { sessionId: "current", event: { type: "message_end", message: { role: "system", content: "", timestamp: 1120, invented: true } } } }])).toThrow();
+    expect(() => verify(hellos, [...events, { receivedAt: 2000, payload: { sessionId: "current", event: { type: "message_end", message: { role: "assistant", content: [] } } } }])).toThrow("type=message_end; role=assistant");
+    expect(() => verify(hellos, [...events, { receivedAt: 2000, payload: { sessionId: "current", event: { type: "agent_end" } } }])).toThrow("type=agent_end");
     // A delayed Node request observer may run AFTER the native server start.
     // Only the public browser/network start epoch is causal input evidence.
     const requestObservation = { nativeStartTime: input + 0.75, callbackDeliveredAt: 5000 };
