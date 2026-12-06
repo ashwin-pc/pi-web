@@ -1238,9 +1238,7 @@ export class ScriptedProviderHostApp {
     if (!isRuntimeScenario(scenario)) throw new Error("Unknown finite runtime-role scenario");
     const current = await this.prepareInitial(scenario, "current");
     await this.seedHistory(current);
-    const older = await this.create("routingOlder", "older");
-    if (older.sessionId === current.sessionId) throw new Error("Runtime roles must be distinct actual allocations");
-    await this.seedHistory(older);
+    const older = await this.prepareSeededOlder(current);
     return Object.freeze({ current, older });
   }
   private readonly attachmentReports = new Map<string, { readonly dev: number; readonly ino: number }>();
@@ -1380,7 +1378,12 @@ export class ScriptedProviderHostApp {
     }
     await this.control.waitMarker(binding.sessionId, 2, "done"); await this.idle(binding.sessionId, true);
     if (!this.control.summaryProof(binding.sessionId)) throw new Error("Native public preparation proof missing");
-    if (scenario === "compactionAnimation") this.compactionPreparation.older = await this.create(scenario, "older");
+    if (scenario === "compactionAnimation") {
+      const older = await this.prepareSeededOlder(binding); this.compactionPreparation.older = older;
+      const currentAttempts = this.seededOlderCurrentAttempts(binding, older, 3);
+      if (currentAttempts.length !== 2 || currentAttempts.some((attempt, index) => attempt.sessionId !== binding.sessionId || attempt.ownerSessionId !== undefined || attempt.admitted !== index + 1 || attempt.outcome !== "done")) throw new Error("Animation actual current seed/older setup accounting refused");
+      await this.request("/api/sessions/open", { sessionId: binding.sessionId, cwd: join(this.root, "workspace") });
+    }
     return { binding, ...(this.compactionPreparation.older ? { older: this.compactionPreparation.older } : {}) };
   }
   /** Original visual New/rename/model-picker actions happen first; only then seed that actual new session. */
@@ -1416,7 +1419,8 @@ export class ScriptedProviderHostApp {
       await this.control.waitMarker(binding.sessionId, plan.callbacks, scenario === "compactionAnimation" ? "aborted" : "done");
       await this.preflight(binding); const state = await this.idle(binding.sessionId, true); const queue = record(state.queue);
       if (!Array.isArray(queue.steering) || !Array.isArray(queue.followUp) || queue.steering.length || queue.followUp.length) throw new Error("Summary native queues not empty");
-      const attempts = this.control.attempts();
+      if (scenario === "compactionAnimation" && !prepared.older) throw new Error("Animation actual seeded older missing");
+      const attempts = scenario === "compactionAnimation" ? this.seededOlderCurrentAttempts(binding, prepared.older!, 3) : this.control.attempts();
       if (attempts.length !== plan.callbacks || attempts.some((attempt, index) => attempt.admitted !== index + 1 || (index < plan.preparation ? attempt.sessionId !== binding.sessionId || attempt.ownerSessionId !== undefined || attempt.outcome !== "done"
         : attempt.ownerSessionId !== binding.sessionId || attempt.sessionId === binding.sessionId || attempt.outcome !== (scenario === "compactionAnimation" ? "aborted" : scenario === "branchSummaryRetry" && index < 4 ? "error" : "done")))) throw new Error("Actual model/summary routing/callback accounting refused");
       const summaryAttempts = attempts.slice(plan.preparation);
@@ -1434,8 +1438,10 @@ export class ScriptedProviderHostApp {
       if (scenario === "branchSummaryRetry") {
         if (results.length || assistants.length !== 1 || JSON.stringify(assistants[0]?.content) !== JSON.stringify([{ type: "text", text: branchReplyA }])
           || !nodes.some(node => node.id === proof.fromId && node.isOnActivePath === false)) throw new Error("Genuine abandoned branch not retained");
-        const summaries = branch.filter(row => record(row.raw).role === "branchSummary"); const raw = record(summaries[0]?.raw);
-        if (summaries.length !== 1 || raw.fromId !== proof.fromId || typeof raw.summary !== "string" || !raw.summary.includes(compactionSummaryText)
+        const summaries = history.filter(row => record(row.raw).role === "branchSummary");
+        if (summaries.length !== 1) throw new Error(fixtureMismatch("Actual projected SDK branch summary count", 1, summaries.length));
+        const raw = record(summaries[0]!.raw);
+        if (raw.fromId !== proof.fromId || typeof raw.summary !== "string" || !raw.summary.includes(compactionSummaryText)
           || summaries[0]?.parentEntryId !== proof.targetId || tree.leafId !== summaries[0]?.entryId) throw new Error("Actual persisted branch summary/target refused");
         const entry = record(navigationReceipt?.summaryEntry);
         if (navigationReceipt?.ok !== true || navigationReceipt.cancelled !== false || entry.type !== "branch_summary" || entry.id !== summaries[0]?.entryId
@@ -1475,12 +1481,7 @@ export class ScriptedProviderHostApp {
         if (!registry?.created || registry.created.sessionId !== binding.sessionId || registry.root.sessionId !== prepared.root.sessionId || this.control.loadedSessions().length !== 2
           || rows((await this.messages(prepared.root.sessionId)).messages).some(row => row.role !== "system")) throw new Error("Compaction visual actual New lineage/starter refused");
       }
-      if (prepared.older) {
-        const older = await this.idle(prepared.older.sessionId, true); const olderStart = this.control.read(`${prepared.older.sessionId}.sdk-start.json`); assertSessionDefaultsStartup(olderStart, this.control.nonce);
-        if (rows((await this.messages(prepared.older.sessionId)).messages).some(row => row.role !== "system") || older.sessionId !== prepared.older.sessionId
-          || olderStart.sessionId !== prepared.older.sessionId || olderStart.reason !== "new" || olderStart.previousSessionFile !== startup.sessionFile || older.sessionFile !== olderStart.sessionFile || olderStart.sessionFile === startup.sessionFile) throw new Error("Actual older role/history/lineage refused");
-        // Empty older has a genuine live path; this is explicitly NOT a disk-flush claim.
-      }
+      if (prepared.older) await this.verifySeededOlder(binding, prepared.older);
     } catch (error) { throw new AggregateError([error], "Native compaction/summary post-oracle proof failed", { cause: error }); }
   }
   private controlledRevealBinding?: Binding;
@@ -1936,16 +1937,18 @@ export class ScriptedProviderHostApp {
     const artifacts = ["hero", "apiShowcase", "visualTool", "diffReview"].includes(kind) ? prepareImageArtifacts(workspace, this.roleRoot.uid, "visual") : undefined;
     const ownership = prepareNativeToolFile(workspace, this.roleRoot.uid, kind);
     let older: Binding | undefined; let roles: { older: Binding; release: Binding; git: Binding } | undefined;
-    if (kind === "activity") older = await this.create(scenario, "older");
+    if (kind === "activity") older = await this.prepareSeededOlder(root);
     if (kind === "hero") roles = { older: await this.create(scenario, "older"), release: await this.create(scenario), git: await this.create(scenario) };
     if (older || roles) await this.request("/api/sessions/open", { sessionId: root.sessionId, cwd: workspace });
     if (nativeToolNeedsNew(kind)) this.control.configureNativeToolNew(scenario, root.sessionId, workspace);
     this.nativeToolPreparation = { kind, root, ownership, ...(artifacts ? { artifacts } : {}), ...(older ? { older } : {}), ...(roles ? { roles } : {}) };
     for (const binding of [root, ...(older ? [older] : []), ...(roles ? Object.values(roles) : [])]) {
       await this.preflight(binding);
-      if (rows((await this.messages(binding.sessionId)).messages).some(row => row.role !== "system")) throw new Error("Native role not actually empty");
+      if (binding !== older && rows((await this.messages(binding.sessionId)).messages).some(row => row.role !== "system")) throw new Error("Native role not actually empty");
     }
-    if (this.control.attempts().length) throw new Error("Native preparation manufactured model work");
+    if (kind === "activity") {
+      if (!older || this.seededOlderCurrentAttempts(root, older, 1).length || !this.control.has(older.sessionId, 1, "input") || !this.control.has(older.sessionId, 1, "done") || this.control.has(root.sessionId, 1, "input")) throw new Error("Native activity genuine older seed accounting refused");
+    } else if (this.control.attempts().length) throw new Error("Native preparation manufactured model work");
     return { binding: root, ...(older ? { older } : {}), ...(roles ? { roles } : {}) };
   }
   isNativeToolOwnedSession(root: Binding, id: string): boolean {
@@ -1978,7 +1981,12 @@ export class ScriptedProviderHostApp {
     if (kind !== "activity") await this.control.waitMarker(current.sessionId, count, "done");
     const state = await this.idle(current.sessionId, true); await this.preflight(current);
     const queue = record(state.queue); if (!Array.isArray(queue.steering) || queue.steering.length || !Array.isArray(queue.followUp) || queue.followUp.length) throw new Error("Native final queues not empty");
-    const attempts = this.control.attempts(); const aborted = this.control.has(current.sessionId, 1, "native-sdk-aborted");
+    const globalAttempts = this.control.attempts(); const olderSeed = kind === "activity" ? prepared.older : undefined;
+    if (kind === "activity" && !olderSeed) throw new Error("Native activity exact older setup role missing");
+    // Only the positively identified setup slot is separated; every other GLOBAL attempt remains accounted below.
+    const attempts = olderSeed ? this.seededOlderCurrentAttempts(current, olderSeed, 1) : globalAttempts;
+    if (olderSeed && attempts.some(attempt => attempt.ownerSessionId !== undefined)) throw new Error("Native activity current callbacks acquired foreign summary routing");
+    const aborted = this.control.has(current.sessionId, 1, "native-sdk-aborted");
     const all = rows((await this.messages(current.sessionId)).messages); all.filter(row => row.role === "system").forEach(row => assertImageArtifactSystem(row.raw)); const turns = all.filter(row => row.role !== "system");
     if (aborted) {
       if (kind !== "activity" || attempts.length < 1 || attempts.length > count || attempts.some((row, index) => row.sessionId !== current.sessionId || row.admitted !== index + 1 || !["done", "aborted"].includes(row.outcome))
@@ -2026,13 +2034,76 @@ export class ScriptedProviderHostApp {
     }
     inspectNativeToolFile(join(this.root, "workspace"), this.roleRoot.uid, kind, aborted ? "either" : ["hero", "apiShowcase", "edit", "flat", "treeEdit", "diffReview"].includes(kind) ? "after" : "before", prepared.ownership);
     if (prepared.artifacts) inspectImageArtifacts(join(this.root, "workspace"), this.roleRoot.uid, prepared.artifacts, "visual");
-    const empty = [ ...(current.sessionId !== root.sessionId ? [root] : []), ...(prepared.older ? [prepared.older] : []), ...(prepared.roles ? Object.values(prepared.roles) : []) ];
+    if (olderSeed) {
+      if (!this.isNativeToolOwnedSession(root, olderSeed.sessionId)) throw new Error("Native seeded older membership refused");
+      await this.verifySeededOlder(current, olderSeed);
+    }
+    const empty = [ ...(current.sessionId !== root.sessionId ? [root] : []), ...(prepared.older && !olderSeed ? [prepared.older] : []), ...(prepared.roles ? Object.values(prepared.roles) : []) ];
     for (const binding of empty) {
       const emptyRows = rows((await this.messages(binding.sessionId)).messages); emptyRows.filter(row => row.role === "system").forEach(row => assertImageArtifactSystem(row.raw));
       if (!this.isNativeToolOwnedSession(root, binding.sessionId) || this.control.has(binding.sessionId, 1, "input") || emptyRows.some(row => row.role !== "system") || attempts.some(row => row.sessionId === binding.sessionId)) throw new Error("Native empty role gained work/history");
       const sourceState = await this.state(binding.sessionId); const startup = this.control.read(`${binding.sessionId}.sdk-start.json`); assertSessionDefaultsStartup(startup, this.control.nonce);
       if (sourceState.sessionId !== binding.sessionId || sourceState.sessionFile !== startup.sessionFile || sourceState.cwd !== join(this.root, "workspace") || record(sourceState.model).provider !== PROVIDER || record(sourceState.model).id !== MODEL) throw new Error("Native empty role actual source mismatch");
     }
+  }
+  private async prepareSeededOlder(current: Binding): Promise<Binding> {
+    const older = await this.create("routingOlder", "older");
+    if (older.sessionId === current.sessionId) throw new Error("Runtime roles must be distinct actual allocations");
+    await this.seedHistory(older); return older;
+  }
+  private seededOlderCurrentAttempts(current: Binding, older: Binding, position: 1 | 3): ReturnType<ScriptedControl["attempts"]> {
+    const all = this.control.attempts(); const setup = all[position - 1]; const canonical = this.control.binding(older.sessionId);
+    if (current.nonce !== this.control.nonce || older.nonce !== this.control.nonce || older.sessionId === current.sessionId || older.scenario !== "routingOlder" || older.role !== "older" || canonical.scenario !== older.scenario || canonical.role !== older.role || canonical.name !== older.name
+      || !setup || setup.attempt !== position || setup.sessionId !== older.sessionId || setup.ownerSessionId !== undefined || setup.admitted !== 1 || setup.outcome !== "done") throw new Error("Exact genuine older setup callback slot refused");
+    // Keep EVERY other attempt, including foreign/unattributed/unfinished rows, for the caller's exact owner/routing checks.
+    return [...all.slice(0, position - 1), ...all.slice(position)];
+  }
+  private async verifySeededOlder(current: Binding, olderSeed: Binding): Promise<void> {
+      await this.preflight(olderSeed);
+      const olderState = await this.idle(olderSeed.sessionId, true); const olderQueue = record(olderState.queue);
+      const startup = this.control.read(`${olderSeed.sessionId}.sdk-start.json`); assertSessionDefaultsStartup(startup, this.control.nonce);
+      const currentStartup = this.control.read(`${current.sessionId}.sdk-start.json`); assertSessionDefaultsStartup(currentStartup, this.control.nonce);
+      const canonical = this.control.binding(olderSeed.sessionId); const loaded = this.control.loadedSessions();
+      const loadedOlder = this.control.loaded(olderSeed.sessionId);
+      if (!this.rootMatches() || current.nonce !== this.control.nonce || olderSeed.nonce !== this.control.nonce || olderSeed.sessionId === current.sessionId || canonical.scenario !== "routingOlder" || canonical.role !== "older" || canonical.name !== olderSeed.name
+        || startup.cwd !== join(this.root, "workspace") || !startup.sessionFile?.startsWith(`${join(this.root, "agent/sessions")}/`) || startup.provider !== PROVIDER || startup.model !== MODEL || startup.api !== API || startup.extensionPath !== this.extensionPath || loadedOlder.extensionPath !== startup.extensionPath
+        || loaded.length !== 2 || loaded.some(row => row.sessionId !== current.sessionId && row.sessionId !== olderSeed.sessionId)
+        || startup.sessionId !== olderSeed.sessionId || startup.reason !== "new" || startup.previousSessionFile !== currentStartup.sessionFile || startup.sessionFile === currentStartup.sessionFile
+        || olderState.sessionId !== olderSeed.sessionId || olderState.sessionName !== olderSeed.name || olderState.cwd !== startup.cwd || olderState.sessionFile !== startup.sessionFile
+        || record(olderState.model).provider !== PROVIDER || record(olderState.model).id !== MODEL || !startup.sessionFile
+        || !Array.isArray(olderQueue.steering) || olderQueue.steering.length || !Array.isArray(olderQueue.followUp) || olderQueue.followUp.length
+        || !this.control.has(olderSeed.sessionId, 1, "input") || !this.control.has(olderSeed.sessionId, 1, "done") || this.control.has(olderSeed.sessionId, 1, "sdk-tool-start")) throw new Error("Seeded older SDK source/role/settlement refused");
+      const olderAll = rows((await this.messages(olderSeed.sessionId)).messages); olderAll.filter(row => row.role === "system").forEach(row => assertImageArtifactSystem(row.raw));
+      const olderTurns = olderAll.filter(row => row.role !== "system"); const user = record(olderTurns[0]?.raw); const assistant = record(olderTurns[1]?.raw);
+      const input = inputForRequest("routingOlder", 1); const final = plans.routingOlder.final;
+      if (olderTurns.length !== 2 || olderTurns[0]?.role !== "user" || olderTurns[0]?.text !== input || user.role !== "user"
+        || (typeof user.content === "string" ? user.content !== input : JSON.stringify(user.content) !== JSON.stringify([{ type: "text", text: input }]))
+        || olderTurns[1]?.role !== "assistant" || olderTurns[1]?.text !== final || assistant.role !== "assistant" || assistant.stopReason !== "stop"
+        || assistant.provider !== PROVIDER || assistant.model !== MODEL || assistant.api !== API || JSON.stringify(assistant.content) !== JSON.stringify([{ type: "text", text: final }])
+        || typeof user.timestamp !== "number" || !Number.isFinite(user.timestamp) || user.timestamp <= 0 || typeof assistant.timestamp !== "number" || !Number.isFinite(assistant.timestamp) || assistant.timestamp <= 0) throw new Error("Seeded older genuine user/assistant history refused");
+      const olderTree = await this.get(`/api/session/tree?sessionId=${olderSeed.sessionId}`); const olderNodes = rows(olderTree.nodes);
+      const olderIds = olderTurns.map(row => row.entryId);
+      if (olderTree.sessionId !== olderSeed.sessionId || olderTree.leafId !== olderIds[1] || olderIds.some(id => typeof id !== "string") || new Set(olderIds).size !== 2) throw new Error("Seeded older tree identity refused");
+      for (let index = 0; index < olderTurns.length; index++) {
+        const row = olderTurns[index]!; const node = olderNodes.find(node => node.id === row.entryId);
+        if (!node || node.parentId !== row.parentEntryId || node.role !== entryRole({ type: "message", message: row.raw }) || node.isOnActivePath !== true) throw new Error("Seeded older entry/active path refused");
+        if (!index) continue; let parent = node.parentId; const seen = new Set<unknown>();
+        while (parent !== olderIds[index - 1]) {
+          if (typeof parent !== "string" || seen.has(parent) || seen.size >= olderAll.length) throw new Error("Seeded older ancestry refused");
+          seen.add(parent); const meta = olderAll.find(row => row.entryId === parent && row.role === "system"); const ancestor = olderNodes.find(node => node.id === parent);
+          if (!meta || !ancestor || meta.parentEntryId !== ancestor.parentId) throw new Error("Seeded older unexpected ancestry"); parent = ancestor.parentId;
+        }
+      }
+      // Observe the naturally written SDK path after the original final oracle. This is not force-flush/fsync evidence.
+      const sessionFile = startup.sessionFile; const before = lstatSync(sessionFile, { bigint: true });
+      if (!this.rootMatches() || realpathSync(sessionFile) !== sessionFile || !before.isFile() || before.isSymbolicLink() || before.uid !== BigInt(this.roleRoot.uid) || before.dev !== BigInt(this.roleRoot.dev) || before.nlink !== 1n || before.size <= 0n
+        || ![0o600n, 0o644n].includes(before.mode & 0o7777n)) throw new Error("Seeded older physical SDK file refused");
+      const fd = openSync(sessionFile, constants.O_RDONLY | constants.O_NOFOLLOW); let primary: unknown;
+      try {
+        const opened = fstatSync(fd, { bigint: true }); const named = lstatSync(sessionFile, { bigint: true });
+        if (!sameFile(before, opened) || !sameFile(opened, named) || opened.nlink !== 1n || named.nlink !== 1n || realpathSync(sessionFile) !== sessionFile) throw new Error("Seeded older SDK file FD changed");
+      } catch (cause) { primary = cause; throw cause; }
+      finally { try { closeSync(fd); } catch (cause) { if (primary) throw new AggregateError([primary, cause], "Seeded older file observation/close failed", { cause: primary }); throw cause; } }
   }
   prepareCompactTool(): Promise<Binding> {
     if (this.runtimePreset !== "standard") throw new Error("Compact tool requires the standard SDK runtime preset");

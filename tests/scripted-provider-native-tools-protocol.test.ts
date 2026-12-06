@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
-import { isClosedCommandScenario, inputForRequest, maximumRequests, requestOrdinalForScenario } from "./fixtures/scriptedProviderControl.js";
+import { plans, isClosedCommandScenario, inputForRequest, maximumRequests, requestOrdinalForScenario } from "./fixtures/scriptedProviderControl.js";
 import { nativeToolPlans, nativeToolPaths, nativeToolScenario, nativeToolInput, nativeToolCalls, nativeToolContent, nativeToolDelay, nativeToolNeedsNew, nativeToolFileModeAllowed, assertNativeToolCall, assertNativeToolLoadout, assertNativeToolContext, assertNativeToolResult, assertNativeNew, nativeReadText, nativeCssBefore, nativeCssAfter, type NativeNewPlan } from "./fixtures/scriptedProviderNativeTools.js";
 import type { SessionDefaultsStartup } from "./fixtures/scriptedProviderSessionDefaults.js";
 import { entryRole } from "../server/session/projection.js";
@@ -15,6 +15,13 @@ const readInfo = { name: "read", sourceInfo: { source: "builtin", path: "<builti
 const editInfo = { name: "edit", sourceInfo: { source: "builtin", path: "<builtin:edit>" }, parameters: { type: "object", properties: { path: { type: "string" }, edits: { type: "array", items: { type: "object", properties: { oldText: { type: "string" }, newText: { type: "string" } }, required: ["oldText", "newText"] } } }, required: ["path", "edits"] } };
 
 describe("native tools finite protocol policy (rootless)", () => {
+  it("retains the existing one-callback older routing setup policy (not SDK execution proof)", () => {
+    expect(inputForRequest("routingOlder", 1)).toBe("Review the mobile composer layout");
+    expect(plans.routingOlder.final).toBe("Older routing setup complete.");
+    expect(maximumRequests("routingOlder")).toBe(1);
+    expect(nativeToolPlans.nativeActivity.input).toBe("progress demo");
+    expect(nativeToolPlans.nativeActivity.requests).toBe(2);
+  });
   it("closes exactly ten profiles without expanding request bounds", () => {
     expect(Object.keys(nativeToolPlans)).toHaveLength(10);
     for (const [scenario, plan] of Object.entries(nativeToolPlans)) {
