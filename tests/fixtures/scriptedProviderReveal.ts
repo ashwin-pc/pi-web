@@ -55,6 +55,26 @@ export function assertControlledRevealPhase(scenario: unknown, request: number, 
     || (phase === "model" ? state.continuation || operation === "release" && state.modelReleased : !state.continuation || !state.modelReleased)) throw new Error("Controlled reveal gate is foreign, early or retired");
 }
 function record(value: unknown): value is Record<string, unknown> { return !!value && typeof value === "object" && !Array.isArray(value); }
+export function assertControlledRevealLifecycle(scenario: unknown, values: readonly unknown[]): void {
+  if (!isControlledRevealScenario(scenario) || values.length !== 5 || values.some(value => !record(value))) throw new Error("Controlled reveal native lifecycle shape refused");
+  const events = values as Record<string, unknown>[];
+  const one = (type: string) => {
+    const matches = events.filter(event => event.type === type);
+    if (matches.length !== 1) throw new Error("Controlled reveal native lifecycle cardinality refused");
+    return matches[0]!;
+  };
+  const start = one("agent_start"), end = one("agent_end"), settled = one("agent_settled");
+  const userStart = one("message_start"), userEnd = one("message_end");
+  const ref = userStart.message, message = userEnd.message;
+  // The public mapper emits a role/timestamp reference at start, full content only at end.
+  if (!record(ref) || !record(message) || ref.role !== "user" || message.role !== "user" || "content" in ref
+    || typeof ref.timestamp !== "string" || typeof message.timestamp !== "number" || !Number.isFinite(message.timestamp) || message.timestamp <= 0
+    || ref.timestamp !== String(message.timestamp)) throw new Error("Controlled reveal native user reference/timestamp refused");
+  if (JSON.stringify(message.content) !== JSON.stringify([{ type: "text", text: revealPlans[scenario].input }])) throw new Error("Controlled reveal native user-end content refused");
+  if (events.indexOf(userStart) >= events.indexOf(userEnd) || events.indexOf(start) >= events.indexOf(end)
+    || events.indexOf(userEnd) >= events.indexOf(end) || events.indexOf(end) >= events.indexOf(settled)
+    || end.willRetry !== false || end.aborted !== false) throw new Error("Controlled reveal native user/settlement order refused");
+}
 export function assertControlledRevealMessages(values: readonly unknown[], scenario: ControlledRevealScenario, identity: { provider: string; model: string; api: string }): void {
   if (!isControlledRevealScenario(scenario) || values.length > 16 || values.some(value => !record(value))) throw new Error("Controlled reveal actual message shape refused");
   const messages = values as Record<string, unknown>[];

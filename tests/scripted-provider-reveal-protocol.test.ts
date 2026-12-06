@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { inputForRequest, maximumRequests, requestOrdinalForScenario, plans, isClosedCommandScenario, PROVIDER, MODEL, API } from "./fixtures/scriptedProviderControl.js";
 import { assertRevealContext } from "./fixtures/scripted-model-provider.js";
-import { revealPlans, revealFinal, revealChunk, isRevealScenario, revealMappedEvents, assertRevealMappedEvents, controlledRevealScenarios, controlledRevealScenario, isControlledRevealScenario, assertControlledRevealPhase, assertControlledRevealMessages, assertControlledRevealTree } from "./fixtures/scriptedProviderReveal.js";
+import { revealPlans, revealFinal, revealChunk, isRevealScenario, revealMappedEvents, assertRevealMappedEvents, controlledRevealScenarios, controlledRevealScenario, isControlledRevealScenario, assertControlledRevealPhase, assertControlledRevealLifecycle, assertControlledRevealMessages, assertControlledRevealTree } from "./fixtures/scriptedProviderReveal.js";
 
 // ROOTLESS protocol/source-contract data, not SDK/browser/native animation evidence.
 const profiles = ["revealFade", "revealRapid", "revealDuplicate", "revealReference"] as const;
@@ -92,6 +92,36 @@ describe("finite automatic reveal protocol ROOTLESS", () => {
 describe("finite controlled reveal protocol ROOTLESS", () => {
   const identity = { provider: PROVIDER, model: MODEL, api: API };
   const ready = { input: true, request: true, context: true, prefix: true, continuation: false, modelReleased: false, done: false, error: false, aborted: false };
+  const nativeLifecycle = (): Record<string, unknown>[] => [
+    { type: "agent_start" }, { type: "message_start", message: { role: "user", timestamp: "123" } },
+    { type: "message_end", message: { role: "user", timestamp: 123, content: [{ type: "text", text: "streaming reveal fixture" }] } },
+    { type: "agent_end", willRetry: false, aborted: false }, { type: "agent_settled" },
+  ];
+  it("positively correlates public user-start refs with exact user-end content, without inventing start content", () => {
+    for (const scenario of Object.values(controlledRevealScenarios)) expect(() => assertControlledRevealLifecycle(scenario, nativeLifecycle())).not.toThrow();
+    expect(() => assertControlledRevealLifecycle("revealFade", nativeLifecycle())).toThrow();
+  });
+  it("refuses wrong roles, foreign timestamps, missing or fabricated user content", () => {
+    for (const start of [{ role: "assistant", timestamp: "123" }, { role: "user" }, { role: "user", timestamp: "124" },
+      { role: "user", timestamp: "123", content: [{ type: "text", text: "streaming reveal fixture" }] }]) {
+      const events = nativeLifecycle(); events[1]!.message = start;
+      expect(() => assertControlledRevealLifecycle("revealSplitAcute", events)).toThrow();
+    }
+    for (const end of [{ role: "user", timestamp: 123 }, { role: "user", timestamp: "123", content: [] },
+      { role: "user", timestamp: 0, content: [] }, { role: "assistant", timestamp: 123, content: [] },
+      { role: "user", timestamp: 123, content: [{ type: "text", text: "foreign" }] }]) {
+      const events = nativeLifecycle(); events[2]!.message = end;
+      expect(() => assertControlledRevealLifecycle("revealSplitAcute", events)).toThrow();
+    }
+  });
+  it("keeps the five-envelope cap, unique native lifecycle, cancellation and settlement order strict", () => {
+    const events = nativeLifecycle();
+    for (const bad of [events.slice(1), [...events, events[0]], [...events].reverse(), [...events.slice(0, 3), events[0], events[4]],
+      [...events.slice(0, 3), { type: "agent_end", willRetry: true, aborted: false }, events[4]],
+      [...events.slice(0, 3), { type: "agent_end", willRetry: false, aborted: true }, events[4]]]) {
+      expect(() => assertControlledRevealLifecycle("revealSplitAcute", bad)).toThrow();
+    }
+  });
   it.each(Object.values(controlledRevealScenarios))("%s is closed, one genuine input/callback, with no automatic schedule", scenario => {
     const plan = revealPlans[scenario];
     expect(isControlledRevealScenario(scenario)).toBe(true); expect(isRevealScenario(scenario)).toBe(true); expect(isClosedCommandScenario(scenario)).toBe(true);
