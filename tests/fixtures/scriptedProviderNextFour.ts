@@ -1,7 +1,9 @@
+import { compactToolPlan, compactToolRead } from "./scriptedProviderCompactTool.js";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { markdownChunks, markdownRead, streamingMarkdownFixtureBlocks } from "./scriptedProviderMarkdown.js";
 
 export const nextFourPlans = Object.freeze({
+  compactTool: compactToolPlan,
   sanitizedPaced: Object.freeze({ uiInput: "streaming markdown benchmark paced interaction pause", wireInput: "streaming markdown benchmark paced interaction pause", input: "streaming markdown benchmark paced interaction pause", final: streamingMarkdownFixtureBlocks[1], requests: 2 }),
   collapsePaced: Object.freeze({ uiInput: "streaming markdown benchmark paced", wireInput: "streaming markdown benchmark paced", input: "streaming markdown benchmark paced", final: streamingMarkdownFixtureBlocks[1], requests: 2 }),
   interleavingRead: Object.freeze({ uiInput: "interleaving test with tool", wireInput: "interleaving test with tool", input: "interleaving test with tool", final: "Done reading.", requests: 2 }),
@@ -14,7 +16,7 @@ export function isNextFourScenario(value: unknown): value is NextFourScenario { 
 export const interleavingRead = Object.freeze({ path: "src/interleaving.txt", contents: "file contents here" });
 export const interleavingPrefix = "Let me check that for you. ";
 export function nextFourRead(scenario: NextFourScenario) {
-  return scenario === "collapsePaced" || scenario === "sanitizedPaced" ? markdownRead : scenario === "interleavingRead" || scenario === "runningTimerRead" ? interleavingRead : undefined;
+  return scenario === "compactTool" ? compactToolRead : scenario === "collapsePaced" || scenario === "sanitizedPaced" ? markdownRead : scenario === "interleavingRead" || scenario === "runningTimerRead" ? interleavingRead : undefined;
 }
 export function nextFourRequest(scenario: NextFourScenario, request: number): number {
   if (!isNextFourScenario(scenario) || !Number.isSafeInteger(request) || request < 1 || request > nextFourPlans[scenario].requests) throw new Error("Invalid next-four ordinal");
@@ -23,7 +25,7 @@ export function nextFourRequest(scenario: NextFourScenario, request: number): nu
 export function nextFourText(scenario: NextFourScenario, request: number): string {
   nextFourRequest(scenario, request);
   return scenario === "collapsePaced" || scenario === "sanitizedPaced" ? streamingMarkdownFixtureBlocks[request - 1]!
-    : nextFourRead(scenario) === interleavingRead && request === 1 ? interleavingPrefix : nextFourPlans[scenario].final;
+    : (scenario === "compactTool" || nextFourRead(scenario) === interleavingRead) && request === 1 ? interleavingPrefix : nextFourPlans[scenario].final;
 }
 export function nextFourChunks(scenario: NextFourScenario, request: number): readonly string[] {
   nextFourRequest(scenario, request);
@@ -31,7 +33,7 @@ export function nextFourChunks(scenario: NextFourScenario, request: number): rea
 }
 export function nextFourChunkDelay(scenario: NextFourScenario, request: number, index: number): number {
   if (!Number.isSafeInteger(index) || index < 0 || index >= nextFourChunks(scenario, request).length) throw new Error("Invalid next-four chunk");
-  return scenario === "collapsePaced" || scenario === "sanitizedPaced" ? 4 : nextFourRead(scenario) === interleavingRead ? 80 : 0;
+  return scenario === "collapsePaced" || scenario === "sanitizedPaced" ? 4 : scenario === "compactTool" || nextFourRead(scenario) === interleavingRead ? 80 : 0;
 }
 export function nextFourInteractionPause(scenario: NextFourScenario, phase: "before-first-text-end" | "after-read"): number {
   if (!isNextFourScenario(scenario) || phase !== "before-first-text-end" && phase !== "after-read") throw new Error("Unknown next-four interaction boundary");

@@ -1,3 +1,4 @@
+import { compactToolRead, inspectCompactToolFile, type CompactToolIdentity } from "./scriptedProviderCompactTool.js";
 import { websiteNames, websiteToolMarker, assertWebsiteStartups, assertWebsiteHistory, assertWebsiteTree, prepareWebsiteFiles, inspectWebsiteFiles, type WebsiteOwnership } from "./scriptedProviderWebsiteStoryRuntime.js";
 import { assertCustomMessageHistory } from "./scriptedProviderCustomMessage.js";
 import { recommendedAddonTurn, assertRecommendedAddonRegistry, type RecommendedAddonRegistry } from "./scriptedProviderRecommendedAddons.js";
@@ -1429,6 +1430,7 @@ export class ScriptedProviderHostApp {
       || !nodes.some(item => item.id === user.entryId && item.isOnActivePath === true)) throw new Error("Actual SDK provider error tree attribution mismatch");
   }
   private nextFourFile?: { readonly dev: number; readonly ino: number; readonly uid: number };
+  private compactToolIdentity?: CompactToolIdentity;
   private artifactPreparation?: Readonly<{ scenario: ArtifactScenario | GalleryScenario; sessionId: string; ownership: ImageArtifactOwnership }>;
   prepareVideoArtifact(): Promise<Binding> { return this.prepareArtifact("videoArtifact"); }
   prepareAudioArtifact(): Promise<Binding> { return this.prepareArtifact("audioArtifact"); }
@@ -1677,6 +1679,10 @@ export class ScriptedProviderHostApp {
       || this.control.has(older.sessionId, 1, "input") || this.control.has(older.sessionId, 1, "request")
       || rows((await this.messages(older.sessionId)).messages).length) throw new Error("Empty older role gained fabricated or unexpected work");
   }
+  prepareCompactTool(): Promise<Binding> {
+    if (this.runtimePreset !== "standard") throw new Error("Compact tool requires the standard SDK runtime preset");
+    return this.prepareNextFourSession("compactTool", true);
+  }
   async prepareScreenshots(): Promise<Binding> {
     // Preserve the original native unscoped /api/messages dump: it addresses the initial SDK session.
     return this.prepareNextFourSession("interleavingRead", true);
@@ -1686,7 +1692,7 @@ export class ScriptedProviderHostApp {
   }
   private async prepareNextFourSession(scenario: NextFourScenario, initial: boolean): Promise<Binding> {
     if (!isNextFourScenario(scenario) || this.nextFourFile || !this.rootMatches()) throw new Error("Next-four preparation refused");
-    const binding = initial ? await this.prepareInitial(scenario) : await this.create(scenario); // Empty actual SDK session: no seeded prompt/history.
+    const binding = initial ? await this.prepareInitial(scenario, scenario === "compactTool" ? "current" : undefined) : await this.create(scenario); // Empty actual SDK session: no seeded prompt/history.
     const read = nextFourRead(scenario);
     if (read) this.nextFourFile = this.prepareOwnedReadFile(read);
     await this.preflight(binding); // Public commands/resources closed BEFORE browser navigation/Send.
@@ -1700,7 +1706,9 @@ export class ScriptedProviderHostApp {
     const parent = lstatSync(workspace); const directory = lstatSync(src);
     if (!directory.isDirectory() || directory.isSymbolicLink() || realpathSync(src) !== src || directory.uid !== parent.uid
       || directory.dev !== parent.dev || (directory.mode & 0o777) !== 0o700) throw new Error("Owned read directory refused");
+    if (read === compactToolRead) mkdirSync(join(src, "some"), { mode: 0o700 });
     privateFile(join(workspace, read.path), read.contents);
+    if (read === compactToolRead) this.compactToolIdentity = inspectCompactToolFile(workspace, this.roleRoot.uid);
     const file = lstatSync(join(workspace, read.path)); const identity = Object.freeze({ dev: file.dev, ino: file.ino, uid: file.uid });
     this.verifyOwnedReadFile(read, identity); return identity;
   }
@@ -1716,7 +1724,8 @@ export class ScriptedProviderHostApp {
     for (let request = 1; request <= count; request++) {
       if (!this.control.has(binding.sessionId, request, "context") || !this.control.has(binding.sessionId, request, "done")) throw new Error("Missing next-four actual context/completion");
     }
-    const messages = rows((await this.messages(binding.sessionId)).messages).filter(item => item.role !== "system");
+    const all = rows((await this.messages(binding.sessionId)).messages);
+    const messages = all.filter(item => item.role !== "system");
     const read = nextFourRead(scenario);
     if (messages.map(item => item.role).join(",") !== (read ? "user,assistant,toolResult,assistant" : "user,assistant")
       || messages[0]?.text !== nextFourPlans[scenario].wireInput) throw new Error("Unexpected next-four stored history");
@@ -1740,6 +1749,23 @@ export class ScriptedProviderHostApp {
       if (result.toolName !== "read" || result.toolCallId !== nextFourToolCallId(binding.sessionId) || result.isError !== false
         || JSON.stringify(result.content) !== JSON.stringify([{ type: "text", text: read.contents }])) throw new Error("Stored next-four native result mismatch");
     }
+    if (scenario === "compactTool") {
+      if (binding.role !== "current" || binding.name !== "Current mock session" || this.control.loadedSessions().length !== 1 || record(messages[2]?.toolArgs).path !== compactToolRead.path) throw new Error("Compact sole current/source argument join refused");
+      all.filter(item => item.role === "system").forEach(item => assertImageArtifactSystem(item.raw));
+      const tree = await this.get(`/api/session/tree?sessionId=${binding.sessionId}`); const nodes = rows(tree.nodes);
+      if (tree.sessionId !== binding.sessionId || tree.leafId !== entries.at(-1)) throw new Error("Compact actual SDK tree leaf refused");
+      for (let index = 0; index < messages.length; index++) {
+        const row = messages[index]!; const node = nodes.find(item => item.id === row.entryId);
+        if (!node || node.parentId !== row.parentEntryId || node.role !== row.role || node.isOnActivePath !== true) throw new Error("Compact actual SDK tree/message identity refused");
+        if (index === 0) continue;
+        let parent = node.parentId; const seen = new Set<unknown>();
+        while (parent !== messages[index - 1]!.entryId) {
+          if (typeof parent !== "string" || seen.has(parent) || seen.size >= all.length) throw new Error("Compact actual SDK ancestry refused"); seen.add(parent);
+          const system = all.find(item => item.entryId === parent && item.role === "system"); const ancestor = nodes.find(item => item.id === parent);
+          if (!system || !ancestor || ancestor.parentId !== system.parentEntryId) throw new Error("Compact non-system intervening entry refused"); parent = ancestor.parentId;
+        }
+      }
+    }
   }
   private markdownFile?: { readonly dev: number; readonly ino: number; readonly uid: number };
   async prepareMarkdown(scenario: MarkdownScenario): Promise<Binding> {
@@ -1762,6 +1788,10 @@ export class ScriptedProviderHostApp {
   private verifyOwnedReadFile(read: { path: string; contents: string }, expected: { readonly dev: number; readonly ino: number; readonly uid: number } | undefined): void {
     const workspace = join(this.root, "workspace"); const src = join(workspace, "src");
     if (!expected || !this.rootMatches()) throw new Error("Owned Markdown file unavailable");
+    if (read === compactToolRead) {
+      if (!this.compactToolIdentity) throw new Error("Compact directory ownership unavailable");
+      inspectCompactToolFile(workspace, this.roleRoot.uid, this.compactToolIdentity);
+    }
     const directory = lstatSync(src);
     if (!directory.isDirectory() || directory.isSymbolicLink() || directory.uid !== expected.uid || directory.dev !== expected.dev
       || (directory.mode & 0o777) !== 0o700 || realpathSync(src) !== src) throw new Error("Owned Markdown directory changed");
