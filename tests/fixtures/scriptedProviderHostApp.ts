@@ -1,4 +1,4 @@
-import { nativeToolNewRegistry, nativeToolEnd, nativeToolPlans, nativeToolScenario, nativeToolPath, nativeToolNeedsNew, nativeToolCalls, nativeToolContent, nativeToolInput, assertNativeToolContext, assertNativeToolResult, inspectNativeToolFile, prepareNativeToolFile, type NativeToolKind, type NativeOwnership } from "./scriptedProviderNativeTools.js";
+import { isNativeToolScenario, nativeToolNames, nativeToolNewRegistry, nativeToolEnd, nativeToolPlans, nativeToolScenario, nativeToolPath, nativeToolNeedsNew, nativeToolCalls, nativeToolContent, nativeToolInput, assertNativeToolContext, assertNativeToolResult, inspectNativeToolFile, prepareNativeToolFile, type NativeToolKind, type NativeOwnership } from "./scriptedProviderNativeTools.js";
 import { sdkBudgetLimits, assertQuietElapsedPlan, type SdkBudgetProfile } from "./scriptedProviderQuietElapsed.js";
 import { compactToolRead, inspectCompactToolFile, type CompactToolIdentity } from "./scriptedProviderCompactTool.js";
 import { websiteStoryStartups, websiteOutput, websiteNames, websiteToolMarker, assertWebsiteStartups, assertWebsiteHistory, assertWebsiteTree, prepareWebsiteFiles, inspectWebsiteFiles, type WebsiteOwnership } from "./scriptedProviderWebsiteStoryRuntime.js";
@@ -9,7 +9,7 @@ import { githubReferenceBootstrap, assertGithubDescriptor, assertGithubUser, git
 import { retrySnapshot, sdkRetrySettings, retryErrorPlan, assertRetryAssistant, type SdkRuntimePreset } from "./scriptedProviderRetry.js";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { isGalleryScenario, galleryContextReply, assertGalleryAssistant, type GalleryScenario } from "./scriptedProviderGallery.js";
-import { visualInputs, visualQueuedInputs, isVisualScenario, assertVisualContext, type VisualScenario } from "./scriptedProviderVisual.js";
+import { visualInputs, visualQueuedInputs, isVisualScenario, isVisualAllocationScenario, assertVisualContext, type VisualScenario, type VisualAllocationScenario } from "./scriptedProviderVisual.js";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants, openSync, closeSync, fstatSync, readSync, readlinkSync, type BigIntStats, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
@@ -18,6 +18,7 @@ import WebSocket from "ws";
 import { dirname, isAbsolute, join } from "node:path";
 import { setImmediate as nextImmediate } from "node:timers/promises";
 import { artifactPlan, type ArtifactScenario, prepareImageArtifacts, inspectImageArtifacts, assertImageArtifactSystem, type ImageArtifactOwnership } from "./scriptedProviderImageArtifact.js";
+import { compactionPlans, isCompactionScenario, prepareSummaryFiles, inspectSummaryFiles, summaryReadIndexes, summaryReadMarker, summaryReadCallId, summaryReadText, compactionSeedInput, compactionSeedFinal, compactionSummaryText, branchInputB, branchReplyA, branchReplyB, compactionVisualReply, branchRetryFailure, assertEstimatedSummaryUsage, type CompactionScenario, type SummaryFileIdentity } from "./scriptedProviderCompaction.js";
 import { isRevealScenario, isControlledRevealScenario, controlledRevealScenario, assertControlledRevealMessages, assertControlledRevealTree, revealPlans, revealFinal, type ControlledRevealKind, type ControlledRevealPhase, type ControlledRevealScenario } from "./scriptedProviderReveal.js";
 import { isMarkdownScenario, markdownRead, markdownToolCallId, streamingMarkdownFixtureBlocks, benchmarkTrial, markdownResponse, type MarkdownScenario } from "./scriptedProviderMarkdown.js";
 import { assertNextFourStartupCommands, isNextFourScenario, nextFourPlans, nextFourRead, nextFourText, nextFourToolCallId, assertNextFourResourceClosure, type NextFourScenario } from "./scriptedProviderNextFour.js";
@@ -909,7 +910,11 @@ export class ScriptedProviderHostApp {
     if (!this.origin || !path.startsWith("/api/") || path.length > 512) throw new Error("HTTP scope not ready");
     if (body) {
       const entries = Object.entries(body);
-      if (entries.length > 12 || entries.some(([key, value]) => key.length > 64 || typeof value !== "string" || value.length > 2048)) throw new Error("HTTP request value bound");
+      const nativeSummaryNavigation = path === "/api/session/tree/navigate" && body.summarize === true && typeof body.targetId === "string" && this.runtimePreset === "branchSummaryRetry"
+        && typeof body.sessionId === "string" && this.owned.has(body.sessionId) && this.control.binding(body.sessionId).scenario === "branchSummaryRetry"
+        && this.compactionPreparation?.binding.sessionId === body.sessionId && this.compactionPreparation.binding.role === "current"
+        && this.compactionPreparation.targetId === body.targetId && this.control.summaryProof(body.sessionId)?.targetId === body.targetId;
+      if (entries.length > 12 || entries.some(([key, value]) => key.length > 64 || (nativeSummaryNavigation && key === "summarize" && value === true ? false : typeof value !== "string" || value.length > 2048))) throw new Error("HTTP request value bound");
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.budget.remaining(phase));
@@ -935,6 +940,7 @@ export class ScriptedProviderHostApp {
   messages(id: string): Promise<Record<string, unknown>> { return this.get(`/api/messages?sessionId=${sessionKey(id)}`); }
   async create(scenario: Scenario, role?: RoleName): Promise<Binding> {
     if (this.budget.profile === "quietElapsed" && (scenario !== "quietRuntime" || role !== "older" || this.owned.size !== 1 || this.control.loadedSessions().length !== 1 || this.control.attempts().length)) throw new Error("Quiet elapsed only permits its empty older allocation");
+    if (this.runtimePreset === "branchSummaryRetry" || scenario === "branchSummaryRetry") throw new Error("Summary retry uses only its actual initial SDK session");
     if ((scenario === "websiteStory") !== (this.runtimePreset === "websiteStory") || scenario === "websiteStory" && (role !== "older" || this.owned.size !== 1 || websiteStoryStartups(this.control).length !== 1)) throw new Error("Website only permits its genuine older allocation");
     if (this.runtimePreset === "recommendedAddons" || scenario === "recommendedAddons") throw new Error("Recommended add-ons allocations must come from actual initial/public New startup");
     if (this.runtimePreset === "githubReference" || scenario === "githubReference") throw new Error("GitHub profile must use sole actual startup SDK root");
@@ -947,6 +953,7 @@ export class ScriptedProviderHostApp {
   /** Independently bind the sole startup SDK receipt, never a session-list/default guess. */
   async prepareInitial(scenario: Scenario, role?: RoleName): Promise<Binding> {
     if (this.budget.profile === "quietElapsed" && (scenario !== "quietRuntime" || role !== "current")) throw new Error("Quiet elapsed only permits its original current startup");
+    if ((scenario === "branchSummaryRetry") !== (this.runtimePreset === "branchSummaryRetry")) throw new Error("Native summary retry preset/profile mismatch");
     if ((scenario === "websiteStory") !== (this.runtimePreset === "websiteStory") || scenario === "websiteStory" && role !== "current") throw new Error("Website startup preset/current role mismatch");
     if ((scenario === "recommendedAddons") !== (this.runtimePreset === "recommendedAddons")) throw new Error("Recommended add-ons startup preset/profile mismatch");
     if ((scenario === "githubReference") !== (this.runtimePreset === "githubReference")) throw new Error("GitHub startup preset/profile mismatch");
@@ -957,8 +964,8 @@ export class ScriptedProviderHostApp {
     return this.prepare(id, scenario, role);
   }
   private visualPreparation?: Readonly<{ root: Binding; ownership: ImageArtifactOwnership; created?: Binding }>;
-  async prepareVisual(scenario: VisualScenario): Promise<Binding> {
-    if (!isVisualScenario(scenario) || this.visualPreparation || !this.rootMatches()) throw new Error("Visual preparation refused");
+  async prepareVisual(scenario: VisualAllocationScenario): Promise<Binding> {
+    if (!isVisualAllocationScenario(scenario) || this.visualPreparation || !this.rootMatches()) throw new Error("Visual preparation refused");
     const ownership = prepareImageArtifacts(join(this.root, "workspace"), this.roleRoot.uid, "visual");
     const root = await this.prepareInitial(scenario);
     this.control.configureVisual(scenario, root.sessionId, join(this.root, "workspace"));
@@ -1347,6 +1354,133 @@ export class ScriptedProviderHostApp {
       const response = await fetch(`${this.listenerReceipt.origin}/api/session-artifacts/${binding.sessionId}/report.md`, { headers: { ...this.browserHeaders }, signal: AbortSignal.timeout(this.remainingWork()) });
       if (response.status !== 200 || await response.text() !== attachmentReport) throw new Error("Actual owned report serving/source mismatch");
     }
+  }
+  private compactionPreparation?: { binding: Binding; root?: Binding; older?: Binding; files?: readonly SummaryFileIdentity[]; targetId?: string; navigation?: Promise<Record<string, unknown>> };
+  /** Genuine setup turns finish before the original page/body. This never compacts or summarizes. */
+  async prepareCompactionHistory(scenario: CompactionScenario): Promise<{ binding: Binding; older?: Binding }> {
+    if (!isCompactionScenario(scenario) || this.compactionPreparation || this.runtimePreset !== (scenario === "branchSummaryRetry" ? "branchSummaryRetry" : "standard")) throw new Error("Compaction finite setup/preset refused");
+    if (scenario === "compactionVisual") {
+      const root = await this.prepareVisual(scenario); this.compactionPreparation = { binding: root, root }; return { binding: root };
+    }
+    const binding = await this.prepareInitial(scenario, "current"); this.compactionPreparation = { binding };
+    if (rows((await this.messages(binding.sessionId)).messages).some(row => row.role !== "system") || this.control.attempts().length) throw new Error("Compaction setup must start actually empty");
+    if (scenario === "branchSummaryRetry") {
+      const rootTree = await this.get(`/api/session/tree?sessionId=${binding.sessionId}`); if (typeof rootTree.leafId !== "string") throw new Error("Actual metadata branch root missing");
+      const first = await this.prompt(binding); if (first.ok !== true || first.admission !== "confirmed") throw new Error("Branch A admission refused");
+      await this.control.waitMarker(binding.sessionId, 1, "done"); await this.idle(binding.sessionId, true);
+      const firstTree = await this.get(`/api/session/tree?sessionId=${binding.sessionId}`); if (typeof firstTree.leafId !== "string") throw new Error("Actual branch A leaf missing");
+      this.compactionPreparation.targetId = firstTree.leafId;
+      await this.request("/api/session/tree/navigate", { sessionId: binding.sessionId, targetId: rootTree.leafId });
+      const second = await this.request("/api/prompt", { sessionId: binding.sessionId, message: branchInputB, waitFor: "admission" });
+      if (second.ok !== true || second.admission !== "confirmed") throw new Error("Branch B admission refused");
+    } else {
+      this.compactionPreparation.files = prepareSummaryFiles(join(this.root, "workspace"), this.roleRoot.uid, binding.sessionId);
+      const admitted = await this.prompt(binding); if (admitted.ok !== true || admitted.admission !== "confirmed") throw new Error("Actual eligible-history admission refused");
+    }
+    await this.control.waitMarker(binding.sessionId, 2, "done"); await this.idle(binding.sessionId, true);
+    if (!this.control.summaryProof(binding.sessionId)) throw new Error("Native public preparation proof missing");
+    if (scenario === "compactionAnimation") this.compactionPreparation.older = await this.create(scenario, "older");
+    return { binding, ...(this.compactionPreparation.older ? { older: this.compactionPreparation.older } : {}) };
+  }
+  /** Original visual New/rename/model-picker actions happen first; only then seed that actual new session. */
+  async seedCompactionVisual(root: Binding, newResponse: unknown): Promise<Binding> {
+    const prepared = this.compactionPreparation;
+    if (!prepared || prepared.root !== root || prepared.binding !== root || root.scenario !== "compactionVisual") throw new Error("Compaction visual allocation phase refused");
+    await this.bindVisualNewSession(root, newResponse);
+    const binding = this.visualPreparation?.created; if (!binding) throw new Error("Actual visual new binding missing");
+    prepared.binding = binding; prepared.files = prepareSummaryFiles(join(this.root, "workspace"), this.roleRoot.uid, binding.sessionId);
+    const admitted = await this.prompt(binding); if (admitted.ok !== true || admitted.admission !== "confirmed") throw new Error("Visual eligible history not admitted");
+    await this.control.waitMarker(binding.sessionId, 2, "done"); await this.idle(binding.sessionId, true); return binding;
+  }
+  compactionTokensBefore(binding: Binding): number {
+    if (this.compactionPreparation?.binding !== binding) throw new Error("Foreign compaction owner");
+    const proof = this.control.summaryProof(binding.sessionId); if (!proof) throw new Error("Actual SDK token source missing"); return proof.tokensBefore;
+  }
+  startBranchSummary(binding: Binding): void {
+    const prepared = this.compactionPreparation;
+    if (!prepared || prepared.binding !== binding || binding.scenario !== "branchSummaryRetry" || !prepared.targetId || prepared.navigation) throw new Error("Real summarized navigation phase refused");
+    const proof = this.control.summaryProof(binding.sessionId);
+    if (!proof || proof.targetId !== prepared.targetId) throw new Error("Actual abandoned branch/target join missing");
+    prepared.navigation = this.request("/api/session/tree/navigate", { sessionId: binding.sessionId, targetId: prepared.targetId, summarize: true });
+    void prepared.navigation.catch(() => undefined); // Original retry UI observes the live operation; drain retains/rethrows its cause.
+  }
+  async compactionDrain(binding: Binding, events: readonly Record<string, unknown>[]): Promise<void> {
+    try {
+      const prepared = this.compactionPreparation;
+      if (!prepared || prepared.binding !== binding || !isCompactionScenario(binding.scenario)) throw new Error("Foreign summary drain");
+      const scenario = binding.scenario; const plan = compactionPlans[scenario]; const proof = this.control.summaryProof(binding.sessionId);
+      if (!proof) throw new Error("Summary actual public proof absent");
+      let navigationReceipt: Record<string, unknown> | undefined;
+      if (scenario === "branchSummaryRetry") { if (!prepared.navigation) throw new Error("Native navigation never started"); navigationReceipt = await prepared.navigation; }
+      await this.control.waitMarker(binding.sessionId, plan.callbacks, scenario === "compactionAnimation" ? "aborted" : "done");
+      await this.preflight(binding); const state = await this.idle(binding.sessionId, true); const queue = record(state.queue);
+      if (!Array.isArray(queue.steering) || !Array.isArray(queue.followUp) || queue.steering.length || queue.followUp.length) throw new Error("Summary native queues not empty");
+      const attempts = this.control.attempts();
+      if (attempts.length !== plan.callbacks || attempts.some((attempt, index) => attempt.admitted !== index + 1 || (index < plan.preparation ? attempt.sessionId !== binding.sessionId || attempt.ownerSessionId !== undefined || attempt.outcome !== "done"
+        : attempt.ownerSessionId !== binding.sessionId || attempt.sessionId === binding.sessionId || attempt.outcome !== (scenario === "compactionAnimation" ? "aborted" : scenario === "branchSummaryRetry" && index < 4 ? "error" : "done")))) throw new Error("Actual model/summary routing/callback accounting refused");
+      const summaryAttempts = attempts.slice(plan.preparation);
+      if (new Set(summaryAttempts.map(attempt => attempt.sessionId)).size !== 1) throw new Error("SDK retry changed its native summary routing operation");
+      const history = rows((await this.messages(binding.sessionId)).messages); const branch = rows((await this.get(`/api/messages?sessionId=${binding.sessionId}&scope=branch`)).messages);
+      const tree = await this.get(`/api/session/tree?sessionId=${binding.sessionId}`); const nodes = rows(tree.nodes);
+      const snapshots = branch.map(row => record(row.raw)); snapshots.filter(row => row.role === "system").forEach(assertImageArtifactSystem);
+      const users = snapshots.filter(row => row.role === "user"); const assistants = snapshots.filter(row => row.role === "assistant"); const results = snapshots.filter(row => row.role === "toolResult");
+      const expectedUsers = scenario === "branchSummaryRetry" ? [compactionPlans.branchSummaryRetry.input] : [compactionSeedInput, ...(scenario === "compactionVisual" ? [compactionPlans.compactionVisual.input] : [])];
+      if (users.length !== expectedUsers.length || users.some((row, index) => JSON.stringify(row.content) !== JSON.stringify([{ type: "text", text: expectedUsers[index] }]))) throw new Error("Summary native user/handled-input accounting refused");
+      assistants.forEach(row => assertEstimatedSummaryUsage(row.usage));
+      if (assistants.some(row => row.provider !== PROVIDER || row.model !== MODEL || row.api !== API || row.errorMessage !== undefined || !["stop", "toolUse"].includes(String(row.stopReason)))) throw new Error("Summary actual assistant source refused");
+      for (const row of [...history, ...branch]) if (typeof row.entryId !== "string" || !nodes.some(node => node.id === row.entryId && node.isOnActivePath === true && (node.parentId ?? undefined) === row.parentEntryId)) throw new Error("Summary actual history/tree entry join refused");
+      if (tree.sessionId !== binding.sessionId || !nodes.some(node => node.id === tree.leafId && node.isCurrentLeaf === true)) throw new Error("Summary actual leaf missing");
+      if (scenario === "branchSummaryRetry") {
+        if (results.length || assistants.length !== 1 || JSON.stringify(assistants[0]?.content) !== JSON.stringify([{ type: "text", text: branchReplyA }])
+          || !nodes.some(node => node.id === proof.fromId && node.isOnActivePath === false)) throw new Error("Genuine abandoned branch not retained");
+        const summaries = branch.filter(row => record(row.raw).role === "branchSummary"); const raw = record(summaries[0]?.raw);
+        if (summaries.length !== 1 || raw.fromId !== proof.fromId || typeof raw.summary !== "string" || !raw.summary.includes(compactionSummaryText)
+          || summaries[0]?.parentEntryId !== proof.targetId || tree.leafId !== summaries[0]?.entryId) throw new Error("Actual persisted branch summary/target refused");
+        const entry = record(navigationReceipt?.summaryEntry);
+        if (navigationReceipt?.ok !== true || navigationReceipt.cancelled !== false || entry.type !== "branch_summary" || entry.id !== summaries[0]?.entryId
+          || entry.parentId !== proof.targetId || entry.fromId !== proof.fromId || entry.summary !== raw.summary || entry.fromHook === true || record(navigationReceipt.state).sessionId !== binding.sessionId) throw new Error("Actual public SDK branch-summary entry receipt refused");
+        assertEstimatedSummaryUsage(entry.usage);
+        const retries = events.filter(event => event.type === "auto_retry_start" || event.type === "auto_retry_end");
+        if (events.length !== 5 || retries.length !== 5 || retries[0]?.source !== "summarization" || retries[0].attempt !== 1 || retries[0].maxAttempts !== 3 || retries[0].delayMs !== 400
+          || retries[0].errorMessage !== branchRetryFailure || retries[1]?.source !== "branchSummary" || retries[2]?.source !== "summarization" || retries[2].attempt !== 2 || retries[2].maxAttempts !== 3 || retries[2].delayMs !== 800
+          || retries[2].errorMessage !== branchRetryFailure || retries[3]?.source !== "branchSummary" || retries[4]?.type !== "auto_retry_end" || retries[4].source !== "summarization" || retries[4].success !== true
+          || [retries[1], retries[3]].some(event => ["attempt", "maxAttempts", "delayMs", "errorMessage"].some(key => event[key] !== undefined))) throw new Error("Actual native summary retry sequence refused");
+      } else {
+        if (!prepared.files) throw new Error("Summary input identity missing"); inspectSummaryFiles(join(this.root, "workspace"), this.roleRoot.uid, binding.sessionId, prepared.files);
+        if (results.length !== 8 || assistants.length !== (scenario === "compactionVisual" ? 3 : 2)) throw new Error("Summary real eligible history cardinality refused");
+        for (const index of summaryReadIndexes) if (results[index]?.toolCallId !== summaryReadCallId(binding.sessionId, index) || results[index]?.isError !== false
+          || JSON.stringify(results[index]?.content) !== JSON.stringify([{ type: "text", text: summaryReadText(index) }]) || !this.control.has(binding.sessionId, 1, summaryReadMarker(index, "end"))) throw new Error("Summary native read content/receipt refused");
+        if (JSON.stringify(assistants[1]?.content) !== JSON.stringify([{ type: "text", text: compactionSeedFinal }]) || scenario === "compactionVisual" && JSON.stringify(assistants[2]?.content) !== JSON.stringify([{ type: "text", text: compactionVisualReply }])) throw new Error("Summary genuine final text refused");
+        const lifecycle = events.filter(event => event.type === "compaction_start" || event.type === "compaction_end"); const end = lifecycle[1];
+        if (events.length !== 2 || lifecycle.length !== 2 || lifecycle[0]?.type !== "compaction_start" || lifecycle[0].reason !== "manual" || end?.type !== "compaction_end" || end.reason !== "manual" || end.willRetry !== false || end.aborted !== (scenario === "compactionAnimation")) throw new Error("Actual native compaction lifecycle refused");
+        const compactNodes = nodes.filter(node => node.type === "compaction");
+        if (scenario === "compactionAnimation") {
+          if (compactNodes.length || !this.control.has(binding.sessionId, 1, "summary-controller-error") || this.control.has(binding.sessionId, 1, "summary-controller-complete")) throw new Error("Aborted compaction fabricated a summary");
+        } else {
+          const result = record(end.result); assertEstimatedSummaryUsage(result.usage); const compacted = history.filter(row => record(row.raw).role === "compactionSummary"); const raw = record(compacted[0]?.raw);
+          if (compactNodes.length !== 1 || compacted.length !== 1 || compactNodes[0]?.id !== compacted[0]?.entryId || tree.leafId !== compactNodes[0]?.id
+            || result.tokensBefore !== proof.tokensBefore || result.firstKeptEntryId !== proof.targetId || raw.tokensBefore !== proof.tokensBefore || raw.summary !== result.summary
+            || typeof raw.summary !== "string" || !raw.summary.includes(compactionSummaryText) || !nodes.some(node => node.id === proof.targetId)) throw new Error("Actual SDK compaction entry/count/kept boundary refused");
+        }
+      }
+      const startup = this.control.read(`${binding.sessionId}.sdk-start.json`); assertSessionDefaultsStartup(startup, this.control.nonce);
+      if (startup.sessionId !== binding.sessionId || startup.provider !== PROVIDER || startup.model !== MODEL || startup.api !== API || startup.extensionPath !== this.extensionPath
+        || startup.reason !== (prepared.root ? "new" : "startup") || !prepared.root && startup.previousSessionFile !== null
+        || state.cwd !== startup.cwd || state.sessionFile !== startup.sessionFile || record(state.stats).conversationMessages !== history.length) throw new Error("Summary native persistence source changed");
+      const loaded = this.control.loadedSessions(); const expectedIds = [binding.sessionId, ...(prepared.root ? [prepared.root.sessionId] : []), ...(prepared.older ? [prepared.older.sessionId] : [])];
+      if (loaded.length !== expectedIds.length || loaded.some(row => !expectedIds.includes(row.sessionId))) throw new Error("Summary actual SDK role cardinality changed");
+      if (prepared.root) {
+        const registry = this.control.visualRegistry();
+        if (!registry?.created || registry.created.sessionId !== binding.sessionId || registry.root.sessionId !== prepared.root.sessionId || this.control.loadedSessions().length !== 2
+          || rows((await this.messages(prepared.root.sessionId)).messages).some(row => row.role !== "system")) throw new Error("Compaction visual actual New lineage/starter refused");
+      }
+      if (prepared.older) {
+        const older = await this.idle(prepared.older.sessionId, true); const olderStart = this.control.read(`${prepared.older.sessionId}.sdk-start.json`); assertSessionDefaultsStartup(olderStart, this.control.nonce);
+        if (rows((await this.messages(prepared.older.sessionId)).messages).some(row => row.role !== "system") || older.sessionId !== prepared.older.sessionId
+          || olderStart.sessionId !== prepared.older.sessionId || olderStart.reason !== "new" || olderStart.previousSessionFile !== startup.sessionFile || older.sessionFile !== olderStart.sessionFile || olderStart.sessionFile === startup.sessionFile) throw new Error("Actual older role/history/lineage refused");
+        // Empty older has a genuine live path; this is explicitly NOT a disk-flush claim.
+      }
+    } catch (error) { throw new AggregateError([error], "Native compaction/summary post-oracle proof failed"); }
   }
   private controlledRevealBinding?: Binding;
   /** Non-navigating and unprompted: the original browser producer-start owns admission. */
@@ -2352,12 +2486,17 @@ export class ScriptedProviderHostApp {
     const active = tools.activeNames;
     const minimal = binding.scenario === "minimalScrollAutomatic";
     const nextRead = minimal ? nextFourRead("interleavingRead") : isNextFourScenario(binding.scenario) ? nextFourRead(binding.scenario) : undefined;
-    const expectedTools = binding.scenario === "websiteStory" ? ["read", "write"] : ((isMarkdownScenario(binding.scenario) || minimal) && this.control.has(id, binding.scenario === "markdownBenchmark" ? 1 : 2, "input")) || (!minimal && nextRead && this.control.has(id, 1, "input")) ? ["read"] : [...TOOLS];
+    const nativeTools = isNativeToolScenario(binding.scenario) && this.control.has(id, 1, "input") ? nativeToolNames(nativeToolPlans[binding.scenario].kind) : undefined;
+    const expectedTools = nativeTools ?? (isCompactionScenario(binding.scenario) && binding.scenario !== "branchSummaryRetry" && binding.role === "current" && this.control.has(id, 1, "input") ? ["read"] : binding.scenario === "websiteStory" ? ["read", "write"] : ((isMarkdownScenario(binding.scenario) || minimal) && this.control.has(id, binding.scenario === "markdownBenchmark" ? 1 : 2, "input")) || (!minimal && nextRead && this.control.has(id, 1, "input")) ? ["read"] : [...TOOLS]);
     if (context.sessionId !== id || !Array.isArray(active) || active.length !== expectedTools.length || !expectedTools.every(tool => active.includes(tool))) throw new Error([
       fixtureMismatch("Actual active tools count", expectedTools.length, Array.isArray(active) ? active.length : -1),
       fixtureMismatch("Actual active tools membership", true, Array.isArray(active) && expectedTools.every(tool => active.includes(tool))),
       fixtureMismatch("Actual context session", true, context.sessionId === id),
     ].join("; "));
+    if (nativeTools) for (const name of nativeTools) {
+      const configured = rows(tools.configured).filter(tool => tool.name === name);
+      if (configured.length !== 1 || record(configured[0]?.sourceInfo).source !== "builtin" || record(configured[0]?.sourceInfo).path !== `<builtin:${name}>`) throw new Error("Native tool builtin HTTP provenance refused");
+    }
     if (binding.scenario === "websiteStory") for (const name of ["read", "write"]) {
       // The HTTP DTO intentionally omits schemas. Those are checked through real SDK getAllTools at startup/input/execution.
       const entries = rows(tools.configured).filter(tool => tool.name === name);

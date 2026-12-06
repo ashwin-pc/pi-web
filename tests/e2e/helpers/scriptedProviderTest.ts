@@ -34,7 +34,7 @@ export const test = base.extend<{ sdkApp: ScriptedProviderHostApp; sdkRuntimePre
       }
       console.error(app.failureDiagnostics());
     }
-    if (errors.length) throw new AggregateError(errors, "Browser binding behavior/cleanup failures");
+    if (errors.length) throw new AggregateError(errors, "Browser binding behavior/cleanup failures", { cause: errors[0] });
     void page; // dependency keeps the inherited page alive until canonical host cleanup completes
   },
 });

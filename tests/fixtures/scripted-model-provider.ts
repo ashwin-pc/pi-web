@@ -1,6 +1,7 @@
 import { assertQuietElapsedPlan, assertQuietContext } from "./scriptedProviderQuietElapsed.js";
 import { inspectCompactToolFile } from "./scriptedProviderCompactTool.js";
 import { nativeToolNewRegistry, isNativeToolScenario, nativeToolPlans, nativeToolNames, nativeToolCalls, nativeToolContent, nativeToolInput, nativeToolNeedsNew, nativeToolNewName, nativeToolDelay, assertNativeToolLoadout, assertNativeToolCall, assertNativeToolResult, assertNativeToolContext, inspectNativeToolFile } from "./scriptedProviderNativeTools.js";
+import { compactionPlans, isCompactionScenario, isSummaryCallback, summaryOutput, summaryInput, summaryReadIndexes, summaryReadPath, summaryReadCallId, summaryReadIndex, summaryReadMarker, assertSummaryReadCall, assertSummaryReadResult, inspectSummaryFiles, captureSummaryProof, matchesSummaryContext, assertSummaryRoutingHistory, assertSummaryAgentContext, fixtureEstimatedUsage, branchRetryFailure } from "./scriptedProviderCompaction.js";
 import { websiteStoryPlan, registerWebsiteStoryUi } from "./scriptedProviderWebsiteStory.js";
 import { websiteStoryBootstrap, websiteStoryStartups, websiteOutput, websiteNames, websiteCalls, websiteToolMarker, assertWebsiteTools, assertWebsiteCall, assertWebsiteResult, assertWebsiteContext, inspectWebsiteFiles } from "./scriptedProviderWebsiteStoryRuntime.js";
 import { assertRecommendedAddonContext, recommendedAddonTurn, registerRecommendedAddonCore } from "./scriptedProviderRecommendedAddons.js";
@@ -228,6 +229,8 @@ export function makeScriptedStream(control: ScriptedControl) {
     const stream = createAssistantMessageEventStream(); const output = message(model);
     let lease: ReturnType<ScriptedControl["acquire"]> | undefined;
     let sessionId: string | undefined;
+    let estimateSummaryUsage = false;
+    let summaryOwnerSessionId: string | undefined; // Never replaces the native options.sessionId in attempt records.
     let setupError: unknown;
     let textOpen = false; let thinkingOpen = false; let finiteTreeError = false; let finiteRetryError: string | undefined;
     let attempt: AttemptReceipt | undefined;
@@ -240,7 +243,16 @@ export function makeScriptedStream(control: ScriptedControl) {
         if (!custom) checkSignal(options.signal);
       } else checkSignal(options?.signal);
       assertFixtureModel(model);
-      sessionId = sessionKey(options?.sessionId ?? "");
+      const nativeRoutingId = sessionKey(options?.sessionId ?? "");
+      if (existsSync(join(control.root, `${nativeRoutingId}.binding.json`))) sessionId = nativeRoutingId;
+      else {
+        if (options?.cacheRetention !== "none" || !(options.signal instanceof AbortSignal) || !/^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(nativeRoutingId)) throw new Error("Unowned native routing ID");
+        const candidates = control.loadedSessions().filter(value => { const binding = control.binding(value.sessionId); if (!isCompactionScenario(binding.scenario) || binding.role !== "current") return false;
+          const proof = control.summaryProof(value.sessionId); return !!proof && matchesSummaryContext(context, proof); });
+        if (candidates.length !== 1) throw new Error("Native summary routing requires one exact actual-owner proof");
+        sessionId = candidates[0]!.sessionId; summaryOwnerSessionId = sessionId;
+        assertSummaryRoutingHistory(nativeRoutingId, sessionId, control.attempts());
+      }
       if (context.messages.length > 128) throw new Error("Context message bound");
       for (const item of context.messages) {
         if (item.role === "system" && ((item.toolsAdded?.length ?? 0) > 32 || (item.toolsRemoved?.length ?? 0) > 32)) throw new Error("Context tool declaration bound");
@@ -249,6 +261,9 @@ export function makeScriptedStream(control: ScriptedControl) {
       const scenario = control.binding(sessionId).scenario;
       if (isNativeToolScenario(scenario)) {
         if (JSON.stringify([...names].sort()) !== JSON.stringify([...nativeToolNames(nativeToolPlans[scenario].kind)].sort())) throw new Error("Native actual model builtin set refused");
+      } else if (isCompactionScenario(scenario)) {
+        if (summaryOwnerSessionId ? names.length !== 0 : scenario === "branchSummaryRetry" ? false : names.length !== 1 || names[0] !== "read") throw new Error("Summary actual tool context refused");
+        if (!summaryOwnerSessionId && scenario === "branchSummaryRetry") assertFixtureTools(names);
       } else if (scenario === "websiteStory") {
         if (names.length !== 2 || !names.includes("read") || !names.includes("write")) throw new Error("Website actual model tools refused");
       } else if (((isMarkdownScenario(scenario) || scenario === "minimalScrollAutomatic") && (scenario === "markdownBenchmark" || control.has(sessionId, 2, "input"))) || (isNextFourScenario(scenario) && nextFourRead(scenario))) {
@@ -275,6 +290,19 @@ export function makeScriptedStream(control: ScriptedControl) {
           if (options?.maxRetries !== 0) throw new Error("Native provider retry disabled");
           assertNativeToolContext(context.messages, nativeToolPlans[binding.scenario].kind, request, sessionId, { provider: PROVIDER, model: MODEL, api: API });
           control.mark(sessionId, request, "context");
+        } else if (isCompactionScenario(binding.scenario)) {
+          assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
+          if (options?.maxRetries !== 0 || binding.role !== "current") throw new Error("Summary callback owner/retry settings refused");
+          if (isSummaryCallback(binding.scenario, request)) {
+            const proof = control.summaryProof(sessionId);
+            if (!summaryOwnerSessionId || !proof || !matchesSummaryContext(context, proof)) throw new Error("Summary native operation/context phase refused");
+            if (binding.scenario !== "compactionVisual" && binding.scenario !== "branchSummaryRetry" && !control.has(sessionId, 1, "summary-controller-input")) throw new Error("Summary exact handled input missing");
+          } else {
+            if (summaryOwnerSessionId) throw new Error("Summary route cannot impersonate an agent session");
+            assertSummaryAgentContext(context, binding.scenario, request, sessionId, { provider: PROVIDER, model: MODEL, api: API });
+            if (request === 2 && binding.scenario !== "branchSummaryRetry") for (const index of summaryReadIndexes) if (!control.has(sessionId, 1, summaryReadMarker(index, "end"))) throw new Error("Summary read continuation precedes native results");
+          }
+          estimateSummaryUsage = true; control.mark(sessionId, request, "context");
         } else if (binding.scenario === "websiteStory") {
           assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
           if (options?.maxRetries !== 0 || binding.role !== "current" || websiteStoryStartups(control)[0]?.sessionId !== sessionId) throw new Error("Website callback authority refused");
@@ -381,7 +409,7 @@ export function makeScriptedStream(control: ScriptedControl) {
             control.mark(sessionId, request, "context");
           }
         }
-        let finalText: string = binding.scenario === "websiteStory" ? (request === 1 ? websiteStoryPlan.intro : websiteStoryPlan.final) : binding.scenario === "recommendedAddons" ? requiredRecommendedAddonTurn(control.recommendedAddonIndex(sessionId)).final : binding.scenario === "minimalScrollAutomatic" ? (request === 1 ? streamFollowSeed.final : request === 2 ? plans.minimalScrollAutomatic.prefix : plans.minimalScrollAutomatic.final) : isGalleryScenario(binding.scenario) ? galleryReplyText(binding.scenario, control.galleryReply(sessionId, request)) : isNextFourScenario(binding.scenario) ? nextFourText(binding.scenario, request)
+        let finalText: string = isCompactionScenario(binding.scenario) ? summaryOutput(binding.scenario, request) : binding.scenario === "websiteStory" ? (request === 1 ? websiteStoryPlan.intro : websiteStoryPlan.final) : binding.scenario === "recommendedAddons" ? requiredRecommendedAddonTurn(control.recommendedAddonIndex(sessionId)).final : binding.scenario === "minimalScrollAutomatic" ? (request === 1 ? streamFollowSeed.final : request === 2 ? plans.minimalScrollAutomatic.prefix : plans.minimalScrollAutomatic.final) : isGalleryScenario(binding.scenario) ? galleryReplyText(binding.scenario, control.galleryReply(sessionId, request)) : isNextFourScenario(binding.scenario) ? nextFourText(binding.scenario, request)
           : binding.scenario === "markdownBenchmark" ? markdownResponse(binding.scenario, request)
           : (isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final
           : isMarkdownScenario(binding.scenario) ? markdownResponse(binding.scenario, request)
@@ -413,11 +441,12 @@ export function makeScriptedStream(control: ScriptedControl) {
         const payload = { text: finalText };
         const replacement = await payloadHook(options, payload, model, control.remaining());
         finalText = payloadText(replacement === undefined ? payload : replacement,
-          isNextFourScenario(binding.scenario) ? nextFourText(binding.scenario, request).length
+          isCompactionScenario(binding.scenario) ? summaryOutput(binding.scenario, request).length : isNextFourScenario(binding.scenario) ? nextFourText(binding.scenario, request).length
             : binding.scenario === "markdownBenchmark" ? markdownResponse(binding.scenario, request).length
             : (binding.scenario === "minimalScrollAutomatic" || binding.scenario === "streamFollow" || isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final.length
             : isMarkdownScenario(binding.scenario) ? streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1].length : 512);
         if (isNativeToolScenario(binding.scenario) && finalText !== plan.final) throw new Error("Native immutable model payload refused");
+        if (isCompactionScenario(binding.scenario) && finalText !== summaryOutput(binding.scenario, request)) throw new Error("Summary immutable model output refused");
         if (binding.scenario === "websiteStory" && finalText !== (request === 1 ? websiteStoryPlan.intro : websiteStoryPlan.final)) throw new Error("Website immutable model text refused");
         if (binding.scenario === "recommendedAddons" && finalText !== requiredRecommendedAddonTurn(control.recommendedAddonIndex(sessionId)).final) throw new Error("Recommended add-ons immutable scene payload refused");
         if (binding.scenario === "minimalScrollAutomatic" && finalText !== (request === 1 ? streamFollowSeed.final : request === 2 ? plans.minimalScrollAutomatic.prefix : plans.minimalScrollAutomatic.final)) throw new Error("Minimal immutable model text refused");
@@ -437,7 +466,12 @@ export function makeScriptedStream(control: ScriptedControl) {
         if (binding.scenario === "providerError") throw new Error("fixture provider failure");
         if (binding.scenario === "providerErrorTree") { finiteTreeError = true; throw new Error("finite provider tree presentation error"); }
         if (binding.scenario === "retryErrors" && request < 5) { finiteRetryError = retryError(request); throw new Error("finite retryable model failure"); }
+        if (binding.scenario === "branchSummaryRetry" && (request === 3 || request === 4)) { finiteRetryError = branchRetryFailure; throw new Error("finite native summary transient failure"); }
         stream.push({ type: "start", partial: output });
+        if (isCompactionScenario(binding.scenario) && isSummaryCallback(binding.scenario, request)) {
+          if (compactionPlans[binding.scenario].slow) await markdownWait(5000, control, options?.signal);
+          if (binding.scenario === "branchSummaryRetry") await markdownWait(500, control, options?.signal);
+        }
         if (binding.scenario === "attachmentCorrelation") await markdownWait(750, control, options?.signal);
         if (binding.scenario === "visualQueue" && request === 1) await markdownWait(visualInitialDelay, control, options?.signal);
         if (binding.scenario === "quietRuntime" || (isQueueScenario(binding.scenario) && request === 1) || (seeded?.gate === "before-final" && request === 2)) {
@@ -474,6 +508,15 @@ export function makeScriptedStream(control: ScriptedControl) {
             } else throw new Error("Closed native model part refused");
           }
           output.stopReason = calls.length ? "toolUse" : "stop";
+        } else if (isCompactionScenario(binding.scenario) && binding.scenario !== "branchSummaryRetry" && request === 1) {
+          for (const index of summaryReadIndexes) {
+            const toolCall: ToolCall = { type: "toolCall", id: summaryReadCallId(sessionId, index), name: "read", arguments: { path: summaryReadPath(sessionId, index) } };
+            output.content.push(toolCall);
+            stream.push({ type: "toolcall_start", contentIndex: index, partial: output });
+            stream.push({ type: "toolcall_delta", contentIndex: index, delta: JSON.stringify(toolCall.arguments), partial: output });
+            stream.push({ type: "toolcall_end", contentIndex: index, toolCall, partial: output });
+          }
+          output.stopReason = "toolUse";
         } else if (binding.scenario === "websiteStory") {
           const block = { type: "text" as const, text: "" }; output.content.push(block); textOpen = true;
           stream.push({ type: "text_start", contentIndex: 0, partial: output }); block.text = finalText;
@@ -626,8 +669,9 @@ export function makeScriptedStream(control: ScriptedControl) {
           catch { output.errorMessage += "; receipt cleanup failed"; }
         }
       } finally {
+        if (estimateSummaryUsage) output.usage = fixtureEstimatedUsage(context, output);
         try {
-          if (attempt) control.finishAttempt(attempt, output.stopReason === "stop" || output.stopReason === "toolUse" ? "done" : output.stopReason === "aborted" ? "aborted" : lease ? "error" : "refused", lease?.request);
+          if (attempt) control.finishAttempt(attempt, output.stopReason === "stop" || output.stopReason === "toolUse" ? "done" : output.stopReason === "aborted" ? "aborted" : lease ? "error" : "refused", lease?.request, summaryOwnerSessionId);
         } catch { output.stopReason = "error"; output.errorMessage = "fixture attempt receipt failed"; }
         if (output.stopReason === "stop" || output.stopReason === "toolUse") stream.push({ type: "done", reason: output.stopReason, message: output });
         else { output.stopReason = output.stopReason === "aborted" ? "aborted" : "error"; stream.push({ type: "error", reason: output.stopReason, error: output }); }
@@ -642,7 +686,7 @@ export function fixtureInputGuard(
   pi: Pick<ExtensionAPI, "getActiveTools" | "getSessionName"> & Partial<Pick<ExtensionAPI, "setActiveTools" | "getAllTools" | "getCommands" | "setSessionName">>,
   control: ScriptedControl,
   event: InputEvent,
-  ctx: Pick<ExtensionContext, "model" | "isIdle"> & { cwd?: string; sessionManager: Pick<ExtensionContext["sessionManager"], "getSessionId"> },
+  ctx: Pick<ExtensionContext, "model" | "isIdle"> & Partial<Pick<ExtensionContext, "compact">> & { cwd?: string; sessionManager: Pick<ExtensionContext["sessionManager"], "getSessionId"> },
 ): InputEventResult {
   try {
     const id = ctx.sessionManager.getSessionId();
@@ -663,6 +707,29 @@ export function fixtureInputGuard(
       control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.());
       pi.setActiveTools([...nativeToolNames(kind)]); assertNativeToolLoadout(kind, pi.getActiveTools(), pi.getAllTools());
       inspectNativeToolFile(ctx.cwd, control.identity.uid, kind, "before"); control.mark(id, sequence, "input"); return { action: "continue" };
+    }
+    if (isCompactionScenario(binding.scenario)) {
+      const scenario = binding.scenario;
+      if (binding.role !== "current" || pi.getSessionName() !== binding.name || ctx.cwd !== join(dirname(control.root), "workspace") || event.source !== "interactive" || event.streamingBehavior !== undefined || !ctx.isIdle() || control.busy(id)) return { action: "handled" };
+      assertEmptyPublicCommands(pi.getCommands?.()); control.requireStartupCommands(id);
+      if ((scenario === "compactionSummary" || scenario === "compactionAnimation") && event.text === compactionPlans[scenario].input) {
+        const proof = control.summaryProof(id);
+        if (!proof || !ctx.compact || control.has(id, 1, "summary-controller-input")) return { action: "handled" };
+        control.mark(id, 1, "summary-controller-input");
+        ctx.compact({ onComplete: result => {
+          if (result.tokensBefore !== proof.tokensBefore || result.firstKeptEntryId !== proof.targetId) throw new Error("Native compaction result disagrees with public source proof");
+          control.mark(id, 1, "summary-controller-complete");
+        }, onError: () => { control.mark(id, 1, "summary-controller-error"); } });
+        return { action: "handled" }; // Honest native controller interception: NO stored user/assistant for this input.
+      }
+      const request = !control.has(id, 1, "input") ? 1 : scenario === "branchSummaryRetry" ? 2 : 3;
+      if (request > 1 && (scenario !== "branchSummaryRetry" && scenario !== "compactionVisual" || !control.has(id, request - 1, "done"))
+        || control.has(id, request, "input") || event.text !== summaryInput(scenario, request)) return { action: "handled" };
+      if (scenario !== "branchSummaryRetry") {
+        if (!pi.getAllTools || !pi.setActiveTools) throw new Error("Public builtin read activation missing");
+        inspectSummaryFiles(ctx.cwd, control.identity.uid, id); assertBuiltinReadTools(["read"], pi.getAllTools()); pi.setActiveTools(["read"]); assertBuiltinReadTools(pi.getActiveTools(), pi.getAllTools());
+      } else assertFixtureTools(pi.getActiveTools());
+      control.mark(id, request, "input"); return { action: "continue" };
     }
     if (isControlledRevealScenario(binding.scenario)) {
       if (binding.role !== "current" || pi.getSessionName() !== binding.name || ctx.cwd !== join(dirname(control.root), "workspace")
@@ -862,6 +929,13 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
       }
       return;
     }
+    if (isCompactionScenario(binding.scenario)) {
+      assertFixtureModel(ctx.model); assertEmptyPublicCommands(pi.getCommands?.()); control.requireStartupCommands(id);
+      if (binding.role !== "current" || ctx.cwd !== join(dirname(control.root), "workspace") || pi.getSessionName() !== binding.name) throw new Error("Summary actual SDK end owner refused");
+      const prepared = compactionPlans[binding.scenario].preparation;
+      if (control.has(id, prepared, "done")) control.summaryProof(id, captureSummaryProof(ctx, binding.scenario, control.nonce));
+      return; // Read-only public SDK capture in the existing hook; not a synthetic compaction callback.
+    }
     if (isControlledRevealScenario(binding.scenario)) {
       assertFixtureModel(ctx.model); assertFixtureTools(pi.getActiveTools()); assertEmptyPublicCommands(pi.getCommands?.()); control.requireStartupCommands(id);
       if (binding.role !== "current" || pi.getSessionName() !== binding.name || ctx.cwd !== join(dirname(control.root), "workspace")
@@ -902,6 +976,13 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
       const before = inspectNativeToolFile(ctx.cwd, control.identity.uid, kind, "before");
       control.mark(id, call.ordinal, "read-admitted"); const delay = nativeToolDelay(kind, call); if (delay > 0) await markdownWait(delay, control);
       inspectNativeToolFile(ctx.cwd, control.identity.uid, kind, "before", before); control.mark(id, call.ordinal, "read-boundary"); return;
+    }
+    if (isCompactionScenario(binding.scenario)) {
+      const index = assertSummaryReadCall(id, event.toolCallId, event.toolName, event.input);
+      if (binding.scenario === "branchSummaryRetry" || binding.role !== "current" || ctx.cwd !== join(dirname(control.root), "workspace") || pi.getSessionName() !== binding.name
+        || !control.has(id, 1, "input") || !control.has(id, 1, "done") || !control.has(id, 1, summaryReadMarker(index, "start"))) throw new Error("Summary actual read phase refused");
+      assertFixtureModel(ctx.model); assertBuiltinReadTools(pi.getActiveTools(), pi.getAllTools()); inspectSummaryFiles(ctx.cwd, control.identity.uid, id);
+      control.mark(id, 1, summaryReadMarker(index, "admitted")); return;
     }
     if (binding.scenario === "websiteStory") {
       assertFixtureModel(ctx.model); assertWebsiteTools(pi.getActiveTools(), pi.getAllTools?.() ?? []);
@@ -956,7 +1037,11 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
       const call = assertNativeToolCall(kind, id, event.toolName, event.toolCallId, event.args);
       control.mark(id, call.ordinal, "sdk-tool-start"); return;
     }
-    if (binding.scenario === "websiteStory") {
+    if (isCompactionScenario(binding.scenario)) {
+      const index = assertSummaryReadCall(id, event.toolCallId, event.toolName, event.args);
+      if (binding.scenario === "branchSummaryRetry" || binding.role !== "current" || !control.has(id, 1, "done")) throw new Error("Summary actual read start refused");
+      control.mark(id, 1, summaryReadMarker(index, "start"));
+    } else if (binding.scenario === "websiteStory") {
       const ordinal = assertWebsiteCall(id, event.toolName, event.toolCallId, event.args);
       if (binding.role !== "current" || !control.has(id, 1, "input") || !control.has(id, 1, "done")) throw new Error("Website actual SDK tool start refused");
       control.mark(id, 1, websiteToolMarker(ordinal, "start"));
@@ -987,6 +1072,12 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
       assertNativeToolResult(kind, call, event.result);
       inspectNativeToolFile(ctx.cwd, control.identity.uid, kind, call.name === "edit" ? "after" : kind === "apiShowcase" ? "either" : "before");
       control.recordNativeToolEnd(id, call, event.result); control.mark(id, call.ordinal, "sdk-tool-end"); return;
+    }
+    if (isCompactionScenario(binding.scenario)) {
+      const index = summaryReadIndex(id, event.toolCallId);
+      if (binding.scenario === "branchSummaryRetry" || binding.role !== "current" || event.toolName !== "read" || !control.has(id, 1, summaryReadMarker(index, "admitted"))) throw new Error("Summary actual read end refused");
+      assertSummaryReadResult(index, event.result, event.isError); inspectSummaryFiles(ctx.cwd, control.identity.uid, id);
+      control.mark(id, 1, summaryReadMarker(index, "end")); return;
     }
     if (binding.scenario === "websiteStory") {
       assertWebsiteResult(id, event.toolName, event.toolCallId, event.result.content, event.isError);
