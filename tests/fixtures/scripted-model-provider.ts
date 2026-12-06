@@ -469,7 +469,7 @@ export function makeScriptedStream(control: ScriptedControl) {
               if (pacedRead) await markdownWait(80, control, options?.signal);
             } else if (part.type === "toolCall" && typeof part.id === "string" && typeof part.name === "string" && part.arguments && typeof part.arguments === "object") {
               const call: ToolCall = { type: "toolCall", id: part.id, name: part.name, arguments: {} }; output.content.push(call);
-              stream.push({ type: "toolcall_start", contentIndex, partial: output }); call.arguments = part.arguments as Record<string, unknown>;
+              stream.push({ type: "toolcall_start", contentIndex, partial: output }); call.arguments = part.arguments;
               stream.push({ type: "toolcall_delta", contentIndex, delta: JSON.stringify(call.arguments), partial: output }); stream.push({ type: "toolcall_end", contentIndex, toolCall: call, partial: output });
             } else throw new Error("Closed native model part refused");
           }

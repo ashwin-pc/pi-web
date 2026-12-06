@@ -2,6 +2,7 @@ import { assertImageArtifactSystem } from "./scriptedProviderImageArtifact.js";
 
 /** Closed owner selection, fixed before construction; never a duration/URL/environment override. */
 export type SdkBudgetProfile = "standard" | "quietElapsed";
+export interface QuietElapsedInputPlan { readonly version: 1; readonly nonce: string; readonly sessionId: string; readonly profile: "quietElapsed" }
 export const quietElapsedPlan = Object.freeze({ input: "quiet runtime", work: 65_000, life: 85_000, hold: 60_000, body: 60_000, firstAssertion: 45_000 });
 export function sdkBudgetLimits(profile: SdkBudgetProfile): Readonly<{ work: number; life: number }> {
   if (profile === "standard") return { work: 35_000, life: 55_000 };

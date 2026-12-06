@@ -1,4 +1,4 @@
-import { assertQuietElapsedPlan, quietElapsedPlan } from "./scriptedProviderQuietElapsed.js";
+import { assertQuietElapsedPlan, quietElapsedPlan, type QuietElapsedInputPlan } from "./scriptedProviderQuietElapsed.js";
 import { websiteStoryPlan } from "./scriptedProviderWebsiteStory.js";
 import { assertWebsiteBootstrap, assertWebsiteStartups, type WebsiteBootstrap, type WebsiteOutputReceipt, type WebsiteOwnership } from "./scriptedProviderWebsiteStoryRuntime.js";
 import { recommendedAddonsPlan, recommendedAddonName, requiredRecommendedAddonTurn, assertRecommendedAddonsBootstrap, type RecommendedAddonsBootstrap } from "./recommendedAddonsRuntime.js";
@@ -624,7 +624,7 @@ export class ScriptedControl {
       return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     } finally { closeSync(fd); }
   }
-  private write(key: string, value: NativeNewPlan | NativeToolEndReceipt | WebsiteBootstrap | WebsiteOutputReceipt | RecommendedAddonsBootstrap | GithubBootstrap | RetrySnapshot | GalleryInputReceipt | GalleryReplyReceipt | VisualPlan | Binding | LoadedReceipt | StartupCommandReceipt | SessionDefaultsPlan | SessionDefaultsStartup | SessionDefaultsAllocation | SessionDefaultsJoin | AttemptReceipt | QueueInputReceipt | QuoteSourceReceipt | QuoteSelectionReceipt | QuoteInputReceipt | AttachmentInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
+  private write(key: string, value: QuietElapsedInputPlan | NativeNewPlan | NativeToolEndReceipt | WebsiteBootstrap | WebsiteOutputReceipt | RecommendedAddonsBootstrap | GithubBootstrap | RetrySnapshot | GalleryInputReceipt | GalleryReplyReceipt | VisualPlan | Binding | LoadedReceipt | StartupCommandReceipt | SessionDefaultsPlan | SessionDefaultsStartup | SessionDefaultsAllocation | SessionDefaultsJoin | AttemptReceipt | QueueInputReceipt | QuoteSourceReceipt | QuoteSelectionReceipt | QuoteInputReceipt | AttachmentInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
     // Every variable-length field is bounded BEFORE JSON serialization.
     if (value.nonce !== this.nonce || ("name" in value && (value.name.length > 100 || value.sessionId.length > 36 || !isScenario(value.scenario)))
       || ("extensionPath" in value && (value.extensionPath.length > 512 || /[\p{Cc}]/u.test(value.extensionPath) || value.provider !== PROVIDER || value.model !== MODEL || value.api !== API))) throw new Error("Invalid control value");
@@ -759,6 +759,14 @@ export class ScriptedControl {
     this.admitSession(sessionId);
     this.write(`${sessionId}.startup-commands.json`, { version: 1, nonce: this.nonce, sessionId,
       source: "session_start:getCommands", available: Array.isArray(commands), empty: Array.isArray(commands) && commands.length === 0 });
+  }
+  prepareQuietElapsedPlan(sessionId: string): void {
+    const binding = this.binding(sessionId);
+    if (binding.scenario !== "quietRuntime" || binding.role !== "current" || this.attempts().length || this.has(sessionId, 1, "input")) throw new Error("Quiet elapsed input plan authority refused");
+    this.loaded(sessionId);
+    const plan: QuietElapsedInputPlan = { version: 1, nonce: this.nonce, sessionId, profile: "quietElapsed" };
+    assertQuietElapsedPlan(plan, this.nonce, sessionId);
+    this.write("quiet-elapsed.json", plan);
   }
   requireStartupCommands(sessionId: string): void {
     if (!isClosedCommandScenario(this.binding(sessionId).scenario)) {
