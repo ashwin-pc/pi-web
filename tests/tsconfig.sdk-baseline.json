@@ -71,6 +71,7 @@
     "e2e/sdk-provider-error-tree-bindings.spec.ts",
     "e2e/sdk-tree-message-actions-bindings.spec.ts",
     "e2e/sdk-streaming-reveal-bindings.spec.ts",
+    "e2e/sdk-controlled-reveal-bindings.spec.ts",
     "e2e/sdk-historical-reveal-bindings.spec.ts",
     "e2e/sdk-image-preview-bindings.spec.ts",
     "e2e/sdk-image-overlay-bindings.spec.ts",

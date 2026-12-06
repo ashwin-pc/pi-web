@@ -17,7 +17,7 @@ import { isMarkdownScenario, markdownPlans, streamingMarkdownFixtureBlocks } fro
 import { isNextFourScenario, nextFourPlans, nextFourRequest, assertNextFourStartupCommands } from "./scriptedProviderNextFour.js";
 import { sessionDefaultsPlans, isSessionDefaultsScenario, sessionDefaultsName, sessionDefaultsInput, assertSessionDefaultsStartup, assertSessionDefaultsRegistry, assertSessionDefaultsJoins, sessionDefaultsMember, defaultsObject, type SessionDefaultsScenario, type SessionDefaultsPlan, type SessionDefaultsStartup, type SessionDefaultsAllocation, type SessionDefaultsRegistry, type SessionDefaultsJoin } from "./scriptedProviderSessionDefaults.js";
 
-import { revealPlans, revealFinal, isRevealScenario } from "./scriptedProviderReveal.js";
+import { revealPlans, revealFinal, isRevealScenario, isControlledRevealScenario, assertControlledRevealPhase, type ControlledRevealScenario } from "./scriptedProviderReveal.js";
 
 import { attachmentPlans, isAttachmentScenario, parseAttachmentInput, assertAttachmentDescriptor, attachmentBytes, attachmentReportInput, assertAttachmentAdmission, type AttachmentScenario, type AttachmentFileIdentity, type AttachmentInputReceipt } from "./scriptedProviderAttachments.js";
 import type { FileMessageAttachment } from "../../server/shared/attachments.js";
@@ -135,16 +135,20 @@ export const plans = Object.freeze({
   revealRapid: Object.freeze({ input: revealPlans.revealRapid.input, final: revealFinal("revealRapid") }),
   revealDuplicate: Object.freeze({ input: revealPlans.revealDuplicate.input, final: revealFinal("revealDuplicate") }),
   revealReference: Object.freeze({ input: revealPlans.revealReference.input, final: revealFinal("revealReference") }),
+  revealSplitAcute: Object.freeze({ input: revealPlans.revealSplitAcute.input, final: revealFinal("revealSplitAcute") }),
+  revealSplitFamily: Object.freeze({ input: revealPlans.revealSplitFamily.input, final: revealFinal("revealSplitFamily") }),
+  revealSplitSurrogate: Object.freeze({ input: revealPlans.revealSplitSurrogate.input, final: revealFinal("revealSplitSurrogate") }),
+  revealSettledSelection: Object.freeze({ input: revealPlans.revealSettledSelection.input, final: revealFinal("revealSettledSelection") }),
   markdownCorePaced: Object.freeze({ input: markdownPlans.markdownCorePaced.input, final: streamingMarkdownFixtureBlocks[1] }),
   markdownCoreBursty: Object.freeze({ input: markdownPlans.markdownCoreBursty.input, final: streamingMarkdownFixtureBlocks[1] }),
   markdownSelectionPaced: Object.freeze({ input: markdownPlans.markdownSelectionPaced.input, final: streamingMarkdownFixtureBlocks[1] }),
   markdownAdjacent: Object.freeze({ input: "streaming markdown adjacent indexes", final: "## Adjacent block zero\n\nFirst independent buffer.\n\n## Adjacent block one\n\nSecond independent buffer." }),
 });
 export type Scenario = keyof typeof plans;
-export type ClosedCommandScenario = "websiteStory" | "recommendedAddons" | "githubReference" | "retryErrors" | "minimalScrollAutomatic" | "thinkingCardAutomatic" | "apiEventApproved" | "customMessageCard" | GalleryScenario | VisualScenario | ArtifactScenario | keyof typeof nextFourPlans | SessionDefaultsScenario;
+export type ClosedCommandScenario = ControlledRevealScenario | "websiteStory" | "recommendedAddons" | "githubReference" | "retryErrors" | "minimalScrollAutomatic" | "thinkingCardAutomatic" | "apiEventApproved" | "customMessageCard" | GalleryScenario | VisualScenario | ArtifactScenario | keyof typeof nextFourPlans | SessionDefaultsScenario;
 /** Eligibility only; every eligible profile still requires the actual startup receipt and public closure. */
 export function isClosedCommandScenario(value: unknown): value is ClosedCommandScenario {
-  return value === "websiteStory" || value === "recommendedAddons" || value === "githubReference" || value === "retryErrors" || value === "minimalScrollAutomatic" || value === "thinkingCardAutomatic" || value === "apiEventApproved" || value === "customMessageCard" || isGalleryScenario(value) || isVisualScenario(value) || isArtifactScenario(value) || isNextFourScenario(value) || isSessionDefaultsScenario(value);
+  return isControlledRevealScenario(value) || value === "websiteStory" || value === "recommendedAddons" || value === "githubReference" || value === "retryErrors" || value === "minimalScrollAutomatic" || value === "thinkingCardAutomatic" || value === "apiEventApproved" || value === "customMessageCard" || isGalleryScenario(value) || isVisualScenario(value) || isArtifactScenario(value) || isNextFourScenario(value) || isSessionDefaultsScenario(value);
 }
 export type MessageActionsScenario = "messageRerun" | "messageContinue";
 export function isMessageActionsScenario(value: unknown): value is MessageActionsScenario { return value === "messageRerun" || value === "messageContinue"; }
@@ -263,7 +267,7 @@ export function inputForRequest(scenario: Scenario, request: number): string {
   const seeded = seededPlan(scenario);
   return seeded ? request === 1 ? seeded.seedInput : seeded.bodyInput : scenario === "twoTurn" && request === 2 ? "fixture:second" : plans[scenario].input;
 }
-const markers = ["website-read-start", "website-read-admitted", "website-read-end", "website-write-start", "website-write-admitted", "website-write-end", "custom-hook-entered", "custom-hook-returned", "custom-sdk-aborted", "custom-model-aborted", "loaded", "input", "request", "prefix", "held", "thinking-prefix", "tool-partial", "tool-final", "tool-result", "context", "done", "error", "aborted", "refused", "sdk-tool-start", "sdk-tool-update", "sdk-tool-end", "read-admitted", "read-boundary", "session-start-entered", "startup-model-absent", "startup-model-expected", "startup-model-unexpected", "startup-tools-verified"] as const;
+const markers = ["reveal-continuation", "reveal-sdk-ended", "website-read-start", "website-read-admitted", "website-read-end", "website-write-start", "website-write-admitted", "website-write-end", "custom-hook-entered", "custom-hook-returned", "custom-sdk-aborted", "custom-model-aborted", "loaded", "input", "request", "prefix", "held", "thinking-prefix", "tool-partial", "tool-final", "tool-result", "context", "done", "error", "aborted", "refused", "sdk-tool-start", "sdk-tool-update", "sdk-tool-end", "read-admitted", "read-boundary", "session-start-entered", "startup-model-absent", "startup-model-expected", "startup-model-unexpected", "startup-tools-verified"] as const;
 export type Marker = typeof markers[number];
 export type Gate = "model" | "tool" | "finish";
 export interface RootIdentity { readonly dev: number; readonly ino: number; readonly uid: number }
@@ -289,6 +293,7 @@ export function maximumRequests(scenario: Scenario): number {
     : isMessageActionsScenario(scenario) || ["tool", "toolError", "twoTurn"].includes(scenario) || seededPlan(scenario) ? 2 : 1;
 }
 export function requestOrdinalForScenario(scenario: Scenario, request: number): number {
+  if (isControlledRevealScenario(scenario)) { if (request !== 1) throw new Error("Controlled reveal has one callback ordinal"); return request; }
   if (scenario === "recommendedAddons") { if (request !== 1) throw new Error("One recommended add-ons role ordinal only"); return request; }
   if (scenario === "githubReference") { if (request !== 1) throw new Error("One GitHub reference ordinal only"); return request; }
   if (scenario === "retryErrors") return retryOrdinal(request);
@@ -1092,8 +1097,17 @@ export class ScriptedControl {
     catch (error) { this.active.delete(sessionId); throw error; } // Existing key refuses cold replay.
     return { request, release: () => { if (this.active.get(sessionId) === owner) this.active.delete(sessionId); } };
   }
-  private assertFinishPhase(sessionId: string, request: number): void {
-    if (this.binding(sessionId).scenario !== "streamFollow" || request !== 2) throw new Error("Gate not in immutable plan");
+  private assertGatePhase(sessionId: string, request: number, gate: Gate, operation: "wait" | "release"): void {
+    const scenario = this.binding(sessionId).scenario;
+    if (isControlledRevealScenario(scenario)) {
+      assertControlledRevealPhase(scenario, request, gate, {
+        input: this.has(sessionId, 1, "input"), request: this.has(sessionId, 1, "request"), context: this.has(sessionId, 1, "context"), prefix: this.has(sessionId, 1, "prefix"),
+        continuation: this.has(sessionId, 1, "reveal-continuation"), modelReleased: existsSync(this.path(`${sessionKey(sessionId)}.1.model.release.json`)),
+        done: this.has(sessionId, 1, "done"), error: this.has(sessionId, 1, "error"), aborted: this.has(sessionId, 1, "aborted"),
+      }, operation); return;
+    }
+    if (gate !== "finish") return;
+    if (scenario !== "streamFollow" || request !== 2) throw new Error("Gate not in immutable plan");
     if (!this.has(sessionId, 2, "held") || !this.has(sessionId, 2, "request") || !this.has(sessionId, 2, "context")
       || !this.has(sessionId, 2, "prefix") || !existsSync(this.path(`${sessionId}.2.model.release.json`))
       || this.has(sessionId, 2, "done") || this.has(sessionId, 2, "error") || this.has(sessionId, 2, "aborted")) throw new Error("Gate is early or retired");
@@ -1102,8 +1116,9 @@ export class ScriptedControl {
     const gate = gateKey(candidate);
     const binding = this.binding(sessionId);
     const seeded = seededPlan(binding.scenario);
-    if (gate === "finish") this.assertFinishPhase(sessionId, request);
-    const permitted = gate === "finish" ? binding.scenario === "streamFollow" && request === 2
+    const controlled = isControlledRevealScenario(binding.scenario);
+    this.assertGatePhase(sessionId, request, gate, "release");
+    const permitted = controlled ? request === 1 && (gate === "model" || gate === "finish") : gate === "finish" ? binding.scenario === "streamFollow" && request === 2
       : gate === "tool" ? request === 1 && binding.scenario === "tool"
       : seeded ? request === 2
       : request === 1 && (["stream", "abort", "legacyAbort", "slowTask", "thinkingCard", "quietRuntime"].includes(binding.scenario) || isQueueScenario(binding.scenario));
@@ -1120,7 +1135,7 @@ export class ScriptedControl {
     const observation = beginWaitObservation(this, { kind: gate, label: gate, sessionId, request, listener: signal !== undefined });
     try {
       gateKey(gate);
-      if (gate === "finish") this.assertFinishPhase(sessionId, request);
+      this.assertGatePhase(sessionId, request, gate, "wait");
       const key = `${sessionKey(sessionId)}.${this.requestOrdinal(sessionId, request)}.${gate}.release.json`;
       await this.wait(() => {
         if (!existsSync(this.path(key))) return false;

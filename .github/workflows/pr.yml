@@ -142,7 +142,7 @@ jobs:
       - name: Build native Linux application assets
         run: npm run build
 
-      - name: Compare website SDK screenshots to committed native Linux baselines
+      - name: Compare SDK browser bindings on Linux
         shell: bash
         run: |
           # Do not let missing-baseline behavior create replacement expectations.
@@ -153,7 +153,7 @@ jobs:
           test -f tests/e2e/sdk-website-story-bindings.spec.ts-snapshots/linux/website-extension-mobile.png
           test -f tests/e2e/sdk-website-story-bindings.spec.ts-snapshots/linux/core-everyday-desktop.png
           test -f tests/e2e/sdk-website-story-bindings.spec.ts-snapshots/linux/core-everyday-mobile.png
-          npx playwright test tests/e2e/sdk-website-story-bindings.spec.ts --project=mobile --project=tablet --project=desktop
+          npx playwright test tests/e2e/sdk-website-story-bindings.spec.ts tests/e2e/sdk-compact-tool-bindings.spec.ts tests/e2e/sdk-controlled-reveal-bindings.spec.ts --project=mobile --project=tablet --project=desktop
 
   test:
     runs-on: macos-latest
