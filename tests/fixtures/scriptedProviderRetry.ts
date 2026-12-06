@@ -1,7 +1,7 @@
 import type { ScriptedControlQueryView } from "./scriptedProviderControl.js";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { assertImageArtifactSystem } from "./scriptedProviderImageArtifact.js";
-export type SdkRuntimePreset = "standard" | "retryErrors" | "githubReference" | "recommendedAddons" | "websiteStory";
+export type SdkRuntimePreset = "branchSummaryRetry" | "standard" | "retryErrors" | "githubReference" | "recommendedAddons" | "websiteStory";
 export function retrySnapshot(control: ScriptedControlQueryView, sessionId: string, request: 4 | 5, identity: { provider: string; model: string; api: string }): RetrySnapshot {
   if (control.binding(sessionId).scenario !== "retryErrors") throw new Error("Not a retry profile");
   const value = control.read(`${sessionId}.retry-sdk-${request}.json`);
@@ -13,6 +13,7 @@ export const retryErrorPlan = Object.freeze({ input: "retry failure", final: "Re
 export const retry429 = 'Throttling error: 429: {"_events":{"close":[null,null],"error":[null,null]},"_readableState":{"highWaterMark":65536}}';
 export const retry503 = 'Service unavailable: 503: {"socket":true,"_readableState":{"highWaterMark":65536}}';
 export function sdkRetrySettings(preset: SdkRuntimePreset) {
+  if (preset === "branchSummaryRetry") return { enabled: true, maxRetries: 3, baseDelayMs: 400, maxAgentDelayMs: 800, provider: { maxRetries: 0 } };
   if (preset === "standard" || preset === "githubReference" || preset === "recommendedAddons" || preset === "websiteStory") return { enabled: false, maxRetries: 0, provider: { maxRetries: 0 } };
   if (preset !== "retryErrors") throw new Error("Unknown finite SDK runtime preset");
   return { enabled: true, maxRetries: 3, baseDelayMs: 1500, maxAgentDelayMs: 1500, provider: { maxRetries: 0 } };

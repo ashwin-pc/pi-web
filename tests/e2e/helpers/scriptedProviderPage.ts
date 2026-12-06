@@ -5,6 +5,7 @@ import { ScriptedProviderHostApp, record } from "../../fixtures/scriptedProvider
 import { assertRetryWire, type RetryWire } from "../../fixtures/scriptedProviderRetry.js";
 import { API, MODEL, PROVIDER, quotePlans, quoteAttachments, type QuoteScenario, type Binding, type Scenario, type RuntimeScenario, type MessageActionsScenario } from "../../fixtures/scriptedProviderControl.js";
 import { assertGalleryResources, retainedHtmlRequestKind, retainedHtmlPathCandidate } from "../../fixtures/scriptedProviderGallery.js";
+import type { CompactionScenario } from "../../fixtures/scriptedProviderCompaction.js";
 import { seedSessionUiState } from "./sessionUiState.js";
 
 import { isMarkdownScenario, markdownFrameBound, type MarkdownScenario } from "../../fixtures/scriptedProviderMarkdown.js";
@@ -110,6 +111,39 @@ export class ScriptedProviderPage {
       await app.githubReferenceDrain(owner.binding);
       if (owner.failures.length) throw new AggregateError(owner.failures, "GitHub actual browser ownership failures", { cause: owner.failures[0] });
     } };
+  }
+  static async prepareCompaction(app: ScriptedProviderHostApp, page: Page, scenario: CompactionScenario): Promise<{
+    readonly binding: Binding; readonly older?: Binding; seedVisual(newResponse: unknown): Promise<void>; tokensBefore(): number; startSummary(): void; drainAndVerify(): Promise<void>;
+  }> {
+    const events: Record<string, unknown>[] = []; const failures: unknown[] = []; let active: Binding;
+    const owner = await this.openWith(app, page, scenario === "compactionVisual" ? "visual" : scenario === "compactionSummary" ? "markdown" : "reset-only", async () => {
+      const prepared = await app.prepareCompactionHistory(scenario); active = prepared.binding;
+      return { ...prepared, ...(scenario === "compactionVisual" ? { ownsAdditionalSession: (id: string) => app.isVisualOwnedSession(prepared.binding, id) } : {}), beforeNavigate: async () => {
+        page.on("websocket", socket => {
+          const url = new URL(socket.url()); if (url.origin.replace(/^ws/, "http") !== app.listenerReceipt.origin || url.pathname !== "/ws") return;
+          socket.on("framereceived", frame => {
+            try {
+              const text = typeof frame.payload === "string" ? frame.payload : frame.payload.toString("utf8");
+              if (text.length > 131072 || Buffer.byteLength(text) > 131072) throw new Error("Native summary frame bound");
+              const wire = record(JSON.parse(text)); if (wire.type !== "agent_event") return;
+              const event = record(wire.event);
+              if (!["compaction_start", "compaction_end", "auto_retry_start", "auto_retry_end"].includes(String(event.type))) return;
+              if (wire.sessionId !== active.sessionId || events.length >= 8) throw new Error("Native summary event scope/count refused");
+              events.push(event); // Passive exact native projection; no event injection or UI gate.
+            } catch (error) { if (failures.length < 8) failures.push(error); }
+          });
+        });
+      } };
+    }, false);
+    return { get binding() { return active; }, ...(owner.older ? { older: owner.older } : {}),
+      seedVisual: async payload => { active = await app.seedCompactionVisual(owner.binding, payload); },
+      tokensBefore: () => app.compactionTokensBefore(active), startSummary: () => app.startBranchSummary(active),
+      drainAndVerify: async () => {
+        const errors = [...failures, ...owner.failures];
+        try { await app.compactionDrain(active, events); } catch (error) { errors.push(error); }
+        if (errors.length) throw new AggregateError(errors, "Native summary browser/source verification failed", { cause: errors[0] });
+      },
+    };
   }
   static async openRetryErrors(app: ScriptedProviderHostApp, page: Page): Promise<{ owner: ScriptedProviderPage; binding: Binding; drainAndVerify(): Promise<void> }> {
     const observed: RetryWire[] = []; const responses: Response[] = []; let failed = false; let manualCount = 0;

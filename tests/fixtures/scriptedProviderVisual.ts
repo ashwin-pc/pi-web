@@ -4,14 +4,16 @@ import { assertSessionDefaultsStartup, type SessionDefaultsStartup } from "./scr
 export const visualInputs = Object.freeze({ visualMermaid: "Map the launch handoff as a Mermaid diagram.", visualQuote: "Draft the decision note in markdown.", visualQueue: "Review the research notes slowly while I prepare a redirect." });
 export type VisualScenario = keyof typeof visualInputs;
 export function isVisualScenario(value: unknown): value is VisualScenario { return typeof value === "string" && Object.hasOwn(visualInputs, value); }
+export type VisualAllocationScenario = VisualScenario | "compactionVisual";
+export function isVisualAllocationScenario(value: unknown): value is VisualAllocationScenario { return isVisualScenario(value) || value === "compactionVisual"; }
 export const visualQueuedInputs = Object.freeze(["Steer toward the customer evidence first.", "Then summarize the unresolved questions."]);
 export const visualInitialDelay = 2500;
 export const visualName = "Launch research workspace";
-export interface VisualPlan { readonly version: 1; readonly nonce: string; readonly scenario: VisualScenario; readonly rootId: string; readonly cwd: string; readonly sessionRoot: string }
+export interface VisualPlan { readonly version: 1; readonly nonce: string; readonly scenario: VisualAllocationScenario; readonly rootId: string; readonly cwd: string; readonly sessionRoot: string }
 export interface VisualRegistry { readonly plan: VisualPlan; readonly root: SessionDefaultsStartup; readonly created?: SessionDefaultsStartup }
 export function assertVisualRegistry(registry: VisualRegistry, identity: { provider: string; model: string; api: string; extensionPath: string }): void {
   const { plan, root, created } = registry;
-  if (plan.version !== 1 || !isVisualScenario(plan.scenario) || !plan.cwd.startsWith("/") || !plan.sessionRoot.startsWith("/")) throw new Error("Invalid visual allocation plan");
+  if (plan.version !== 1 || !isVisualAllocationScenario(plan.scenario) || !plan.cwd.startsWith("/") || !plan.sessionRoot.startsWith("/")) throw new Error("Invalid visual allocation plan");
   for (const [index, item] of [root, ...(created ? [created] : [])].entries()) {
     assertSessionDefaultsStartup(item, plan.nonce);
     if (item.sessionId !== (index === 0 ? plan.rootId : created!.sessionId) || item.cwd !== plan.cwd || item.observedName !== null
