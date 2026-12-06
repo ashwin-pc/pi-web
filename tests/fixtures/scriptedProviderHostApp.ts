@@ -1844,7 +1844,9 @@ export class ScriptedProviderHostApp {
   async markdownBenchmarkReset(binding: Binding, trial: number): Promise<void> {
     const state = this.requireBenchmark(binding); benchmarkTrial(trial * 2 + 1);
     if (state.completed !== trial || this.control.attempts().length !== trial * 2) throw new Error("Benchmark reset trial accounting refused");
-    await this.request("/api/session/tree/navigate", { sessionId: binding.sessionId, targetId: state.metadataLeaf, summarize: false });
+    // The public route maps an omitted summarize field to Boolean(undefined) === false.
+    // Keep the canonical request helper's string-only body contract unchanged.
+    await this.request("/api/session/tree/navigate", { sessionId: binding.sessionId, targetId: state.metadataLeaf });
     const tree = await this.get(`/api/session/tree?sessionId=${binding.sessionId}`); const nodes = rows(tree.nodes);
     if (tree.sessionId !== binding.sessionId || tree.leafId !== state.metadataLeaf || [...state.retained].some(id => !nodes.some(item => item.id === id))) throw new Error("Real benchmark branch reset lost metadata/prior branches");
     const active = rows((await this.messages(binding.sessionId)).messages);
