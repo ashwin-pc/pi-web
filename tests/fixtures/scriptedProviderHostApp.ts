@@ -1,12 +1,12 @@
-import { nativeToolPlans, nativeToolScenario, nativeToolPath, nativeToolNeedsNew, nativeToolCalls, nativeToolContent, nativeToolInput, assertNativeToolContext, assertNativeToolResult, inspectNativeToolFile, prepareNativeToolFile, type NativeToolKind, type NativeOwnership } from "./scriptedProviderNativeTools.js";
+import { nativeToolNewRegistry, nativeToolEnd, nativeToolPlans, nativeToolScenario, nativeToolPath, nativeToolNeedsNew, nativeToolCalls, nativeToolContent, nativeToolInput, assertNativeToolContext, assertNativeToolResult, inspectNativeToolFile, prepareNativeToolFile, type NativeToolKind, type NativeOwnership } from "./scriptedProviderNativeTools.js";
 import { sdkBudgetLimits, assertQuietElapsedPlan, type SdkBudgetProfile } from "./scriptedProviderQuietElapsed.js";
 import { compactToolRead, inspectCompactToolFile, type CompactToolIdentity } from "./scriptedProviderCompactTool.js";
-import { websiteNames, websiteToolMarker, assertWebsiteStartups, assertWebsiteHistory, assertWebsiteTree, prepareWebsiteFiles, inspectWebsiteFiles, type WebsiteOwnership } from "./scriptedProviderWebsiteStoryRuntime.js";
+import { websiteStoryStartups, websiteOutput, websiteNames, websiteToolMarker, assertWebsiteStartups, assertWebsiteHistory, assertWebsiteTree, prepareWebsiteFiles, inspectWebsiteFiles, type WebsiteOwnership } from "./scriptedProviderWebsiteStoryRuntime.js";
 import { assertCustomMessageHistory } from "./scriptedProviderCustomMessage.js";
 import { recommendedAddonTurn, assertRecommendedAddonRegistry, type RecommendedAddonRegistry } from "./scriptedProviderRecommendedAddons.js";
 import { assertRecommendedAddonContributions, assertRecommendedAddonHistory, assertRecommendedAddonTree } from "./recommendedAddonsRuntime.js";
-import { assertGithubDescriptor, assertGithubUser, githubReferencePlan } from "./scriptedProviderGithubReference.js";
-import { sdkRetrySettings, retryErrorPlan, assertRetryAssistant, type SdkRuntimePreset } from "./scriptedProviderRetry.js";
+import { githubReferenceBootstrap, assertGithubDescriptor, assertGithubUser, githubReferencePlan } from "./scriptedProviderGithubReference.js";
+import { retrySnapshot, sdkRetrySettings, retryErrorPlan, assertRetryAssistant, type SdkRuntimePreset } from "./scriptedProviderRetry.js";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { isGalleryScenario, galleryContextReply, assertGalleryAssistant, type GalleryScenario } from "./scriptedProviderGallery.js";
 import { visualInputs, visualQueuedInputs, isVisualScenario, assertVisualContext, type VisualScenario } from "./scriptedProviderVisual.js";
@@ -935,7 +935,7 @@ export class ScriptedProviderHostApp {
   messages(id: string): Promise<Record<string, unknown>> { return this.get(`/api/messages?sessionId=${sessionKey(id)}`); }
   async create(scenario: Scenario, role?: RoleName): Promise<Binding> {
     if (this.budget.profile === "quietElapsed" && (scenario !== "quietRuntime" || role !== "older" || this.owned.size !== 1 || this.control.loadedSessions().length !== 1 || this.control.attempts().length)) throw new Error("Quiet elapsed only permits its empty older allocation");
-    if ((scenario === "websiteStory") !== (this.runtimePreset === "websiteStory") || scenario === "websiteStory" && (role !== "older" || this.owned.size !== 1 || this.control.websiteStoryStartups().length !== 1)) throw new Error("Website only permits its genuine older allocation");
+    if ((scenario === "websiteStory") !== (this.runtimePreset === "websiteStory") || scenario === "websiteStory" && (role !== "older" || this.owned.size !== 1 || websiteStoryStartups(this.control).length !== 1)) throw new Error("Website only permits its genuine older allocation");
     if (this.runtimePreset === "recommendedAddons" || scenario === "recommendedAddons") throw new Error("Recommended add-ons allocations must come from actual initial/public New startup");
     if (this.runtimePreset === "githubReference" || scenario === "githubReference") throw new Error("GitHub profile must use sole actual startup SDK root");
     if ((scenario === "retryErrors") !== (this.runtimePreset === "retryErrors")) throw new Error("SDK runtime preset/profile mismatch");
@@ -1030,7 +1030,7 @@ export class ScriptedProviderHostApp {
     return Object.freeze({ binding, older });
   }
   isWebsiteStoryOwnedSession(binding: Binding, id: string): boolean {
-    const prepared = this.websitePreparation; const starts = this.control.websiteStoryStartups(); const canonical = this.control.binding(binding.sessionId);
+    const prepared = this.websitePreparation; const starts = websiteStoryStartups(this.control); const canonical = this.control.binding(binding.sessionId);
     if (!prepared || prepared.binding !== binding || this.runtimePreset !== "websiteStory" || binding.scenario !== "websiteStory" || binding.role !== "current"
       || binding.nonce !== this.control.nonce || canonical.nonce !== binding.nonce || canonical.scenario !== binding.scenario || canonical.role !== binding.role
       || starts[0]?.sessionId !== binding.sessionId) throw new Error("Website root ownership refused");
@@ -1040,7 +1040,7 @@ export class ScriptedProviderHostApp {
     this.owned.add(id); return true;
   }
   async websiteStoryDrain(binding: Binding, older: Binding): Promise<void> {
-    const prepared = this.websitePreparation; const starts = this.control.websiteStoryStartups(); const loaded = this.control.loadedSessions();
+    const prepared = this.websitePreparation; const starts = websiteStoryStartups(this.control); const loaded = this.control.loadedSessions();
     if (!prepared || prepared.binding !== binding || prepared.older !== older || starts.length !== 2 || starts[1]?.sessionId !== older.sessionId
       || older.role !== "older" || older.scenario !== "websiteStory" || older.nonce !== this.control.nonce || loaded.length !== 2
       || loaded.some(row => !starts.some(start => start.sessionId === row.sessionId))) throw new Error("Website exact actual two-role allocation refused");
@@ -1074,7 +1074,7 @@ export class ScriptedProviderHostApp {
     if (attempts.length !== 2 || attempts.some((row, index) => row.attempt !== index + 1 || row.admitted !== index + 1 || row.sessionId !== binding.sessionId || row.outcome !== "done")) throw new Error("Website exact natural two callbacks refused");
     const workspace = join(this.root, "workspace");
     inspectWebsiteFiles(workspace, this.roleRoot.uid, true, prepared.files);
-    inspectWebsiteFiles(workspace, this.roleRoot.uid, true, this.control.websiteOutput(binding.sessionId));
+    inspectWebsiteFiles(workspace, this.roleRoot.uid, true, websiteOutput(this.control, binding.sessionId));
     inspectImageArtifacts(workspace, this.roleRoot.uid, prepared.visual, "visual");
   }
   private recommendedAddonsPreparation?: Readonly<{ root: Binding; ownership: ImageArtifactOwnership }>;
@@ -1154,7 +1154,7 @@ export class ScriptedProviderHostApp {
   }
   /** Teardown may register startup-proven app sessions even when a UI assertion failed before hello. */
   syncSessionDefaultsOwnership(): void {
-    if (this.websitePreparation) for (const row of this.control.websiteStoryStartups()) this.isWebsiteStoryOwnedSession(this.websitePreparation.binding, row.sessionId);
+    if (this.websitePreparation) for (const row of websiteStoryStartups(this.control)) this.isWebsiteStoryOwnedSession(this.websitePreparation.binding, row.sessionId);
     if (this.recommendedAddonsPreparation) {
       const root = this.recommendedAddonsPreparation.root;
       for (const startup of this.recommendedAddonsRegistry(root).startups) this.isRecommendedAddonsOwnedSession(root, startup.sessionId);
@@ -1503,7 +1503,7 @@ export class ScriptedProviderHostApp {
   prepareLongReportArtifact(): Promise<Binding> { return this.prepareArtifact("longReportArtifact"); }
   prepareHtmlArtifact(): Promise<Binding> { return this.prepareArtifact("htmlArtifact"); }
   private async githubRegistration(binding: Binding): Promise<void> {
-    if (binding.scenario !== "githubReference" || this.runtimePreset !== "githubReference" || !this.control.githubReferenceBootstrap()) throw new Error("GitHub profile/startup selection refused");
+    if (binding.scenario !== "githubReference" || this.runtimePreset !== "githubReference" || !githubReferenceBootstrap(this.control)) throw new Error("GitHub profile/startup selection refused");
     const startup = this.control.read(`${binding.sessionId}.sdk-start.json`); assertSessionDefaultsStartup(startup, this.control.nonce);
     const state = await this.state(binding.sessionId); const loaded = this.control.loaded(binding.sessionId);
     if (this.control.loadedSessions().length !== 1 || startup.sessionId !== binding.sessionId || startup.cwd !== join(this.root, "workspace") || state.cwd !== startup.cwd
@@ -1561,7 +1561,7 @@ export class ScriptedProviderHostApp {
     for (const request of [1, 2, 3, 4, 5]) {
       if (!this.control.has(binding.sessionId, request, "context") || this.control.has(binding.sessionId, request, "aborted") || request > 1 && this.control.has(binding.sessionId, request, "input")) throw new Error("Retry context/input/signal receipt refused");
     }
-    const terminal = this.control.retrySnapshot(binding.sessionId, 4); const recovered = this.control.retrySnapshot(binding.sessionId, 5);
+    const terminal = retrySnapshot(this.control, binding.sessionId, 4, { provider: PROVIDER, model: MODEL, api: API }); const recovered = retrySnapshot(this.control, binding.sessionId, 5, { provider: PROVIDER, model: MODEL, api: API });
     for (const previous of terminal.nodes) if (JSON.stringify(recovered.nodes.find(node => node.id === previous.id)) !== JSON.stringify(previous)) throw new Error("SDK retained retry entry changed across manual continuation");
     const tree = await this.get(`/api/session/tree?sessionId=${binding.sessionId}`); const nodes = rows(tree.nodes);
     if (tree.sessionId !== binding.sessionId || tree.leafId !== recovered.leafId || nodes.length !== recovered.nodes.length) throw new Error("Retry public tree/SDK snapshot disagreement");
@@ -1816,7 +1816,7 @@ export class ScriptedProviderHostApp {
   isNativeToolOwnedSession(root: Binding, id: string): boolean {
     const prepared = this.nativeToolPreparation; if (!prepared || prepared.root.sessionId !== root.sessionId || root.nonce !== this.control.nonce) return false;
     const known = [root, ...(prepared.older ? [prepared.older] : []), ...(prepared.roles ? Object.values(prepared.roles) : [])];
-    const registry = this.control.nativeToolNewRegistry();
+    const registry = nativeToolNewRegistry(this.control);
     if (!known.some(row => row.sessionId === id) && registry?.created?.sessionId !== id) return false;
     const startup = this.control.read(`${sessionKey(id)}.sdk-start.json`); assertSessionDefaultsStartup(startup, this.control.nonce);
     const loaded = this.control.loaded(id);
@@ -1826,12 +1826,12 @@ export class ScriptedProviderHostApp {
   nativeToolCurrent(root: Binding): Binding {
     const prepared = this.nativeToolPreparation; if (!prepared || prepared.root.sessionId !== root.sessionId) throw new Error("Native root mismatch");
     if (!nativeToolNeedsNew(prepared.kind)) return root;
-    const id = this.control.nativeToolNewRegistry()?.created?.sessionId; if (!id || !this.isNativeToolOwnedSession(root, id)) throw new Error("Actual public New not registered");
+    const id = nativeToolNewRegistry(this.control)?.created?.sessionId; if (!id || !this.isNativeToolOwnedSession(root, id)) throw new Error("Actual public New not registered");
     return this.control.binding(id);
   }
   async recordNativeToolNew(root: Binding, payload: unknown): Promise<Binding> {
     const prepared = this.nativeToolPreparation; const value = record(payload); const current = this.nativeToolCurrent(root);
-    const startup = this.control.nativeToolNewRegistry()?.created;
+    const startup = nativeToolNewRegistry(this.control)?.created;
     if (!prepared || prepared.joined || !startup || value.ok !== true || value.sessionId !== current.sessionId || value.cwd !== startup.cwd || value.sessionFile !== startup.sessionFile
       || record(value.model).provider !== PROVIDER || record(value.model).id !== MODEL || record(value.stats).conversationMessages !== 0 || value.sessionName !== undefined && value.sessionName !== "") throw new Error("Native New response/startup join refused");
     prepared.joined = current.sessionId; return current;
@@ -1854,7 +1854,7 @@ export class ScriptedProviderHostApp {
       const call = nativeToolCalls(kind, 1, current.sessionId)[0]!;
       const toolRows = turns.filter(row => row.role === "toolResult"); if (toolRows.length > 1) throw new Error("Duplicate native canceled tool result");
       for (const row of toolRows) {
-        const raw = record(row.raw); const receipt = this.control.nativeToolEnd(current.sessionId, call.ordinal); const observed = record(receipt.result);
+        const raw = record(row.raw); const receipt = nativeToolEnd(this.control, current.sessionId, call.ordinal); const observed = record(receipt.result);
         if (row.toolCallId !== call.id || raw.toolName !== call.name || raw.toolCallId !== call.id || record(row.toolArgs).path !== nativeToolPath(kind) || !this.control.has(current.sessionId, call.ordinal, "sdk-tool-end") || JSON.stringify(raw.content) !== JSON.stringify(observed.content) || JSON.stringify(raw.details) !== JSON.stringify(observed.details)
           || raw.isError !== false && !(raw.isError === true && this.control.has(current.sessionId, call.ordinal, "aborted"))) throw new Error("Native canceled persisted tool/end linkage refused");
         if (raw.isError === false) assertNativeToolResult(kind, call, receipt.result);
@@ -1869,7 +1869,7 @@ export class ScriptedProviderHostApp {
       if (final.role !== "assistant" || final.stopReason !== "stop" || final.provider !== PROVIDER || final.model !== MODEL || final.api !== API || JSON.stringify(final.content) !== JSON.stringify(nativeToolContent(kind, count, current.sessionId))) throw new Error("Native actual final assistant refused");
       for (let request = 1; request <= count; request++) for (const call of nativeToolCalls(kind, request, current.sessionId)) {
         if (!["sdk-tool-start", "read-admitted", "read-boundary", "sdk-tool-end"].every(marker => this.control.has(current.sessionId, call.ordinal, marker as "sdk-tool-start" | "read-admitted" | "read-boundary" | "sdk-tool-end"))) throw new Error("Native actual tool phases missing");
-        const receipt = this.control.nativeToolEnd(current.sessionId, call.ordinal); const result = turns.find(row => row.role === "toolResult" && row.toolCallId === call.id);
+        const receipt = nativeToolEnd(this.control, current.sessionId, call.ordinal); const result = turns.find(row => row.role === "toolResult" && row.toolCallId === call.id);
         if (JSON.stringify(receipt.call) !== JSON.stringify(call) || !result || record(result.toolArgs).path !== nativeToolPath(kind)) throw new Error("Native tool source/argument receipt mismatch");
         assertNativeToolResult(kind, call, receipt.result); const raw = record(result.raw); const observed = record(receipt.result);
         if (raw.isError !== false || raw.toolName !== call.name || JSON.stringify(raw.content) !== JSON.stringify(observed.content) || JSON.stringify(raw.details) !== JSON.stringify(observed.details)) throw new Error("Native persisted result differs from SDK tool-end");

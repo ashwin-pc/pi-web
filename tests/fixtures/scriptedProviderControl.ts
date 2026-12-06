@@ -1,9 +1,9 @@
 import { assertQuietElapsedPlan, quietElapsedPlan, type QuietElapsedInputPlan } from "./scriptedProviderQuietElapsed.js";
 import { websiteStoryPlan } from "./scriptedProviderWebsiteStory.js";
-import { assertWebsiteBootstrap, assertWebsiteStartups, type WebsiteBootstrap, type WebsiteOutputReceipt, type WebsiteOwnership } from "./scriptedProviderWebsiteStoryRuntime.js";
+import { websiteStoryBootstrap, websiteStoryStartups, assertWebsiteStartups, type WebsiteBootstrap, type WebsiteOutputReceipt, type WebsiteOwnership } from "./scriptedProviderWebsiteStoryRuntime.js";
 import { recommendedAddonsPlan, recommendedAddonName, requiredRecommendedAddonTurn, assertRecommendedAddonsBootstrap, type RecommendedAddonsBootstrap } from "./recommendedAddonsRuntime.js";
 import { assertRecommendedAddonRegistry, recommendedAddonMember, type RecommendedAddonRegistry } from "./scriptedProviderRecommendedAddons.js";
-import { githubReferencePlan, assertGithubBootstrap, type GithubBootstrap } from "./scriptedProviderGithubReference.js";
+import { githubReferencePlan, githubReferenceBootstrap, type GithubBootstrap } from "./scriptedProviderGithubReference.js";
 import { retryErrorPlan, retryOrdinal, assertRetrySnapshotNodes, type RetrySnapshot } from "./scriptedProviderRetry.js";
 import { customMessagePlan } from "./scriptedProviderCustomMessage.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -15,9 +15,9 @@ import { galleryPlans, isGalleryScenario, galleryInput, assertGalleryAdmission, 
 import { visualInputs, visualName, visualQueuedInputs, isVisualScenario, assertVisualRegistry, type VisualScenario, type VisualPlan, type VisualRegistry } from "./scriptedProviderVisual.js";
 import { artifactPlans, artifactPlan, isArtifactScenario, type ArtifactScenario } from "./scriptedProviderImageArtifact.js";
 import { isMarkdownScenario, markdownPlans, streamingMarkdownFixtureBlocks, benchmarkTrial } from "./scriptedProviderMarkdown.js";
-import { nativeToolPlans, nativeToolInput, nativeToolRequest, nativeToolNewName, nativeToolCalls, isNativeToolScenario, assertNativeNew, type NativeNewPlan, type NativeToolScenario, type NativeCall, type NativeToolEndReceipt } from "./scriptedProviderNativeTools.js";
+import { nativeToolNewRegistry, nativeToolPlans, nativeToolInput, nativeToolRequest, nativeToolNewName, nativeToolCalls, isNativeToolScenario, assertNativeNew, type NativeNewPlan, type NativeToolScenario, type NativeCall, type NativeToolEndReceipt } from "./scriptedProviderNativeTools.js";
 import { isNextFourScenario, nextFourPlans, nextFourRequest, assertNextFourStartupCommands } from "./scriptedProviderNextFour.js";
-import { sessionDefaultsPlans, isSessionDefaultsScenario, sessionDefaultsName, sessionDefaultsInput, assertSessionDefaultsStartup, assertSessionDefaultsRegistry, assertSessionDefaultsJoins, sessionDefaultsMember, defaultsObject, type SessionDefaultsScenario, type SessionDefaultsPlan, type SessionDefaultsStartup, type SessionDefaultsAllocation, type SessionDefaultsRegistry, type SessionDefaultsJoin } from "./scriptedProviderSessionDefaults.js";
+import { sessionDefaultsPlans, isSessionDefaultsScenario, defaultsBindingName, sessionDefaultsInput, assertSessionDefaultsStartup, assertSessionDefaultsRegistry, assertSessionDefaultsJoins, sessionDefaultsMember, defaultsObject, type SessionDefaultsScenario, type SessionDefaultsPlan, type SessionDefaultsStartup, type SessionDefaultsAllocation, type SessionDefaultsRegistry, type SessionDefaultsJoin } from "./scriptedProviderSessionDefaults.js";
 
 import { revealPlans, revealFinal, isRevealScenario, isControlledRevealScenario, assertControlledRevealPhase, type ControlledRevealScenario } from "./scriptedProviderReveal.js";
 
@@ -537,6 +537,10 @@ export function createScriptedPredicateWait(options: {
 }
 
 /** Files are immutable, exclusive and bounded. No arbitrary plan contents or path adoption. */
+/** Read-only family queries cannot publish, mark, acquire, configure or use loaded's writer overload. */
+export type ScriptedControlQueryView = Readonly<Pick<ScriptedControl, "root" | "nonce" | "read" | "assertRoot" | "binding" | "has" | "recommendedAddonsBootstrap">> & {
+  readonly loaded: (sessionId: string) => LoadedReceipt;
+};
 export class ScriptedControl {
   private readonly active = new Map<string, symbol>();
   private readonly next = new Map<string, number>();
@@ -645,43 +649,21 @@ export class ScriptedControl {
     if (primary) throw primary;
   }
   configureWebsiteStory(): void {
-    if (this.loadedSessions().length || this.attempts().length || this.githubReferenceBootstrap() || this.recommendedAddonsBootstrap()) throw new Error("Website preset must precede SDK startup");
+    if (this.loadedSessions().length || this.attempts().length || githubReferenceBootstrap(this) || this.recommendedAddonsBootstrap()) throw new Error("Website preset must precede SDK startup");
     this.write("website-bootstrap.json", { version: 1, nonce: this.nonce, preset: "websiteStory" });
   }
-  websiteStoryBootstrap(): boolean {
-    if (!existsSync(this.path("website-bootstrap.json"))) return false;
-    assertWebsiteBootstrap(this.read("website-bootstrap.json"), this.nonce);
-    if (this.githubReferenceBootstrap() || this.recommendedAddonsBootstrap()) throw new Error("Website conflicting finite startup presets"); return true;
-  }
-  websiteStoryStartups(): readonly SessionDefaultsStartup[] {
-    if (!this.websiteStoryBootstrap()) throw new Error("Website startup preset missing");
-    const rows: SessionDefaultsStartup[] = [];
-    for (let index = 0; index < 2; index++) {
-      const key = `website-startup-${index}.json`; if (!existsSync(this.path(key))) continue;
-      const row = this.read(key); assertSessionDefaultsStartup(row, this.nonce);
-      if (rows.length !== index || JSON.stringify(row) !== JSON.stringify(this.read(`${sessionKey(row.sessionId)}.sdk-start.json`))) throw new Error("Website actual startup receipt disagreement"); rows.push(row);
-    }
-    if (rows.length) assertWebsiteStartups(rows, this.nonce, join(dirname(this.root), "workspace"), join(dirname(this.root), "agent/sessions"), { provider: PROVIDER, model: MODEL, api: API, extensionPath: this.loaded(rows[0]!.sessionId).extensionPath });
-    return Object.freeze(rows);
-  }
   recordWebsiteOutput(sessionId: string, ownership: WebsiteOwnership): void {
-    if (this.websiteStoryStartups()[0]?.sessionId !== sessionId || !this.has(sessionId, 1, "website-write-admitted") || !ownership.write) throw new Error("Website actual output authority refused");
+    if (websiteStoryStartups(this)[0]?.sessionId !== sessionId || !this.has(sessionId, 1, "website-write-admitted") || !ownership.write) throw new Error("Website actual output authority refused");
     this.write("website-output.json", { version: 1, nonce: this.nonce, sessionId, ownership });
   }
-  websiteOutput(sessionId: string): WebsiteOwnership {
-    const value = this.read("website-output.json");
-    if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || this.websiteStoryStartups()[0]?.sessionId !== sessionId
-      || !object(value.ownership) || !Array.isArray(value.ownership.directories) || !object(value.ownership.read) || !object(value.ownership.write)) throw new Error("Website native output receipt refused");
-    return value.ownership as unknown as WebsiteOwnership;
-  }
   configureRecommendedAddons(): void {
-    if (this.loadedSessions().length || this.attempts().length || this.githubReferenceBootstrap()) throw new Error("Recommended add-ons must be selected before SDK startup");
+    if (this.loadedSessions().length || this.attempts().length || githubReferenceBootstrap(this)) throw new Error("Recommended add-ons must be selected before SDK startup");
     this.write("recommended-addons-bootstrap.json", { version: 1, nonce: this.nonce, preset: "recommendedAddons" });
   }
   recommendedAddonsBootstrap(): boolean {
     if (!existsSync(this.path("recommended-addons-bootstrap.json"))) return false;
     assertRecommendedAddonsBootstrap(this.read("recommended-addons-bootstrap.json"), this.nonce);
-    if (this.githubReferenceBootstrap()) throw new Error("Conflicting finite startup presets"); return true;
+    if (githubReferenceBootstrap(this)) throw new Error("Conflicting finite startup presets"); return true;
   }
   recommendedAddonsRegistry(): RecommendedAddonRegistry | undefined {
     if (!this.recommendedAddonsBootstrap()) return undefined;
@@ -704,10 +686,6 @@ export class ScriptedControl {
   }
   configureGithubReference(): void {
     this.write("github-reference-bootstrap.json", { version: 1, nonce: this.nonce, preset: "githubReference" });
-  }
-  githubReferenceBootstrap(): boolean {
-    if (!existsSync(this.path("github-reference-bootstrap.json"))) return false;
-    assertGithubBootstrap(this.read("github-reference-bootstrap.json"), this.nonce); return true;
   }
   beginAttempt(candidate: unknown): AttemptReceipt {
     this.attemptedCalls = Math.min(65, this.attemptedCalls + 1); // before guards, including root/writer failures
@@ -745,7 +723,7 @@ export class ScriptedControl {
   bind(sessionId: string, scenario: Scenario, role?: RoleName): Binding {
     this.admitSession(sessionId); if (!isScenario(scenario)) throw new Error("Unknown scenario");
     if (role !== undefined && (!isRoleName(role) || isSessionDefaultsScenario(scenario) || scenario === "recommendedAddons")) throw new Error("Unknown finite role");
-    const value: Binding = Object.freeze({ version: 1, nonce: this.nonce, sessionId, scenario, name: isNativeToolScenario(scenario) && role === undefined ? nativeToolNewName(nativeToolPlans[scenario].kind) : scenario === "recommendedAddons" ? recommendedAddonName(this.recommendedAddonIndex(sessionId)) : isVisualScenario(scenario) ? visualName : isSessionDefaultsScenario(scenario) ? this.defaultsBindingName(sessionId, scenario) : isAttachmentScenario(scenario) && attachmentPlans[scenario].title ? "Current mock session" : role === undefined ? `Fixture ${scenario}` : roleNames[role], ...(role === undefined ? {} : { role }) });
+    const value: Binding = Object.freeze({ version: 1, nonce: this.nonce, sessionId, scenario, name: isNativeToolScenario(scenario) && role === undefined ? nativeToolNewName(nativeToolPlans[scenario].kind) : scenario === "recommendedAddons" ? recommendedAddonName(this.recommendedAddonIndex(sessionId)) : isVisualScenario(scenario) ? visualName : isSessionDefaultsScenario(scenario) ? defaultsBindingName(this.sessionDefaultsRegistry(), sessionId, scenario) : isAttachmentScenario(scenario) && attachmentPlans[scenario].title ? "Current mock session" : role === undefined ? `Fixture ${scenario}` : roleNames[role], ...(role === undefined ? {} : { role }) });
     this.write(`${sessionId}.binding.json`, value); return value;
   }
   loaded(sessionId: string, extensionPath?: string): LoadedReceipt {
@@ -775,34 +753,15 @@ export class ScriptedControl {
     }
     assertNextFourStartupCommands(this.read(`${sessionId}.startup-commands.json`), this.nonce, sessionId);
   }
-  private defaultsBindingName(sessionId: string, scenario: SessionDefaultsScenario): string {
-    const registry = this.sessionDefaultsRegistry();
-    if (!registry) return sessionDefaultsName(scenario, 0); // sole initial root, configured before UI
-    if (registry.plan.scenario !== scenario) throw new Error("Wrong defaults case");
-    return sessionDefaultsName(scenario, sessionDefaultsMember(registry, sessionId).index);
-  }
   configureNativeToolNew(scenario: NativeToolScenario, rootId: string, cwd: string): void {
-    if (this.nativeToolNewRegistry() || this.attempts().length) throw new Error("Native New already configured");
+    if (nativeToolNewRegistry(this) || this.attempts().length) throw new Error("Native New already configured");
     const plan: NativeNewPlan = { version: 1, nonce: this.nonce, scenario, rootId, cwd, sessionRoot: join(dirname(this.root), "agent/sessions") };
     const root = this.read(`${sessionKey(rootId)}.sdk-start.json`); assertSessionDefaultsStartup(root, this.nonce); assertNativeNew(plan, root);
     this.write("native-new-plan.json", plan);
   }
-  nativeToolNewRegistry(): { plan: NativeNewPlan; root: SessionDefaultsStartup; created?: SessionDefaultsStartup } | undefined {
-    if (!existsSync(this.path("native-new-plan.json"))) return undefined;
-    const raw = this.read("native-new-plan.json");
-    if (!object(raw) || raw.version !== 1 || raw.nonce !== this.nonce || !isNativeToolScenario(raw.scenario) || typeof raw.rootId !== "string" || typeof raw.cwd !== "string" || raw.cwd !== join(dirname(this.root), "workspace") || raw.sessionRoot !== join(dirname(this.root), "agent/sessions")) throw new Error("Native New plan identity refused");
-    const plan = raw as unknown as NativeNewPlan; const root = this.read(`${sessionKey(plan.rootId)}.sdk-start.json`); assertSessionDefaultsStartup(root, this.nonce);
-    const created = existsSync(this.path("native-new-created.json")) ? this.read("native-new-created.json") : undefined;
-    if (created !== undefined) assertSessionDefaultsStartup(created, this.nonce);
-    assertNativeNew(plan, root, created as SessionDefaultsStartup | undefined); return { plan, root, ...(created ? { created: created as SessionDefaultsStartup } : {}) };
-  }
   recordNativeToolEnd(sessionId: string, call: NativeCall, result: unknown): void {
     const binding = this.binding(sessionId); if (!isNativeToolScenario(binding.scenario)) throw new Error("Not native tool session");
     this.write(`${sessionId}.native-tool-${call.ordinal}.json`, { version: 1, nonce: this.nonce, sessionId, ordinal: call.ordinal, call, result });
-  }
-  nativeToolEnd(sessionId: string, ordinal: 1 | 2): NativeToolEndReceipt {
-    const value = this.read(`${sessionKey(sessionId)}.native-tool-${ordinal}.json`);
-    if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || value.ordinal !== ordinal || !object(value.call)) throw new Error("Native tool receipt refused"); return value as unknown as NativeToolEndReceipt;
   }
   configureVisual(scenario: VisualScenario, rootId: string, cwd: string): void {
     if (!isVisualScenario(scenario) || this.visualRegistry() || this.sessionDefaultsRegistry() || this.loadedSessions().length !== 1 || this.attempts().length) throw new Error("Visual allocation configuration refused");
@@ -873,8 +832,8 @@ export class ScriptedControl {
   recordSessionDefaultsStartup(receipt: SessionDefaultsStartup): void {
     this.admitSession(receipt.sessionId); assertSessionDefaultsStartup(receipt, this.nonce);
     this.write(`${receipt.sessionId}.sdk-start.json`, receipt);
-    if (this.websiteStoryBootstrap()) {
-      const rows = [...this.websiteStoryStartups(), receipt];
+    if (websiteStoryBootstrap(this)) {
+      const rows = [...websiteStoryStartups(this), receipt];
       assertWebsiteStartups(rows, this.nonce, join(dirname(this.root), "workspace"), join(dirname(this.root), "agent/sessions"), { provider: PROVIDER, model: MODEL, api: API, extensionPath: this.loaded(rows[0]!.sessionId).extensionPath });
       this.write(`website-startup-${rows.length - 1}.json`, receipt); return;
     }
@@ -886,7 +845,7 @@ export class ScriptedControl {
       if (startups.length > 1) this.bind(receipt.sessionId, "recommendedAddons"); // Genuine New membership before response/hello; no SDK rename here.
       return;
     }
-    const native = this.nativeToolNewRegistry();
+    const native = nativeToolNewRegistry(this);
     if (native) {
       if (native.created) throw new Error("Only one actual native-tool New permitted");
       assertNativeNew(native.plan, native.root, receipt);
@@ -932,7 +891,7 @@ export class ScriptedControl {
     const value = this.read(`${this.admitSession(sessionId)}.binding.json`);
     if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || !isScenario(value.scenario)
       || (value.role !== undefined && (!isRoleName(value.role) || isSessionDefaultsScenario(value.scenario) || value.scenario === "recommendedAddons")) || typeof value.name !== "string"
-      || value.name !== (value.scenario === "recommendedAddons" ? recommendedAddonName(this.recommendedAddonIndex(sessionId)) : isVisualScenario(value.scenario) ? visualName : isSessionDefaultsScenario(value.scenario) ? this.defaultsBindingName(sessionId, value.scenario) : isAttachmentScenario(value.scenario) && attachmentPlans[value.scenario].title ? "Current mock session" : value.role === undefined ? `Fixture ${value.scenario}` : roleNames[value.role as RoleName])) throw new Error("Invalid session binding");
+      || value.name !== (value.scenario === "recommendedAddons" ? recommendedAddonName(this.recommendedAddonIndex(sessionId)) : isVisualScenario(value.scenario) ? visualName : isSessionDefaultsScenario(value.scenario) ? defaultsBindingName(this.sessionDefaultsRegistry(), sessionId, value.scenario) : isAttachmentScenario(value.scenario) && attachmentPlans[value.scenario].title ? "Current mock session" : value.role === undefined ? `Fixture ${value.scenario}` : roleNames[value.role as RoleName])) throw new Error("Invalid session binding");
     return Object.freeze({ version: 1, nonce: this.nonce, sessionId, scenario: value.scenario, name: value.name, ...(isRoleName(value.role) ? { role: value.role } : {}) });
   }
   quoteSources(sessionId: string): readonly QuoteSource[] {
@@ -1006,14 +965,6 @@ export class ScriptedControl {
     this.write(`${sessionId}.attachment-input-${request}.json`, { version: 1, nonce: this.nonce, sessionId, request, text, mode: mode === "steer" ? "steer" : "idle", ...(file && physical ? { file, physical } : {}) });
     this.mark(sessionId, request, "input");
   }
-  benchmarkFirst(sessionId: string, next = false): number {
-    if (this.binding(sessionId).scenario !== "markdownBenchmark") throw new Error("Not the finite benchmark owner");
-    let first = 1;
-    while (first <= 63 && this.has(sessionId, first, "input")) first += 2;
-    const current = next ? first : first - 2;
-    benchmarkTrial(current); if (current % 2 !== 1) throw new Error("Benchmark first callback required");
-    return current;
-  }
   expectedInput(sessionId: string, request: number): string {
     const binding = this.binding(sessionId);
     if (binding.scenario === "recommendedAddons") {
@@ -1051,13 +1002,6 @@ export class ScriptedControl {
     if (value.version !== 1 || value.nonce !== this.nonce || value.source !== "agent_end:getEntries" || this.binding(value.sessionId).scenario !== "retryErrors") throw new Error("Retry actual SDK snapshot authority refused");
     assertRetrySnapshotNodes(value.nodes, value.leafId, value.request, { provider: PROVIDER, model: MODEL, api: API });
     this.write(`${value.sessionId}.retry-sdk-${value.request}.json`, value);
-  }
-  retrySnapshot(sessionId: string, request: 4 | 5): RetrySnapshot {
-    if (this.binding(sessionId).scenario !== "retryErrors") throw new Error("Not a retry profile");
-    const value = this.read(`${sessionId}.retry-sdk-${request}.json`);
-    if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || value.request !== request || value.source !== "agent_end:getEntries" || typeof value.leafId !== "string" || !Array.isArray(value.nodes)) throw new Error("Retry SDK receipt refused");
-    const snapshot = value as unknown as RetrySnapshot;
-    assertRetrySnapshotNodes(snapshot.nodes, snapshot.leafId, request, { provider: PROVIDER, model: MODEL, api: API }); return snapshot;
   }
   galleryInputs(sessionId: string): readonly GalleryInputReceipt[] {
     const binding = this.binding(sessionId); if (!isGalleryScenario(binding.scenario)) throw new Error("Not a gallery binding");
@@ -1133,7 +1077,7 @@ export class ScriptedControl {
     sessionKey(sessionId); if (this.active.has(sessionId)) throw new Error("Overlapping fixture request");
     const binding = this.binding(sessionId); const request = this.next.get(sessionId) ?? 1;
     const maximum = maximumRequests(binding.scenario);
-    if (binding.scenario === "websiteStory" && (binding.role !== "current" || this.websiteStoryStartups()[0]?.sessionId !== sessionId)) throw new Error("Website older role cannot admit a model");
+    if (binding.scenario === "websiteStory" && (binding.role !== "current" || websiteStoryStartups(this)[0]?.sessionId !== sessionId)) throw new Error("Website older role cannot admit a model");
     if (binding.scenario === "recommendedAddons") requiredRecommendedAddonTurn(this.recommendedAddonIndex(sessionId));
     if (binding.scenario === "retryErrors" && request > 1 && (!this.has(sessionId, request - 1, "error") || this.has(sessionId, request - 1, "done") || this.has(sessionId, request - 1, "aborted"))) throw new Error("Retry continuation lacks actual prior model error");
     if (request > maximum) throw new Error("Fixture ordinal exhausted");

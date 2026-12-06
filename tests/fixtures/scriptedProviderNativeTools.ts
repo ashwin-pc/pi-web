@@ -1,9 +1,26 @@
-import { constants, openSync, closeSync, fstatSync, lstatSync, readSync, realpathSync, mkdirSync, writeFileSync, type Stats } from "node:fs";
-import { join } from "node:path";
+import type { ScriptedControlQueryView } from "./scriptedProviderControl.js";
+import { constants, existsSync, openSync, closeSync, fstatSync, lstatSync, readSync, realpathSync, mkdirSync, writeFileSync, type Stats } from "node:fs";
+import { dirname, join } from "node:path";
 import type { TranscriptContext, TextContent, ToolCall } from "@earendil-works/pi-ai";
 import { assertBuiltinReadTools } from "./scriptedProviderMarkdown.js";
 import { assertImageArtifactSystem } from "./scriptedProviderImageArtifact.js";
-import { assertSessionDefaultsStartup, type SessionDefaultsStartup } from "./scriptedProviderSessionDefaults.js";
+import { defaultsId, assertSessionDefaultsStartup, type SessionDefaultsStartup } from "./scriptedProviderSessionDefaults.js";
+function nativeQuerySessionId(value: string): string {
+  try { return defaultsId(value); } catch { throw new Error("Invalid actual session ID"); }
+}
+export function nativeToolNewRegistry(control: ScriptedControlQueryView): { plan: NativeNewPlan; root: SessionDefaultsStartup; created?: SessionDefaultsStartup } | undefined {
+  control.assertRoot(); if (!existsSync(join(control.root, "native-new-plan.json"))) return undefined;
+  const raw = control.read("native-new-plan.json");
+  if (!object(raw) || raw.version !== 1 || raw.nonce !== control.nonce || !isNativeToolScenario(raw.scenario) || typeof raw.rootId !== "string" || typeof raw.cwd !== "string" || raw.cwd !== join(dirname(control.root), "workspace") || raw.sessionRoot !== join(dirname(control.root), "agent/sessions")) throw new Error("Native New plan identity refused");
+  const plan = raw as unknown as NativeNewPlan; const root = control.read(`${nativeQuerySessionId(plan.rootId)}.sdk-start.json`); assertSessionDefaultsStartup(root, control.nonce);
+  control.assertRoot(); const created = existsSync(join(control.root, "native-new-created.json")) ? control.read("native-new-created.json") : undefined;
+  if (created !== undefined) assertSessionDefaultsStartup(created, control.nonce);
+  assertNativeNew(plan, root, created as SessionDefaultsStartup | undefined); return { plan, root, ...(created ? { created: created as SessionDefaultsStartup } : {}) };
+}
+export function nativeToolEnd(control: ScriptedControlQueryView, sessionId: string, ordinal: 1 | 2): NativeToolEndReceipt {
+  const value = control.read(`${nativeQuerySessionId(sessionId)}.native-tool-${ordinal}.json`);
+  if (!object(value) || value.version !== 1 || value.nonce !== control.nonce || value.sessionId !== sessionId || value.ordinal !== ordinal || !object(value.call)) throw new Error("Native tool receipt refused"); return value as unknown as NativeToolEndReceipt;
+}
 export const nativeToolPaths = Object.freeze({ read: "src/native/read.txt", edit: "src/native/example.ts", showcase: "src/native/style.css" });
 export const nativeReadText = "file contents here";
 export const nativeEditBefore = "const answer = 41;\nconsole.log(answer);";

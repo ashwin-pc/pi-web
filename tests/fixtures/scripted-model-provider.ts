@@ -1,11 +1,11 @@
 import { assertQuietElapsedPlan, assertQuietContext } from "./scriptedProviderQuietElapsed.js";
 import { inspectCompactToolFile } from "./scriptedProviderCompactTool.js";
-import { isNativeToolScenario, nativeToolPlans, nativeToolNames, nativeToolCalls, nativeToolContent, nativeToolInput, nativeToolNeedsNew, nativeToolNewName, nativeToolDelay, assertNativeToolLoadout, assertNativeToolCall, assertNativeToolResult, assertNativeToolContext, inspectNativeToolFile } from "./scriptedProviderNativeTools.js";
+import { nativeToolNewRegistry, isNativeToolScenario, nativeToolPlans, nativeToolNames, nativeToolCalls, nativeToolContent, nativeToolInput, nativeToolNeedsNew, nativeToolNewName, nativeToolDelay, assertNativeToolLoadout, assertNativeToolCall, assertNativeToolResult, assertNativeToolContext, inspectNativeToolFile } from "./scriptedProviderNativeTools.js";
 import { websiteStoryPlan, registerWebsiteStoryUi } from "./scriptedProviderWebsiteStory.js";
-import { websiteNames, websiteCalls, websiteToolMarker, assertWebsiteTools, assertWebsiteCall, assertWebsiteResult, assertWebsiteContext, inspectWebsiteFiles } from "./scriptedProviderWebsiteStoryRuntime.js";
+import { websiteStoryBootstrap, websiteStoryStartups, websiteOutput, websiteNames, websiteCalls, websiteToolMarker, assertWebsiteTools, assertWebsiteCall, assertWebsiteResult, assertWebsiteContext, inspectWebsiteFiles } from "./scriptedProviderWebsiteStoryRuntime.js";
 import { assertRecommendedAddonContext, recommendedAddonTurn, registerRecommendedAddonCore } from "./scriptedProviderRecommendedAddons.js";
 import { requiredRecommendedAddonTurn } from "./recommendedAddonsRuntime.js";
-import { assertGithubContext, registerGithubReference } from "./scriptedProviderGithubReference.js";
+import { githubReferenceBootstrap, assertGithubContext, registerGithubReference } from "./scriptedProviderGithubReference.js";
 import { retryErrorPlan, retryError, assertRetryContext, assertRetryAssistant, captureRetrySnapshot } from "./scriptedProviderRetry.js";
 import { customMessagePlan, customMessagePayload, customMessageWait, assertCustomMessageInput, assertCustomMessageHook, assertCustomMessageContext, assertCustomAbortedAssistant } from "./scriptedProviderCustomMessage.js";
 import { existsSync, lstatSync, realpathSync } from "node:fs";
@@ -17,7 +17,7 @@ import { API, MODEL, PROVIDER, TOOLS, scriptedProviderMetadataConfig, ScriptedCo
 
 import { isGalleryScenario, galleryContextReply, galleryReplyText } from "./scriptedProviderGallery.js";
 import { isVisualScenario, visualInputs, visualInitialDelay, assertVisualContext } from "./scriptedProviderVisual.js";
-import { isMarkdownScenario, streamingMarkdownFixtureBlocks, markdownRead, markdownToolCallId, markdownBoundaryDelay, benchmarkTrial, markdownResponse, markdownResponseChunks, markdownResponseDelay, assertBuiltinReadTools, assertMarkdownReadCall, assertMarkdownReadPhase } from "./scriptedProviderMarkdown.js";
+import { isMarkdownScenario, streamingMarkdownFixtureBlocks, markdownRead, markdownToolCallId, markdownBoundaryDelay, benchmarkTrial, benchmarkFirst, markdownResponse, markdownResponseChunks, markdownResponseDelay, assertBuiltinReadTools, assertMarkdownReadCall, assertMarkdownReadPhase } from "./scriptedProviderMarkdown.js";
 
 import { isRevealScenario, isControlledRevealScenario, revealPlans, revealFinal, revealChunk, assertControlledRevealMessages } from "./scriptedProviderReveal.js";
 import { artifactPlan, isArtifactScenario, assertArtifactContext, assertArtifactInput, assertImageArtifactSystem, inspectImageArtifacts } from "./scriptedProviderImageArtifact.js";
@@ -277,10 +277,10 @@ export function makeScriptedStream(control: ScriptedControl) {
           control.mark(sessionId, request, "context");
         } else if (binding.scenario === "websiteStory") {
           assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
-          if (options?.maxRetries !== 0 || binding.role !== "current" || control.websiteStoryStartups()[0]?.sessionId !== sessionId) throw new Error("Website callback authority refused");
+          if (options?.maxRetries !== 0 || binding.role !== "current" || websiteStoryStartups(control)[0]?.sessionId !== sessionId) throw new Error("Website callback authority refused");
           assertWebsiteContext(context.messages, sessionId, request, { provider: PROVIDER, model: MODEL, api: API });
           if (request === 2 && (!control.has(sessionId, 1, "website-read-end") || !control.has(sessionId, 1, "website-write-end"))) throw new Error("Website continuation precedes actual SDK results");
-          inspectWebsiteFiles(join(dirname(control.root), "workspace"), control.identity.uid, request === 2, request === 2 ? control.websiteOutput(sessionId) : undefined);
+          inspectWebsiteFiles(join(dirname(control.root), "workspace"), control.identity.uid, request === 2, request === 2 ? websiteOutput(control, sessionId) : undefined);
           control.mark(sessionId, request, "context");
         } else if (binding.scenario === "recommendedAddons") {
           assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
@@ -289,7 +289,7 @@ export function makeScriptedStream(control: ScriptedControl) {
           inspectImageArtifacts(join(dirname(control.root), "workspace"), control.identity.uid, undefined, "visual"); control.mark(sessionId, request, "context");
         } else if (binding.scenario === "githubReference") {
           assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
-          if (!control.githubReferenceBootstrap()) throw new Error("GitHub startup authority missing");
+          if (!githubReferenceBootstrap(control)) throw new Error("GitHub startup authority missing");
           assertGithubContext(context.messages, request, options?.maxRetries); control.mark(sessionId, request, "context");
         } else if (binding.scenario === "retryErrors") {
           assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
@@ -650,7 +650,7 @@ export function fixtureInputGuard(
     const binding = control.binding(id);
     if (event.images?.length) return { action: "handled" };
     if (isNativeToolScenario(binding.scenario)) {
-      const kind = nativeToolPlans[binding.scenario].kind; const registry = control.nativeToolNewRegistry();
+      const kind = nativeToolPlans[binding.scenario].kind; const registry = nativeToolNewRegistry(control);
       if (ctx.cwd !== join(dirname(control.root), "workspace") || event.source !== "interactive" || event.streamingBehavior !== undefined || control.busy(id) || !ctx.isIdle()
         || (nativeToolNeedsNew(kind) ? registry?.created?.sessionId !== id : binding.role !== "current")) return { action: "handled" };
       const sequence = control.has(id, 1, "input") ? 2 : 1;
@@ -672,7 +672,7 @@ export function fixtureInputGuard(
       control.mark(id, 1, "input"); return { action: "continue" };
     }
     if (binding.scenario === "websiteStory") {
-      if (binding.role !== "current" || control.websiteStoryStartups()[0]?.sessionId !== id || pi.getSessionName() !== websiteNames.current
+      if (binding.role !== "current" || websiteStoryStartups(control)[0]?.sessionId !== id || pi.getSessionName() !== websiteNames.current
         || ctx.cwd !== join(dirname(control.root), "workspace") || event.source !== "interactive" || event.streamingBehavior !== undefined
         || event.text !== websiteStoryPlan.input || !ctx.isIdle() || control.busy(id) || control.has(id, 1, "input")) return { action: "handled" };
       assertWebsiteTools(pi.getActiveTools(), pi.getAllTools?.() ?? []); assertEmptyPublicCommands(pi.getCommands?.()); control.requireStartupCommands(id);
@@ -744,7 +744,7 @@ export function fixtureInputGuard(
     }
     if (binding.scenario === "markdownBenchmark") {
       if (event.source !== "interactive" || event.streamingBehavior !== undefined || control.busy(id) || !ctx.isIdle() || ctx.cwd !== join(dirname(control.root), "workspace")) return { action: "handled" };
-      const first = control.benchmarkFirst(id, true);
+      const first = benchmarkFirst(control, id, true);
       if (event.text !== inputForRequest(binding.scenario, first) || (first > 1 && (!control.has(id, first - 1, "done") || control.has(id, first - 1, "error") || control.has(id, first - 1, "aborted"))) || !pi.getAllTools || !pi.setActiveTools) return { action: "handled" };
       control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.());
       assertBuiltinReadTools(["read"], pi.getAllTools()); pi.setActiveTools(["read"]); assertBuiltinReadTools(pi.getActiveTools(), pi.getAllTools());
@@ -906,7 +906,7 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
     if (binding.scenario === "websiteStory") {
       assertFixtureModel(ctx.model); assertWebsiteTools(pi.getActiveTools(), pi.getAllTools?.() ?? []);
       const ordinal = assertWebsiteCall(id, event.toolName, event.toolCallId, event.input);
-      if (binding.role !== "current" || control.websiteStoryStartups()[0]?.sessionId !== id || pi.getSessionName() !== websiteNames.current
+      if (binding.role !== "current" || websiteStoryStartups(control)[0]?.sessionId !== id || pi.getSessionName() !== websiteNames.current
         || ctx.cwd !== join(dirname(control.root), "workspace") || !control.has(id, 1, "input") || !control.has(id, 1, "done") || !control.has(id, 1, websiteToolMarker(ordinal, "start"))) throw new Error("Website native tool admission phase refused");
       inspectWebsiteFiles(ctx.cwd, control.identity.uid, false);
       control.mark(id, 1, websiteToolMarker(ordinal, "admitted")); return; // Untouched SDK implementation executes; no result replacement.
@@ -915,7 +915,7 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
     const nextRead = minimal ? nextFourRead("interleavingRead") : isNextFourScenario(binding.scenario) ? nextFourRead(binding.scenario) : undefined;
     if (!isMarkdownScenario(binding.scenario) && !nextRead) return;
     assertFixtureModel(ctx.model); assertBuiltinReadTools(pi.getActiveTools(), pi.getAllTools?.() ?? []);
-    const read = nextRead ?? markdownRead; const request = binding.scenario === "markdownBenchmark" ? control.benchmarkFirst(id) : minimal ? 2 : nextRead ? 1 : 2;
+    const read = nextRead ?? markdownRead; const request = binding.scenario === "markdownBenchmark" ? benchmarkFirst(control, id) : minimal ? 2 : nextRead ? 1 : 2;
     if (minimal) assertNextFourReadCall("interleavingRead", id, event.toolName, event.toolCallId, event.input);
     else if (isNextFourScenario(binding.scenario)) assertNextFourReadCall(binding.scenario, id, event.toolName, event.toolCallId, event.input);
     else assertMarkdownReadCall(binding.scenario, id, event.toolName, event.toolCallId, event.input);
@@ -967,7 +967,7 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
       control.mark(id, 1, "sdk-tool-start");
     } else if (isMarkdownScenario(binding.scenario)) {
       assertMarkdownReadCall(binding.scenario, id, event.toolName, event.toolCallId, event.args);
-      control.mark(id, binding.scenario === "markdownBenchmark" ? control.benchmarkFirst(id) : 2, "sdk-tool-start");
+      control.mark(id, binding.scenario === "markdownBenchmark" ? benchmarkFirst(control, id) : 2, "sdk-tool-start");
     } else if (event.toolCallId === `fixture-${id}` && TOOLS.some(name => name === event.toolName)) control.mark(id, 1, "sdk-tool-start");
   });
   pi.on("tool_execution_update", (event, ctx) => {
@@ -1006,8 +1006,8 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
       control.mark(id, 1, "sdk-tool-end");
     } else if (isMarkdownScenario(binding.scenario)) {
       if (event.toolName !== "read" || event.toolCallId !== markdownToolCallId(id) || event.isError || event.result.content.length !== 1
-        || event.result.content[0]?.type !== "text" || event.result.content[0].text !== markdownRead.contents || !control.has(id, binding.scenario === "markdownBenchmark" ? control.benchmarkFirst(id) : 2, "read-boundary")) throw new Error("Actual native read end refused");
-      control.mark(id, binding.scenario === "markdownBenchmark" ? control.benchmarkFirst(id) : 2, "sdk-tool-end");
+        || event.result.content[0]?.type !== "text" || event.result.content[0].text !== markdownRead.contents || !control.has(id, binding.scenario === "markdownBenchmark" ? benchmarkFirst(control, id) : 2, "read-boundary")) throw new Error("Actual native read end refused");
+      control.mark(id, binding.scenario === "markdownBenchmark" ? benchmarkFirst(control, id) : 2, "sdk-tool-end");
     } else if (event.toolCallId === `fixture-${id}` && TOOLS.some(name => name === event.toolName) && event.isError === (binding.scenario === "toolError")) control.mark(id, 1, "sdk-tool-end");
   });
   pi.on("session_start", (event, ctx) => {
@@ -1015,15 +1015,15 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
     control.recordStartupCommands(id, pi.getCommands?.());
     const model = ctx.model; control.mark(id, 1, `startup-model-${fixtureModelState(model)}`);
     pi.setActiveTools([...TOOLS]); assertFixtureTools(pi.getActiveTools()); control.mark(id, 1, "startup-tools-verified"); assertFixtureModel(ctx.model);
-    if (control.websiteStoryBootstrap()) {
-      if (ctx.cwd !== join(dirname(control.root), "workspace") || !ctx.sessionManager.getSessionFile() || control.websiteStoryStartups().length >= 2) throw new Error("Website startup ownership refused");
+    if (websiteStoryBootstrap(control)) {
+      if (ctx.cwd !== join(dirname(control.root), "workspace") || !ctx.sessionManager.getSessionFile() || websiteStoryStartups(control).length >= 2) throw new Error("Website startup ownership refused");
       assertWebsiteTools(["read", "write"], pi.getAllTools?.() ?? []); pi.setActiveTools(["read", "write"]); assertWebsiteTools(pi.getActiveTools(), pi.getAllTools?.() ?? []);
       registerWebsiteStoryUi(ctx.ui, id);
     }
     control.loaded(id, realpathSync(fileURLToPath(import.meta.url)));
     control.mark(id, 1, "loaded");
     if (ctx.cwd !== ctx.sessionManager.getCwd()) throw new Error("Actual SDK cwd disagreement");
-    if (control.githubReferenceBootstrap()) {
+    if (githubReferenceBootstrap(control)) {
       if (ctx.cwd !== join(dirname(control.root), "workspace") || !ctx.sessionManager.getSessionFile() || control.loadedSessions().length !== 1) throw new Error("GitHub startup root/cwd authority refused");
       registerGithubReference(ctx.ui);
     }

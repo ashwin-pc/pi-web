@@ -1,5 +1,14 @@
 import type { Binding } from "./scriptedProviderControl.js";
 
+import type { ScriptedControlQueryView } from "./scriptedProviderControl.js";
+export function benchmarkFirst(control: ScriptedControlQueryView, sessionId: string, next = false): number {
+  if (control.binding(sessionId).scenario !== "markdownBenchmark") throw new Error("Not the finite benchmark owner");
+  let first = 1;
+  while (first <= 63 && control.has(sessionId, first, "input")) first += 2;
+  const current = next ? first : first - 2;
+  benchmarkTrial(current); if (current % 2 !== 1) throw new Error("Benchmark first callback required");
+  return current;
+}
 /** Finite data copied byte-for-byte from server/mock.ts's non-stress rich fixture. */
 export const streamingMarkdownFixtureBlocks = Object.freeze([
   [
