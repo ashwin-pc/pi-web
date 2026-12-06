@@ -340,6 +340,7 @@ export function createComposerCapture(options: {
     },
     start,
     cancel,
+    isActive: () => Boolean(operation),
     destroy() {
       cancel();
       window.removeEventListener("pagehide", cancel);

@@ -1,7 +1,7 @@
 import type { ApiClient } from "../app/api.js";
-import { focusIfKeyboardFriendly } from "../app/focus.js";
 import { iconElement } from "../app/icons.js";
-import { capturedTextInsertion, createComposerCapture, type ComposerCaptureDescriptor } from "../composer/composerCapture.js";
+import type { ComposerCaptureDescriptor } from "../composer/composerCapture.js";
+import { createQuoteReplyCapture } from "./quoteReplyCapture.js";
 import { createQuoteReplyPositioning } from "./quoteReplyPositioning.js";
 import { readQuoteSelection, selectableBlockSelector, type PendingSelection } from "./quoteSelection.js";
 import type { AttachedImage, QuoteReplyAttachment } from "../app/types.js";
@@ -95,7 +95,8 @@ export function createQuoteReplies(options: {
   const { messagesEl, composerEl, getSessionId, drafts, onChange } = options;
   let references: QuoteReference[] = [];
   let captureContributions: ComposerCaptureDescriptor[] = [];
-  const captures = new Map<QuoteReference, ReturnType<typeof createComposerCapture>>();
+  const captures = new Map<QuoteReference, ReturnType<typeof createQuoteReplyCapture>>();
+  const editorRevisions = new WeakMap<QuoteReference, number>();
   const positioning = createQuoteReplyPositioning(messagesEl, () => references);
   let pending: PendingSelection | undefined;
   let nextId = 1;
@@ -322,43 +323,25 @@ export function createQuoteReplies(options: {
     input.style.height = `${input.scrollHeight}px`;
   }
 
+  function attachCapture(reference: QuoteReference) {
+    if (reference.submitted || captures.has(reference)) return;
+    const capture = createQuoteReplyCapture({
+      note: reference.note, api: options.api, getSessionId,
+      getRevision: () => editorRevisions.get(reference) || 0,
+      isEditable: () => references.includes(reference) && !reference.submitted,
+      onError: options.onError, onInsert: () => positioning.schedule(),
+    });
+    capture.setContributions(captureContributions, getSessionId());
+    captures.set(reference, capture);
+  }
+
   function bindEditor(reference: QuoteReference) {
     const { note } = reference;
     const input = note.querySelector<HTMLTextAreaElement>("textarea")!;
     input.value = reference.question;
-    let revision = 0;
-    const captureControls = document.createElement("div");
-    captureControls.className = "quoteCaptureControls";
-    const editor = note.querySelector<HTMLElement>(".quoteFootnoteEditor")!;
-    const actions = document.createElement("div");
-    actions.className = "quoteFootnoteActions";
-    actions.append(captureControls, editor.querySelector(".quoteFootnoteConfirm")!, editor.querySelector(".quoteFootnoteRemove")!);
-    editor.append(actions);
-    const capture = createComposerCapture({
-      container: captureControls, prompt: input, visualHost: editor, api: options.api,
-      getSessionId, getRevision: () => revision,
-      onError: options.onError,
-      insertText(text, placement, snapshot) {
-        if (!references.includes(reference) || reference.submitted || !note.isConnected) return false;
-        const insertion = capturedTextInsertion({ text, placement, snapshot, current: {
-          sessionId: getSessionId(), revision, value: input.value,
-          selectionStart: input.selectionStart, selectionEnd: input.selectionEnd,
-        } });
-        if (!insertion) return false;
-        note.classList.remove("saved");
-        note.classList.add("editing", "open");
-        input.value = insertion.value;
-        input.setSelectionRange(insertion.cursor, insertion.cursor);
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-        focusIfKeyboardFriendly(input, { preventScroll: true });
-        positioning.schedule();
-        return true;
-      },
-    });
-    capture.setContributions(captureContributions, getSessionId());
-    captures.set(reference, capture);
+    attachCapture(reference);
     input.addEventListener("input", () => {
-      revision += 1;
+      editorRevisions.set(reference, (editorRevisions.get(reference) || 0) + 1);
       resizeEditor(input);
       reference.question = input.value;
       schedulePersistDrafts();
@@ -393,6 +376,7 @@ export function createQuoteReplies(options: {
   }
 
   function saveReference(reference: QuoteReference) {
+    if (captures.get(reference)?.isActive()) return;
     if (!reference.note.querySelector<HTMLTextAreaElement>("textarea")!.value.trim()) {
       saveReferenceImmediately(reference);
       return;
@@ -401,6 +385,7 @@ export function createQuoteReplies(options: {
   }
 
   function saveReferenceImmediately(reference: QuoteReference) {
+    if (captures.get(reference)?.isActive()) return;
     const input = reference.note.querySelector<HTMLTextAreaElement>("textarea")!;
     const question = input.value.trim();
     if (!question) {
@@ -759,7 +744,10 @@ export function createQuoteReplies(options: {
       const saved = { references: [...references], pending, nextId, persisted: new Map(persistedReplies) };
       return { restore() {
         references = saved.references;
-        references.forEach(positioning.mount);
+        references.forEach((reference) => {
+          positioning.mount(reference);
+          attachCapture(reference);
+        });
         pending = saved.pending;
         nextId = saved.nextId;
         persistedReplies.clear();

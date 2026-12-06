@@ -142,20 +142,7 @@ async function expectPointerTarget(page: Page, selector: string, minimumHeight: 
   }, minimumHeight)).toEqual({ sized: true, hit: true });
 }
 
-test.beforeEach(async ({ page }) => {
-  await prepare(page);
-});
-
-test("selected-text dictation opens a comment and inserts only into that comment", async ({ page, hasTouch }, testInfo) => {
-  await page.route("**/api/web-captures?**", fulfillUpload);
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => { release = resolve; });
-  await page.route("**/api/web-contributions/invoke", async (route) => {
-    await gate;
-    await route.fulfill({ json: { effects: [{ type: "insert-composer-text", text: "My spoken comment" }] } });
-  });
-  await page.locator("#prompt").fill("Keep my main draft");
-  await page.locator("#prompt").blur();
+async function selectCommentExcerpt(page: Page) {
   const paragraph = page.locator(".message.assistant .body p").filter({ hasText: "Image attachment support" }).first();
   await paragraph.scrollIntoViewIfNeeded();
   await paragraph.evaluate((element) => {
@@ -172,6 +159,23 @@ test("selected-text dictation opens a comment and inserts only into that comment
     getSelection()!.addRange(range);
     element.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
   });
+}
+
+test.beforeEach(async ({ page }) => {
+  await prepare(page);
+});
+
+test("selected-text dictation opens a comment and inserts only into that comment", async ({ page, hasTouch }, testInfo) => {
+  await page.route("**/api/web-captures?**", fulfillUpload);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/web-contributions/invoke", async (route) => {
+    await gate;
+    await route.fulfill({ json: { effects: [{ type: "insert-composer-text", text: "My spoken comment" }] } });
+  });
+  await page.locator("#prompt").fill("Keep my main draft");
+  await page.locator("#prompt").blur();
+  await selectCommentExcerpt(page);
   const mic = page.getByRole("button", { name: `Record comment: ${contribution.title}` });
   await expect(mic).toBeVisible();
   await page.waitForTimeout(350);
@@ -211,6 +215,83 @@ test("selected-text dictation opens a comment and inserts only into that comment
   await expect(restored).toHaveValue("My spoken comment with edits");
   await restored.fill("Still editing after reload");
   await expect(restored).toHaveValue("Still editing after reload");
+});
+
+for (const action of ["remove", "submit", "clear", "pagehide", "visibility"] as const) {
+  test(`restored comment capture owns its lifecycle after failed session open: ${action}`, async ({ page }) => {
+    let uploads = 0;
+    await page.route("**/api/web-captures?**", route => { uploads += 1; return fulfillUpload(route); });
+    await page.route("**/api/web-contributions/invoke", route => route.fulfill({ json: { effects: [] } }));
+    await selectCommentExcerpt(page);
+    await page.getByRole("button", { name: "Reply", exact: true }).click();
+    const note = page.locator(".quoteFootnote.editing.open");
+    await note.locator("textarea").fill("Keep this restored question");
+    // Rollback retains the editor nodes but must recreate their capture owner.
+    await page.route("**/api/sessions/open", route => route.fulfill({ status: 503, body: "controlled capture navigation failure" }));
+    await page.locator("#sessionButton").click();
+    await page.locator(".sessionItem").filter({ hasText: "Older mock session" }).locator(".sessionItemNavBtn").evaluate((button: HTMLButtonElement) => button.click());
+    await expect(page.locator("#messages")).toContainText("controlled capture navigation failure");
+    await expect(page.locator("#statusTitle")).toHaveText("Current mock session");
+    await expect(note.locator(".quoteCaptureControls")).toHaveCount(1);
+    await expect(note.locator(".quoteFootnoteActions")).toHaveCount(1);
+    await expect(note.locator("textarea")).toHaveValue("Keep this restored question");
+    await note.getByRole("button", { name: contribution.title, exact: true }).click();
+    await expect(note.getByRole("button", { name: "Stop Dictation" })).toBeVisible();
+    await page.waitForTimeout(1_100);
+    await expect.poll(() => page.evaluate(() => (window as any).__captureHarness.dataEvents)).toBeGreaterThan(0);
+    // The capture surface hides ordinary actions; exercise the same retained
+    // handlers directly so teardown occurs while the microphone is still live.
+    if (action === "remove") await note.locator(".quoteFootnoteRemove").first().evaluate((button: HTMLButtonElement) => button.click());
+    else if (action === "submit") await page.locator("#promptForm").evaluate((form: HTMLFormElement) => form.requestSubmit());
+    else if (action === "clear") await page.locator("#newSessionHeaderButton").evaluate((button: HTMLButtonElement) => button.click());
+    else if (action === "pagehide") await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    else await setDocumentVisibility(page, "hidden");
+    await expect.poll(() => page.evaluate(() => (window as any).__captureHarness.tracksStopped)).toBe(1);
+    // MediaRecorder's final data/stop events are asynchronous: cancellation must
+    // reject those events rather than uploading audio after its owner is gone.
+    await page.waitForTimeout(350);
+    if (action === "visibility") {
+      await expect.poll(() => uploads).toBe(1);
+      await setDocumentVisibility(page, "visible");
+    } else expect(uploads).toBe(0);
+    if (action === "remove") await expect(page.locator(".quoteFootnote")).toHaveCount(0);
+  });
+}
+
+test("Enter in a prefilled comment cannot confirm an active capture", async ({ page }) => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/web-captures?**", fulfillUpload);
+  await page.route("**/api/web-contributions/invoke", async route => {
+    await gate;
+    await route.fulfill({ json: { effects: [{ type: "insert-composer-text", text: " spoken", placement: "end" }] } });
+  });
+  await selectCommentExcerpt(page);
+  await page.getByRole("button", { name: "Reply", exact: true }).click();
+  const note = page.locator(".quoteFootnote.editing.open");
+  const input = note.locator("textarea");
+  await input.fill("Prefilled");
+  await input.press("End");
+  await page.evaluate(() => (window as any).__captureHarness.setPermissionMode("pending"));
+  await note.getByRole("button", { name: contribution.title, exact: true }).click();
+  await expect(note.locator(".composerCaptureStatus")).toHaveText("Microphone…");
+  await input.press("Enter");
+  await expect(note).not.toHaveClass(/saved/);
+  await page.evaluate(() => (window as any).__captureHarness.resolvePermission());
+  await expect(note.getByRole("button", { name: "Stop Dictation" })).toBeVisible();
+  await input.press("Enter");
+  await expect(note.getByRole("button", { name: "Stop Dictation" })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as any).__captureHarness.tracksStopped)).toBe(0);
+  await page.waitForTimeout(1_100);
+  await note.getByRole("button", { name: "Stop Dictation" }).click();
+  await expect(note.locator(".composerCaptureStatus")).toHaveText("Transcribing…");
+  await input.press("Enter");
+  await expect(note).not.toHaveClass(/saved/);
+  release();
+  await expect(input).toHaveValue("Prefilled spoken");
+  await expect(note.locator(".quoteFootnoteEditor")).toHaveAttribute("data-capture-phase", "idle");
+  await input.press("Enter");
+  await expect(page.locator(".quoteFootnote")).toHaveClass(/saved/);
 });
 
 test("compact capture start, stop, and cancel remain genuine pointer targets", async ({ page }) => {
