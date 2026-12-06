@@ -2018,7 +2018,7 @@ export class ScriptedProviderHostApp {
       if (!node || node.parentId !== row.parentEntryId || node.role !== projectedRole || node.isOnActivePath !== true) throw new Error([
         fixtureMismatch("Native actual tree node present", true, !!node),
         fixtureMismatch("Native actual tree parent", true, node?.parentId === row.parentEntryId),
-        fixtureMismatch("Native canonical tree role", String(projectedRole), String(node?.role)),
+        fixtureMismatch("Native canonical tree role", true, node?.role === projectedRole),
         fixtureMismatch("Native actual active path", true, node?.isOnActivePath === true),
       ].join("; "));
       if (!index) continue; let parent = node.parentId; const seen = new Set<unknown>();
