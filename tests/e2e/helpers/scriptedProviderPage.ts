@@ -8,7 +8,7 @@ import { seedSessionUiState } from "./sessionUiState.js";
 
 import { isMarkdownScenario, type MarkdownScenario } from "../../fixtures/scriptedProviderMarkdown.js";
 
-import { isRevealScenario, assertRevealMappedEvents, type RevealScenario, type ControlledRevealKind } from "../../fixtures/scriptedProviderReveal.js";
+import { isRevealScenario, assertRevealMappedEvents, assertControlledRevealLifecycle, type RevealScenario, type ControlledRevealKind } from "../../fixtures/scriptedProviderReveal.js";
 
 import { attachmentPlans, isAttachmentScenario, type AttachmentBrowserScenario } from "../../fixtures/scriptedProviderAttachments.js";
 import { isNextFourScenario, nextFourChunks, sanitizedMappedEvent, assertSanitizedMappedEvents, assertRunningTimerObservations, type RunningTimerRefresh, type NextFourScenario } from "../../fixtures/scriptedProviderNextFour.js";
@@ -786,24 +786,7 @@ export class ScriptedProviderPage {
         if (!verifyReceive) throw new Error("Missing controlled reveal native receive observation");
         if (failures.length) throw new AggregateError(failures, "Controlled reveal native lifecycle observation failed", { cause: failures[0] });
         verifyReceive();
-        const events = lifecycle.map(value => record(record(value).event));
-        const one = (type: string) => {
-          const matches = events.filter(event => event.type === type);
-          if (matches.length !== 1) throw new Error("Controlled reveal native lifecycle cardinality refused");
-          return matches[0]!;
-        };
-        const start = one("agent_start"), end = one("agent_end"), settled = one("agent_settled");
-        const userStart = one("message_start"), userEnd = one("message_end");
-        for (const event of [userStart, userEnd]) {
-          const message = record(event.message);
-          const content = message.content;
-          if (message.role !== "user" || (typeof content === "string" ? content !== "streaming reveal fixture"
-            : JSON.stringify(content) !== JSON.stringify([{ type: "text", text: "streaming reveal fixture" }])))
-            throw new Error("Controlled reveal actual user content refused");
-        }
-        if (lifecycle.length !== 5 || events.indexOf(userStart) >= events.indexOf(userEnd)
-          || events.indexOf(start) >= events.indexOf(end) || events.indexOf(end) >= events.indexOf(settled)
-          || end.willRetry !== false || end.aborted !== false) throw new Error("Controlled reveal native user/settlement order refused");
+        assertControlledRevealLifecycle(owner.binding.scenario, lifecycle.map(value => record(record(value).event)));
       },
     };
   }
