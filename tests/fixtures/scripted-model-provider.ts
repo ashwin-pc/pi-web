@@ -1,4 +1,6 @@
+import { assertQuietElapsedPlan, assertQuietContext } from "./scriptedProviderQuietElapsed.js";
 import { inspectCompactToolFile } from "./scriptedProviderCompactTool.js";
+import { isNativeToolScenario, nativeToolPlans, nativeToolNames, nativeToolCalls, nativeToolContent, nativeToolInput, nativeToolNeedsNew, nativeToolNewName, nativeToolDelay, assertNativeToolLoadout, assertNativeToolCall, assertNativeToolResult, assertNativeToolContext, inspectNativeToolFile } from "./scriptedProviderNativeTools.js";
 import { websiteStoryPlan, registerWebsiteStoryUi } from "./scriptedProviderWebsiteStory.js";
 import { websiteNames, websiteCalls, websiteToolMarker, assertWebsiteTools, assertWebsiteCall, assertWebsiteResult, assertWebsiteContext, inspectWebsiteFiles } from "./scriptedProviderWebsiteStoryRuntime.js";
 import { assertRecommendedAddonContext, recommendedAddonTurn, registerRecommendedAddonCore } from "./scriptedProviderRecommendedAddons.js";
@@ -6,7 +8,7 @@ import { requiredRecommendedAddonTurn } from "./recommendedAddonsRuntime.js";
 import { assertGithubContext, registerGithubReference } from "./scriptedProviderGithubReference.js";
 import { retryErrorPlan, retryError, assertRetryContext, assertRetryAssistant, captureRetrySnapshot } from "./scriptedProviderRetry.js";
 import { customMessagePlan, customMessagePayload, customMessageWait, assertCustomMessageInput, assertCustomMessageHook, assertCustomMessageContext, assertCustomAbortedAssistant } from "./scriptedProviderCustomMessage.js";
-import { lstatSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAssistantMessageEventStream, getCurrentTools, Type, type AssistantMessage, type Model, type Api, type TranscriptContext, type SimpleStreamOptions, type ToolCall } from "@earendil-works/pi-ai";
@@ -245,7 +247,9 @@ export function makeScriptedStream(control: ScriptedControl) {
       }
       const names = getCurrentTools(context.messages).map(tool => tool.name);
       const scenario = control.binding(sessionId).scenario;
-      if (scenario === "websiteStory") {
+      if (isNativeToolScenario(scenario)) {
+        if (JSON.stringify([...names].sort()) !== JSON.stringify([...nativeToolNames(nativeToolPlans[scenario].kind)].sort())) throw new Error("Native actual model builtin set refused");
+      } else if (scenario === "websiteStory") {
         if (names.length !== 2 || !names.includes("read") || !names.includes("write")) throw new Error("Website actual model tools refused");
       } else if (((isMarkdownScenario(scenario) || scenario === "minimalScrollAutomatic") && (scenario === "markdownBenchmark" || control.has(sessionId, 2, "input"))) || (isNextFourScenario(scenario) && nextFourRead(scenario))) {
         if (names.length !== 1 || names[0] !== "read") throw new Error("Wrong Markdown model tools");
@@ -260,7 +264,18 @@ export function makeScriptedStream(control: ScriptedControl) {
         if (!control.has(sessionId, 1, "input")) throw new Error("No public input admission");
         const users = context.messages.filter(item => item.role === "user");
         const lastUser = users.at(-1);
-        if (binding.scenario === "websiteStory") {
+        if (binding.scenario === "quietRuntime" && existsSync(join(control.root, "quiet-elapsed.json"))) {
+          assertQuietElapsedPlan(control.read("quiet-elapsed.json"), control.nonce, sessionId);
+          if (binding.role !== "current" || options?.maxRetries !== 0) throw new Error("Quiet elapsed callback authority refused");
+          assertQuietContext(context.messages, request, options?.signal); control.requireStartupCommands(sessionId);
+          control.mark(sessionId, request, "context");
+        }
+        if (isNativeToolScenario(binding.scenario)) {
+          assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
+          if (options?.maxRetries !== 0) throw new Error("Native provider retry disabled");
+          assertNativeToolContext(context.messages, nativeToolPlans[binding.scenario].kind, request, sessionId, { provider: PROVIDER, model: MODEL, api: API });
+          control.mark(sessionId, request, "context");
+        } else if (binding.scenario === "websiteStory") {
           assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
           if (options?.maxRetries !== 0 || binding.role !== "current" || control.websiteStoryStartups()[0]?.sessionId !== sessionId) throw new Error("Website callback authority refused");
           assertWebsiteContext(context.messages, sessionId, request, { provider: PROVIDER, model: MODEL, api: API });
@@ -402,6 +417,7 @@ export function makeScriptedStream(control: ScriptedControl) {
             : binding.scenario === "markdownBenchmark" ? markdownResponse(binding.scenario, request).length
             : (binding.scenario === "minimalScrollAutomatic" || binding.scenario === "streamFollow" || isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final.length
             : isMarkdownScenario(binding.scenario) ? streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1].length : 512);
+        if (isNativeToolScenario(binding.scenario) && finalText !== plan.final) throw new Error("Native immutable model payload refused");
         if (binding.scenario === "websiteStory" && finalText !== (request === 1 ? websiteStoryPlan.intro : websiteStoryPlan.final)) throw new Error("Website immutable model text refused");
         if (binding.scenario === "recommendedAddons" && finalText !== requiredRecommendedAddonTurn(control.recommendedAddonIndex(sessionId)).final) throw new Error("Recommended add-ons immutable scene payload refused");
         if (binding.scenario === "minimalScrollAutomatic" && finalText !== (request === 1 ? streamFollowSeed.final : request === 2 ? plans.minimalScrollAutomatic.prefix : plans.minimalScrollAutomatic.final)) throw new Error("Minimal immutable model text refused");
@@ -441,7 +457,24 @@ export function makeScriptedStream(control: ScriptedControl) {
           checkSignal(options?.signal);
           stream.push({ type: "thinking_end", contentIndex: 0, content: thought.thinking, partial: output }); thinkingOpen = false;
         }
-        if (binding.scenario === "websiteStory") {
+        if (isNativeToolScenario(binding.scenario)) {
+          const kind = nativeToolPlans[binding.scenario].kind; const calls = nativeToolCalls(kind, request, sessionId);
+          const pacedRead = !["hero", "apiShowcase", "edit", "flat", "treeEdit", "diffReview"].includes(kind);
+          if (pacedRead && !calls.length) await markdownWait(80, control, options?.signal);
+          for (const part of nativeToolContent(kind, request, sessionId)) {
+            const contentIndex = output.content.length;
+            if (part.type === "text" && typeof part.text === "string") {
+              const block = { type: "text" as const, text: part.text }; output.content.push(block);
+              stream.push({ type: "text_start", contentIndex, partial: output }); stream.push({ type: "text_delta", contentIndex, delta: block.text, partial: output }); stream.push({ type: "text_end", contentIndex, content: block.text, partial: output });
+              if (pacedRead) await markdownWait(80, control, options?.signal);
+            } else if (part.type === "toolCall" && typeof part.id === "string" && typeof part.name === "string" && part.arguments && typeof part.arguments === "object") {
+              const call: ToolCall = { type: "toolCall", id: part.id, name: part.name, arguments: {} }; output.content.push(call);
+              stream.push({ type: "toolcall_start", contentIndex, partial: output }); call.arguments = part.arguments as Record<string, unknown>;
+              stream.push({ type: "toolcall_delta", contentIndex, delta: JSON.stringify(call.arguments), partial: output }); stream.push({ type: "toolcall_end", contentIndex, toolCall: call, partial: output });
+            } else throw new Error("Closed native model part refused");
+          }
+          output.stopReason = calls.length ? "toolUse" : "stop";
+        } else if (binding.scenario === "websiteStory") {
           const block = { type: "text" as const, text: "" }; output.content.push(block); textOpen = true;
           stream.push({ type: "text_start", contentIndex: 0, partial: output }); block.text = finalText;
           stream.push({ type: "text_delta", contentIndex: 0, delta: finalText, partial: output });
@@ -616,6 +649,21 @@ export function fixtureInputGuard(
     assertFixtureModel(ctx.model);
     const binding = control.binding(id);
     if (event.images?.length) return { action: "handled" };
+    if (isNativeToolScenario(binding.scenario)) {
+      const kind = nativeToolPlans[binding.scenario].kind; const registry = control.nativeToolNewRegistry();
+      if (ctx.cwd !== join(dirname(control.root), "workspace") || event.source !== "interactive" || event.streamingBehavior !== undefined || control.busy(id) || !ctx.isIdle()
+        || (nativeToolNeedsNew(kind) ? registry?.created?.sessionId !== id : binding.role !== "current")) return { action: "handled" };
+      const sequence = control.has(id, 1, "input") ? 2 : 1;
+      if (event.text !== nativeToolInput(kind, sequence) || sequence === 2 && (kind !== "visualTool" || control.has(id, 2, "input") || !control.has(id, 2, "native-sdk-ended"))) return { action: "handled" };
+      if (!pi.getAllTools || !pi.setActiveTools) return { action: "handled" };
+      if (pi.getSessionName() !== binding.name) {
+        if ((kind !== "hero" && kind !== "diffReview") || !pi.setSessionName || ![undefined, "", "New session"].includes(pi.getSessionName())) return { action: "handled" };
+        pi.setSessionName(nativeToolNewName(kind));
+      }
+      control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.());
+      pi.setActiveTools([...nativeToolNames(kind)]); assertNativeToolLoadout(kind, pi.getActiveTools(), pi.getAllTools());
+      inspectNativeToolFile(ctx.cwd, control.identity.uid, kind, "before"); control.mark(id, sequence, "input"); return { action: "continue" };
+    }
     if (isControlledRevealScenario(binding.scenario)) {
       if (binding.role !== "current" || pi.getSessionName() !== binding.name || ctx.cwd !== join(dirname(control.root), "workspace")
         || event.source !== "interactive" || event.streamingBehavior !== undefined || event.text !== revealPlans[binding.scenario].input
@@ -800,6 +848,20 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
   });
   pi.on("agent_end", (event, ctx) => {
     const id = ctx.sessionManager.getSessionId(); const binding = control.binding(id);
+    if (isNativeToolScenario(binding.scenario)) {
+      assertFixtureModel(ctx.model); control.requireStartupCommands(id);
+      const attempts = control.attempts().filter(row => row.sessionId === id); const request = attempts.at(-1)?.admitted;
+      if (!request || ctx.cwd !== join(dirname(control.root), "workspace")) throw new Error("Native SDK end ownership refused");
+      if (ctx.signal instanceof AbortSignal && ctx.signal.aborted) {
+        if (nativeToolPlans[binding.scenario].kind !== "activity") throw new Error("Unexpected native cancellation");
+        control.mark(id, 1, "native-sdk-aborted");
+      } else {
+        const last = event.messages.filter(row => row.role === "assistant").at(-1);
+        if (!last || last.stopReason !== "stop") throw new Error("Native SDK successful end has no completed final assistant");
+        control.mark(id, request, "native-sdk-ended");
+      }
+      return;
+    }
     if (isControlledRevealScenario(binding.scenario)) {
       assertFixtureModel(ctx.model); assertFixtureTools(pi.getActiveTools()); assertEmptyPublicCommands(pi.getCommands?.()); control.requireStartupCommands(id);
       if (binding.role !== "current" || pi.getSessionName() !== binding.name || ctx.cwd !== join(dirname(control.root), "workspace")
@@ -831,6 +893,16 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
   });
   pi.on("tool_call", async (event, ctx) => {
     const id = ctx.sessionManager.getSessionId(); const binding = control.binding(id);
+    if (isNativeToolScenario(binding.scenario)) {
+      const kind = nativeToolPlans[binding.scenario].kind;
+      if (!pi.getAllTools || ctx.cwd !== join(dirname(control.root), "workspace") || pi.getSessionName() !== binding.name) throw new Error("Native tool ownership/registry refused");
+      assertFixtureModel(ctx.model); assertNativeToolLoadout(kind, pi.getActiveTools(), pi.getAllTools()); control.requireStartupCommands(id);
+      const call = assertNativeToolCall(kind, id, event.toolName, event.toolCallId, event.input);
+      if (!control.has(id, call.modelRequest, "done") || !control.has(id, call.ordinal, "sdk-tool-start") || control.has(id, call.ordinal, "read-admitted")) throw new Error("Native SDK tool phase refused");
+      const before = inspectNativeToolFile(ctx.cwd, control.identity.uid, kind, "before");
+      control.mark(id, call.ordinal, "read-admitted"); const delay = nativeToolDelay(kind, call); if (delay > 0) await markdownWait(delay, control);
+      inspectNativeToolFile(ctx.cwd, control.identity.uid, kind, "before", before); control.mark(id, call.ordinal, "read-boundary"); return;
+    }
     if (binding.scenario === "websiteStory") {
       assertFixtureModel(ctx.model); assertWebsiteTools(pi.getActiveTools(), pi.getAllTools?.() ?? []);
       const ordinal = assertWebsiteCall(id, event.toolName, event.toolCallId, event.input);
@@ -877,6 +949,13 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
   pi.on("tool_execution_start", (event, ctx) => {
     const id = ctx.sessionManager.getSessionId();
     const binding = control.binding(id);
+    if (isNativeToolScenario(binding.scenario)) {
+      assertFixtureModel(ctx.model); control.requireStartupCommands(id);
+      if (!pi.getAllTools) throw new Error("Native public tool registry unavailable");
+      const kind = nativeToolPlans[binding.scenario].kind; assertNativeToolLoadout(kind, pi.getActiveTools(), pi.getAllTools());
+      const call = assertNativeToolCall(kind, id, event.toolName, event.toolCallId, event.args);
+      control.mark(id, call.ordinal, "sdk-tool-start"); return;
+    }
     if (binding.scenario === "websiteStory") {
       const ordinal = assertWebsiteCall(id, event.toolName, event.toolCallId, event.args);
       if (binding.role !== "current" || !control.has(id, 1, "input") || !control.has(id, 1, "done")) throw new Error("Website actual SDK tool start refused");
@@ -897,6 +976,18 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
   });
   pi.on("tool_execution_end", (event, ctx) => {
     const id = ctx.sessionManager.getSessionId(); const binding = control.binding(id);
+    if (isNativeToolScenario(binding.scenario)) {
+      const kind = nativeToolPlans[binding.scenario].kind;
+      const call = Array.from({ length: nativeToolPlans[binding.scenario].requests }, (_, index) => nativeToolCalls(kind, index + 1, id)).flat().find(call => call.id === event.toolCallId && call.name === event.toolName);
+      if (!call || ctx.cwd !== join(dirname(control.root), "workspace") || !control.has(id, call.ordinal, "read-admitted") || !control.has(id, call.ordinal, "read-boundary")) throw new Error("Native actual tool-end phase refused");
+      if (event.isError) {
+        if (kind !== "activity" || !(ctx.signal instanceof AbortSignal) || !ctx.signal.aborted) throw new Error("Native tool failed without admitted native cancellation");
+        control.recordNativeToolEnd(id, call, event.result); control.mark(id, call.ordinal, "aborted"); control.mark(id, call.ordinal, "sdk-tool-end"); return;
+      }
+      assertNativeToolResult(kind, call, event.result);
+      inspectNativeToolFile(ctx.cwd, control.identity.uid, kind, call.name === "edit" ? "after" : kind === "apiShowcase" ? "either" : "before");
+      control.recordNativeToolEnd(id, call, event.result); control.mark(id, call.ordinal, "sdk-tool-end"); return;
+    }
     if (binding.scenario === "websiteStory") {
       assertWebsiteResult(id, event.toolName, event.toolCallId, event.result.content, event.isError);
       const ordinal = event.toolName === "read" ? 1 : 2;

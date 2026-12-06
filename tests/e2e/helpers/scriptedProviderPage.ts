@@ -1,3 +1,4 @@
+import { assertQuietObservations, type QuietHello, type QuietEvent } from "../../fixtures/scriptedProviderQuietElapsed.js";
 import { expect, type Page, type Response, type Request, type Download } from "@playwright/test";
 import { assertInlineArtifactRoute, inlineArtifactCandidate, inlineArtifactLimit, assertAudioDownloadBody, assertAudioDownloadBytes, type InlineArtifactKind } from "../../fixtures/scriptedProviderInlineMedia.js";
 import { ScriptedProviderHostApp, record } from "../../fixtures/scriptedProviderHostApp.js";
@@ -14,6 +15,7 @@ import { attachmentPlans, isAttachmentScenario, type AttachmentBrowserScenario }
 import { isNextFourScenario, nextFourChunks, sanitizedMappedEvent, assertSanitizedMappedEvents, assertRunningTimerObservations, type RunningTimerRefresh, type NextFourScenario } from "../../fixtures/scriptedProviderNextFour.js";
 import { assertImageArtifactResponse, assertReportArtifactResponse, assertReportFamilyResources, assertReportFamilyMember, reportFamilyResponseLimit, reportArtifactRouteFacts, assertLongReportArtifactResponse, longReportArtifactRouteFacts, assertHtmlArtifactResponse, htmlArtifactRouteFacts, type ReportFamilyMode, type ReportFamilyProofPolicy, type ReportFamilyResource, type ReportArtifactResources } from "../../fixtures/scriptedProviderImageArtifact.js";
 import type { SessionDefaultsScenario } from "../../fixtures/scriptedProviderSessionDefaults.js";
+import { nativeToolPaths, type NativeToolKind } from "../../fixtures/scriptedProviderNativeTools.js";
 
 export type LegacyBrowserSettings = "stop" | "markdown" | "reset-only" | "quotes" | "attachment-preview" | "session-defaults" | "visual";
 
@@ -539,6 +541,49 @@ export class ScriptedProviderPage {
     } };
   }
 
+  static async prepareNativeTools(app: ScriptedProviderHostApp, page: Page, kind: NativeToolKind): Promise<{
+    binding: Binding; older?: Binding; release?: Binding; git?: Binding;
+    readPath: string; editPath: string; drainAndVerify(): Promise<void>;
+  }> {
+    const visual = kind === "visualTool" || kind === "hero" || kind === "diffReview";
+    const responses: Response[] = [];
+    const failures: unknown[] = [];
+    let release: Binding | undefined, git: Binding | undefined;
+    const owner = await this.openWith(app, page, visual ? "visual" : kind === "activity" ? "reset-only" : "markdown", async () => {
+      const prepared = await app.prepareNativeToolScenario(kind);
+      release = prepared.roles?.release; git = prepared.roles?.git;
+      return { binding: prepared.binding, older: prepared.older ?? prepared.roles?.older,
+        ownsAdditionalSession: id => app.isNativeToolOwnedSession(prepared.binding, id),
+        beforeNavigate: async () => {
+          page.on("response", response => {
+            const url = new URL(response.url());
+            if (url.origin !== app.listenerReceipt.origin || url.pathname !== "/api/sessions/new" || response.request().method() !== "POST") return;
+            if (!visual || !response.ok() || responses.length >= 1) { failures.push(new Error("Native tools actual New response status/count refused")); return; }
+            responses.push(response); // Original helpers own the wait/actions; join only post-oracle.
+          });
+        },
+      };
+    }, false);
+    return { binding: owner.binding, older: owner.older, release, git,
+      readPath: nativeToolPaths.read, editPath: nativeToolPaths.edit,
+      drainAndVerify: async () => {
+        const check = () => {
+          const errors = [...owner.failures, ...failures];
+          if (errors.length) throw new AggregateError(errors, "Native tools browser ownership/New observation failed", { cause: errors[0] });
+        };
+        check();
+        if (responses.length !== (visual ? 1 : 0)) throw new Error("Native tools actual New response join missing");
+        for (const response of responses) {
+          const payload: unknown = await response.json();
+          check();
+          await app.recordNativeToolNew(owner.binding, payload);
+        }
+        await app.nativeToolDrain(owner.binding);
+        check();
+      },
+    };
+  }
+
   static async prepareWebsiteStory(app: ScriptedProviderHostApp, page: Page): Promise<{
     binding: Binding; older: Binding; drainAndVerify(): Promise<void>;
   }> {
@@ -592,6 +637,69 @@ export class ScriptedProviderPage {
     return { binding: owner.binding, drainAndVerify: async () => {
       if (owner.failures.length) throw new AggregateError(owner.failures, "Screenshots browser ownership failed", { cause: owner.failures[0] });
       await app.nextFourDrain(owner.binding);
+    } };
+  }
+
+  static async prepareQuietElapsed(app: ScriptedProviderHostApp, page: Page): Promise<{
+    binding: Binding; older: Binding; drainAndVerify(): Promise<void>;
+  }> {
+    const hellos: QuietHello[] = []; const events: QuietEvent[] = []; const failures: unknown[] = [];
+    let inputRequest: Request | undefined; let stopRequest: Request | undefined; let inputs = 0; let stops = 0;
+    // Original global reset/settings, then body-level desktop skip. No prompt or navigation here.
+    const owner = await this.openWith(app, page, "markdown", async () => {
+      const { binding, older } = await app.prepareQuietElapsed();
+      return { binding, older, beforeNavigate: async () => {
+        page.on("request", request => {
+          const url = new URL(request.url());
+          if (url.origin !== app.listenerReceipt.origin || request.method() !== "POST") return;
+          try {
+            if (url.pathname === "/api/prompt") {
+              const body = record(request.postDataJSON()); inputs++;
+              if (inputs !== 1 || body.sessionId !== binding.sessionId || body.message !== "quiet runtime") throw new Error("Quiet one original native prompt refused");
+              inputRequest = request; // Native network epoch is joined after the original oracle, not callback-delivery time.
+            } else if (url.pathname === "/api/abort") {
+              const body = record(request.postDataJSON()); stops++;
+              if (stops !== 1 || body.sessionId !== binding.sessionId) throw new Error("Quiet original native Stop refused");
+              stopRequest = request;
+            }
+          } catch (error) { failures.push(error); }
+        });
+        page.on("websocket", socket => {
+          const url = new URL(socket.url());
+          if (url.origin.replace(/^ws/, "http") !== app.listenerReceipt.origin || url.pathname !== "/ws") return;
+          socket.on("framereceived", frame => {
+            try {
+              const text = typeof frame.payload === "string" ? frame.payload : frame.payload.toString("utf8");
+              if (text.length > 128 * 1024) throw new Error("Quiet native frame bound");
+              const wire = record(JSON.parse(text)); const receivedAt = Date.now();
+              if (wire.type === "hello") {
+                if (hellos.length >= 4) throw new Error("Quiet original navigation hello bound");
+                hellos.push({ receivedAt, payload: wire });
+              } else if (wire.type === "agent_event" && wire.sessionId === binding.sessionId) {
+                if (events.length >= 16) throw new Error("Quiet native event bound");
+                events.push({ receivedAt, payload: wire });
+              }
+            } catch (error) { failures.push(error); }
+          });
+        });
+      } };
+    }, false);
+    if (!owner.older) throw new Error("Quiet actual older role missing");
+    const older = owner.older;
+    return { binding: owner.binding, older, drainAndVerify: async () => {
+      await app.quietElapsedDrain(owner.binding, older);
+      const errors: unknown[] = [...owner.failures, ...failures];
+      if (inputs !== 1 || stops !== 1 || !inputRequest || !stopRequest || owner.helloSessionId !== owner.binding.sessionId) {
+        errors.push(new Error(`Quiet native browser ownership/input/Stop mismatch (inputs=${inputs}, stops=${stops}, inputRequest=${!!inputRequest}, stopRequest=${!!stopRequest}, currentHello=${owner.helloSessionId === owner.binding.sessionId})`));
+      }
+      // Public browser/network epoch timestamps, NOT Node request-callback delivery times.
+      // These completed native requests can be read without any added action or wait.
+      const inputAt = inputRequest?.timing().startTime; const stopAt = stopRequest?.timing().startTime;
+      if (typeof inputAt !== "number" || !Number.isFinite(inputAt) || inputAt <= 0 || typeof stopAt !== "number" || !Number.isFinite(stopAt) || stopAt <= 0) {
+        errors.push(new Error("Quiet native HTTP request start epochs unavailable after original Stop oracle"));
+      }
+      if (errors.length) throw new AggregateError(errors, "Quiet native browser ownership/input/Stop observation failed", { cause: errors[0] });
+      assertQuietObservations(owner.binding.sessionId, older.sessionId, inputAt!, stopAt!, hellos, events);
     } };
   }
 

@@ -1,0 +1,97 @@
+import { describe, it, expect } from "vitest";
+import type { TranscriptContext } from "@earendil-works/pi-ai";
+import { isClosedCommandScenario, inputForRequest, maximumRequests, requestOrdinalForScenario } from "./fixtures/scriptedProviderControl.js";
+import { nativeToolPlans, nativeToolPaths, nativeToolScenario, nativeToolInput, nativeToolCalls, nativeToolContent, nativeToolDelay, nativeToolNeedsNew, nativeToolFileModeAllowed, assertNativeToolCall, assertNativeToolLoadout, assertNativeToolContext, assertNativeToolResult, assertNativeNew, nativeReadText, nativeCssBefore, nativeCssAfter, type NativeNewPlan } from "./fixtures/scriptedProviderNativeTools.js";
+import type { SessionDefaultsStartup } from "./fixtures/scriptedProviderSessionDefaults.js";
+
+// Pure protocol-policy inputs, not SDK executions, histories, results, or provenance evidence.
+const id = "11111111-1111-4111-8111-111111111111";
+const child = "22222222-2222-4222-8222-222222222222";
+const identity = { provider: "policy-provider", model: "policy-model", api: "policy-api" };
+const context = (value: unknown) => value as TranscriptContext["messages"];
+const readValue = { content: [{ type: "text", text: nativeReadText }] };
+const readInfo = { name: "read", sourceInfo: { source: "builtin", path: "<builtin:read>" }, parameters: { type: "object", properties: { path: { type: "string" }, offset: { type: "number" }, limit: { type: "number" } }, required: ["path"] } };
+const editInfo = { name: "edit", sourceInfo: { source: "builtin", path: "<builtin:edit>" }, parameters: { type: "object", properties: { path: { type: "string" }, edits: { type: "array", items: { type: "object", properties: { oldText: { type: "string" }, newText: { type: "string" } }, required: ["oldText", "newText"] } } }, required: ["path", "edits"] } };
+
+describe("native tools finite protocol policy (rootless)", () => {
+  it("closes exactly ten profiles without expanding request bounds", () => {
+    expect(Object.keys(nativeToolPlans)).toHaveLength(10);
+    for (const [scenario, plan] of Object.entries(nativeToolPlans)) {
+      expect(nativeToolScenario(plan.kind)).toBe(scenario); expect(isClosedCommandScenario(scenario)).toBe(true);
+      expect(maximumRequests(nativeToolScenario(plan.kind))).toBe(plan.requests);
+      for (let request = 1; request <= plan.requests; request++) {
+        expect(requestOrdinalForScenario(nativeToolScenario(plan.kind), request)).toBe(request);
+        expect(inputForRequest(nativeToolScenario(plan.kind), request)).toBe(nativeToolInput(plan.kind, plan.kind === "visualTool" && request >= 3 ? 2 : 1));
+      }
+      expect(() => requestOrdinalForScenario(nativeToolScenario(plan.kind), plan.requests + 1)).toThrow();
+    }
+    expect(Object.values(nativeToolPaths).every(path => path.startsWith("src/native/") && !path.includes(".."))).toBe(true);
+  });
+  it("keeps inputs/read files 0600 and admits only exact 0600/0644 native edit outputs", () => {
+    const phases = ["before", "after", "either"] as const;
+    for (const { kind } of Object.values(nativeToolPlans)) {
+      const edit = ["treeEdit", "edit", "flat", "diffReview", "apiShowcase", "hero"].includes(kind);
+      for (const phase of phases) {
+        expect(nativeToolFileModeAllowed(kind, phase, 0o600)).toBe(true);
+        expect(nativeToolFileModeAllowed(kind, phase, 0o644)).toBe(edit && phase !== "before");
+        expect(nativeToolFileModeAllowed(kind, phase, 0o100644)).toBe(edit && phase !== "before");
+        for (const base of [0o600, 0o644]) for (const unsafeBit of [0o100, 0o010, 0o001, 0o020, 0o002, 0o1000, 0o2000, 0o4000]) expect(nativeToolFileModeAllowed(kind, phase, base | unsafeBit)).toBe(false);
+        for (const mode of [0, 0o400, 0o640, 0o604, 0o660, 0o620, 0o602, 0o664, 0o666, 0o755, 0o1600, 0o2600, 0o4600, 0o1644, 0o2644, 0o4644, -1, NaN, 0o600 + 0.5, 2 ** 32 + 0o600]) expect(nativeToolFileModeAllowed(kind, phase, mode)).toBe(false);
+      }
+    }
+  });
+  it("permits only the declared raw flat edit or public SDK prepared form", () => {
+    const call = nativeToolCalls("flat", 1, id)[0]!;
+    expect(assertNativeToolCall("flat", id, call.name, call.id, call.args)).toEqual(call);
+    expect(assertNativeToolCall("flat", id, call.name, call.id, { path: call.args.path, edits: [{ oldText: call.args.oldText, newText: call.args.newText }] })).toEqual(call);
+    expect(() => assertNativeToolCall("flat", id, call.name, call.id, { ...call.args, path: "/some/file.ts" })).toThrow();
+    expect(() => assertNativeToolCall("flat", child, call.name, call.id, call.args)).toThrow();
+  });
+  it("requires public builtin source/schema and exact active tools", () => {
+    expect(() => assertNativeToolLoadout("tool", ["read"], [readInfo, editInfo])).not.toThrow();
+    expect(() => assertNativeToolLoadout("hero", ["edit", "read"], [readInfo, editInfo])).not.toThrow();
+    expect(() => assertNativeToolLoadout("flat", ["edit"], [editInfo])).not.toThrow();
+    expect(() => assertNativeToolLoadout("tool", ["read", "edit"], [readInfo, editInfo])).toThrow();
+    expect(() => assertNativeToolLoadout("flat", ["edit"], [{ ...editInfo, sourceInfo: { source: "extension", path: "replacement" } }])).toThrow();
+    expect(() => assertNativeToolLoadout("hero", ["read", "edit"], [readInfo, { ...editInfo, parameters: { ...editInfo.parameters, required: ["path"] } }])).toThrow();
+  });
+  it("rejects continuation without exact prior assistant/result/user linkage", () => {
+    const call = nativeToolCalls("tool", 1, id)[0]!;
+    const rows = [{ role: "user", content: nativeToolInput("tool") }, { role: "assistant", ...identity, stopReason: "toolUse", content: nativeToolContent("tool", 1, id) }, { role: "toolResult", toolCallId: call.id, toolName: "read", isError: false, ...readValue }];
+    expect(() => assertNativeToolContext(context(rows), "tool", 2, id, identity)).not.toThrow();
+    expect(() => assertNativeToolContext(context(rows.slice(0, 2)), "tool", 2, id, identity)).toThrow();
+    expect(() => assertNativeToolContext(context([...rows, rows[0]]), "tool", 2, id, identity)).toThrow();
+    expect(() => assertNativeToolContext(context(rows), "tool", 2, child, identity)).toThrow();
+    expect(() => assertNativeToolContext(context(rows), "tool", 2, id, { ...identity, model: "foreign" })).toThrow();
+    expect(() => assertNativeToolContext(context(rows.map((row, index) => index === 2 ? { ...row, isError: true } : row)), "tool", 2, id, identity)).toThrow();
+  });
+  it("keeps the immediate API transport finite/undelayed while hero continues naturally", () => {
+    const calls = nativeToolCalls("apiShowcase", 1, id);
+    expect(calls.map(call => call.id)).toEqual(["call-showcase-read", "call-showcase-edit"]);
+    expect(calls.map(call => nativeToolDelay("apiShowcase", call))).toEqual([0, 0]);
+    expect(nativeToolCalls("apiShowcase", 2, id)).toEqual([]);
+    expect([1, 2, 3].map(request => nativeToolCalls("hero", request, id).map(call => call.name))).toEqual([["read"], ["edit"], []]);
+    for (const text of [nativeCssBefore, nativeCssAfter]) expect(() => assertNativeToolResult("apiShowcase", calls[0]!, { content: [{ type: "text", text }] })).not.toThrow();
+    expect(() => assertNativeToolResult("hero", nativeToolCalls("hero", 1, id)[0]!, { content: [{ type: "text", text: nativeCssAfter }] })).toThrow();
+    expect(nativeToolDelay("activity", nativeToolCalls("activity", 1, id)[0]!)).toBe(15_000);
+    expect(nativeToolDelay("visualTool", nativeToolCalls("visualTool", 3, id)[0]!)).toBe(15_000);
+    expect(nativeToolDelay("pending", nativeToolCalls("pending", 1, id)[0]!)).toBe(3000);
+  });
+  it("does not accept old mock partial/read/diff text as native completion", () => {
+    const read = nativeToolCalls("tool", 1, id)[0]!; const edit = nativeToolCalls("edit", 1, id)[0]!;
+    expect(() => assertNativeToolResult("tool", read, { content: [{ type: "text", text: "Opening /some/file…" }] })).toThrow();
+    expect(() => assertNativeToolResult("edit", edit, { content: [{ type: "text", text: "Successfully replaced 1 block(s) in /some/file.ts." }], details: { diff: "policy input", firstChangedLine: 41 } })).toThrow();
+    expect(() => assertNativeToolResult("edit", edit, { content: [{ type: "text", text: `Successfully replaced 1 block(s) in ${nativeToolPaths.edit}.` }], details: { diff: "", firstChangedLine: 0 } })).toThrow();
+  });
+  it("admits New only from actual-startup shape and exact root lineage", () => {
+    const plan: NativeNewPlan = { version: 1, nonce: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", scenario: "nativeHero", rootId: id, cwd: "/policy/workspace", sessionRoot: "/policy/agent/sessions" };
+    const root: SessionDefaultsStartup = { version: 1, nonce: plan.nonce, sessionId: id, reason: "startup", previousSessionFile: null, cwd: plan.cwd, sessionFile: `${plan.sessionRoot}/root.jsonl`, observedName: null, extensionPath: "/policy/provider.ts", ...identity };
+    const created: SessionDefaultsStartup = { ...root, sessionId: child, reason: "new", previousSessionFile: root.sessionFile, sessionFile: `${plan.sessionRoot}/new.jsonl` };
+    expect(() => assertNativeNew(plan, root, created)).not.toThrow();
+    expect(() => assertNativeNew(plan, root, { ...created, previousSessionFile: "/foreign.jsonl" })).toThrow();
+    expect(() => assertNativeNew(plan, root, { ...created, observedName: "invented" })).toThrow();
+    expect(() => assertNativeNew(plan, root, { ...created, api: "foreign" })).toThrow();
+    expect(() => assertNativeNew({ ...plan, scenario: "nativeTool" }, root, created)).toThrow();
+    expect(Object.values(nativeToolPlans).filter(plan => nativeToolNeedsNew(plan.kind))).toHaveLength(3);
+  });
+});
