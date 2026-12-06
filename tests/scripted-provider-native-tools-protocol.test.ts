@@ -3,6 +3,7 @@ import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { isClosedCommandScenario, inputForRequest, maximumRequests, requestOrdinalForScenario } from "./fixtures/scriptedProviderControl.js";
 import { nativeToolPlans, nativeToolPaths, nativeToolScenario, nativeToolInput, nativeToolCalls, nativeToolContent, nativeToolDelay, nativeToolNeedsNew, nativeToolFileModeAllowed, assertNativeToolCall, assertNativeToolLoadout, assertNativeToolContext, assertNativeToolResult, assertNativeNew, nativeReadText, nativeCssBefore, nativeCssAfter, type NativeNewPlan } from "./fixtures/scriptedProviderNativeTools.js";
 import type { SessionDefaultsStartup } from "./fixtures/scriptedProviderSessionDefaults.js";
+import { entryRole } from "../server/session/projection.js";
 
 // Pure protocol-policy inputs, not SDK executions, histories, results, or provenance evidence.
 const id = "11111111-1111-4111-8111-111111111111";
@@ -26,6 +27,13 @@ describe("native tools finite protocol policy (rootless)", () => {
       expect(() => requestOrdinalForScenario(nativeToolScenario(plan.kind), plan.requests + 1)).toThrow();
     }
     expect(Object.values(nativeToolPaths).every(path => path.startsWith("src/native/") && !path.includes(".."))).toBe(true);
+  });
+  it("joins genuine raw assistant roles to the canonical presentation-only tree role", () => {
+    const projected = (content: unknown) => entryRole({ type: "message", message: { role: "assistant", content } });
+    expect(projected(nativeToolContent("treeEdit", 1, id))).toBe("toolCall");
+    expect(projected(nativeToolContent("tool", 1, id))).toBe("assistant");
+    expect(projected(nativeToolContent("treeEdit", 2, id))).toBe("assistant");
+    expect(entryRole({ type: "message", message: { role: "toolResult", content: [] } })).toBe("toolResult");
   });
   it("keeps inputs/read files 0600 and admits only exact 0600/0644 native edit outputs", () => {
     const phases = ["before", "after", "either"] as const;
