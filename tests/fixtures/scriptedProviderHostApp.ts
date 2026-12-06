@@ -1,5 +1,6 @@
 import { isNativeToolScenario, nativeToolNames, nativeToolNewRegistry, nativeToolEnd, nativeToolPlans, nativeToolScenario, nativeToolPath, nativeToolNeedsNew, nativeToolCalls, nativeToolContent, nativeToolInput, assertNativeToolContext, assertNativeToolResult, inspectNativeToolFile, prepareNativeToolFile, type NativeToolKind, type NativeOwnership } from "./scriptedProviderNativeTools.js";
 import { sdkBudgetLimits, assertQuietElapsedPlan, type SdkBudgetProfile } from "./scriptedProviderQuietElapsed.js";
+import { entryRole } from "../../server/session/projection.js";
 import { compactToolRead, inspectCompactToolFile, type CompactToolIdentity } from "./scriptedProviderCompactTool.js";
 import { websiteStoryStartups, websiteOutput, websiteNames, websiteToolMarker, assertWebsiteStartups, assertWebsiteHistory, assertWebsiteTree, prepareWebsiteFiles, inspectWebsiteFiles, type WebsiteOwnership } from "./scriptedProviderWebsiteStoryRuntime.js";
 import { assertCustomMessageHistory } from "./scriptedProviderCustomMessage.js";
@@ -2012,7 +2013,14 @@ export class ScriptedProviderHostApp {
     const tree = await this.get(`/api/session/tree?sessionId=${current.sessionId}`); const nodes = rows(tree.nodes); const entries = turns.map(row => row.entryId);
     if (tree.sessionId !== current.sessionId || tree.leafId !== entries.at(-1) || entries.some(id => typeof id !== "string") || new Set(entries).size !== entries.length) throw new Error("Native actual tree identity refused");
     for (let index = 0; index < turns.length; index++) {
-      const row = turns[index]!; const node = nodes.find(node => node.id === row.entryId); if (!node || node.parentId !== row.parentEntryId || node.role !== row.role || node.isOnActivePath !== true) throw new Error("Native actual entry/tree join refused");
+      const row = turns[index]!; const node = nodes.find(node => node.id === row.entryId);
+      const projectedRole = entryRole({ type: "message", message: row.raw });
+      if (!node || node.parentId !== row.parentEntryId || node.role !== projectedRole || node.isOnActivePath !== true) throw new Error([
+        fixtureMismatch("Native actual tree node present", true, !!node),
+        fixtureMismatch("Native actual tree parent", true, node?.parentId === row.parentEntryId),
+        fixtureMismatch("Native canonical tree role", String(projectedRole), String(node?.role)),
+        fixtureMismatch("Native actual active path", true, node?.isOnActivePath === true),
+      ].join("; "));
       if (!index) continue; let parent = node.parentId; const seen = new Set<unknown>();
       while (parent !== turns[index - 1]!.entryId) { if (typeof parent !== "string" || seen.has(parent) || seen.size >= all.length) throw new Error("Native actual ancestry refused"); seen.add(parent); const meta = all.find(row => row.entryId === parent && row.role === "system"); const ancestor = nodes.find(node => node.id === parent); if (!meta || !ancestor || meta.parentEntryId !== ancestor.parentId) throw new Error("Native unexpected ancestry"); parent = ancestor.parentId; }
     }
