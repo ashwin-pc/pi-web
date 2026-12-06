@@ -1,3 +1,4 @@
+import { assertQuietElapsedPlan, quietElapsedPlan } from "./scriptedProviderQuietElapsed.js";
 import { websiteStoryPlan } from "./scriptedProviderWebsiteStory.js";
 import { assertWebsiteBootstrap, assertWebsiteStartups, type WebsiteBootstrap, type WebsiteOutputReceipt, type WebsiteOwnership } from "./scriptedProviderWebsiteStoryRuntime.js";
 import { recommendedAddonsPlan, recommendedAddonName, requiredRecommendedAddonTurn, assertRecommendedAddonsBootstrap, type RecommendedAddonsBootstrap } from "./recommendedAddonsRuntime.js";
@@ -14,6 +15,7 @@ import { galleryPlans, isGalleryScenario, galleryInput, assertGalleryAdmission, 
 import { visualInputs, visualName, visualQueuedInputs, isVisualScenario, assertVisualRegistry, type VisualScenario, type VisualPlan, type VisualRegistry } from "./scriptedProviderVisual.js";
 import { artifactPlans, artifactPlan, isArtifactScenario, type ArtifactScenario } from "./scriptedProviderImageArtifact.js";
 import { isMarkdownScenario, markdownPlans, streamingMarkdownFixtureBlocks, benchmarkTrial } from "./scriptedProviderMarkdown.js";
+import { nativeToolPlans, nativeToolInput, nativeToolRequest, nativeToolNewName, nativeToolCalls, isNativeToolScenario, assertNativeNew, type NativeNewPlan, type NativeToolScenario, type NativeCall, type NativeToolEndReceipt } from "./scriptedProviderNativeTools.js";
 import { isNextFourScenario, nextFourPlans, nextFourRequest, assertNextFourStartupCommands } from "./scriptedProviderNextFour.js";
 import { sessionDefaultsPlans, isSessionDefaultsScenario, sessionDefaultsName, sessionDefaultsInput, assertSessionDefaultsStartup, assertSessionDefaultsRegistry, assertSessionDefaultsJoins, sessionDefaultsMember, defaultsObject, type SessionDefaultsScenario, type SessionDefaultsPlan, type SessionDefaultsStartup, type SessionDefaultsAllocation, type SessionDefaultsRegistry, type SessionDefaultsJoin } from "./scriptedProviderSessionDefaults.js";
 
@@ -76,6 +78,7 @@ const markdownPlan = Object.freeze({ input: "please return markdown", final: "He
 const mermaidPlan = Object.freeze({ input: "please return mermaid", final: "Here is a Mermaid diagram:\n\n```mermaid\ngraph TD\n  A[Default dark node] --> B[Pastel node]\n  style B fill:#dbeafe\n```" });
 const thinkingCardPlan = Object.freeze({ input: "please show a thinking card", heading: "**Inspecting request**\n\n", body: "First I will inspect the request and decide what to answer.", final: "Final answer after thinking." });
 export const plans = Object.freeze({
+  ...nativeToolPlans,
   websiteStory: websiteStoryPlan,
   recommendedAddons: recommendedAddonsPlan,
   githubReference: githubReferencePlan,
@@ -146,10 +149,10 @@ export const plans = Object.freeze({
   markdownAdjacent: Object.freeze({ input: "streaming markdown adjacent indexes", final: "## Adjacent block zero\n\nFirst independent buffer.\n\n## Adjacent block one\n\nSecond independent buffer." }),
 });
 export type Scenario = keyof typeof plans;
-export type ClosedCommandScenario = ControlledRevealScenario | "websiteStory" | "recommendedAddons" | "githubReference" | "retryErrors" | "minimalScrollAutomatic" | "thinkingCardAutomatic" | "markdownBenchmark" | "apiEventApproved" | "customMessageCard" | GalleryScenario | VisualScenario | ArtifactScenario | keyof typeof nextFourPlans | SessionDefaultsScenario;
+export type ClosedCommandScenario = NativeToolScenario | ControlledRevealScenario | "websiteStory" | "recommendedAddons" | "githubReference" | "retryErrors" | "minimalScrollAutomatic" | "thinkingCardAutomatic" | "markdownBenchmark" | "apiEventApproved" | "customMessageCard" | GalleryScenario | VisualScenario | ArtifactScenario | keyof typeof nextFourPlans | SessionDefaultsScenario;
 /** Eligibility only; every eligible profile still requires the actual startup receipt and public closure. */
 export function isClosedCommandScenario(value: unknown): value is ClosedCommandScenario {
-  return isControlledRevealScenario(value) || value === "websiteStory" || value === "recommendedAddons" || value === "githubReference" || value === "retryErrors" || value === "minimalScrollAutomatic" || value === "thinkingCardAutomatic" || value === "markdownBenchmark" || value === "apiEventApproved" || value === "customMessageCard" || isGalleryScenario(value) || isVisualScenario(value) || isArtifactScenario(value) || isNextFourScenario(value) || isSessionDefaultsScenario(value);
+  return isNativeToolScenario(value) || isControlledRevealScenario(value) || value === "websiteStory" || value === "recommendedAddons" || value === "githubReference" || value === "retryErrors" || value === "minimalScrollAutomatic" || value === "thinkingCardAutomatic" || value === "markdownBenchmark" || value === "apiEventApproved" || value === "customMessageCard" || isGalleryScenario(value) || isVisualScenario(value) || isArtifactScenario(value) || isNextFourScenario(value) || isSessionDefaultsScenario(value);
 }
 export type MessageActionsScenario = "messageRerun" | "messageContinue";
 export function isMessageActionsScenario(value: unknown): value is MessageActionsScenario { return value === "messageRerun" || value === "messageContinue"; }
@@ -226,6 +229,7 @@ export function seededPlan(scenario: Scenario): SeededPlan | undefined {
 }
 export function inputForRequest(scenario: Scenario, request: number): string {
   if (scenario === "markdownBenchmark") return benchmarkTrial(request).input;
+  if (isNativeToolScenario(scenario)) { nativeToolRequest(scenario, request); return nativeToolInput(nativeToolPlans[scenario].kind, nativeToolPlans[scenario].kind === "visualTool" && request >= 3 ? 2 : 1); }
   if (scenario === "apiEventApproved") { if (request !== 1) throw new Error("One approved API event input only"); return plans.apiEventApproved.input; }
   if (scenario === "recommendedAddons") throw new Error("Recommended add-ons input requires actual startup role");
   if (scenario === "githubReference") { if (request !== 1) throw new Error("One GitHub reference callback only"); return githubReferencePlan.input; }
@@ -269,7 +273,7 @@ export function inputForRequest(scenario: Scenario, request: number): string {
   const seeded = seededPlan(scenario);
   return seeded ? request === 1 ? seeded.seedInput : seeded.bodyInput : scenario === "twoTurn" && request === 2 ? "fixture:second" : plans[scenario].input;
 }
-const markers = ["reveal-continuation", "reveal-sdk-ended", "website-read-start", "website-read-admitted", "website-read-end", "website-write-start", "website-write-admitted", "website-write-end", "custom-hook-entered", "custom-hook-returned", "custom-sdk-aborted", "custom-model-aborted", "loaded", "input", "request", "prefix", "held", "thinking-prefix", "tool-partial", "tool-final", "tool-result", "context", "done", "error", "aborted", "refused", "sdk-tool-start", "sdk-tool-update", "sdk-tool-end", "read-admitted", "read-boundary", "session-start-entered", "startup-model-absent", "startup-model-expected", "startup-model-unexpected", "startup-tools-verified"] as const;
+const markers = ["native-sdk-ended", "native-sdk-aborted", "reveal-continuation", "reveal-sdk-ended", "website-read-start", "website-read-admitted", "website-read-end", "website-write-start", "website-write-admitted", "website-write-end", "custom-hook-entered", "custom-hook-returned", "custom-sdk-aborted", "custom-model-aborted", "loaded", "input", "request", "prefix", "held", "thinking-prefix", "tool-partial", "tool-final", "tool-result", "context", "done", "error", "aborted", "refused", "sdk-tool-start", "sdk-tool-update", "sdk-tool-end", "read-admitted", "read-boundary", "session-start-entered", "startup-model-absent", "startup-model-expected", "startup-model-unexpected", "startup-tools-verified"] as const;
 export type Marker = typeof markers[number];
 export type Gate = "model" | "tool" | "finish";
 export interface RootIdentity { readonly dev: number; readonly ino: number; readonly uid: number }
@@ -290,12 +294,14 @@ export function isScenario(value: unknown): value is Scenario { return typeof va
 function object(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null && !Array.isArray(value); }
 export function maximumRequests(scenario: Scenario): number {
   if (scenario === "markdownBenchmark") return 64;
+  if (isNativeToolScenario(scenario)) return nativeToolPlans[scenario].requests;
   if (scenario === "websiteStory") return 2;
   if (scenario === "retryErrors") return retryErrorPlan.callbacks;
   return scenario === "minimalScrollAutomatic" ? 3 : isGalleryScenario(scenario) ? 2 : scenario === "visualQueue" ? 3 : isNextFourScenario(scenario) ? nextFourPlans[scenario].requests : isAttachmentScenario(scenario) ? attachmentPlans[scenario].requests : isMarkdownScenario(scenario) ? 3 : isQueueScenario(scenario) ? queuePlans[scenario].inputs.length + 1 : isQuoteScenario(scenario) ? quotePlans[scenario].requests
     : isMessageActionsScenario(scenario) || ["tool", "toolError", "twoTurn"].includes(scenario) || seededPlan(scenario) ? 2 : 1;
 }
 export function requestOrdinalForScenario(scenario: Scenario, request: number): number {
+  if (isNativeToolScenario(scenario)) return nativeToolRequest(scenario, request);
   if (isControlledRevealScenario(scenario)) { if (request !== 1) throw new Error("Controlled reveal has one callback ordinal"); return request; }
   if (scenario === "markdownBenchmark") { benchmarkTrial(request); return request; }
   if (scenario === "recommendedAddons") { if (request !== 1) throw new Error("One recommended add-ons role ordinal only"); return request; }
@@ -618,7 +624,7 @@ export class ScriptedControl {
       return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     } finally { closeSync(fd); }
   }
-  private write(key: string, value: WebsiteBootstrap | WebsiteOutputReceipt | RecommendedAddonsBootstrap | GithubBootstrap | RetrySnapshot | GalleryInputReceipt | GalleryReplyReceipt | VisualPlan | Binding | LoadedReceipt | StartupCommandReceipt | SessionDefaultsPlan | SessionDefaultsStartup | SessionDefaultsAllocation | SessionDefaultsJoin | AttemptReceipt | QueueInputReceipt | QuoteSourceReceipt | QuoteSelectionReceipt | QuoteInputReceipt | AttachmentInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
+  private write(key: string, value: NativeNewPlan | NativeToolEndReceipt | WebsiteBootstrap | WebsiteOutputReceipt | RecommendedAddonsBootstrap | GithubBootstrap | RetrySnapshot | GalleryInputReceipt | GalleryReplyReceipt | VisualPlan | Binding | LoadedReceipt | StartupCommandReceipt | SessionDefaultsPlan | SessionDefaultsStartup | SessionDefaultsAllocation | SessionDefaultsJoin | AttemptReceipt | QueueInputReceipt | QuoteSourceReceipt | QuoteSelectionReceipt | QuoteInputReceipt | AttachmentInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
     // Every variable-length field is bounded BEFORE JSON serialization.
     if (value.nonce !== this.nonce || ("name" in value && (value.name.length > 100 || value.sessionId.length > 36 || !isScenario(value.scenario)))
       || ("extensionPath" in value && (value.extensionPath.length > 512 || /[\p{Cc}]/u.test(value.extensionPath) || value.provider !== PROVIDER || value.model !== MODEL || value.api !== API))) throw new Error("Invalid control value");
@@ -739,7 +745,7 @@ export class ScriptedControl {
   bind(sessionId: string, scenario: Scenario, role?: RoleName): Binding {
     this.admitSession(sessionId); if (!isScenario(scenario)) throw new Error("Unknown scenario");
     if (role !== undefined && (!isRoleName(role) || isSessionDefaultsScenario(scenario) || scenario === "recommendedAddons")) throw new Error("Unknown finite role");
-    const value: Binding = Object.freeze({ version: 1, nonce: this.nonce, sessionId, scenario, name: scenario === "recommendedAddons" ? recommendedAddonName(this.recommendedAddonIndex(sessionId)) : isVisualScenario(scenario) ? visualName : isSessionDefaultsScenario(scenario) ? this.defaultsBindingName(sessionId, scenario) : isAttachmentScenario(scenario) && attachmentPlans[scenario].title ? "Current mock session" : role === undefined ? `Fixture ${scenario}` : roleNames[role], ...(role === undefined ? {} : { role }) });
+    const value: Binding = Object.freeze({ version: 1, nonce: this.nonce, sessionId, scenario, name: isNativeToolScenario(scenario) && role === undefined ? nativeToolNewName(nativeToolPlans[scenario].kind) : scenario === "recommendedAddons" ? recommendedAddonName(this.recommendedAddonIndex(sessionId)) : isVisualScenario(scenario) ? visualName : isSessionDefaultsScenario(scenario) ? this.defaultsBindingName(sessionId, scenario) : isAttachmentScenario(scenario) && attachmentPlans[scenario].title ? "Current mock session" : role === undefined ? `Fixture ${scenario}` : roleNames[role], ...(role === undefined ? {} : { role }) });
     this.write(`${sessionId}.binding.json`, value); return value;
   }
   loaded(sessionId: string, extensionPath?: string): LoadedReceipt {
@@ -755,7 +761,10 @@ export class ScriptedControl {
       source: "session_start:getCommands", available: Array.isArray(commands), empty: Array.isArray(commands) && commands.length === 0 });
   }
   requireStartupCommands(sessionId: string): void {
-    if (!isClosedCommandScenario(this.binding(sessionId).scenario)) throw new Error("Not a closed-command profile");
+    if (!isClosedCommandScenario(this.binding(sessionId).scenario)) {
+      if (this.binding(sessionId).scenario !== "quietRuntime" || this.binding(sessionId).role !== "current") throw new Error("Not a closed-command profile");
+      assertQuietElapsedPlan(this.read("quiet-elapsed.json"), this.nonce, sessionId);
+    }
     assertNextFourStartupCommands(this.read(`${sessionId}.startup-commands.json`), this.nonce, sessionId);
   }
   private defaultsBindingName(sessionId: string, scenario: SessionDefaultsScenario): string {
@@ -763,6 +772,29 @@ export class ScriptedControl {
     if (!registry) return sessionDefaultsName(scenario, 0); // sole initial root, configured before UI
     if (registry.plan.scenario !== scenario) throw new Error("Wrong defaults case");
     return sessionDefaultsName(scenario, sessionDefaultsMember(registry, sessionId).index);
+  }
+  configureNativeToolNew(scenario: NativeToolScenario, rootId: string, cwd: string): void {
+    if (this.nativeToolNewRegistry() || this.attempts().length) throw new Error("Native New already configured");
+    const plan: NativeNewPlan = { version: 1, nonce: this.nonce, scenario, rootId, cwd, sessionRoot: join(dirname(this.root), "agent/sessions") };
+    const root = this.read(`${sessionKey(rootId)}.sdk-start.json`); assertSessionDefaultsStartup(root, this.nonce); assertNativeNew(plan, root);
+    this.write("native-new-plan.json", plan);
+  }
+  nativeToolNewRegistry(): { plan: NativeNewPlan; root: SessionDefaultsStartup; created?: SessionDefaultsStartup } | undefined {
+    if (!existsSync(this.path("native-new-plan.json"))) return undefined;
+    const raw = this.read("native-new-plan.json");
+    if (!object(raw) || raw.version !== 1 || raw.nonce !== this.nonce || !isNativeToolScenario(raw.scenario) || typeof raw.rootId !== "string" || typeof raw.cwd !== "string" || raw.cwd !== join(dirname(this.root), "workspace") || raw.sessionRoot !== join(dirname(this.root), "agent/sessions")) throw new Error("Native New plan identity refused");
+    const plan = raw as unknown as NativeNewPlan; const root = this.read(`${sessionKey(plan.rootId)}.sdk-start.json`); assertSessionDefaultsStartup(root, this.nonce);
+    const created = existsSync(this.path("native-new-created.json")) ? this.read("native-new-created.json") : undefined;
+    if (created !== undefined) assertSessionDefaultsStartup(created, this.nonce);
+    assertNativeNew(plan, root, created as SessionDefaultsStartup | undefined); return { plan, root, ...(created ? { created: created as SessionDefaultsStartup } : {}) };
+  }
+  recordNativeToolEnd(sessionId: string, call: NativeCall, result: unknown): void {
+    const binding = this.binding(sessionId); if (!isNativeToolScenario(binding.scenario)) throw new Error("Not native tool session");
+    this.write(`${sessionId}.native-tool-${call.ordinal}.json`, { version: 1, nonce: this.nonce, sessionId, ordinal: call.ordinal, call, result });
+  }
+  nativeToolEnd(sessionId: string, ordinal: 1 | 2): NativeToolEndReceipt {
+    const value = this.read(`${sessionKey(sessionId)}.native-tool-${ordinal}.json`);
+    if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || value.ordinal !== ordinal || !object(value.call)) throw new Error("Native tool receipt refused"); return value as unknown as NativeToolEndReceipt;
   }
   configureVisual(scenario: VisualScenario, rootId: string, cwd: string): void {
     if (!isVisualScenario(scenario) || this.visualRegistry() || this.sessionDefaultsRegistry() || this.loadedSessions().length !== 1 || this.attempts().length) throw new Error("Visual allocation configuration refused");
@@ -845,6 +877,12 @@ export class ScriptedControl {
       this.write(`recommended-addons-${startups.length - 1}.json`, receipt);
       if (startups.length > 1) this.bind(receipt.sessionId, "recommendedAddons"); // Genuine New membership before response/hello; no SDK rename here.
       return;
+    }
+    const native = this.nativeToolNewRegistry();
+    if (native) {
+      if (native.created) throw new Error("Only one actual native-tool New permitted");
+      assertNativeNew(native.plan, native.root, receipt);
+      this.write("native-new-created.json", receipt); this.bind(receipt.sessionId, native.plan.scenario); return;
     }
     const visual = this.visualRegistry();
     if (visual) {
@@ -1109,6 +1147,11 @@ export class ScriptedControl {
     if (isQueueScenario(binding.scenario) && request > 1
       && (this.queueInputs(sessionId).length < request - 1 || !this.has(sessionId, request - 1, "done")
         || this.has(sessionId, request - 1, "error") || this.has(sessionId, request - 1, "aborted"))) throw new Error("Queue continuation not naturally admitted");
+    if (isNativeToolScenario(binding.scenario) && request > 1) {
+      const kind = nativeToolPlans[binding.scenario].kind;
+      if (!this.has(sessionId, request - 1, "done") || this.has(sessionId, request - 1, "error") || this.has(sessionId, request - 1, "aborted") || kind === "visualTool" && request === 3 && !this.has(sessionId, 2, "input")
+        || nativeToolCalls(kind, request - 1, sessionId).some(call => !this.has(sessionId, call.ordinal, "sdk-tool-end"))) throw new Error("Native continuation lacks real completed model/tool/input");
+    }
     const owner = Symbol(); this.active.set(sessionId, owner);
     try { this.mark(sessionId, request, "request"); this.next.set(sessionId, request + 1); }
     catch (error) { this.active.delete(sessionId); throw error; } // Existing key refuses cold replay.
@@ -1159,7 +1202,12 @@ export class ScriptedControl {
         const value = this.read(key);
         if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.ordinal !== request || value.marker !== gate) throw new Error("Invalid gate release");
         return true;
-      }, signal, observation);
+      }, signal, observation, gate === "model" && request === 1 && this.binding(sessionId).scenario === "quietRuntime"
+        && existsSync(this.path("quiet-elapsed.json")) ? (() => {
+          assertQuietElapsedPlan(this.read("quiet-elapsed.json"), this.nonce, sessionId);
+          if (this.binding(sessionId).role !== "current") throw new Error("Quiet elapsed hold requires current role");
+          return "quietElapsed" as const;
+        })() : "standard");
     } catch (error) { recordWaitObservation(observation, { point: "setup", stage: "failed" }); throw error; }
   }
   async waitMarker(sessionId: string, request: number, marker: Marker, signal?: AbortSignal): Promise<void> {
@@ -1167,10 +1215,10 @@ export class ScriptedControl {
     try { await this.wait(() => this.has(sessionId, request, marker), signal, observation); }
     catch (error) { recordWaitObservation(observation, { point: "setup", stage: "failed" }); throw error; }
   }
-  private wait(check: () => boolean, signal?: AbortSignal, observation?: object): Promise<void> {
+  private wait(check: () => boolean, signal?: AbortSignal, observation?: object, profile: "standard" | "quietElapsed" = "standard"): Promise<void> {
     checkSignal(signal); recordWaitObservation(observation, { point: "setup", stage: "signal-checked" });
     this.assertRoot(); recordWaitObservation(observation, { point: "setup", stage: "root-checked" });
-    const initialMonotonic = performance.now(); const initialWall = Date.now(); const remaining = this.remaining(15_000, initialWall);
+    const initialMonotonic = performance.now(); const initialWall = Date.now(); const remaining = this.remaining(profile === "quietElapsed" ? quietElapsedPlan.hold : 15_000, initialWall);
     recordWaitObservation(observation, { point: "setup", stage: "prechecked" });
     return new Promise((resolve, reject) => {
       const progress = createScriptedPredicateWait({ remaining, controlDeadline: this.deadline, initialMonotonic, predicate: check, signal, resolve, reject, observation });
