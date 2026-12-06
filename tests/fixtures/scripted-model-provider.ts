@@ -1,3 +1,4 @@
+import { inspectCompactToolFile } from "./scriptedProviderCompactTool.js";
 import { websiteStoryPlan, registerWebsiteStoryUi } from "./scriptedProviderWebsiteStory.js";
 import { websiteNames, websiteCalls, websiteToolMarker, assertWebsiteTools, assertWebsiteCall, assertWebsiteResult, assertWebsiteContext, inspectWebsiteFiles } from "./scriptedProviderWebsiteStoryRuntime.js";
 import { assertRecommendedAddonContext, recommendedAddonTurn, registerRecommendedAddonCore } from "./scriptedProviderRecommendedAddons.js";
@@ -442,7 +443,7 @@ export function makeScriptedStream(control: ScriptedControl) {
         } else if (isNextFourScenario(binding.scenario)) {
           // Exact interleaving/progress inputs do not match the mock's /slow|running/750ms branch.
           if (binding.scenario === "sanitizedPaced" && request === 2) await markdownWait(nextFourInteractionPause(binding.scenario, "after-read"), control, options?.signal);
-          if ((binding.scenario === "interleavingRead" || binding.scenario === "runningTimerRead") && request === 2) await markdownWait(nextFourChunkDelay(binding.scenario, request, 0), control, options?.signal);
+          if ((binding.scenario === "compactTool" || binding.scenario === "interleavingRead" || binding.scenario === "runningTimerRead") && request === 2) await markdownWait(nextFourChunkDelay(binding.scenario, request, 0), control, options?.signal);
           const block = { type: "text" as const, text: "" }; output.content.push(block); textOpen = true;
           stream.push({ type: "text_start", contentIndex: 0, partial: output });
           const chunks = nextFourChunks(binding.scenario, request);
@@ -454,7 +455,7 @@ export function makeScriptedStream(control: ScriptedControl) {
           }
           if (binding.scenario === "sanitizedPaced" && request === 1) await markdownWait(nextFourInteractionPause(binding.scenario, "before-first-text-end"), control, options?.signal);
           stream.push({ type: "text_end", contentIndex: 0, content: block.text, partial: output }); textOpen = false;
-          if (binding.scenario === "interleavingRead" || binding.scenario === "runningTimerRead") await markdownWait(nextFourChunkDelay(binding.scenario, request, 0), control, options?.signal);
+          if (binding.scenario === "compactTool" || binding.scenario === "interleavingRead" || binding.scenario === "runningTimerRead") await markdownWait(nextFourChunkDelay(binding.scenario, request, 0), control, options?.signal);
           const read = nextFourRead(binding.scenario);
           if (read && request === 1) {
             const toolCall: ToolCall = { type: "toolCall", id: nextFourToolCallId(sessionId), name: "read", arguments: {} };
@@ -792,6 +793,7 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
     else if (isNextFourScenario(binding.scenario)) assertNextFourReadCall(binding.scenario, id, event.toolName, event.toolCallId, event.input);
     else assertMarkdownReadCall(binding.scenario, id, event.toolName, event.toolCallId, event.input);
     const workspace = join(dirname(control.root), "workspace");
+    const compactIdentity = binding.scenario === "compactTool" ? inspectCompactToolFile(workspace, control.identity.uid) : undefined;
     const directory = lstatSync(join(workspace, "src")); const file = lstatSync(join(workspace, read.path));
     if (ctx.cwd !== workspace || realpathSync(workspace) !== workspace || realpathSync(join(workspace, "src")) !== join(workspace, "src")
       || !directory.isDirectory() || directory.isSymbolicLink() || directory.uid !== control.identity.uid || (directory.mode & 0o777) !== 0o700
@@ -814,6 +816,7 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
     else if (isMarkdownScenario(binding.scenario)) delay = markdownBoundaryDelay(binding.scenario);
     else throw new Error("Unknown finite builtin read boundary");
     await markdownWait(delay, control);
+    if (binding.scenario === "compactTool") inspectCompactToolFile(workspace, control.identity.uid, compactIdentity);
     control.mark(id, request, "read-boundary"); // SDK proceeds to its untouched builtin implementation.
   });
   pi.on("tool_execution_start", (event, ctx) => {

@@ -698,6 +698,17 @@ export class ScriptedProviderPage {
       assertSanitizedMappedEvents(events, owner.binding.sessionId);
     } };
   }
+  static async prepareCompactTool(app: ScriptedProviderHostApp, page: Page): Promise<{
+    owner: ScriptedProviderPage; binding: Binding; url: string; drainAndVerify(): Promise<void>;
+  }> {
+    // Original beforeEach settings precede the body's settingsLoaded listener; native goto stays in the body.
+    const owner = await this.openWith(app, page, "markdown", async () => ({ binding: await app.prepareCompactTool() }), false);
+    const target = new URL("/", app.listenerReceipt.origin); target.searchParams.set("sessionId", owner.binding.sessionId);
+    return { owner, binding: owner.binding, url: target.href, drainAndVerify: async () => {
+      await app.nextFourDrain(owner.binding);
+      if (owner.helloSessionId !== owner.binding.sessionId || owner.failures.length) throw new AggregateError(owner.failures, "Compact actual browser/session ownership failed", { cause: owner.failures[0] });
+    } };
+  }
   static async openNextFour(app: ScriptedProviderHostApp, page: Page, scenario: NextFourScenario): Promise<{
     owner: ScriptedProviderPage; binding: Binding; drainAndVerify(): Promise<void>;
   }> {
