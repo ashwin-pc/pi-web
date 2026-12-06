@@ -1729,7 +1729,7 @@ export class ScriptedProviderHostApp {
     const older = await this.create("quietRuntime", "older");
     if (binding.sessionId === older.sessionId || this.control.attempts().length
       || rows((await this.messages(binding.sessionId)).messages).length || rows((await this.messages(older.sessionId)).messages).length) throw new Error("Quiet elapsed requires genuinely empty SDK roles");
-    this.control.write("quiet-elapsed.json", { version: 1, nonce: this.control.nonce, sessionId: binding.sessionId, profile: "quietElapsed" });
+    this.control.prepareQuietElapsedPlan(binding.sessionId);
     return Object.freeze({ binding, older });
   }
   async quietElapsedDrain(binding: Binding, older: Binding): Promise<void> {

@@ -1,6 +1,6 @@
 import { constants, openSync, closeSync, fstatSync, lstatSync, readSync, realpathSync, mkdirSync, writeFileSync, type Stats } from "node:fs";
 import { join } from "node:path";
-import type { TranscriptContext } from "@earendil-works/pi-ai";
+import type { TranscriptContext, TextContent, ToolCall } from "@earendil-works/pi-ai";
 import { assertBuiltinReadTools } from "./scriptedProviderMarkdown.js";
 import { assertImageArtifactSystem } from "./scriptedProviderImageArtifact.js";
 import { assertSessionDefaultsStartup, type SessionDefaultsStartup } from "./scriptedProviderSessionDefaults.js";
@@ -42,7 +42,7 @@ export function nativeToolInput(kind: NativeToolKind, sequence = 1): string {
 export function nativeToolRequest(scenario: NativeToolScenario, request: number): number {
   if (!Number.isSafeInteger(request) || request < 1 || request > nativeToolPlans[scenario].requests) throw new Error("Native callback bound refused"); return request;
 }
-export interface NativeCall { readonly ordinal: 1 | 2; readonly modelRequest: number; readonly name: "read" | "edit"; readonly id: string; readonly args: Record<string, unknown> }
+export interface NativeCall { readonly ordinal: 1 | 2; readonly modelRequest: number; readonly name: "read" | "edit"; readonly id: string; readonly args: ToolCall["arguments"] }
 export function nativeToolCalls(kind: NativeToolKind, request: number, sessionId: string): readonly NativeCall[] {
   nativeToolRequest(nativeToolScenario(kind), request);
   if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sessionId)) throw new Error("Native actual session ID refused");
@@ -58,8 +58,8 @@ export function nativeToolCalls(kind: NativeToolKind, request: number, sessionId
   if (kind === "visualTool") return request === 1 ? [read(1)] : request === 3 ? [read(2)] : [];
   return request === 1 ? [["treeEdit", "edit", "flat", "diffReview"].includes(kind) ? edit(1) : read(1)] : [];
 }
-export function nativeToolContent(kind: NativeToolKind, request: number, id: string): readonly Record<string, unknown>[] {
-  const calls = nativeToolCalls(kind, request, id); const text = (value: string) => ({ type: "text", text: value }); const tool = (call: NativeCall) => ({ type: "toolCall", id: call.id, name: call.name, arguments: call.args });
+export function nativeToolContent(kind: NativeToolKind, request: number, id: string): readonly (TextContent | ToolCall)[] {
+  const calls = nativeToolCalls(kind, request, id); const text = (value: string): TextContent => ({ type: "text", text: value }); const tool = (call: NativeCall): ToolCall => ({ type: "toolCall", id: call.id, name: call.name, arguments: call.args });
   if (kind === "apiShowcase" && request === 1) return [text(intro), tool(calls[0]!), text(middle), tool(calls[1]!)];
   if (kind === "hero") return request === 1 ? [text(intro), tool(calls[0]!)] : request === 2 ? [text(middle), tool(calls[0]!)] : [text(imageFinal)];
   if (calls.length) return calls[0]!.name === "read" ? [text("Let me check that for you. "), tool(calls[0]!)] : [tool(calls[0]!)];
