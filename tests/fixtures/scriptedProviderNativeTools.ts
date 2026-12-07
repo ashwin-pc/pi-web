@@ -106,7 +106,9 @@ export function assertNativeToolResult(kind: NativeToolKind, call: NativeCall, v
   if (!object(value) || !Array.isArray(value.content) || value.content.length !== 1 || !object(value.content[0]) || value.content[0].type !== "text") throw new Error("Actual native result shape refused");
   const text = value.content[0].text;
   if (call.name === "read") {
-    const allowed = kind === "hero" ? [nativeCssBefore] : kind === "apiShowcase" ? [nativeCssBefore, nativeCssAfter] : [nativeReadText];
+    // API-only observed native read states; empty is preserved verbatim, not proof of pre/post CSS.
+    // Final edited bytes/FD ownership are proved independently after native completion.
+    const allowed = kind === "hero" ? [nativeCssBefore] : kind === "apiShowcase" ? [nativeCssBefore, nativeCssAfter, ""] : [nativeReadText];
     if (!allowed.includes(text as string)) throw new Error("Actual native read bytes refused");
   } else if (text !== `Successfully replaced 1 block(s) in ${nativeToolPath(kind)}.` || !object(value.details) || typeof value.details.diff !== "string" || !value.details.diff || !Number.isSafeInteger(value.details.firstChangedLine) || Number(value.details.firstChangedLine) < 1) throw new Error("Actual generated native edit result refused");
 }

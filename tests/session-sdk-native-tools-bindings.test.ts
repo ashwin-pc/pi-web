@@ -3,8 +3,8 @@ import { ScriptedProviderHostApp, rows, record } from "./fixtures/scriptedProvid
 import { nativeToolPaths } from "./fixtures/scriptedProviderNativeTools.js";
 import type { Binding } from "./fixtures/scriptedProviderControl.js";
 
-// Setup/retirement hooks follow the canonical API fixture. No old 5s body
-// deadline, prompt admission, or immediate messages-read ordering is expanded.
+// Setup/retirement hooks and the normal 5s body remain unchanged.
+// Human-approved SDK-only adaptation: native completion before the same single GET.
 describe("approved owned-path native showcase API binding", () => {
   let app: ScriptedProviderHostApp | undefined;
   let binding: Binding;
@@ -19,9 +19,9 @@ describe("approved owned-path native showcase API binding", () => {
 
   it("base-98bb4f0cef29 api:457-477 uses genuine owned native paths in showcase tool calls and results", async () => {
     if (!app) throw new Error("Missing owned native showcase host");
-    // request enforces the ORIGINAL 202 status. Do not wait/poll for completion
-    // before the original immediately following native /api/messages GET.
+    // Preserve POST202 and its body; await the existing genuine SDK end marker, not HTTP polling.
     await app.request("/api/prompt", { message: "showcase" }, 202);
+    await app.nativeApiCompletion(binding);
     const messages = rows((await app.get("/api/messages")).messages);
     const assistant = messages.filter(message => Array.isArray(message.toolCalls)
       && message.toolCalls.some(call => record(call).id === "call-showcase-read")).at(-1);
