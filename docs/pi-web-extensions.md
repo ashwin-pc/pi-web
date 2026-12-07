@@ -151,6 +151,8 @@ A `composer-input` / `capture` contribution adds host-owned microphone controls 
 
 Despite their names, `composer-input` and `insert-composer-text` are not restricted to the main composer. For a capture invocation, the host binds text insertion to **the editor that started that capture**, not whichever editor happens to be focused when transcription finishes. A capture started from a quote comment inserts into that comment and leaves the main composer draft untouched. The comment remains editable until the user explicitly confirms it; on touch devices, insertion does not automatically open the keyboard.
 
+Only one capture operation may be active per browser page across the main composer and all comment editors. Starting another capture cancels the previous operation, including pending microphone permission, live recording, or upload/transcription. Core stops owned media tracks and suppresses stale transcript effects; it does not move or clear existing editor text. Extensions must honor the invocation's abort signal because server-side work may already have started when a different editor takes over.
+
 The extension is still invoked with `slot: "composer-input"` and the same capture event; no editor-kind discriminator is sent. There is no per-surface opt-out flag. This slot is intended for reusable audio-to-editor-text input such as dictation, whose output is valid in either editor. Extensions, including non-dictation capture uses, must not assume their text always targets the main prompt. If a workflow requires main-composer-only semantics or knowledge of the destination, it should not register this capture contribution; use another appropriate contribution surface for that workflow.
 
 ```ts

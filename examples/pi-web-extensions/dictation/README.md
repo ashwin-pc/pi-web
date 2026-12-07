@@ -108,7 +108,7 @@ Node owns a FIFO queue with capacity for three total active-plus-queued requests
 
 Node and Python communicate through bounded JSON-lines stdio. Python retains a private, non-inheritable duplicate of the protocol output descriptor and redirects operating-system stdout to stderr; native library logging cannot contaminate protocol output. Worker stderr is separately bounded.
 
-Hiding the browser tab stops a live microphone recording, but lets its upload and transcription finish. Pending microphone permission is cancelled; explicit Cancel, leaving the page, or switching sessions still cancels the operation. Result insertion retains the session/revision/selection checks. Changing model/runtime settings does not replace existing capture registrations; only a changed recording-duration policy requires re-registration.
+Starting capture in another editor cancels the previous capture operation on that browser page, whether it is awaiting microphone permission, recording, or transcribing. This prevents the same speech from filling multiple editors; existing editor text is preserved. Hiding the browser tab stops a live microphone recording, but lets its upload and transcription finish. Pending microphone permission is cancelled; explicit Cancel, leaving the page, or switching sessions still cancels the operation. Result insertion retains the session/revision/selection checks. Changing model/runtime settings does not replace existing capture registrations; only a changed recording-duration policy requires re-registration.
 
 ## Adding a family/runtime adapter
 

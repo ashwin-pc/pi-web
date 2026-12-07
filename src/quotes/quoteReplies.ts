@@ -1,5 +1,5 @@
 import type { ApiClient } from "../app/api.js";
-import { iconElement } from "../app/icons.js";
+import { iconElement, isIconName } from "../app/icons.js";
 import type { ComposerCaptureDescriptor } from "../composer/composerCapture.js";
 import { createQuoteReplyCapture } from "./quoteReplyCapture.js";
 import { createQuoteReplyPositioning } from "./quoteReplyPositioning.js";
@@ -681,9 +681,8 @@ export function createQuoteReplies(options: {
         button.className = "quoteSelectionReply quoteSelectionDictate";
         button.title = `Record comment: ${descriptor.title}`;
         button.setAttribute("aria-label", button.title);
-        button.append(iconElement("mic"));
+        button.append(iconElement(descriptor.icon && isIconName(descriptor.icon) ? descriptor.icon : "mic"));
         button.addEventListener("click", () => {
-          for (const capture of captures.values()) capture.cancel();
           const reference = createReference(pending, true);
           if (reference) void captures.get(reference)?.start(descriptor);
         });

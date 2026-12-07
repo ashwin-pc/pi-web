@@ -47,6 +47,15 @@ type CaptureOperation = {
   analyserFrame?: number;
 };
 
+// Permission waits and transcription still own capture, not just live tracks.
+// Compare operation identities when releasing so late completions cannot evict
+// a newer capture (including a newer operation on the same controller).
+let activeCapture: { operation: CaptureOperation; cancel: () => void } | undefined;
+
+function releaseCapture(op: CaptureOperation) {
+  if (activeCapture?.operation === op) activeCapture = undefined;
+}
+
 export function createComposerCapture(options: {
   container: HTMLElement;
   prompt: HTMLTextAreaElement;
@@ -79,6 +88,7 @@ export function createComposerCapture(options: {
     operation = undefined;
     if (op) {
       op.abort.abort();
+      releaseCapture(op);
       releaseMedia(op);
       if (op.recorder?.state !== "inactive") op.recorder?.stop();
     }
@@ -145,6 +155,7 @@ export function createComposerCapture(options: {
         method: "POST", headers: { ...headers, "content-type": blob.type || "audio/webm" }, body: blob, signal: op.abort.signal,
       });
       const { captureId } = await responseBody(upload) as { captureId?: string };
+      if (stale(op)) return;
       if (!captureId) throw new Error("Capture upload returned no id");
       const response = await fetch("/api/web-contributions/invoke", {
         method: "POST", headers: options.api.headers(), signal: op.abort.signal,
@@ -165,13 +176,17 @@ export function createComposerCapture(options: {
     } catch (error) {
       if (!op.abort.signal.aborted) options.onError(error instanceof Error ? error.message : String(error));
     } finally {
-      if (operation === op) operation = undefined;
-      window.setTimeout(() => { if (!operation) visual.setPhase("idle"); }, 220);
-      render();
+      releaseCapture(op);
+      if (operation === op) {
+        operation = undefined;
+        window.setTimeout(() => { if (generation === op.generation && !operation) visual.setPhase("idle"); }, 220);
+        render();
+      }
     }
   }
 
   async function start(descriptor: ComposerCaptureDescriptor) {
+    activeCapture?.cancel();
     cancel();
     // Dictation replaces typing on touch devices; dismiss the keyboard before
     // requesting microphone permission without changing the insertion selection.
@@ -188,6 +203,7 @@ export function createComposerCapture(options: {
       abort: new AbortController(), phase: "permission", chunks: [], bytes: 0, startedAt: 0,
     };
     operation = op;
+    activeCapture = { operation: op, cancel };
     visual.setPhase("permission");
     render();
     let stream: MediaStream | undefined;
@@ -246,9 +262,12 @@ export function createComposerCapture(options: {
       render();
     } catch (error) {
       for (const track of stream?.getTracks() || []) track.stop();
-      if (operation === op) operation = undefined;
+      releaseCapture(op);
+      if (stale(op)) return;
+      releaseMedia(op);
+      operation = undefined;
       visual.reset();
-      if (!op.abort.signal.aborted) options.onError(error instanceof Error ? error.message : String(error));
+      options.onError(error instanceof Error ? error.message : String(error));
       render();
     }
   }
