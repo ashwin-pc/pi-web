@@ -279,7 +279,16 @@ export function inputForRequest(scenario: Scenario, request: number): string {
   const seeded = seededPlan(scenario);
   return seeded ? request === 1 ? seeded.seedInput : seeded.bodyInput : scenario === "twoTurn" && request === 2 ? "fixture:second" : plans[scenario].input;
 }
-const markers = [...summaryReadMarkers, "summary-controller-input", "summary-controller-complete", "summary-controller-error", "native-sdk-ended", "native-sdk-aborted", "reveal-continuation", "reveal-sdk-ended", "website-read-start", "website-read-admitted", "website-read-end", "website-write-start", "website-write-admitted", "website-write-end", "custom-hook-entered", "custom-hook-returned", "custom-sdk-aborted", "custom-model-aborted", "loaded", "input", "request", "prefix", "held", "thinking-prefix", "tool-partial", "tool-final", "tool-result", "context", "done", "error", "aborted", "refused", "sdk-tool-start", "sdk-tool-update", "sdk-tool-end", "read-admitted", "read-boundary", "session-start-entered", "startup-model-absent", "startup-model-expected", "startup-model-unexpected", "startup-tools-verified"] as const;
+export const nativeInputRefusalMarkers = Object.freeze([
+  "native-input-refused-model", "native-input-refused-images", "native-input-refused-registry",
+  "native-input-refused-cwd", "native-input-refused-source", "native-input-refused-streaming",
+  "native-input-refused-busy", "native-input-refused-idle", "native-input-refused-owner",
+  "native-input-refused-text", "native-input-refused-sequence", "native-input-refused-tools",
+  "native-input-refused-name", "native-input-refused-startup", "native-input-refused-commands",
+  "native-input-refused-loadout", "native-input-refused-file", "native-input-refused-exception",
+] as const);
+export type NativeInputRefusalMarker = typeof nativeInputRefusalMarkers[number];
+const markers = [...nativeInputRefusalMarkers, ...summaryReadMarkers, "summary-controller-input", "summary-controller-complete", "summary-controller-error", "native-sdk-ended", "native-sdk-aborted", "reveal-continuation", "reveal-sdk-ended", "website-read-start", "website-read-admitted", "website-read-end", "website-write-start", "website-write-admitted", "website-write-end", "custom-hook-entered", "custom-hook-returned", "custom-sdk-aborted", "custom-model-aborted", "loaded", "input", "request", "prefix", "held", "thinking-prefix", "tool-partial", "tool-final", "tool-result", "context", "done", "error", "aborted", "refused", "sdk-tool-start", "sdk-tool-update", "sdk-tool-end", "read-admitted", "read-boundary", "session-start-entered", "startup-model-absent", "startup-model-expected", "startup-model-unexpected", "startup-tools-verified"] as const;
 export type Marker = typeof markers[number];
 export type Gate = "model" | "tool" | "finish";
 export interface RootIdentity { readonly dev: number; readonly ino: number; readonly uid: number }

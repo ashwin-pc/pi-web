@@ -19,7 +19,7 @@ import WebSocket from "ws";
 import { dirname, isAbsolute, join } from "node:path";
 import { setImmediate as nextImmediate } from "node:timers/promises";
 import { artifactPlan, type ArtifactScenario, prepareImageArtifacts, inspectImageArtifacts, assertImageArtifactSystem, type ImageArtifactOwnership } from "./scriptedProviderImageArtifact.js";
-import { compactionPlans, isCompactionScenario, prepareSummaryFiles, inspectSummaryFiles, summaryReadIndexes, summaryReadMarker, summaryReadCallId, summaryReadText, compactionSeedInput, compactionSeedFinal, compactionSummaryText, branchInputB, branchReplyA, branchReplyB, compactionVisualReply, branchRetryFailure, assertEstimatedSummaryUsage, type CompactionScenario, type SummaryFileIdentity } from "./scriptedProviderCompaction.js";
+import { compactionPlans, isCompactionScenario, assertSummarySeedOwner, prepareSummaryFiles, inspectSummaryFiles, summaryReadIndexes, summaryReadMarker, summaryReadCallId, summaryReadText, compactionSeedInput, compactionSeedFinal, compactionSummaryText, branchInputB, branchReplyA, branchReplyB, compactionVisualReply, branchRetryFailure, assertEstimatedSummaryUsage, type CompactionScenario, type SummaryFileIdentity } from "./scriptedProviderCompaction.js";
 import { isRevealScenario, isControlledRevealScenario, controlledRevealScenario, assertControlledRevealMessages, assertControlledRevealTree, revealPlans, revealFinal, type ControlledRevealKind, type ControlledRevealPhase, type ControlledRevealScenario } from "./scriptedProviderReveal.js";
 import { isMarkdownScenario, markdownRead, markdownToolCallId, streamingMarkdownFixtureBlocks, benchmarkTrial, markdownResponse, type MarkdownScenario } from "./scriptedProviderMarkdown.js";
 import { assertNextFourStartupCommands, isNextFourScenario, nextFourPlans, nextFourRead, nextFourText, nextFourToolCallId, assertNextFourResourceClosure, type NextFourScenario } from "./scriptedProviderNextFour.js";
@@ -1373,7 +1373,8 @@ export class ScriptedProviderHostApp {
       const second = await this.request("/api/prompt", { sessionId: binding.sessionId, message: branchInputB, waitFor: "admission" });
       if (second.ok !== true || second.admission !== "confirmed") throw new Error("Branch B admission refused");
     } else {
-      this.compactionPreparation.files = prepareSummaryFiles(join(this.root, "workspace"), this.roleRoot.uid, binding.sessionId);
+      assertSummarySeedOwner(this.control, binding.sessionId, join(this.root, "workspace"));
+      this.compactionPreparation.files = prepareSummaryFiles(join(this.root, "workspace"), this.roleRoot.uid);
       const admitted = await this.prompt(binding); if (admitted.ok !== true || admitted.admission !== "confirmed") throw new Error("Actual eligible-history admission refused");
     }
     await this.control.waitMarker(binding.sessionId, 2, "done"); await this.idle(binding.sessionId, true);
@@ -1392,7 +1393,8 @@ export class ScriptedProviderHostApp {
     if (!prepared || prepared.root !== root || prepared.binding !== root || root.scenario !== "compactionVisual") throw new Error("Compaction visual allocation phase refused");
     await this.bindVisualNewSession(root, newResponse);
     const binding = this.visualPreparation?.created; if (!binding) throw new Error("Actual visual new binding missing");
-    prepared.binding = binding; prepared.files = prepareSummaryFiles(join(this.root, "workspace"), this.roleRoot.uid, binding.sessionId);
+    assertSummarySeedOwner(this.control, binding.sessionId, join(this.root, "workspace"));
+    prepared.binding = binding; prepared.files = prepareSummaryFiles(join(this.root, "workspace"), this.roleRoot.uid);
     const admitted = await this.prompt(binding); if (admitted.ok !== true || admitted.admission !== "confirmed") throw new Error("Visual eligible history not admitted");
     await this.control.waitMarker(binding.sessionId, 2, "done"); await this.idle(binding.sessionId, true); return binding;
   }
@@ -1453,7 +1455,9 @@ export class ScriptedProviderHostApp {
           || retries[2].errorMessage !== branchRetryFailure || retries[3]?.source !== "branchSummary" || retries[4]?.type !== "auto_retry_end" || retries[4].source !== "summarization" || retries[4].success !== true
           || [retries[1], retries[3]].some(event => ["attempt", "maxAttempts", "delayMs", "errorMessage"].some(key => event[key] !== undefined))) throw new Error("Actual native summary retry sequence refused");
       } else {
-        if (!prepared.files) throw new Error("Summary input identity missing"); inspectSummaryFiles(join(this.root, "workspace"), this.roleRoot.uid, binding.sessionId, prepared.files);
+        if (!prepared.files) throw new Error("Summary input identity missing");
+        assertSummarySeedOwner(this.control, binding.sessionId, join(this.root, "workspace"));
+        inspectSummaryFiles(join(this.root, "workspace"), this.roleRoot.uid, prepared.files);
         if (results.length !== 8 || assistants.length !== (scenario === "compactionVisual" ? 3 : 2)) throw new Error("Summary real eligible history cardinality refused");
         for (const index of summaryReadIndexes) if (results[index]?.toolCallId !== summaryReadCallId(binding.sessionId, index) || results[index]?.isError !== false
           || JSON.stringify(results[index]?.content) !== JSON.stringify([{ type: "text", text: summaryReadText(index) }]) || !this.control.has(binding.sessionId, 1, summaryReadMarker(index, "end"))) throw new Error("Summary native read content/receipt refused");

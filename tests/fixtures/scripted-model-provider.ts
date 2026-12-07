@@ -1,7 +1,7 @@
 import { assertQuietElapsedPlan, assertQuietContext } from "./scriptedProviderQuietElapsed.js";
 import { inspectCompactToolFile } from "./scriptedProviderCompactTool.js";
 import { nativeToolNewRegistry, isNativeToolScenario, nativeToolPlans, nativeToolNames, nativeToolCalls, nativeToolContent, nativeToolInput, nativeToolNeedsNew, nativeToolNewName, nativeToolDelay, assertNativeToolLoadout, assertNativeToolCall, assertNativeToolResult, assertNativeToolContext, inspectNativeToolFile } from "./scriptedProviderNativeTools.js";
-import { compactionPlans, isCompactionScenario, isSummaryCallback, summaryOutput, summaryInput, summaryReadIndexes, summaryReadPath, summaryReadCallId, summaryReadIndex, summaryReadMarker, assertSummaryReadCall, assertSummaryReadResult, inspectSummaryFiles, captureSummaryProof, matchesSummaryContext, assertSummaryRoutingHistory, assertSummaryAgentContext, fixtureEstimatedUsage, branchRetryFailure } from "./scriptedProviderCompaction.js";
+import { compactionPlans, isCompactionScenario, isSummaryCallback, summaryOutput, summaryInput, summaryReadIndexes, summaryReadPath, summaryReadCallId, summaryReadIndex, summaryReadMarker, assertSummaryReadCall, assertSummaryReadResult, assertSummarySeedOwner, inspectSummaryFiles, captureSummaryProof, matchesSummaryContext, assertSummaryRoutingHistory, assertSummaryAgentContext, fixtureEstimatedUsage, branchRetryFailure } from "./scriptedProviderCompaction.js";
 import { websiteStoryPlan, registerWebsiteStoryUi } from "./scriptedProviderWebsiteStory.js";
 import { websiteStoryBootstrap, websiteStoryStartups, websiteOutput, websiteNames, websiteCalls, websiteToolMarker, assertWebsiteTools, assertWebsiteCall, assertWebsiteResult, assertWebsiteContext, inspectWebsiteFiles } from "./scriptedProviderWebsiteStoryRuntime.js";
 import { assertRecommendedAddonContext, recommendedAddonTurn, registerRecommendedAddonCore } from "./scriptedProviderRecommendedAddons.js";
@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAssistantMessageEventStream, getCurrentTools, Type, type AssistantMessage, type Model, type Api, type TranscriptContext, type SimpleStreamOptions, type ToolCall } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI, type ExtensionContext, type InputEvent, type InputEventResult, type ProviderConfig } from "@earendil-works/pi-coding-agent";
-import { API, MODEL, PROVIDER, TOOLS, scriptedProviderMetadataConfig, ScriptedControl, verifyScriptedControlOwner, checkSignal, plans, seededPlan, inputForRequest, isQueueScenario, isQuoteScenario, quotePlans, adjacentTextParts, streamFollowSeed, providerTreeError, isMessageActionsScenario, sessionKey, type Scenario, type AttemptReceipt } from "./scriptedProviderControl.js";
+import { API, MODEL, PROVIDER, TOOLS, scriptedProviderMetadataConfig, ScriptedControl, verifyScriptedControlOwner, checkSignal, plans, seededPlan, inputForRequest, isQueueScenario, isQuoteScenario, quotePlans, adjacentTextParts, streamFollowSeed, providerTreeError, isMessageActionsScenario, sessionKey, nativeInputRefusalMarkers, type NativeInputRefusalMarker, type Scenario, type AttemptReceipt } from "./scriptedProviderControl.js";
 
 import { isGalleryScenario, galleryContextReply, galleryReplyText } from "./scriptedProviderGallery.js";
 import { isVisualScenario, visualInputs, visualInitialDelay, assertVisualContext } from "./scriptedProviderVisual.js";
@@ -248,7 +248,9 @@ export function makeScriptedStream(control: ScriptedControl) {
       else {
         if (options?.cacheRetention !== "none" || !(options.signal instanceof AbortSignal) || !/^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(nativeRoutingId)) throw new Error("Unowned native routing ID");
         const candidates = control.loadedSessions().filter(value => { const binding = control.binding(value.sessionId); if (!isCompactionScenario(binding.scenario) || binding.role !== "current") return false;
-          const proof = control.summaryProof(value.sessionId); return !!proof && matchesSummaryContext(context, proof); });
+          const proof = control.summaryProof(value.sessionId);
+          if (proof && binding.scenario !== "branchSummaryRetry") assertSummarySeedOwner(control, value.sessionId, join(dirname(control.root), "workspace"));
+          return !!proof && matchesSummaryContext(context, proof); });
         if (candidates.length !== 1) throw new Error("Native summary routing requires one exact actual-owner proof");
         sessionId = candidates[0]!.sessionId; summaryOwnerSessionId = sessionId;
         assertSummaryRoutingHistory(nativeRoutingId, sessionId, control.attempts());
@@ -293,6 +295,7 @@ export function makeScriptedStream(control: ScriptedControl) {
         } else if (isCompactionScenario(binding.scenario)) {
           assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
           if (options?.maxRetries !== 0 || binding.role !== "current") throw new Error("Summary callback owner/retry settings refused");
+          if (binding.scenario !== "branchSummaryRetry") assertSummarySeedOwner(control, sessionId, join(dirname(control.root), "workspace"));
           if (isSummaryCallback(binding.scenario, request)) {
             const proof = control.summaryProof(sessionId);
             if (!summaryOwnerSessionId || !proof || !matchesSummaryContext(context, proof)) throw new Error("Summary native operation/context phase refused");
@@ -510,7 +513,7 @@ export function makeScriptedStream(control: ScriptedControl) {
           output.stopReason = calls.length ? "toolUse" : "stop";
         } else if (isCompactionScenario(binding.scenario) && binding.scenario !== "branchSummaryRetry" && request === 1) {
           for (const index of summaryReadIndexes) {
-            const toolCall: ToolCall = { type: "toolCall", id: summaryReadCallId(sessionId, index), name: "read", arguments: { path: summaryReadPath(sessionId, index) } };
+            const toolCall: ToolCall = { type: "toolCall", id: summaryReadCallId(sessionId, index), name: "read", arguments: { path: summaryReadPath(index) } };
             output.content.push(toolCall);
             stream.push({ type: "toolcall_start", contentIndex: index, partial: output });
             stream.push({ type: "toolcall_delta", contentIndex: index, delta: JSON.stringify(toolCall.arguments), partial: output });
@@ -682,36 +685,75 @@ export function makeScriptedStream(control: ScriptedControl) {
   };
 }
 
+/** Fixture-only first-refusal observation, never an SDK input/event/model admission. Writer failures stay fail-closed. */
+export function observeNativeInputRefusal(control: ScriptedControl, sessionId: string, marker: NativeInputRefusalMarker): void {
+  try {
+    if (!nativeInputRefusalMarkers.includes(marker)) return;
+    // Failure-only lookup must not adopt an unknown SID through binding's admission check.
+    const known = control.read(`${sessionKey(sessionId)}.binding.json`);
+    if (!known || typeof known !== "object" || Array.isArray(known) || !("scenario" in known) || !isNativeToolScenario(known.scenario) || !isNativeToolScenario(control.binding(sessionId).scenario)) return;
+    if (nativeInputRefusalMarkers.some(code => control.has(sessionId, 1, code))) return;
+    control.mark(sessionId, 1, marker);
+  } catch { /* Diagnostic failure must not turn the original handled refusal into admission. */ }
+}
 export function fixtureInputGuard(
   pi: Pick<ExtensionAPI, "getActiveTools" | "getSessionName"> & Partial<Pick<ExtensionAPI, "setActiveTools" | "getAllTools" | "getCommands" | "setSessionName">>,
   control: ScriptedControl,
   event: InputEvent,
   ctx: Pick<ExtensionContext, "model" | "isIdle"> & Partial<Pick<ExtensionContext, "compact">> & { cwd?: string; sessionManager: Pick<ExtensionContext["sessionManager"], "getSessionId"> },
 ): InputEventResult {
+  let nativeFailure: { id: string; step: NativeInputRefusalMarker } | undefined;
   try {
     const id = ctx.sessionManager.getSessionId();
-    assertFixtureModel(ctx.model);
+    try { assertFixtureModel(ctx.model); } catch {
+      observeNativeInputRefusal(control, id, "native-input-refused-model"); return { action: "handled" };
+    }
     const binding = control.binding(id);
-    if (event.images?.length) return { action: "handled" };
+    if (event.images?.length) {
+      if (isNativeToolScenario(binding.scenario)) observeNativeInputRefusal(control, id, "native-input-refused-images");
+      return { action: "handled" };
+    }
     if (isNativeToolScenario(binding.scenario)) {
+      nativeFailure = { id, step: "native-input-refused-registry" };
+      const refuse = (code: NativeInputRefusalMarker): InputEventResult => { observeNativeInputRefusal(control, id, code); return { action: "handled" }; };
       const kind = nativeToolPlans[binding.scenario].kind; const registry = nativeToolNewRegistry(control);
-      if (ctx.cwd !== join(dirname(control.root), "workspace") || event.source !== "interactive" || event.streamingBehavior !== undefined || control.busy(id) || !ctx.isIdle()
-        || (nativeToolNeedsNew(kind) ? registry?.created?.sessionId !== id : binding.role !== "current")) return { action: "handled" };
+      nativeFailure.step = "native-input-refused-cwd";
+      if (ctx.cwd !== join(dirname(control.root), "workspace")) return refuse(nativeFailure.step);
+      nativeFailure.step = "native-input-refused-source";
+      if (event.source !== "interactive") return refuse(nativeFailure.step);
+      nativeFailure.step = "native-input-refused-streaming";
+      if (event.streamingBehavior !== undefined) return refuse(nativeFailure.step);
+      nativeFailure.step = "native-input-refused-busy";
+      if (control.busy(id)) return refuse(nativeFailure.step);
+      nativeFailure.step = "native-input-refused-idle";
+      if (!ctx.isIdle()) return refuse(nativeFailure.step);
+      nativeFailure.step = "native-input-refused-owner";
+      if (nativeToolNeedsNew(kind) ? registry?.created?.sessionId !== id : binding.role !== "current") return refuse(nativeFailure.step);
+      nativeFailure.step = "native-input-refused-sequence";
       const sequence = control.has(id, 1, "input") ? 2 : 1;
-      if (event.text !== nativeToolInput(kind, sequence) || sequence === 2 && (kind !== "visualTool" || control.has(id, 2, "input") || !control.has(id, 2, "native-sdk-ended"))) return { action: "handled" };
-      if (!pi.getAllTools || !pi.setActiveTools) return { action: "handled" };
+      nativeFailure.step = "native-input-refused-text";
+      if (event.text !== nativeToolInput(kind, sequence)) return refuse(nativeFailure.step);
+      nativeFailure.step = "native-input-refused-sequence";
+      if (sequence === 2 && (kind !== "visualTool" || control.has(id, 2, "input") || !control.has(id, 2, "native-sdk-ended"))) return refuse(nativeFailure.step);
+      nativeFailure.step = "native-input-refused-tools";
+      if (!pi.getAllTools || !pi.setActiveTools) return refuse(nativeFailure.step);
+      nativeFailure.step = "native-input-refused-name";
       if (pi.getSessionName() !== binding.name) {
-        if ((kind !== "hero" && kind !== "diffReview") || !pi.setSessionName || ![undefined, "", "New session"].includes(pi.getSessionName())) return { action: "handled" };
+        if ((kind !== "hero" && kind !== "diffReview") || !pi.setSessionName || ![undefined, "", "New session"].includes(pi.getSessionName())) return refuse(nativeFailure.step);
         pi.setSessionName(nativeToolNewName(kind));
       }
-      control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.());
-      pi.setActiveTools([...nativeToolNames(kind)]); assertNativeToolLoadout(kind, pi.getActiveTools(), pi.getAllTools());
-      inspectNativeToolFile(ctx.cwd, control.identity.uid, kind, "before"); control.mark(id, sequence, "input"); return { action: "continue" };
+      nativeFailure.step = "native-input-refused-startup"; control.requireStartupCommands(id);
+      nativeFailure.step = "native-input-refused-commands"; assertEmptyPublicCommands(pi.getCommands?.());
+      nativeFailure.step = "native-input-refused-tools"; pi.setActiveTools([...nativeToolNames(kind)]);
+      nativeFailure.step = "native-input-refused-loadout"; assertNativeToolLoadout(kind, pi.getActiveTools(), pi.getAllTools());
+      nativeFailure.step = "native-input-refused-file"; inspectNativeToolFile(ctx.cwd, control.identity.uid, kind, "before");
+      nativeFailure.step = "native-input-refused-exception"; control.mark(id, sequence, "input"); return { action: "continue" };
     }
     if (isCompactionScenario(binding.scenario)) {
       const scenario = binding.scenario;
       if (binding.role !== "current" || pi.getSessionName() !== binding.name || ctx.cwd !== join(dirname(control.root), "workspace") || event.source !== "interactive" || event.streamingBehavior !== undefined || !ctx.isIdle() || control.busy(id)) return { action: "handled" };
       assertEmptyPublicCommands(pi.getCommands?.()); control.requireStartupCommands(id);
+      if (scenario !== "branchSummaryRetry") assertSummarySeedOwner(control, id, ctx.cwd);
       if ((scenario === "compactionSummary" || scenario === "compactionAnimation") && event.text === compactionPlans[scenario].input) {
         const proof = control.summaryProof(id);
         if (!proof || !ctx.compact || control.has(id, 1, "summary-controller-input")) return { action: "handled" };
@@ -727,7 +769,7 @@ export function fixtureInputGuard(
         || control.has(id, request, "input") || event.text !== summaryInput(scenario, request)) return { action: "handled" };
       if (scenario !== "branchSummaryRetry") {
         if (!pi.getAllTools || !pi.setActiveTools) throw new Error("Public builtin read activation missing");
-        inspectSummaryFiles(ctx.cwd, control.identity.uid, id); assertBuiltinReadTools(["read"], pi.getAllTools()); pi.setActiveTools(["read"]); assertBuiltinReadTools(pi.getActiveTools(), pi.getAllTools());
+        inspectSummaryFiles(ctx.cwd, control.identity.uid); assertBuiltinReadTools(["read"], pi.getAllTools()); pi.setActiveTools(["read"]); assertBuiltinReadTools(pi.getActiveTools(), pi.getAllTools());
       } else assertFixtureTools(pi.getActiveTools());
       control.mark(id, request, "input"); return { action: "continue" };
     }
@@ -870,6 +912,7 @@ export function fixtureInputGuard(
     if (event.text !== expected) return { action: "handled" };
     control.mark(id, request, "input"); return { action: "continue" };
   } catch {
+    if (nativeFailure) observeNativeInputRefusal(control, nativeFailure.id, nativeFailure.step);
     // SDK input-handler exceptions are reported then CONTINUE. Always return handled on refusal.
     return { action: "handled" };
   }
@@ -933,7 +976,10 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
       assertFixtureModel(ctx.model); assertEmptyPublicCommands(pi.getCommands?.()); control.requireStartupCommands(id);
       if (binding.role !== "current" || ctx.cwd !== join(dirname(control.root), "workspace") || pi.getSessionName() !== binding.name) throw new Error("Summary actual SDK end owner refused");
       const prepared = compactionPlans[binding.scenario].preparation;
-      if (control.has(id, prepared, "done")) control.summaryProof(id, captureSummaryProof(ctx, binding.scenario, control.nonce));
+      if (control.has(id, prepared, "done")) {
+        if (binding.scenario !== "branchSummaryRetry") assertSummarySeedOwner(control, id, ctx.cwd);
+        control.summaryProof(id, captureSummaryProof(ctx, binding.scenario, control.nonce));
+      }
       return; // Read-only public SDK capture in the existing hook; not a synthetic compaction callback.
     }
     if (isControlledRevealScenario(binding.scenario)) {
@@ -981,7 +1027,8 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
       const index = assertSummaryReadCall(id, event.toolCallId, event.toolName, event.input);
       if (binding.scenario === "branchSummaryRetry" || binding.role !== "current" || ctx.cwd !== join(dirname(control.root), "workspace") || pi.getSessionName() !== binding.name
         || !control.has(id, 1, "input") || !control.has(id, 1, "done") || !control.has(id, 1, summaryReadMarker(index, "start"))) throw new Error("Summary actual read phase refused");
-      assertFixtureModel(ctx.model); assertBuiltinReadTools(pi.getActiveTools(), pi.getAllTools?.() ?? []); inspectSummaryFiles(ctx.cwd, control.identity.uid, id);
+      assertSummarySeedOwner(control, id, ctx.cwd);
+      assertFixtureModel(ctx.model); assertBuiltinReadTools(pi.getActiveTools(), pi.getAllTools?.() ?? []); inspectSummaryFiles(ctx.cwd, control.identity.uid);
       control.mark(id, 1, summaryReadMarker(index, "admitted")); return;
     }
     if (binding.scenario === "websiteStory") {
@@ -1076,7 +1123,8 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
     if (isCompactionScenario(binding.scenario)) {
       const index = summaryReadIndex(id, event.toolCallId);
       if (binding.scenario === "branchSummaryRetry" || binding.role !== "current" || event.toolName !== "read" || !control.has(id, 1, summaryReadMarker(index, "admitted"))) throw new Error("Summary actual read end refused");
-      assertSummaryReadResult(index, event.result, event.isError); inspectSummaryFiles(ctx.cwd, control.identity.uid, id);
+      assertSummarySeedOwner(control, id, ctx.cwd);
+      assertSummaryReadResult(index, event.result, event.isError); inspectSummaryFiles(ctx.cwd, control.identity.uid);
       control.mark(id, 1, summaryReadMarker(index, "end")); return;
     }
     if (binding.scenario === "websiteStory") {

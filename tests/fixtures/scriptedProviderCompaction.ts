@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { constants, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import type { ScriptedControl } from "./scriptedProviderControl.js";
 import { collectEntriesForBranchSummary, convertToLlm, DEFAULT_COMPACTION_SETTINGS, estimateTokens, findCutPoint, prepareBranchEntries, serializeConversation, type ExtensionContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { AssistantMessage, TranscriptContext } from "@earendil-works/pi-ai";
 import { assertImageArtifactSystem } from "./scriptedProviderImageArtifact.js";
@@ -35,9 +36,41 @@ export function summaryReadMarker(index: SummaryReadIndex, phase: "start" | "adm
   return summaryReadMarkers[index * 3 + ["start", "admitted", "end"].indexOf(phase)]!;
 }
 function id(value: unknown): value is string { return typeof value === "string" && /^[a-zA-Z0-9-]{1,128}$/.test(value); }
-function session(value: string): string { if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value)) throw new Error("Summary actual session ID refused"); return value; }
-export function summaryReadPath(sessionId: string, index: SummaryReadIndex): string {
-  if (!summaryReadIndexes.includes(index)) throw new Error("Summary finite read index refused"); return `compaction-evidence/${session(sessionId)}/evidence-${index}.txt`;
+function session(value: string): string { if (typeof value !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value)) throw new Error("Summary actual session ID refused"); return value; }
+export type SummarySeedQuery = Readonly<Pick<ScriptedControl, "root" | "nonce" | "binding" | "loadedSessions" | "has" | "visualRegistry" | "attempts">>;
+/** Read-only ownership check. Stable paths identify files, never SDK sessions. */
+export function assertSummarySeedOwner(control: SummarySeedQuery, ownerSessionId: string, workspace: string): void {
+  session(ownerSessionId);
+  if (workspace !== join(dirname(control.root), "workspace")) throw new Error("Summary workspace/owner root mismatch");
+  const loaded = control.loadedSessions();
+  if (loaded.length < 1 || loaded.length > 2 || new Set(loaded.map(row => row.sessionId)).size !== loaded.length
+    || loaded.some(row => row.nonce !== control.nonce || row.version !== 1)) throw new Error("Summary loaded owner/nonce cardinality refused");
+  const bindings = loaded.map(row => {
+    session(row.sessionId); const binding = control.binding(row.sessionId);
+    if (binding.version !== 1 || binding.nonce !== control.nonce || binding.sessionId !== row.sessionId) throw new Error("Summary binding owner/nonce refused");
+    return binding;
+  });
+  const owner = bindings.find(row => row.sessionId === ownerSessionId);
+  if (!owner || owner.role !== "current" || !isCompactionScenario(owner.scenario) || owner.scenario === "branchSummaryRetry") throw new Error("Summary evidence owner/profile refused");
+  const others = bindings.filter(row => row.sessionId !== ownerSessionId);
+  if (owner.scenario === "compactionVisual") {
+    // The canonical registry already verifies genuine startup/New lineage and source.
+    // The starter may omit role; only created.sessionId selects the evidence owner, never a count of current roles.
+    const registry = control.visualRegistry();
+    if (!registry || registry.plan.nonce !== control.nonce || registry.plan.scenario !== "compactionVisual" || registry.plan.cwd !== workspace
+      || registry.root.nonce !== control.nonce || !registry.created || registry.created.nonce !== control.nonce || registry.created.sessionId !== ownerSessionId
+      || registry.root.sessionId !== registry.plan.rootId || registry.plan.rootId === ownerSessionId
+      || others.length !== 1 || others[0]?.sessionId !== registry.plan.rootId || others[0].scenario !== "compactionVisual" || others[0].role !== undefined && others[0].role !== "current"
+      || control.has(registry.plan.rootId, 1, "input") || control.attempts().some(row => row.sessionId === registry.plan.rootId || row.ownerSessionId === registry.plan.rootId)) throw new Error("Summary actual visual created-owner/empty-starter refused");
+  } else if (others.length) {
+    const older = others[0]!;
+    if (owner.scenario !== "compactionAnimation" || older.scenario !== "routingOlder" || older.role !== "older"
+      || !control.has(ownerSessionId, 2, "done") || !control.has(older.sessionId, 1, "input") || !control.has(older.sessionId, 1, "done")) throw new Error("Summary finite seeded older ownership refused");
+    // Full native older history/startup/attempt proof stays in Host.verifySeededOlder.
+  }
+}
+export function summaryReadPath(index: SummaryReadIndex): string {
+  if (!summaryReadIndexes.includes(index)) throw new Error("Summary finite read index refused"); return `compaction-evidence/evidence-${index}.txt`;
 }
 export function summaryReadText(index: SummaryReadIndex): string {
   if (!summaryReadIndexes.includes(index)) throw new Error("Summary finite read index refused");
@@ -50,19 +83,19 @@ export function summaryReadIndex(sessionId: string, callId: unknown): SummaryRea
 }
 export function assertSummaryReadCall(sessionId: string, callId: unknown, name: unknown, args: unknown): SummaryReadIndex {
   const index = summaryReadIndex(sessionId, callId);
-  if (name !== "read" || JSON.stringify(args) !== JSON.stringify({ path: summaryReadPath(sessionId, index) })) throw new Error("Summary native read arguments refused"); return index;
+  if (name !== "read" || JSON.stringify(args) !== JSON.stringify({ path: summaryReadPath(index) })) throw new Error("Summary native read arguments refused"); return index;
 }
 export function assertSummaryReadResult(index: SummaryReadIndex, result: unknown, isError: unknown): void {
   if (!object(result) || isError !== false || JSON.stringify(result.content) !== JSON.stringify([{ type: "text", text: summaryReadText(index) }])
     || result.details !== undefined && JSON.stringify(result.details) !== "{}") throw new Error("Summary native read result refused");
 }
 export interface SummaryFileIdentity { readonly dev: number; readonly ino: number; readonly size: number; readonly uid: number; readonly mode: number }
-export function inspectSummaryFiles(workspace: string, uid: number, sessionId: string, expected?: readonly SummaryFileIdentity[]): readonly SummaryFileIdentity[] {
-  for (const path of [workspace, join(workspace, "compaction-evidence"), join(workspace, "compaction-evidence", session(sessionId))]) {
+export function inspectSummaryFiles(workspace: string, uid: number, expected?: readonly SummaryFileIdentity[]): readonly SummaryFileIdentity[] {
+  for (const path of [workspace, join(workspace, "compaction-evidence")]) {
     const st = lstatSync(path); if (!st.isDirectory() || st.isSymbolicLink() || st.uid !== uid || (st.mode & 0o7777) !== 0o700 || realpathSync(path) !== path) throw new Error("Summary owned directory refused");
   }
   const observed = summaryReadIndexes.map(index => {
-    const path = join(workspace, summaryReadPath(sessionId, index)); const before = lstatSync(path);
+    const path = join(workspace, summaryReadPath(index)); const before = lstatSync(path);
     if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.uid !== uid || (before.mode & 0o7777) !== 0o600 || before.size !== 12288 || before.size > 16384 || realpathSync(path) !== path) throw new Error("Summary owned input refused");
     const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
@@ -78,10 +111,10 @@ export function inspectSummaryFiles(workspace: string, uid: number, sessionId: s
   });
   if (expected && JSON.stringify(observed) !== JSON.stringify(expected)) throw new Error("Summary owned input provenance changed"); return Object.freeze(observed);
 }
-export function prepareSummaryFiles(workspace: string, uid: number, sessionId: string): readonly SummaryFileIdentity[] {
-  mkdirSync(join(workspace, "compaction-evidence"), { mode: 0o700 }); mkdirSync(join(workspace, "compaction-evidence", session(sessionId)), { mode: 0o700 });
-  for (const index of summaryReadIndexes) writeFileSync(join(workspace, summaryReadPath(sessionId, index)), summaryReadText(index), { flag: "wx", mode: 0o600 });
-  return inspectSummaryFiles(workspace, uid, sessionId);
+export function prepareSummaryFiles(workspace: string, uid: number): readonly SummaryFileIdentity[] {
+  mkdirSync(join(workspace, "compaction-evidence"), { mode: 0o700 });
+  for (const index of summaryReadIndexes) writeFileSync(join(workspace, summaryReadPath(index)), summaryReadText(index), { flag: "wx", mode: 0o600 });
+  return inspectSummaryFiles(workspace, uid);
 }
 export function summaryOrdinal(scenario: CompactionScenario, request: number): number {
   if (!Number.isSafeInteger(request) || request < 1 || request > compactionPlans[scenario].callbacks) throw new Error("Summary finite callback ordinal refused"); return request;
@@ -113,7 +146,7 @@ export function assertSummaryAgentContext(context: TranscriptContext, scenario: 
   if (!userText(turns[0], compactionSeedInput)) throw new Error("Summary actual seed input missing");
   if (request === 1) { if (turns.length !== 1) throw new Error("Summary seed must start empty"); return; }
   const assistant = turns[1];
-  const calls = summaryReadIndexes.map(index => ({ type: "toolCall", id: summaryReadCallId(owner, index), name: "read", arguments: { path: summaryReadPath(owner, index) } }));
+  const calls = summaryReadIndexes.map(index => ({ type: "toolCall", id: summaryReadCallId(owner, index), name: "read", arguments: { path: summaryReadPath(index) } }));
   if (assistant?.role !== "assistant" || assistant.provider !== identity.provider || assistant.model !== identity.model || assistant.api !== identity.api || assistant.stopReason !== "toolUse" || JSON.stringify(assistant.content) !== JSON.stringify(calls)) throw new Error("Summary actual native read batch missing");
   for (const index of summaryReadIndexes) {
     const result = turns[index + 2];
