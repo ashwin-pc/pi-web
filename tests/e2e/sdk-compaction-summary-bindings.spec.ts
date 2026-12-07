@@ -42,8 +42,10 @@ test("compaction animation follows the active pinned SDK session", async ({ page
   await expect(page.locator("#contextMeter")).toHaveClass(/\bcompacting\b/);
   await expect(page.locator("#contextMeterLabel")).toHaveText("compacting");
   const abortResponse = await page.request.post(`${sdkApp.listenerReceipt.origin}/api/compaction/abort`, { headers: sdkApp.mutationHeaders, data: { sessionId: fixture.binding.sessionId } });
+  const oracleStartedAt = Date.now(); // Observation only; the original expectation deadline is unchanged.
   try { await expect(page.locator("#contextMeter")).not.toHaveClass(/\bcompacting\b/); }
   catch (cause) {
+    const oracleFailedAt = Date.now();
     const errors: unknown[] = [cause];
     try {
       // Read only the existing POST response and already-collected native events,
@@ -51,7 +53,7 @@ test("compaction animation follows the active pinned SDK session", async ({ page
       const body = await abortResponse.text();
       if (body.length > 131072 || Buffer.byteLength(body) > 131072) throw new Error("Existing abort response observation bound");
       const path = testInfo.outputPath("sdk-compaction-abort-observation.json");
-      await writeFile(path, JSON.stringify({ sessionId: fixture.binding.sessionId, abortStatus: abortResponse.status(), abortBody: body, events: fixture.observedEvents() }), { flag: "wx", mode: 0o600 });
+      await writeFile(path, JSON.stringify({ sessionId: fixture.binding.sessionId, abortStatus: abortResponse.status(), abortBody: body, oracleStartedAt, oracleFailedAt, events: fixture.observedEvents(), runtimeFrames: fixture.observedRuntimeFrames() }), { flag: "wx", mode: 0o600 });
       await testInfo.attach("sdk-compaction-abort-observation", { path, contentType: "application/json" });
     } catch (error) { errors.push(error); }
     throw new AggregateError(errors, "Native compaction cancel oracle and existing observations", { cause });

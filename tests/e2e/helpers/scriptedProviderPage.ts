@@ -113,9 +113,10 @@ export class ScriptedProviderPage {
     } };
   }
   static async prepareCompaction(app: ScriptedProviderHostApp, page: Page, scenario: CompactionScenario): Promise<{
-    readonly binding: Binding; readonly older?: Binding; seedVisual(newResponse: unknown): Promise<void>; tokensBefore(): number; startSummary(): void; observedEvents(): readonly Record<string, unknown>[]; drainAndVerify(): Promise<void>;
+    readonly binding: Binding; readonly older?: Binding; seedVisual(newResponse: unknown): Promise<void>; tokensBefore(): number; startSummary(): void; observedEvents(): readonly Record<string, unknown>[]; observedRuntimeFrames(): readonly { receivedAt: number; wire: Record<string, unknown> }[]; drainAndVerify(): Promise<void>;
   }> {
     const events: Record<string, unknown>[] = []; const failures: unknown[] = []; let active: Binding;
+    const runtimeFrames: { receivedAt: number; wire: Record<string, unknown> }[] = [];
     const owner = await this.openWith(app, page, scenario === "compactionVisual" ? "visual" : scenario === "compactionSummary" ? "markdown" : "reset-only", async () => {
       const prepared = await app.prepareCompactionHistory(scenario); active = prepared.binding;
       return { ...prepared, ...(scenario === "compactionVisual" ? { ownsAdditionalSession: (id: string) => app.isVisualOwnedSession(prepared.binding, id) } : {}), beforeNavigate: async () => {
@@ -125,7 +126,12 @@ export class ScriptedProviderPage {
             try {
               const text = typeof frame.payload === "string" ? frame.payload : frame.payload.toString("utf8");
               if (text.length > 131072 || Buffer.byteLength(text) > 131072) throw new Error("Native summary frame bound");
-              const wire = record(JSON.parse(text)); if (wire.type !== "agent_event") return;
+              const wire = record(JSON.parse(text));
+              if (["hello", "state_changed", "session_runtime_changed", "session_stats_changed", "agent_event"].includes(String(wire.type))) {
+                if (runtimeFrames.length >= 64) throw new Error("Native summary diagnostic observation count bound");
+                runtimeFrames.push({ receivedAt: Date.now(), wire }); // Observer time, never an SDK timestamp.
+              }
+              if (wire.type !== "agent_event") return;
               const event = record(wire.event);
               if (!["compaction_start", "compaction_end", "auto_retry_start", "auto_retry_end"].includes(String(event.type))) return;
               if (wire.sessionId !== active.sessionId || events.length >= 8) throw new Error("Native summary event scope/count refused");
@@ -139,6 +145,7 @@ export class ScriptedProviderPage {
       seedVisual: async payload => { active = await app.seedCompactionVisual(owner.binding, payload); },
       tokensBefore: () => app.compactionTokensBefore(active), startSummary: () => app.startBranchSummary(active),
       observedEvents: () => [...events], // Existing passive records only; never emit or query SDK state.
+      observedRuntimeFrames: () => [...runtimeFrames],
       drainAndVerify: async () => {
         const errors = [...failures, ...owner.failures];
         try { await app.compactionDrain(active, events); } catch (error) { errors.push(error); }
