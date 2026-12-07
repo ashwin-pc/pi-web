@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync, statSync } from "node:fs";
+import { renderNumberedDiff, setDiffLayout } from "../src/components/diff.js";
 import { createContextMeter } from "../src/composer/contextMeter.js";
 import { createModelSettings, modelSummaryParts, thinkingLevelFill } from "../src/models/modelSettings.js";
 import type { AppElements } from "../src/app/elements.js";
@@ -50,6 +51,96 @@ function mockContextMeter(compacting: boolean) {
   });
   return { controller, contextMeterEl, contextMeterLabelEl, compacting };
 }
+
+// Minimal textContent-only DOM adapter: exercises the existing public renderer, not a browser/golden substitute.
+class NumberedDiffElement {
+  className = "";
+  children: NumberedDiffElement[] = [];
+  private text = "";
+  constructor(readonly tagName: string) {}
+  get textContent(): string { return this.text + this.children.map(child => child.textContent).join(""); }
+  set textContent(value: string) { this.text = value; this.children = []; }
+  set innerHTML(_value: string) { throw new Error("Numbered diff must not insert raw HTML"); }
+  append(...nodes: NumberedDiffElement[]) { this.children.push(...nodes); }
+  classList = { toggle: (name: string, enabled: boolean) => {
+    const names = new Set(this.className.split(/\s+/).filter(Boolean)); if (enabled) names.add(name); else names.delete(name); this.className = [...names].join(" ");
+  } };
+  get outerHTML(): string {
+    const escape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    return `<${this.tagName} class="${escape(this.className)}">${escape(this.text)}${this.children.map(child => child.outerHTML).join("")}</${this.tagName}>`;
+  }
+}
+function numberedDiff(diff: string, stacked = false): NumberedDiffElement {
+  const original = globalThis.document;
+  globalThis.document = { createElement: (tag: string) => new NumberedDiffElement(tag) } as unknown as Document;
+  try { return renderNumberedDiff(diff, { stacked }) as unknown as NumberedDiffElement; }
+  finally { globalThis.document = original; }
+}
+function numberedRows(element: NumberedDiffElement) {
+  return element.children[0]!.children.map(row => ({
+    kind: row.className, oldNumber: row.children[0]!.textContent, oldText: row.children[1]!.textContent,
+    newNumber: row.children[2]!.textContent, newText: row.children[3]!.textContent,
+  }));
+}
+function changedWords(cell: NumberedDiffElement, side: "del" | "add") {
+  return cell.children.filter(span => span.className === `diffWord diffWord--${side}`).map(span => span.textContent);
+}
+
+describe("public numbered diff rendering — grouped rows", () => {
+  const grouped = "-1 const answer = 41;\n-2 console.log(answer);\n+1 const answer = 42;\n+2 console.info(answer);";
+  it("renders the two corresponding changed rows and their real gutters, without a final newline", () => {
+    const element = numberedDiff(grouped);
+    expect(numberedRows(element)).toEqual([
+      { kind: "diffLine diffLine--changed", oldNumber: "1", oldText: "const answer = 41;", newNumber: "1", newText: "const answer = 42;" },
+      { kind: "diffLine diffLine--changed", oldNumber: "2", oldText: "console.log(answer);", newNumber: "2", newText: "console.info(answer);" },
+    ]);
+    const rows = element.children[0]!.children;
+    expect(changedWords(rows[0]!.children[1]!, "del")).toEqual(["41"]);
+    expect(changedWords(rows[0]!.children[3]!, "add")).toEqual(["42"]);
+    expect(changedWords(rows[1]!.children[1]!, "del")).toEqual(["log"]);
+    expect(changedWords(rows[1]!.children[3]!, "add")).toEqual(["info"]);
+  });
+  it("preserves distinct old/new line numbers and surplus deletions in order", () => {
+    expect(numberedRows(numberedDiff("-41 old first\n-42 old second\n+101 new first"))).toEqual([
+      { kind: "diffLine diffLine--changed", oldNumber: "41", oldText: "old first", newNumber: "101", newText: "new first" },
+      { kind: "diffLine diffLine--del", oldNumber: "42", oldText: "old second", newNumber: "", newText: "" },
+    ]);
+  });
+  it("preserves surplus additions and pure runs", () => {
+    expect(numberedRows(numberedDiff("-4 old\n+8 new\n+9 extra"))).toEqual([
+      { kind: "diffLine diffLine--changed", oldNumber: "4", oldText: "old", newNumber: "8", newText: "new" },
+      { kind: "diffLine diffLine--add", oldNumber: "", oldText: "", newNumber: "9", newText: "extra" },
+    ]);
+    expect(numberedRows(numberedDiff("-7 gone\n-8 also gone")).map(row => [row.kind, row.oldNumber, row.newNumber])).toEqual([["diffLine diffLine--del", "7", ""], ["diffLine diffLine--del", "8", ""]]);
+    expect(numberedRows(numberedDiff("+5 added\n+6 also added")).map(row => [row.kind, row.oldNumber, row.newNumber])).toEqual([["diffLine diffLine--add", "", "5"], ["diffLine diffLine--add", "", "6"]]);
+  });
+  it("never pairs across context or an unparsed hunk boundary", () => {
+    expect(numberedRows(numberedDiff("-1 old\n 2 unchanged\n+3 new")).map(row => [row.kind, row.oldText, row.newText])).toEqual([
+      ["diffLine diffLine--del", "old", ""], ["diffLine diffLine--same", "unchanged", "unchanged"], ["diffLine diffLine--add", "", "new"],
+    ]);
+    expect(numberedRows(numberedDiff("-1 old\n@@ -10 +20 @@\n+20 new")).map(row => [row.kind, row.oldNumber, row.newNumber])).toEqual([["diffLine diffLine--del", "1", ""], ["diffLine diffLine--add", "", "20"]]);
+  });
+  it("keeps legacy interleaved -/+ replacements equivalent to the corresponding grouped form", () => {
+    const interleaved = "-1 const answer = 41;\n+1 const answer = 42;\n-2 console.log(answer);\n+2 console.info(answer);";
+    expect(numberedDiff(interleaved).outerHTML).toBe(numberedDiff(grouped).outerHTML);
+  });
+  it("escapes HTML through textContent while retaining actual intraline spans", () => {
+    const oldText = '<img src=x onerror="bad()"> & old'; const newText = '<script>bad()</script> & new';
+    const element = numberedDiff(`-1 ${oldText}\n+1 ${newText}`); const row = element.children[0]!.children[0]!;
+    expect(row.children[1]!.textContent).toBe(oldText); expect(row.children[3]!.textContent).toBe(newText);
+    expect(element.outerHTML).toContain("&lt;"); expect(element.outerHTML).toContain("&gt;"); expect(element.outerHTML).toContain("&amp;");
+    expect(element.outerHTML).not.toContain("<img"); expect(element.outerHTML).not.toContain("<script");
+    expect(row.children[1]!.children.every(span => span.tagName === "span")).toBe(true);
+    expect(changedWords(row.children[1]!, "del").length).toBeGreaterThan(0); expect(changedWords(row.children[3]!, "add").length).toBeGreaterThan(0);
+  });
+  it("retains the public stacked/side-by-side layout controls without changing rows", () => {
+    const element = numberedDiff(grouped, true); const rows = numberedRows(element);
+    expect(element.className).toContain("diffContainer--stacked"); expect(element.className).not.toContain("diffContainer--sideBySide");
+    setDiffLayout(element as unknown as HTMLElement, false);
+    expect(element.className).toContain("diffContainer--sideBySide"); expect(element.className).not.toContain("diffContainer--stacked");
+    expect(numberedRows(element)).toEqual(rows);
+  });
+});
 
 describe("context meter compaction polish", () => {
   it("shows a compacting label and class while compaction is running", () => {
