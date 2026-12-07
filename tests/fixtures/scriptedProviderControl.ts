@@ -308,6 +308,15 @@ export function sessionKey(value: string): string {
 }
 export function isScenario(value: unknown): value is Scenario { return typeof value === "string" && Object.hasOwn(plans, value); }
 function object(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null && !Array.isArray(value); }
+/** One canonical finite name rule for publication AND validation of a binding. */
+function expectedBindingName(control: Readonly<Pick<ScriptedControl, "recommendedAddonIndex" | "sessionDefaultsRegistry">>, sessionId: string, scenario: Scenario, role?: RoleName): string {
+  return isNativeToolScenario(scenario) && role === undefined ? nativeToolNewName(nativeToolPlans[scenario].kind)
+    : scenario === "recommendedAddons" ? recommendedAddonName(control.recommendedAddonIndex(sessionId))
+    : isVisualAllocationScenario(scenario) ? visualName
+    : isSessionDefaultsScenario(scenario) ? defaultsBindingName(control.sessionDefaultsRegistry(), sessionId, scenario)
+    : isAttachmentScenario(scenario) && attachmentPlans[scenario].title ? "Current mock session"
+    : role === undefined ? `Fixture ${scenario}` : roleNames[role];
+}
 export function maximumRequests(scenario: Scenario): number {
   if (scenario === "markdownBenchmark") return 64;
   if (isNativeToolScenario(scenario)) return nativeToolPlans[scenario].requests;
@@ -756,7 +765,7 @@ export class ScriptedControl {
   bind(sessionId: string, scenario: Scenario, role?: RoleName): Binding {
     this.admitSession(sessionId); if (!isScenario(scenario)) throw new Error("Unknown scenario");
     if (role !== undefined && (!isRoleName(role) || isSessionDefaultsScenario(scenario) || scenario === "recommendedAddons")) throw new Error("Unknown finite role");
-    const value: Binding = Object.freeze({ version: 1, nonce: this.nonce, sessionId, scenario, name: isNativeToolScenario(scenario) && role === undefined ? nativeToolNewName(nativeToolPlans[scenario].kind) : scenario === "recommendedAddons" ? recommendedAddonName(this.recommendedAddonIndex(sessionId)) : isVisualAllocationScenario(scenario) ? visualName : isSessionDefaultsScenario(scenario) ? defaultsBindingName(this.sessionDefaultsRegistry(), sessionId, scenario) : isAttachmentScenario(scenario) && attachmentPlans[scenario].title ? "Current mock session" : role === undefined ? `Fixture ${scenario}` : roleNames[role], ...(role === undefined ? {} : { role }) });
+    const value: Binding = Object.freeze({ version: 1, nonce: this.nonce, sessionId, scenario, name: expectedBindingName(this, sessionId, scenario, role), ...(role === undefined ? {} : { role }) });
     this.write(`${sessionId}.binding.json`, value); return value;
   }
   loaded(sessionId: string, extensionPath?: string): LoadedReceipt {
@@ -924,7 +933,7 @@ export class ScriptedControl {
     const value = this.read(`${this.admitSession(sessionId)}.binding.json`);
     if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || !isScenario(value.scenario)
       || (value.role !== undefined && (!isRoleName(value.role) || isSessionDefaultsScenario(value.scenario) || value.scenario === "recommendedAddons")) || typeof value.name !== "string"
-      || value.name !== (value.scenario === "recommendedAddons" ? recommendedAddonName(this.recommendedAddonIndex(sessionId)) : isVisualAllocationScenario(value.scenario) ? visualName : isSessionDefaultsScenario(value.scenario) ? defaultsBindingName(this.sessionDefaultsRegistry(), sessionId, value.scenario) : isAttachmentScenario(value.scenario) && attachmentPlans[value.scenario].title ? "Current mock session" : value.role === undefined ? `Fixture ${value.scenario}` : roleNames[value.role as RoleName])) throw new Error("Invalid session binding");
+      || value.name !== expectedBindingName(this, sessionId, value.scenario, isRoleName(value.role) ? value.role : undefined)) throw new Error("Invalid session binding");
     return Object.freeze({ version: 1, nonce: this.nonce, sessionId, scenario: value.scenario, name: value.name, ...(isRoleName(value.role) ? { role: value.role } : {}) });
   }
   quoteSources(sessionId: string): readonly QuoteSource[] {
