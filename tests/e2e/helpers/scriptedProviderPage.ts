@@ -113,7 +113,7 @@ export class ScriptedProviderPage {
     } };
   }
   static async prepareCompaction(app: ScriptedProviderHostApp, page: Page, scenario: CompactionScenario): Promise<{
-    readonly binding: Binding; readonly older?: Binding; seedVisual(newResponse: unknown): Promise<void>; tokensBefore(): number; startSummary(): void; drainAndVerify(): Promise<void>;
+    readonly binding: Binding; readonly older?: Binding; seedVisual(newResponse: unknown): Promise<void>; tokensBefore(): number; startSummary(): void; observedEvents(): readonly Record<string, unknown>[]; drainAndVerify(): Promise<void>;
   }> {
     const events: Record<string, unknown>[] = []; const failures: unknown[] = []; let active: Binding;
     const owner = await this.openWith(app, page, scenario === "compactionVisual" ? "visual" : scenario === "compactionSummary" ? "markdown" : "reset-only", async () => {
@@ -138,6 +138,7 @@ export class ScriptedProviderPage {
     return { get binding() { return active; }, ...(owner.older ? { older: owner.older } : {}),
       seedVisual: async payload => { active = await app.seedCompactionVisual(owner.binding, payload); },
       tokensBefore: () => app.compactionTokensBefore(active), startSummary: () => app.startBranchSummary(active),
+      observedEvents: () => [...events], // Existing passive records only; never emit or query SDK state.
       drainAndVerify: async () => {
         const errors = [...failures, ...owner.failures];
         try { await app.compactionDrain(active, events); } catch (error) { errors.push(error); }

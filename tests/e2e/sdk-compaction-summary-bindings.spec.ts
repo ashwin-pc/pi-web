@@ -1,6 +1,7 @@
 import { expect, test } from "./helpers/scriptedProviderTest.js";
 import { ScriptedProviderPage } from "./helpers/scriptedProviderPage.js";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
+import { writeFile } from "node:fs/promises";
 
 // User-approved SDK-only history/count/controller adaptations. Originals and their goldens remain unchanged.
 test("renders completed compaction summaries through the real SDK", async ({ page, sdkApp }) => {
@@ -16,7 +17,7 @@ test("renders completed compaction summaries through the real SDK", async ({ pag
   await fixture.drainAndVerify();
 });
 
-test("compaction animation follows the active pinned SDK session", async ({ page, sdkApp }) => {
+test("compaction animation follows the active pinned SDK session", async ({ page, sdkApp }, testInfo) => {
   // base-7d3845e49a51: original animations, tab order and native abort; no fake stored handled-input user.
   const fixture = await ScriptedProviderPage.prepareCompaction(sdkApp, page, "compactionAnimation");
   if (!fixture.older) throw new Error("Actual older SDK role missing");
@@ -40,8 +41,21 @@ test("compaction animation follows the active pinned SDK session", async ({ page
   await expect(page.locator("#statusTitle")).toHaveText("Current mock session");
   await expect(page.locator("#contextMeter")).toHaveClass(/\bcompacting\b/);
   await expect(page.locator("#contextMeterLabel")).toHaveText("compacting");
-  await page.request.post(`${sdkApp.listenerReceipt.origin}/api/compaction/abort`, { headers: sdkApp.mutationHeaders, data: { sessionId: fixture.binding.sessionId } });
-  await expect(page.locator("#contextMeter")).not.toHaveClass(/\bcompacting\b/);
+  const abortResponse = await page.request.post(`${sdkApp.listenerReceipt.origin}/api/compaction/abort`, { headers: sdkApp.mutationHeaders, data: { sessionId: fixture.binding.sessionId } });
+  try { await expect(page.locator("#contextMeter")).not.toHaveClass(/\bcompacting\b/); }
+  catch (cause) {
+    const errors: unknown[] = [cause];
+    try {
+      // Read only the existing POST response and already-collected native events,
+      // AFTER the unchanged original oracle fails. No new request or UI gate.
+      const body = await abortResponse.text();
+      if (body.length > 131072 || Buffer.byteLength(body) > 131072) throw new Error("Existing abort response observation bound");
+      const path = testInfo.outputPath("sdk-compaction-abort-observation.json");
+      await writeFile(path, JSON.stringify({ sessionId: fixture.binding.sessionId, abortStatus: abortResponse.status(), abortBody: body, events: fixture.observedEvents() }), { flag: "wx", mode: 0o600 });
+      await testInfo.attach("sdk-compaction-abort-observation", { path, contentType: "application/json" });
+    } catch (error) { errors.push(error); }
+    throw new AggregateError(errors, "Native compaction cancel oracle and existing observations", { cause });
+  }
   await fixture.drainAndVerify();
 });
 
