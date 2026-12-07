@@ -128,17 +128,47 @@ describe("native tools finite protocol policy (rootless)", () => {
     expect(() => assertNativeToolContext(context(rows), "tool", 2, id, { ...identity, model: "foreign" })).toThrow();
     expect(() => assertNativeToolContext(context(rows.map((row, index) => index === 2 ? { ...row, isError: true } : row)), "tool", 2, id, identity)).toThrow();
   });
-  it("keeps the immediate API transport finite/undelayed while hero continues naturally", () => {
+  it("keeps API transport finite/undelayed while hero continues naturally", () => {
     const calls = nativeToolCalls("apiShowcase", 1, id);
     expect(calls.map(call => call.id)).toEqual(["call-showcase-read", "call-showcase-edit"]);
     expect(calls.map(call => nativeToolDelay("apiShowcase", call))).toEqual([0, 0]);
     expect(nativeToolCalls("apiShowcase", 2, id)).toEqual([]);
     expect([1, 2, 3].map(request => nativeToolCalls("hero", request, id).map(call => call.name))).toEqual([["read"], ["edit"], []]);
-    for (const text of [nativeCssBefore, nativeCssAfter]) expect(() => assertNativeToolResult("apiShowcase", calls[0]!, { content: [{ type: "text", text }] })).not.toThrow();
+    for (const text of [nativeCssBefore, nativeCssAfter, ""]) expect(() => assertNativeToolResult("apiShowcase", calls[0]!, { content: [{ type: "text", text }] })).not.toThrow();
     expect(() => assertNativeToolResult("hero", nativeToolCalls("hero", 1, id)[0]!, { content: [{ type: "text", text: nativeCssAfter }] })).toThrow();
     expect(nativeToolDelay("activity", nativeToolCalls("activity", 1, id)[0]!)).toBe(15_000);
     expect(nativeToolDelay("visualTool", nativeToolCalls("visualTool", 3, id)[0]!)).toBe(15_000);
     expect(nativeToolDelay("pending", nativeToolCalls("pending", 1, id)[0]!)).toBe(3000);
+  });
+  it("ROOTLESS API empty-read schema preserves bytes and still requires exact context/source/result linkage", () => {
+    const calls = nativeToolCalls("apiShowcase", 1, id); const read = calls[0]!; const edit = calls[1]!;
+    const empty = { content: [{ type: "text", text: "" }] };
+    // Shape-only edit policy data; not an executed SDK result or postimage certificate.
+    const edited = { content: [{ type: "text", text: `Successfully replaced 1 block(s) in ${nativeToolPaths.showcase}.` }], details: { diff: "schema-only nonempty diff", firstChangedLine: 2 } };
+    const rows = [
+      { role: "user", content: nativeToolInput("apiShowcase") },
+      { role: "assistant", ...identity, stopReason: "toolUse", content: nativeToolContent("apiShowcase", 1, id) },
+      { role: "toolResult", toolCallId: read.id, toolName: "read", isError: false, ...empty },
+      { role: "toolResult", toolCallId: edit.id, toolName: "edit", isError: false, ...edited },
+    ];
+    expect(() => assertNativeToolContext(context(rows), "apiShowcase", 2, id, identity)).not.toThrow();
+    expect(empty.content[0]?.text).toBe("");
+    for (const bad of [
+      rows.slice(0, 3), [...rows, rows[0]],
+      rows.map((row, index) => index === 2 ? { ...row, isError: true } : row),
+      rows.map((row, index) => index === 2 ? { ...row, toolCallId: "foreign" } : row),
+      rows.map((row, index) => index === 2 ? { ...row, toolName: "edit" } : row),
+      rows.map((row, index) => index === 3 ? { ...row, ...empty } : row),
+    ]) expect(() => assertNativeToolContext(context(bad), "apiShowcase", 2, id, identity)).toThrow();
+    expect(() => assertNativeToolContext(context(rows), "apiShowcase", 2, id, { ...identity, provider: "foreign" })).toThrow();
+    expect(() => assertNativeToolCall("apiShowcase", id, "read", "foreign", read.args)).toThrow();
+    expect(() => assertNativeToolCall("apiShowcase", id, "read", read.id, { path: "foreign.css" })).toThrow();
+    expect(() => assertNativeToolLoadout("apiShowcase", ["read", "edit"], [{ ...readInfo, sourceInfo: { source: "extension", path: "replacement" } }, editInfo])).toThrow();
+    for (const malformed of [{ content: [] }, { content: [{ type: "text" }] }, { content: [{ type: "image", text: "" }] }, { content: [{ type: "text", text: "" }, { type: "text", text: "" }] }]) expect(() => assertNativeToolResult("apiShowcase", read, malformed)).toThrow();
+    for (const text of [" ", nativeCssBefore.slice(1), nativeCssAfter.slice(0, -1), "Opening file…"]) expect(() => assertNativeToolResult("apiShowcase", read, { content: [{ type: "text", text }] })).toThrow();
+    expect(() => assertNativeToolResult("apiShowcase", edit, empty)).toThrow();
+    expect(() => assertNativeToolResult("apiShowcase", edit, { ...edited, details: { diff: "", firstChangedLine: 0 } })).toThrow();
+    for (const kind of ["tool", "pending", "activity", "hero", "visualTool"] as const) expect(() => assertNativeToolResult(kind, nativeToolCalls(kind, 1, id)[0]!, empty)).toThrow();
   });
   it("does not accept old mock partial/read/diff text as native completion", () => {
     const read = nativeToolCalls("tool", 1, id)[0]!; const edit = nativeToolCalls("edit", 1, id)[0]!;

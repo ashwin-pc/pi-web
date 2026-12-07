@@ -1978,6 +1978,21 @@ export class ScriptedProviderHostApp {
       || record(value.model).provider !== PROVIDER || record(value.model).id !== MODEL || record(value.stats).conversationMessages !== 0 || value.sessionName !== undefined && value.sessionName !== "") throw new Error("Native New response/startup join refused");
     prepared.joined = current.sessionId; return current;
   }
+  /** Approved API-only async boundary; no HTTP reads, callback invocation or pre-oracle full drain. */
+  async nativeApiCompletion(binding: Binding): Promise<void> {
+    const prepared = this.nativeToolPreparation;
+    const id = sessionKey(binding.sessionId);
+    if (!prepared || prepared.kind !== "apiShowcase" || prepared.root !== binding || prepared.older || prepared.roles || prepared.joined
+      || binding.scenario !== "nativeApiShowcase" || binding.role !== "current" || binding.nonce !== this.control.nonce
+      || this.runtimePreset !== "standard" || this.budget.profile !== "standard" || !this.rootMatches() || this.owned.size !== 1
+      || !this.owned.has(id) || !this.isNativeToolOwnedSession(binding, id)) throw new Error("Native API completion owner/profile refused");
+    const loaded = this.control.loadedSessions(); const actual = this.control.binding(id);
+    if (loaded.length !== 1 || loaded[0]?.sessionId !== id || actual.scenario !== binding.scenario || actual.role !== "current" || actual.name !== binding.name) throw new Error("Native API completion actual binding refused");
+    // POST202 may precede input admission. Do not require a premature input/result snapshot.
+    // The unchanged canonical wait is additionally bounded by the unchanged Vitest 5s body.
+    await this.control.waitMarker(id, 2, "native-sdk-ended");
+    if (!this.control.has(id, 1, "input") || !this.control.has(id, 2, "done") || this.control.has(id, 2, "error") || this.control.has(id, 2, "aborted")) throw new Error("Native API completion phase refused");
+  }
   async nativeToolDrain(root: Binding): Promise<void> {
     const prepared = this.nativeToolPreparation; if (!prepared || prepared.root.sessionId !== root.sessionId || !this.rootMatches()) throw new Error("Native ownership unavailable");
     const { kind } = prepared; const current = this.nativeToolCurrent(root); const scenario = nativeToolScenario(kind); const count = nativeToolPlans[scenario].requests;

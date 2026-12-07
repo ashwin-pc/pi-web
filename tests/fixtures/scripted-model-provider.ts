@@ -1117,7 +1117,10 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
         control.recordNativeToolEnd(id, call, event.result); control.mark(id, call.ordinal, "aborted"); control.mark(id, call.ordinal, "sdk-tool-end"); return;
       }
       assertNativeToolResult(kind, call, event.result);
-      inspectNativeToolFile(ctx.cwd, control.identity.uid, kind, call.name === "edit" ? "after" : kind === "apiShowcase" ? "either" : "before");
+      // API read and edit remain concurrent. A read-end event does not establish a stable
+      // intermediate file image. Preserve that actual result; edit-end and final drain
+      // still require the exact edited postimage and all native FD/ownership guards.
+      if (!(kind === "apiShowcase" && call.name === "read")) inspectNativeToolFile(ctx.cwd, control.identity.uid, kind, call.name === "edit" ? "after" : "before");
       control.recordNativeToolEnd(id, call, event.result); control.mark(id, call.ordinal, "sdk-tool-end"); return;
     }
     if (isCompactionScenario(binding.scenario)) {
