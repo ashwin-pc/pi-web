@@ -19,6 +19,20 @@ const readInfo = { name: "read", sourceInfo: { source: "builtin", path: "<builti
 const editInfo = { name: "edit", sourceInfo: { source: "builtin", path: "<builtin:edit>" }, parameters: { type: "object", properties: { path: { type: "string" }, edits: { type: "array", items: { type: "object", properties: { oldText: { type: "string" }, newText: { type: "string" } }, required: ["oldText", "newText"] } } }, required: ["path", "edits"] } };
 
 describe("native tools finite protocol policy (rootless)", () => {
+  it("round-trips canonical native New and current binding names (fixture schema only)", () => {
+    for (const [scenario, name] of [["nativeVisualTool", "Launch research workspace"], ["nativeHero", "showcase"], ["nativeDiffReview", "edit diff"]] as const) {
+      const parent = realpathSync(mkdtempSync(join(tmpdir(), "native-binding-name-")));
+      try {
+        const control = ScriptedControl.create(parent);
+        const created = control.bind(id, scenario);
+        expect(created.name).toBe(name);
+        expect(control.binding(id)).toEqual(created);
+        const current = control.bind(child, scenario, "current");
+        expect(current.name).toBe("Current mock session");
+        expect(control.binding(child)).toEqual(current);
+      } finally { rmSync(parent, { recursive: true, force: true }); }
+    }
+  });
   it("records one closed fixture-refusal code without SDK input/model admission (rootless schema only)", () => {
     const parent = realpathSync(mkdtempSync(join(tmpdir(), "native-refusal-policy-")));
     try {
