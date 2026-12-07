@@ -376,6 +376,38 @@ export function verifyScriptedControlOwner(candidate: unknown): ScriptedControl 
   return candidate as unknown as ScriptedControl;
 }
 
+export type ScriptedWaitFailureContext = Readonly<{
+  sessionId: string; request: 4; marker: "done"; allocationMode: "standard-min15000-global";
+  capturedR: number; initialGlobalRemaining: number; controlDeadline: number;
+  initialWall: number; initialMonotonic: number; failureWall: number; failureMonotonic: number;
+}>;
+/** Pure failure-only diagnostic. Original failures remain intact; no timer/admission authority. */
+export function scriptedWaitFailureContext(original: unknown, context: ScriptedWaitFailureContext): unknown {
+  try {
+    const { sessionId, request, marker, allocationMode, capturedR, initialGlobalRemaining, controlDeadline, initialWall, initialMonotonic, failureWall, failureMonotonic } = context;
+    if (typeof sessionId !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sessionId) || request !== 4 || marker !== "done" || allocationMode !== "standard-min15000-global") return original;
+    const values = [capturedR, initialGlobalRemaining, controlDeadline, initialWall, initialMonotonic, failureWall, failureMonotonic];
+    if (values.some(value => typeof value !== "number" || !Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER) || capturedR < 0 || capturedR > 15_000 || initialGlobalRemaining < capturedR) return original;
+    const message = `[scripted-wait-failure-context] ${JSON.stringify({ sessionId, request: 4, marker: "done", allocationMode,
+      capturedR, initialGlobalRemaining, controlDeadline, initialWall, initialMonotonic, failureWall, failureMonotonic })}`;
+    if (message.length >= 4096 || /[^\x20-\x7e]/.test(message)) return original;
+    // Preserve the ORIGINAL object/ordered errors, while exposing its recursive first cause to reporters that omit AggregateError.errors.
+    let first = original; const seen = new Set<unknown>();
+    for (let depth = 0; ; depth++) {
+      if (depth >= 16 || seen.has(first)) return original;
+      if (first === null || typeof first !== "object") break;
+      seen.add(first); const cause = Object.getOwnPropertyDescriptor(first, "cause");
+      if (cause) { if (!("value" in cause)) return original; if (cause.value !== undefined) { first = cause.value; continue; } }
+      if (first instanceof AggregateError) {
+        const errors = Object.getOwnPropertyDescriptor(first, "errors");
+        if (!errors || !("value" in errors) || !Array.isArray(errors.value)) return original;
+        if (errors.value.length) { first = errors.value[0]; continue; }
+      }
+      break;
+    }
+    return new AggregateError([original], message, { cause: first });
+  } catch { return original; }
+}
 type WaitOrigin = "initial" | "poll" | "abort" | "deadline" | "setup";
 type WaitMetadata = Readonly<{ root: string; nonce: string; dev: number; ino: number; uid: number }>;
 type WaitDescriptor = { kind: "marker" | "model" | "tool" | "finish"; label: string; sessionId: string; request: number; listener: boolean };
@@ -1206,16 +1238,17 @@ export class ScriptedControl {
   }
   async waitMarker(sessionId: string, request: number, marker: Marker, signal?: AbortSignal): Promise<void> {
     const observation = beginWaitObservation(this, { kind: "marker", label: marker, sessionId, request, listener: signal !== undefined });
-    try { await this.wait(() => this.has(sessionId, request, marker), signal, observation); }
+    try { await this.wait(() => this.has(sessionId, request, marker), signal, observation, "standard", request === 4 && marker === "done" ? { sessionId, request: 4, marker: "done" } : undefined); }
     catch (error) { recordWaitObservation(observation, { point: "setup", stage: "failed" }); throw error; }
   }
-  private wait(check: () => boolean, signal?: AbortSignal, observation?: object, profile: "standard" | "quietElapsed" = "standard"): Promise<void> {
+  private wait(check: () => boolean, signal?: AbortSignal, observation?: object, profile: "standard" | "quietElapsed" = "standard", failureTuple?: Readonly<{ sessionId: string; request: 4; marker: "done" }>): Promise<void> {
     checkSignal(signal); recordWaitObservation(observation, { point: "setup", stage: "signal-checked" });
     this.assertRoot(); recordWaitObservation(observation, { point: "setup", stage: "root-checked" });
     const initialMonotonic = performance.now(); const initialWall = Date.now(); const remaining = this.remaining(profile === "quietElapsed" ? quietElapsedPlan.hold : 15_000, initialWall);
     recordWaitObservation(observation, { point: "setup", stage: "prechecked" });
-    return new Promise((resolve, reject) => {
-      const progress = createScriptedPredicateWait({ remaining, controlDeadline: this.deadline, initialMonotonic, predicate: check, signal, resolve, reject, observation });
+    const controlDeadline = this.deadline;
+    const pending = new Promise<void>((resolve, reject) => {
+      const progress = createScriptedPredicateWait({ remaining, controlDeadline, initialMonotonic, predicate: check, signal, resolve, reject, observation });
       try {
         const timer = setInterval(() => {
           if (!progress.isClaimed()) progress.inspect("poll", { monotonic: performance.now(), wall: Date.now() });
@@ -1230,6 +1263,13 @@ export class ScriptedControl {
         recordWaitObservation(observation, { point: "setup", stage: "listening" });
         progress.inspect("initial", { monotonic: performance.now(), wall: Date.now() });
       } catch (error) { progress.setupFailed(error); } // Cancel every allocated slot; preserve original setup cause.
+    });
+    if (!failureTuple || profile !== "standard") return pending;
+    return pending.catch(original => {
+      let failureWall: number; let failureMonotonic: number;
+      try { failureWall = Date.now(); failureMonotonic = performance.now(); } catch { throw original; }
+      throw scriptedWaitFailureContext(original, { ...failureTuple, allocationMode: "standard-min15000-global", capturedR: remaining,
+        initialGlobalRemaining: controlDeadline - initialWall, controlDeadline, initialWall, initialMonotonic, failureWall, failureMonotonic });
     });
   }
 }

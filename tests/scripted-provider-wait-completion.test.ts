@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createScriptedWaitCompletion, createScriptedPredicateWait, scriptedWaitObservation as observation, type ScriptedWaitCompletion } from "./fixtures/scriptedProviderControl.js";
+import { createScriptedWaitCompletion, createScriptedPredicateWait, scriptedWaitFailureContext, type ScriptedWaitFailureContext, scriptedWaitObservation as observation, type ScriptedWaitCompletion } from "./fixtures/scriptedProviderControl.js";
 
 type Cleanup = { clearTimer: () => void; closeWatcher: () => void; removeAbortListener: () => void };
 function completion(overrides: Partial<Cleanup> = {}, withSignal = true, settle?: { resolve: () => void; reject: (error: unknown) => void }) {
@@ -22,6 +22,47 @@ function expectCauses(actual: unknown, expected: readonly unknown[]): void {
   expect(actual.errors).toHaveLength(expected.length);
   expected.forEach((cause, index) => expect(actual.errors[index]).toBe(cause));
 }
+
+describe("wait failure context — explicit synthetic values, not SDK/native timing evidence", () => {
+  const context: ScriptedWaitFailureContext = Object.freeze({ sessionId: "11111111-1111-4111-8111-111111111111", request: 4, marker: "done", allocationMode: "standard-min15000-global",
+    capturedR: 15_000, initialGlobalRemaining: 29_000, controlDeadline: 35_000, initialWall: 6_000, initialMonotonic: 1_250.5, failureWall: 21_003, failureMonotonic: 16_253.75 });
+  it("retains supplied tuple and captured clocks/R in bounded ASCII and keeps the original failure", () => {
+    const primary = new Error("original"); const wrapped = scriptedWaitFailureContext(primary, context);
+    expect(wrapped).toBeInstanceOf(AggregateError);
+    if (!(wrapped instanceof AggregateError)) throw new Error("Missing diagnostic wrapper");
+    expectCauses(wrapped, [primary]); expect(wrapped.cause).toBe(primary);
+    expect(wrapped.message.length).toBeLessThan(4096); expect(/[^\x20-\x7e]/.test(wrapped.message)).toBe(false);
+    const decoded = JSON.parse(wrapped.message.slice("[scripted-wait-failure-context] ".length)); expect(decoded).toEqual(context);
+  });
+  it("preserves recursive first cause and EVERY original ordered cleanup/secondary failure", () => {
+    const root = new Error("first cause"); const primary = new Error("primary", { cause: root }); const timer = new Error("timer"); const listener = new Error("listener");
+    const original = new AggregateError([primary, timer, listener], "original aggregate");
+    const wrapped = scriptedWaitFailureContext(original, context);
+    expectCauses(wrapped, [original]); expectCauses(original, [primary, timer, listener]);
+    if (!(wrapped instanceof AggregateError)) throw new Error("Missing diagnostic wrapper");
+    expect(wrapped.cause).toBe(root); expect(primary.cause).toBe(root); expect(Object.hasOwn(original, "cause")).toBe(false);
+  });
+  it("falls back to the identical original on invalid context, injection, overflow or diagnostic lookup failure", () => {
+    const primary = new Error("original");
+    for (const invalid of [{ ...context, sessionId: "bad\nsecret" }, { ...context, sessionId: "x".repeat(5000) }, { ...context, request: 2 }, { ...context, marker: "input" }, { ...context, allocationMode: "extend" },
+      { ...context, capturedR: 15_001 }, { ...context, capturedR: NaN }, { ...context, initialGlobalRemaining: 14_999 }, { ...context, failureWall: Infinity }, { ...context, initialWall: Number.MAX_VALUE }]) {
+      expect(scriptedWaitFailureContext(primary, invalid as ScriptedWaitFailureContext)).toBe(primary);
+    }
+    const bad = Object.defineProperty({ ...context }, "failureWall", { get() { throw new Error("synthetic diagnostic getter"); } });
+    expect(scriptedWaitFailureContext(primary, bad)).toBe(primary);
+    const causeGetter = Object.defineProperty(new Error("original getter"), "cause", { get() { throw new Error("must not invoke"); } });
+    expect(scriptedWaitFailureContext(causeGetter, context)).toBe(causeGetter);
+  });
+  it("zero remaining expires before any predicate and diagnostic formatting cannot extend it", () => {
+    const predicate = vi.fn(() => true); const resolve = vi.fn(); const reject = vi.fn();
+    const progress = createScriptedPredicateWait({ remaining: 0, controlDeadline: 1_000, initialMonotonic: 10, predicate, resolve, reject });
+    progress.inspect("initial", { monotonic: 10, wall: 1_000 });
+    expect(predicate).not.toHaveBeenCalled(); expect(resolve).not.toHaveBeenCalled(); expect(reject).toHaveBeenCalledTimes(1);
+    const primary = reject.mock.calls[0]?.[0]; const wrapped = scriptedWaitFailureContext(primary, { ...context, capturedR: 0, initialGlobalRemaining: 0, controlDeadline: 1_000, initialWall: 1_000, initialMonotonic: 10, failureWall: 1_001, failureMonotonic: 11 });
+    expectCauses(wrapped, [primary]); progress.inspect("poll", { monotonic: 20, wall: 1_010 });
+    expect(predicate).not.toHaveBeenCalled(); expect(reject).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("canonical scripted wait completion — pure synthetic cleanup faults, not native failure evidence", () => {
   it("cleans in order before resolving exactly once", async () => {
