@@ -20,6 +20,8 @@ import { nativeToolPaths, type NativeToolKind } from "../../fixtures/scriptedPro
 
 export type LegacyBrowserSettings = "stop" | "markdown" | "reset-only" | "quotes" | "attachment-preview" | "session-defaults" | "visual";
 
+interface NativeCompactionBrowserErrorObservation { receivedAt: number; name: string; message: string; stack?: string }
+
 export interface NativeSubmitFailureObservation {
   observedResponses: number;
   responses: Array<{ pathname: string; status: number; method: string; requestPayload?: string | null; responseText?: string }>;
@@ -119,13 +121,22 @@ export class ScriptedProviderPage {
     } };
   }
   static async prepareCompaction(app: ScriptedProviderHostApp, page: Page, scenario: CompactionScenario): Promise<{
-    readonly binding: Binding; readonly older?: Binding; seedVisual(newResponse: unknown): Promise<void>; tokensBefore(): number; startSummary(): void; observedEvents(): readonly Record<string, unknown>[]; observedRuntimeFrames(): readonly { receivedAt: number; wire: Record<string, unknown> }[]; drainAndVerify(): Promise<void>;
+    readonly binding: Binding; readonly older?: Binding; seedVisual(newResponse: unknown): Promise<void>; tokensBefore(): number; startSummary(): void; observedEvents(): readonly Record<string, unknown>[]; observedRuntimeFrames(): readonly { receivedAt: number; wire: Record<string, unknown> }[]; observedBrowserErrors(): readonly NativeCompactionBrowserErrorObservation[]; drainAndVerify(): Promise<void>;
   }> {
     const events: Record<string, unknown>[] = []; const failures: unknown[] = []; let active: Binding;
     const runtimeFrames: { receivedAt: number; wire: Record<string, unknown> }[] = [];
+    const browserErrors: NativeCompactionBrowserErrorObservation[] = [];
     const owner = await this.openWith(app, page, scenario === "compactionVisual" ? "visual" : scenario === "compactionSummary" ? "markdown" : "reset-only", async () => {
       const prepared = await app.prepareCompactionHistory(scenario); active = prepared.binding;
       return { ...prepared, ...(scenario === "compactionVisual" ? { ownsAdditionalSession: (id: string) => app.isVisualOwnedSession(prepared.binding, id) } : {}), beforeNavigate: async () => {
+        if (scenario === "compactionAnimation") page.on("pageerror", error => {
+          if (browserErrors.length >= 8) { if (failures.length < 8) failures.push(new Error("Native animation browser error observation count bound")); return; }
+          if ([error.name, error.message, error.stack ?? ""].some(text => text.length > 131072 || Buffer.byteLength(text) > 131072)) {
+            if (failures.length < 8) failures.push(new Error("Native animation browser error observation value bound")); return;
+          }
+          browserErrors.push({ receivedAt: Date.now(), name: error.name, message: error.message, stack: error.stack });
+          if (failures.length < 8) failures.push(error);
+        });
         page.on("websocket", socket => {
           const url = new URL(socket.url()); if (url.origin.replace(/^ws/, "http") !== app.listenerReceipt.origin || url.pathname !== "/ws") return;
           socket.on("framereceived", frame => {
@@ -133,7 +144,7 @@ export class ScriptedProviderPage {
               const text = typeof frame.payload === "string" ? frame.payload : frame.payload.toString("utf8");
               if (text.length > 131072 || Buffer.byteLength(text) > 131072) throw new Error("Native summary frame bound");
               const wire = record(JSON.parse(text));
-              if (["hello", "state_changed", "session_runtime_changed", "session_stats_changed", "agent_event"].includes(String(wire.type))) {
+              if (scenario === "compactionAnimation" && ["hello", "state_changed", "session_runtime_changed", "session_stats_changed", "agent_event"].includes(String(wire.type))) {
                 if (runtimeFrames.length >= 64) throw new Error("Native summary diagnostic observation count bound");
                 runtimeFrames.push({ receivedAt: Date.now(), wire }); // Observer time, never an SDK timestamp.
               }
@@ -152,6 +163,7 @@ export class ScriptedProviderPage {
       tokensBefore: () => app.compactionTokensBefore(active), startSummary: () => app.startBranchSummary(active),
       observedEvents: () => [...events], // Existing passive records only; never emit or query SDK state.
       observedRuntimeFrames: () => [...runtimeFrames],
+      observedBrowserErrors: () => [...browserErrors],
       drainAndVerify: async () => {
         const errors = [...failures, ...owner.failures];
         try { await app.compactionDrain(active, events); } catch (error) { errors.push(error); }
