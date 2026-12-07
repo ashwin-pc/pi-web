@@ -2,6 +2,7 @@ import { expect, test } from "./helpers/scriptedProviderTest.js";
 import { ScriptedProviderPage } from "./helpers/scriptedProviderPage.js";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
 import type { Page } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
 
 type App = Parameters<typeof ScriptedProviderPage.prepareNativeTools>[0];
 type Fixture = Awaited<ReturnType<typeof ScriptedProviderPage.prepareNativeTools>>;
@@ -102,7 +103,29 @@ test("base-6f27ef213c85 visual:389-399 focused native tool activity", async ({ s
   test.skip(testInfo.project.name === "tablet", "Website captures use desktop and mobile");
   await prepareNeutralWorkspace(app, page, testInfo.project.name, fixture);
   await sendPrompt(page, "Inspect the research brief with the read tool.");
-  await expect(page.locator(".toolCard.toolCard--success")).toBeVisible();
+  try {
+    await expect(page.locator(".toolCard.toolCard--success")).toBeVisible();
+  } catch (originalError) {
+    const errors: unknown[] = [originalError];
+    let observation: Awaited<ReturnType<Fixture["observeSubmitFailure"]>> | undefined;
+    try {
+      observation = await fixture.observeSubmitFailure();
+      errors.push(...observation.errors);
+    } catch (error) { errors.push(error); }
+    try {
+      const path = testInfo.outputPath("sdk-native-submit-observation.json");
+      await writeFile(path, JSON.stringify({
+        starterSessionId: fixture.binding.sessionId,
+        observedResponses: observation?.observedResponses ?? null,
+        responses: observation?.responses ?? [],
+        observationErrors: errors.slice(1).map(error => error instanceof Error
+          ? { name: error.name, message: error.message } : { value: String(error) }),
+      }, null, 2), { mode: 0o600, flag: "wx" });
+      await testInfo.attach("sdk-native-submit-observation", { path, contentType: "application/json" });
+    } catch (error) { errors.push(error); }
+    if (errors.length === 1) throw originalError;
+    throw new AggregateError(errors, "Original native read success oracle failed; supplemental submit observation also failed", { cause: originalError });
+  }
   await expect(page.locator("#stopButton")).toBeHidden();
   await sendPrompt(page, "Show progress while checking the final evidence file.");
   // Approved replacement: genuine native running state/timer, not fabricated partial output.

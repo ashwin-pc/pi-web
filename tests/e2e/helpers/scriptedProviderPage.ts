@@ -20,6 +20,12 @@ import { nativeToolPaths, type NativeToolKind } from "../../fixtures/scriptedPro
 
 export type LegacyBrowserSettings = "stop" | "markdown" | "reset-only" | "quotes" | "attachment-preview" | "session-defaults" | "visual";
 
+export interface NativeSubmitFailureObservation {
+  observedResponses: number;
+  responses: Array<{ pathname: string; status: number; method: string; requestPayload?: string | null; responseText?: string }>;
+  errors: unknown[];
+}
+
 interface ReportReceiveRow {
   index: number; resource: ReportFamilyResource; status: number;
   mime: "markdown" | "html" | "other" | "missing"; get: boolean;
@@ -585,10 +591,12 @@ export class ScriptedProviderPage {
 
   static async prepareNativeTools(app: ScriptedProviderHostApp, page: Page, kind: NativeToolKind): Promise<{
     binding: Binding; older?: Binding; release?: Binding; git?: Binding;
-    readPath: string; editPath: string; drainAndVerify(): Promise<void>;
+    readPath: string; editPath: string; observeSubmitFailure(): Promise<NativeSubmitFailureObservation>; drainAndVerify(): Promise<void>;
   }> {
     const visual = kind === "visualTool" || kind === "hero" || kind === "diffReview";
     const responses: Response[] = [];
+    const promptResponses: Response[] = [];
+    let observedPromptResponses = 0;
     const failures: unknown[] = [];
     let release: Binding | undefined, git: Binding | undefined;
     const owner = await this.openWith(app, page, visual ? "visual" : kind === "activity" ? "reset-only" : "markdown", async () => {
@@ -599,6 +607,12 @@ export class ScriptedProviderPage {
         beforeNavigate: async () => {
           page.on("response", response => {
             const url = new URL(response.url());
+            if (visual && url.origin === app.listenerReceipt.origin && url.pathname === "/api/prompt" && response.request().method() === "POST") {
+              observedPromptResponses += 1;
+              if (observedPromptResponses === 3) failures.push(new Error("Native submit observation response bound exceeded"));
+              if (promptResponses.length < 2) promptResponses.push(response); // Handles only, never pre-oracle body reads.
+              return;
+            }
             if (url.origin !== app.listenerReceipt.origin || url.pathname !== "/api/sessions/new" || response.request().method() !== "POST") return;
             if (!visual || !response.ok() || responses.length >= 1) { failures.push(new Error("Native tools actual New response status/count refused")); return; }
             responses.push(response); // Original helpers own the wait/actions; join only post-oracle.
@@ -608,6 +622,32 @@ export class ScriptedProviderPage {
     }, false);
     return { binding: owner.binding, older: owner.older, release, git,
       readPath: nativeToolPaths.read, editPath: nativeToolPaths.edit,
+      observeSubmitFailure: async () => {
+        // Failure-only caller: inspect only responses already observed from the
+        // original requests. Zero responses does not prove no request was sent.
+        const captured = [...promptResponses];
+        const result: NativeSubmitFailureObservation = { observedResponses: observedPromptResponses, responses: [], errors: [] };
+        if (observedPromptResponses > 2) result.errors.push(new Error("Native submit observation response bound exceeded"));
+        const bounded = (value: string, field: string) => {
+          if (value.length > 131072 || Buffer.byteLength(value, "utf8") > 131072)
+            throw new Error(`Native submit observation ${field} exceeds UTF16/UTF8 bound`);
+          return value;
+        };
+        for (const response of captured) {
+          const request = response.request();
+          const row: NativeSubmitFailureObservation["responses"][number] = {
+            pathname: new URL(response.url()).pathname, status: response.status(), method: request.method(),
+          };
+          result.responses.push(row);
+          try {
+            const payload = request.postData();
+            row.requestPayload = payload === null ? null : bounded(payload, "request payload");
+          } catch (error) { result.errors.push(error); }
+          try { row.responseText = bounded(await response.text(), "response body"); }
+          catch (error) { result.errors.push(error); }
+        }
+        return result;
+      },
       drainAndVerify: async () => {
         const check = () => {
           const errors = [...owner.failures, ...failures];

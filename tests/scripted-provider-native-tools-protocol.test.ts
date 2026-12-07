@@ -1,6 +1,10 @@
 import { describe, it, expect } from "vitest";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
-import { plans, isClosedCommandScenario, inputForRequest, maximumRequests, requestOrdinalForScenario } from "./fixtures/scriptedProviderControl.js";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { observeNativeInputRefusal } from "./fixtures/scripted-model-provider.js";
+import { ScriptedControl, nativeInputRefusalMarkers, type Marker, type NativeInputRefusalMarker, plans, isClosedCommandScenario, inputForRequest, maximumRequests, requestOrdinalForScenario } from "./fixtures/scriptedProviderControl.js";
 import { nativeToolPlans, nativeToolPaths, nativeToolScenario, nativeToolInput, nativeToolCalls, nativeToolContent, nativeToolDelay, nativeToolNeedsNew, nativeToolFileModeAllowed, assertNativeToolCall, assertNativeToolLoadout, assertNativeToolContext, assertNativeToolResult, assertNativeNew, nativeReadText, nativeCssBefore, nativeCssAfter, type NativeNewPlan } from "./fixtures/scriptedProviderNativeTools.js";
 import type { SessionDefaultsStartup } from "./fixtures/scriptedProviderSessionDefaults.js";
 import { entryRole } from "../server/session/projection.js";
@@ -15,6 +19,36 @@ const readInfo = { name: "read", sourceInfo: { source: "builtin", path: "<builti
 const editInfo = { name: "edit", sourceInfo: { source: "builtin", path: "<builtin:edit>" }, parameters: { type: "object", properties: { path: { type: "string" }, edits: { type: "array", items: { type: "object", properties: { oldText: { type: "string" }, newText: { type: "string" } }, required: ["oldText", "newText"] } } }, required: ["path", "edits"] } };
 
 describe("native tools finite protocol policy (rootless)", () => {
+  it("records one closed fixture-refusal code without SDK input/model admission (rootless schema only)", () => {
+    const parent = realpathSync(mkdtempSync(join(tmpdir(), "native-refusal-policy-")));
+    try {
+      const control = ScriptedControl.create(parent); control.bind(id, "nativeVisualTool");
+      expect(nativeInputRefusalMarkers).toHaveLength(18);
+      expect(new Set(nativeInputRefusalMarkers).size).toBe(18);
+      for (const code of nativeInputRefusalMarkers) expect(code.startsWith("native-input-refused-")).toBe(true);
+      observeNativeInputRefusal(control, id, "native-input-refused-source");
+      expect(control.has(id, 1, "native-input-refused-source")).toBe(true);
+      observeNativeInputRefusal(control, id, "native-input-refused-name");
+      expect(control.has(id, 1, "native-input-refused-name")).toBe(false);
+      expect(control.has(id, 2, "native-input-refused-source")).toBe(false);
+      for (const marker of ["input", "request", "context", "done", "sdk-tool-start", "sdk-tool-end"] as const) expect(control.has(id, 1, marker)).toBe(false);
+      expect(control.attempts()).toEqual([]); // Actual fixture counters only; no SDK callback/session/history was invoked.
+    } finally { rmSync(parent, { recursive: true, force: true }); }
+  });
+  it("refuses foreign/unknown diagnostic schema and unknown/non-native fixture bindings (rootless only)", () => {
+    const parent = realpathSync(mkdtempSync(join(tmpdir(), "native-refusal-scope-")));
+    try {
+      const control = ScriptedControl.create(parent); control.bind(id, "nativeTool"); control.bind(child, "routingOlder", "older");
+      observeNativeInputRefusal(control, child, "native-input-refused-model");
+      expect(control.has(child, 1, "native-input-refused-model")).toBe(false);
+      observeNativeInputRefusal(control, id, "native-input-refused-secret" as NativeInputRefusalMarker);
+      expect(nativeInputRefusalMarkers.some(code => control.has(id, 1, code))).toBe(false);
+      expect(() => control.mark(id, 1, "native-input-refused-secret" as Marker)).toThrow();
+      expect(() => observeNativeInputRefusal(control, "33333333-3333-4333-8333-333333333333", "native-input-refused-model")).not.toThrow();
+      expect(() => observeNativeInputRefusal(control, "not-a-session", "native-input-refused-model")).not.toThrow();
+      expect(control.has(id, 1, "input")).toBe(false); expect(control.attempts()).toEqual([]);
+    } finally { rmSync(parent, { recursive: true, force: true }); }
+  });
   it("retains the existing one-callback older routing setup policy (not SDK execution proof)", () => {
     expect(inputForRequest("routingOlder", 1)).toBe("Review the mobile composer layout");
     expect(plans.routingOlder.final).toBe("Older routing setup complete.");
