@@ -24,12 +24,26 @@ interface NativeCompactionBrowserErrorObservation { receivedAt: number; name: st
 
 interface NativeCompactionHttpRow {
   method: string; pathname: string; status: number; querySessionId: string | null;
-  requestStartedAtBrowserEpoch?: number; responseObservedAtNodeEpoch: number;
+  requestStartedAtBrowserEpoch?: number; responseObservedAtNodeEpoch: number; cachedBodyReadObservedAtNodeEpoch?: number;
   requestPayload?: string | null; responseText?: string; bodyState: "resolved" | "rejected";
 }
 export interface NativeCompactionHttpObservation {
   readonly observedResponses: number; readonly overflow: boolean;
   readonly rows: readonly Readonly<NativeCompactionHttpRow>[]; readonly errors: readonly unknown[];
+}
+
+interface NativeCompactionDomRow {
+  kind: "initial" | "mutation"; order: number; batch: number; batchIndex: number;
+  oldValue: string | null; currentClassAtCallback: string | null;
+  browserDateNow: number; browserPerformanceNow: number; browserTimeOrigin: number; urlSessionId: string | null;
+}
+interface NativeCompactionDomTrace {
+  version: 1; installed: boolean; unavailable: boolean; overflow: boolean; invalid: boolean; pagehide: boolean;
+  rows: NativeCompactionDomRow[];
+}
+export interface NativeCompactionDomObservation {
+  readonly available: boolean; readonly trace?: Readonly<Omit<NativeCompactionDomTrace, "rows">> & { readonly rows: readonly Readonly<NativeCompactionDomRow>[] };
+  readonly errors: readonly unknown[];
 }
 
 export interface NativeSubmitFailureObservation {
@@ -131,7 +145,7 @@ export class ScriptedProviderPage {
     } };
   }
   static async prepareCompaction(app: ScriptedProviderHostApp, page: Page, scenario: CompactionScenario): Promise<{
-    readonly binding: Binding; readonly older?: Binding; seedVisual(newResponse: unknown): Promise<void>; tokensBefore(): number; startSummary(): void; observedEvents(): readonly Record<string, unknown>[]; observedRuntimeFrames(): readonly { receivedAt: number; wire: Record<string, unknown> }[]; observedBrowserErrors(): readonly NativeCompactionBrowserErrorObservation[]; observeHttpFailure(): Promise<NativeCompactionHttpObservation>; drainAndVerify(): Promise<void>;
+    readonly binding: Binding; readonly older?: Binding; seedVisual(newResponse: unknown): Promise<void>; tokensBefore(): number; startSummary(): void; observedEvents(): readonly Record<string, unknown>[]; observedRuntimeFrames(): readonly { receivedAt: number; wire: Record<string, unknown> }[]; observedBrowserErrors(): readonly NativeCompactionBrowserErrorObservation[]; observeHttpFailure(): Promise<NativeCompactionHttpObservation>; observeDomTrace(): Promise<NativeCompactionDomObservation>; drainAndVerify(): Promise<void>;
   }> {
     const events: Record<string, unknown>[] = []; const failures: unknown[] = []; let active: Binding;
     const runtimeFrames: { receivedAt: number; wire: Record<string, unknown> }[] = [];
@@ -140,9 +154,74 @@ export class ScriptedProviderPage {
     const httpRecords: Array<{ row: Omit<NativeCompactionHttpRow, "responseText" | "bodyState">; body: Promise<HttpBody> }> = [];
     const httpErrors: unknown[] = [];
     let httpObserved = 0, httpOverflow = false;
+    let domObservation: Promise<NativeCompactionDomObservation> | undefined;
+    const observeDomTrace = () => {
+      if (scenario !== "compactionAnimation") return Promise.reject(new Error("DOM trace is scoped to animation only"));
+      return domObservation ??= page.evaluate(() => {
+        const value = (globalThis as typeof globalThis & {
+          __piw_sdk_compaction_class_trace_66c5ac44?: NativeCompactionDomTrace;
+        }).__piw_sdk_compaction_class_trace_66c5ac44;
+        if (!value) return undefined;
+        return { version: value.version, installed: value.installed, unavailable: value.unavailable,
+          overflow: value.overflow, invalid: value.invalid, pagehide: value.pagehide, rows: value.rows.map(row => ({ ...row })) };
+      }).then(trace => {
+        const errors: unknown[] = [];
+        if (!trace) return { available: false, errors: [new Error("Animation own DOM trace unavailable")] };
+        if (trace.version !== 1 || !trace.installed || trace.unavailable || trace.overflow || trace.invalid)
+          errors.push(new Error("Animation own DOM observer not installed/unavailable/overflow/invalid"));
+        const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+        if (trace.rows.length < 1 || trace.rows.length > 64 || trace.rows[0]?.kind !== "initial"
+          || trace.rows.some((row, index) => row.order !== index || row.kind !== (index === 0 ? "initial" : "mutation")
+            || !Number.isSafeInteger(row.batch) || row.batch < 0 || !Number.isSafeInteger(row.batchIndex) || row.batchIndex < 0
+            || [row.browserDateNow, row.browserPerformanceNow, row.browserTimeOrigin].some(clock => !Number.isFinite(clock))
+            || (row.urlSessionId !== null && !uuid.test(row.urlSessionId))
+            || [row.oldValue, row.currentClassAtCallback].some(text => text !== null
+              && (typeof text !== "string" || text.length > 4096 || Buffer.byteLength(text, "utf8") > 4096))))
+          errors.push(new Error("Animation own DOM trace shape/value bound invalid"));
+        return { available: true, trace, errors };
+      });
+    };
     const owner = await this.openWith(app, page, scenario === "compactionVisual" ? "visual" : scenario === "compactionSummary" ? "markdown" : "reset-only", async () => {
       const prepared = await app.prepareCompactionHistory(scenario); active = prepared.binding;
       return { ...prepared, ...(scenario === "compactionVisual" ? { ownsAdditionalSession: (id: string) => app.isVisualOwnedSession(prepared.binding, id) } : {}), beforeNavigate: async () => {
+        if (scenario === "compactionAnimation") await page.addInitScript(() => {
+          if (window !== window.top) return;
+          const trace: NativeCompactionDomTrace = { version: 1, installed: false, unavailable: false,
+            overflow: false, invalid: false, pagehide: false, rows: [] };
+          Object.defineProperty(globalThis, "__piw_sdk_compaction_class_trace_66c5ac44", { value: trace });
+          let observer: MutationObserver | undefined;
+          let batch = 0;
+          const encoder = new TextEncoder();
+          const append = (kind: "initial" | "mutation", oldValue: string | null, currentClassAtCallback: string | null, batchIndex: number) => {
+            if (trace.rows.length >= 64) { trace.overflow = true; observer?.disconnect(); return; }
+            const urlSessionId = new URL(location.href).searchParams.get("sessionId");
+            if ((urlSessionId !== null && !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(urlSessionId))
+              || [oldValue, currentClassAtCallback].some(text => text !== null && (text.length > 4096 || encoder.encode(text).length > 4096))) {
+              trace.invalid = true; observer?.disconnect(); return;
+            }
+            trace.rows.push({ kind, order: trace.rows.length, batch, batchIndex, oldValue, currentClassAtCallback,
+              browserDateNow: Date.now(), browserPerformanceNow: performance.now(), browserTimeOrigin: performance.timeOrigin, urlSessionId });
+          };
+          document.addEventListener("DOMContentLoaded", () => {
+            const target = document.getElementById("contextMeter");
+            if (!target) { trace.unavailable = true; return; }
+            observer = new MutationObserver(records => {
+              batch += 1;
+              for (let index = 0; index < records.length; index++) {
+                const mutation = records[index]!;
+                if (mutation.target !== target || mutation.type !== "attributes" || mutation.attributeName !== "class") {
+                  trace.invalid = true; observer?.disconnect(); return;
+                }
+                append("mutation", mutation.oldValue, target.getAttribute("class"), index);
+                if (trace.overflow || trace.invalid) return;
+              }
+            });
+            observer.observe(target, { attributes: true, attributeFilter: ["class"], attributeOldValue: true });
+            trace.installed = true;
+            append("initial", null, target.getAttribute("class"), 0);
+          }, { once: true });
+          addEventListener("pagehide", () => { observer?.disconnect(); trace.pagehide = true; }, { once: true });
+        });
         if (scenario === "compactionAnimation") page.on("pageerror", error => {
           if (browserErrors.length >= 8) { if (failures.length < 8) failures.push(new Error("Native animation browser error observation count bound")); return; }
           if ([error.name, error.message, error.stack ?? ""].some(text => text.length > 131072 || Buffer.byteLength(text) > 131072)) {
@@ -185,14 +264,17 @@ export class ScriptedProviderPage {
             // Start only a cached read of this original response. Both handlers
             // are attached now; no body await or extra HTTP request in the UI flow.
             body = response.text().then(text => {
+              row.cachedBodyReadObservedAtNodeEpoch = Date.now(); // Node cached-body callback, NOT application JSON/apply time.
               const bytes = Buffer.byteLength(text, "utf8");
               if (text.length > 131072 || bytes > 131072 || text.length + requestUnits > 131072 || bytes + requestBytes > 131072)
                 throw new Error("Animation existing HTTP response/record content bound exceeded");
               return text;
             }).then<HttpBody, HttpBody>(text => ({ ok: true, text }), error => {
+              row.cachedBodyReadObservedAtNodeEpoch ??= Date.now();
               httpErrors.push(error); return { ok: false };
             });
           } catch (error) {
+            row.cachedBodyReadObservedAtNodeEpoch = Date.now();
             httpErrors.push(error); body = Promise.resolve<HttpBody>({ ok: false });
           }
           httpRecords.push({ row, body });
@@ -224,6 +306,7 @@ export class ScriptedProviderPage {
       observedEvents: () => [...events], // Existing passive records only; never emit or query SDK state.
       observedRuntimeFrames: () => [...runtimeFrames],
       observedBrowserErrors: () => [...browserErrors],
+      observeDomTrace,
       observeHttpFailure: async () => {
         const rows: NativeCompactionHttpRow[] = [];
         for (let index = 0; index < httpRecords.length; index++) {
@@ -236,9 +319,12 @@ export class ScriptedProviderPage {
       drainAndVerify: async () => {
         const errors = [...failures, ...owner.failures];
         try { await app.compactionDrain(active, events); } catch (error) { errors.push(error); }
-        // No diagnostic await on success; known passive failures/overflow remain
-        // failures at the existing normal post-oracle drain checkpoint.
-        if (scenario === "compactionAnimation") errors.push(...httpErrors);
+        // HTTP bodies are not awaited on success. Read only our DOM trace once
+        // after the original oracle; passive failures/overflow remain failures.
+        if (scenario === "compactionAnimation") {
+          errors.push(...httpErrors);
+          try { errors.push(...(await observeDomTrace()).errors); } catch (error) { errors.push(error); }
+        }
         if (errors.length) throw new AggregateError(errors, "Native summary browser/source verification failed", { cause: errors[0] });
       },
     };
