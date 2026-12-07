@@ -47,6 +47,12 @@ test("compaction animation follows the active pinned SDK session", async ({ page
   catch (cause) {
     const oracleFailedAt = Date.now();
     const errors: unknown[] = [cause];
+    let domObservation: Awaited<ReturnType<typeof fixture.observeDomTrace>> | undefined;
+    const domRetrievalErrors: unknown[] = [];
+    try {
+      domObservation = await fixture.observeDomTrace();
+      errors.push(...domObservation.errors);
+    } catch (error) { domRetrievalErrors.push(error); errors.push(error); }
     let existingHttp: Awaited<ReturnType<typeof fixture.observeHttpFailure>> | undefined;
     try {
       existingHttp = await fixture.observeHttpFailure();
@@ -58,7 +64,7 @@ test("compaction animation follows the active pinned SDK session", async ({ page
       const body = await abortResponse.text();
       if (body.length > 131072 || Buffer.byteLength(body) > 131072) throw new Error("Existing abort response observation bound");
       const path = testInfo.outputPath("sdk-compaction-abort-observation.json");
-      await writeFile(path, JSON.stringify({ sessionId: fixture.binding.sessionId, abortStatus: abortResponse.status(), abortBody: body, oracleStartedAt, oracleFailedAt, observedPageUrl: page.url(), events: fixture.observedEvents(), runtimeFrames: fixture.observedRuntimeFrames(), browserErrors: fixture.observedBrowserErrors(), existingHttp: existingHttp ? { ...existingHttp, errors: existingHttp.errors.map(error => error instanceof Error ? { name: error.name, message: error.message } : { value: String(error) }) } : undefined }), { flag: "wx", mode: 0o600 });
+      await writeFile(path, JSON.stringify({ sessionId: fixture.binding.sessionId, abortStatus: abortResponse.status(), abortBody: body, oracleStartedAt, oracleFailedAt, observedPageUrl: page.url(), events: fixture.observedEvents(), runtimeFrames: fixture.observedRuntimeFrames(), browserErrors: fixture.observedBrowserErrors(), domObservation: domObservation ? { ...domObservation, errors: domObservation.errors.map(error => error instanceof Error ? { name: error.name, message: error.message } : { value: String(error) }) } : null, domRetrievalErrors: domRetrievalErrors.map(error => error instanceof Error ? { name: error.name, message: error.message } : { value: String(error) }), existingHttp: existingHttp ? { ...existingHttp, errors: existingHttp.errors.map(error => error instanceof Error ? { name: error.name, message: error.message } : { value: String(error) }) } : undefined }), { flag: "wx", mode: 0o600 });
       await testInfo.attach("sdk-compaction-abort-observation", { path, contentType: "application/json" });
     } catch (error) { errors.push(error); }
     throw new AggregateError(errors, "Native compaction cancel oracle and existing observations", { cause });
