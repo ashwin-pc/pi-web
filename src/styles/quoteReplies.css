@@ -8,6 +8,55 @@
   animation: quoteSelectionActionIn .14s ease-out;
 }
 .quoteSelectionToolbar[hidden] { display: none; }
+.quoteSelectionToolbar, .quoteSelectionVoiceActions { display: inline-flex; align-items: center; gap: 5px; }
+.quoteSelectionVoiceActions:empty { display: none; }
+.quoteSelectionReply.quoteSelectionDictate {
+  width: 34px;
+  padding: 0;
+  justify-content: center;
+}
+.quoteSelectionReply.quoteSelectionDictate svg {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+}
+.quoteFootnoteActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 0 4px 0 0;
+}
+.quoteFootnote.saved .quoteFootnoteActions { display: none; }
+.quoteCaptureControls { position: relative; display: flex; flex: 1; align-items: center; gap: 4px; min-width: 0; }
+.quoteCaptureControls[hidden] { display: none; }
+.quoteFootnoteActions .quoteFootnoteConfirm { margin-left: auto; }
+.quoteCaptureControls .iconButton {
+  display: grid;
+  place-items: center;
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+}
+.quoteCaptureControls .iconButton:hover { background: color-mix(in srgb, var(--accent) 9%, transparent); color: var(--text); }
+.quoteCaptureControls .iconButton:focus-visible { outline: 1px solid var(--accent); outline-offset: -2px; }
+.quoteCaptureControls .iconButton svg { width: 16px; height: 16px; }
+.quoteCaptureControls .composerCaptureButton.recording { color: #ef4444; }
+.quoteCaptureControls .composerCaptureStatus { position: static; order: -1; margin-right: 4px; font-size: 11px; }
+.quoteFootnote:has([data-capture-phase="permission"], [data-capture-phase="handoff"], [data-capture-phase="processing"]) .composerCaptureButton { display: none; }
+.quoteFootnote:has([data-capture-phase]:not([data-capture-phase="idle"])) .quoteFootnoteActions > button { display: none; }
+.quoteFootnoteEditor .composerCaptureVisual { position: absolute; top: calc(50% - 19px); left: 12px; }
+.quoteFootnoteEditor[data-capture-phase]:not([data-capture-phase="idle"]) textarea,
+.quoteFootnoteEditor[data-capture-phase]:not([data-capture-phase="idle"]) textarea::placeholder { color: transparent; caret-color: transparent; }
 .quoteSelectionToolbar::before {
   content: "";
   position: absolute;
@@ -322,6 +371,7 @@ html.quoteReplyTransition::view-transition-new(root) { animation: none; }
 
 @media (max-width: 760px) {
   .quoteSelectionReply { height: 38px; min-height: 38px; padding-right: 13px; }
+  .quoteSelectionReply.quoteSelectionDictate { width: 38px; }
   .quoteFootnote { padding: 4px 5px; }
   .quoteFootnoteEntering {
     animation:

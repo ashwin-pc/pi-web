@@ -142,8 +142,286 @@ async function expectPointerTarget(page: Page, selector: string, minimumHeight: 
   }, minimumHeight)).toEqual({ sized: true, hit: true });
 }
 
+async function selectCommentExcerpt(page: Page, excerpt = "Image attachment support") {
+  const paragraph = page.locator(".message.assistant .body p").filter({ hasText: "Image attachment support" }).first();
+  await paragraph.scrollIntoViewIfNeeded();
+  await paragraph.evaluate((element, selectedText) => {
+    const range = document.createRange();
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      if (walker.currentNode.textContent?.includes(selectedText)) break;
+    }
+    const node = walker.currentNode;
+    const start = node.textContent!.indexOf(selectedText);
+    range.setStart(node, start);
+    range.setEnd(node, start + selectedText.length);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(range);
+    element.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+  }, excerpt);
+}
+
 test.beforeEach(async ({ page }) => {
   await prepare(page);
+});
+
+async function openCaptureComment(page: Page, excerpt: string, dictate: boolean) {
+  const id = await page.locator(".quoteFootnote").count() + 1;
+  await page.locator("#prompt").blur();
+  await selectCommentExcerpt(page, excerpt);
+  await page.getByRole("button", { name: dictate ? `Record comment: ${contribution.title}` : "Reply", exact: true }).click();
+  const note = page.locator(".quoteFootnote").filter({ has: page.getByRole("textbox", { name: `Question for quote ${id}`, exact: true }) });
+  await expect(note).toBeVisible();
+  return note;
+}
+
+for (const source of ["composer", "comment"] as const) {
+  for (const target of ["inline", "selection"] as const) {
+    test(`single capture ownership: ${source} recording to comment ${target}`, async ({ page }) => {
+      let uploads = 0;
+      await page.route("**/api/web-captures?**", (route) => { uploads += 1; return fulfillUpload(route); });
+      await page.route("**/api/web-contributions/invoke", (route) => route.fulfill({
+        json: { effects: [{ type: "insert-composer-text", text: "Only the new comment" }] },
+      }));
+      await page.locator("#prompt").fill("Keep my main draft");
+      const first = source === "composer" ? page.locator("#promptForm") : await openCaptureComment(page, "Image attachment", true);
+      if (source === "composer") await startRecording(page);
+      await expect(first.locator(".composerCaptureButton")).toHaveAttribute("aria-pressed", "true");
+      const next = await openCaptureComment(page, "support", target === "selection");
+      if (target === "inline") await next.locator(".composerCaptureButton").click();
+      await expect(next.locator(".composerCaptureButton")).toHaveAttribute("aria-pressed", "true");
+      await expect(first.locator(".composerCaptureStatus")).toHaveCount(0);
+      await expect.poll(() => page.evaluate(() => (window as any).__captureHarness.tracksStopped)).toBe(1);
+      const previousDataEvents = await page.evaluate(() => (window as any).__captureHarness.dataEvents);
+      await expect.poll(() => page.evaluate(() => (window as any).__captureHarness.dataEvents)).toBeGreaterThan(previousDataEvents);
+      await next.getByRole("button", { name: "Stop Dictation" }).click();
+      await expect(next.locator("textarea")).toHaveValue("Only the new comment");
+      if (source === "comment") await expect(first.locator("textarea")).toHaveValue("");
+      await expect.poll(() => page.evaluate(() => (window as any).__captureHarness.tracksStopped)).toBe(2);
+      expect(uploads).toBe(1);
+      await expect(page.locator("#prompt")).toHaveValue("Keep my main draft");
+    });
+  }
+
+  test(`single capture ownership: ${source} permission wait is superseded`, async ({ page }) => {
+    await page.locator("#prompt").fill("Keep my main draft");
+    await page.evaluate(() => (window as any).__captureHarness.setPermissionMode("pending"));
+    const first = source === "composer" ? page.locator("#promptForm") : await openCaptureComment(page, "Image", true);
+    if (source === "composer") await first.locator(".composerCaptureButton").click();
+    await expect(first.locator(".composerCaptureStatus")).toHaveText("Microphone…");
+    await page.evaluate(() => (window as any).__captureHarness.setPermissionMode("immediate"));
+    const next = await openCaptureComment(page, "attachment", true);
+    await expect(next.locator(".composerCaptureButton")).toHaveAttribute("aria-pressed", "true");
+    await page.evaluate(() => (window as any).__captureHarness.resolvePermission());
+    await expect.poll(() => page.evaluate(() => (window as any).__captureHarness.tracksStopped)).toBe(1);
+    await expect(first.locator(".composerCaptureStatus")).toHaveCount(0);
+    await expect(next.locator(".composerCaptureButton")).toHaveAttribute("aria-pressed", "true");
+    // Releasing the stale permission must not release the newer owner's lease.
+    await openCaptureComment(page, "support", true);
+    await expect(next.locator(".composerCaptureStatus")).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => (window as any).__captureHarness.tracksStopped)).toBe(2);
+    await expect(page.locator("#prompt")).toHaveValue("Keep my main draft");
+  });
+
+  for (const pending of ["upload", "invoke"] as const) {
+    test(`single capture ownership: ${source} late ${pending} cannot insert or release new owner`, async ({ page }) => {
+      // Deliberately ignore AbortSignal to prove stale completions are guarded,
+      // even when a transport has already delivered a response at cancellation.
+      await page.evaluate(() => {
+        const nativeFetch = window.fetch;
+        window.fetch = (input, init) => nativeFetch(input, String(input).includes("/api/web-captures?") || String(input).includes("/api/web-contributions/invoke")
+          ? { ...init, signal: undefined } : init);
+      });
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      let reached = false;
+      let completed = false;
+      let invocations = 0;
+      await page.route("**/api/web-captures?**", async (route) => {
+        if (pending === "upload") { reached = true; await gate; }
+        await fulfillUpload(route);
+        if (pending === "upload") completed = true;
+      });
+      await page.route("**/api/web-contributions/invoke", async (route) => {
+        invocations += 1;
+        if (pending === "invoke") { reached = true; await gate; }
+        await route.fulfill({ json: { effects: [{ type: "insert-composer-text", text: "Obsolete transcript" }] } });
+        completed = true;
+      });
+      await page.locator("#prompt").fill("Keep my main draft");
+      const first = source === "composer" ? page.locator("#promptForm") : await openCaptureComment(page, "Image", true);
+      if (source === "composer") await startRecording(page);
+      await page.waitForTimeout(1_100);
+      await first.getByRole("button", { name: "Stop Dictation" }).click();
+      await expect.poll(() => reached).toBe(true);
+      const next = await openCaptureComment(page, "attachment", false);
+      await next.locator(".composerCaptureButton").click();
+      await expect(next.locator(".composerCaptureButton")).toHaveAttribute("aria-pressed", "true");
+      release();
+      await expect.poll(() => completed).toBe(true);
+      await page.waitForTimeout(300);
+      await expect(page.locator("#prompt")).toHaveValue("Keep my main draft");
+      if (source === "comment") await expect(first.locator("textarea")).toHaveValue("");
+      await expect(next.locator("textarea")).toHaveValue("");
+      expect(invocations).toBe(pending === "upload" ? 0 : 1);
+      // Late finally blocks must not clear the replacement owner's identity.
+      const third = await openCaptureComment(page, "support", true);
+      await expect(next.locator(".composerCaptureStatus")).toHaveCount(0);
+      await expect(third.locator(".composerCaptureButton")).toHaveAttribute("aria-pressed", "true");
+    });
+  }
+}
+
+test("selection dictation uses descriptor icons with the same microphone fallback as inline capture", async ({ page }) => {
+  const microphone = await page.locator("#promptForm .composerCaptureButton svg").innerHTML();
+  let icon: string | undefined;
+  await page.route("**/api/state**", async (route) => {
+    const response = await route.fetch();
+    const state = await response.json();
+    state.webContributions = [{ ...contribution, icon }];
+    await route.fulfill({ response, json: state });
+  });
+  for (const value of ["star", "not-a-supported-icon", undefined]) {
+    icon = value;
+    await page.reload();
+    await expect(page.locator("#promptForm .composerCaptureButton")).toBeVisible();
+    await selectCommentExcerpt(page);
+    const selectionIcon = page.getByRole("button", { name: `Record comment: ${contribution.title}` }).locator("svg");
+    await expect(selectionIcon).toBeVisible();
+    const inlineMarkup = await page.locator("#promptForm .composerCaptureButton svg").innerHTML();
+    expect(await selectionIcon.innerHTML()).toBe(inlineMarkup);
+    if (value === "star") expect(inlineMarkup).not.toBe(microphone);
+    else expect(inlineMarkup).toBe(microphone);
+  }
+});
+
+test("selected-text dictation opens a comment and inserts only into that comment", async ({ page, hasTouch }, testInfo) => {
+  await page.route("**/api/web-captures?**", fulfillUpload);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/web-contributions/invoke", async (route) => {
+    await gate;
+    await route.fulfill({ json: { effects: [{ type: "insert-composer-text", text: "My spoken comment" }] } });
+  });
+  await page.locator("#prompt").fill("Keep my main draft");
+  await page.locator("#prompt").blur();
+  await selectCommentExcerpt(page);
+  const mic = page.getByRole("button", { name: `Record comment: ${contribution.title}` });
+  await expect(mic).toBeVisible();
+  await page.waitForTimeout(350);
+  await expect(mic).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("comment-actions.png") });
+  await mic.click();
+  const note = page.locator(".quoteFootnote.editing.open");
+  await expect(note).toBeVisible();
+  const surface = note.locator(".quoteFootnoteEditor");
+  await expect(surface).toHaveAttribute("data-capture-phase", "recording");
+  await expect(note.getByRole("button", { name: "Confirm question" })).toBeHidden();
+  await expect(note.locator("canvas")).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("comment-recording.png") });
+  await page.waitForTimeout(1_100);
+  await note.getByRole("button", { name: "Stop Dictation" }).click();
+  await expect(note.locator(".composerCaptureStatus")).toHaveText("Transcribing…");
+  await page.screenshot({ path: testInfo.outputPath("comment-transcribing.png") });
+  release();
+  await expect(note.locator("textarea")).toHaveValue("My spoken comment");
+  if (hasTouch) await expect(note.locator("textarea")).not.toBeFocused();
+  else await expect(note.locator("textarea")).toBeFocused();
+  await expect(note).not.toHaveClass(/saved/);
+  await expect(page.locator("#prompt")).toHaveValue("Keep my main draft");
+  await expect(note).toBeVisible();
+  await expect(surface).toHaveAttribute("data-capture-phase", "idle");
+  await expect(note.getByRole("button", { name: "Confirm question" })).toBeVisible();
+  if (hasTouch) await expect(note.locator("textarea")).not.toBeFocused();
+  await note.locator("textarea").click();
+  await expect(note.locator("textarea")).toBeFocused();
+  await note.locator("textarea").press("End");
+  await note.locator("textarea").pressSequentially(" with edits");
+  await expect(note.locator("textarea")).toHaveValue("My spoken comment with edits");
+  await page.screenshot({ path: testInfo.outputPath("dictated-comment.png") });
+  // Reloads must not infer confirmation merely from a non-empty transcript.
+  await page.reload();
+  const restored = page.locator(".quoteFootnote.editing.open textarea");
+  await expect(restored).toHaveValue("My spoken comment with edits");
+  await restored.fill("Still editing after reload");
+  await expect(restored).toHaveValue("Still editing after reload");
+});
+
+for (const action of ["remove", "submit", "clear", "pagehide", "visibility"] as const) {
+  test(`restored comment capture owns its lifecycle after failed session open: ${action}`, async ({ page }) => {
+    let uploads = 0;
+    await page.route("**/api/web-captures?**", route => { uploads += 1; return fulfillUpload(route); });
+    await page.route("**/api/web-contributions/invoke", route => route.fulfill({ json: { effects: [] } }));
+    await selectCommentExcerpt(page);
+    await page.getByRole("button", { name: "Reply", exact: true }).click();
+    const note = page.locator(".quoteFootnote.editing.open");
+    await note.locator("textarea").fill("Keep this restored question");
+    // Rollback retains the editor nodes but must recreate their capture owner.
+    await page.route("**/api/sessions/open", route => route.fulfill({ status: 503, body: "controlled capture navigation failure" }));
+    await page.locator("#sessionButton").click();
+    await page.locator(".sessionItem").filter({ hasText: "Older mock session" }).locator(".sessionItemNavBtn").evaluate((button: HTMLButtonElement) => button.click());
+    await expect(page.locator("#messages")).toContainText("controlled capture navigation failure");
+    await expect(page.locator("#statusTitle")).toHaveText("Current mock session");
+    await expect(note.locator(".quoteCaptureControls")).toHaveCount(1);
+    await expect(note.locator(".quoteFootnoteActions")).toHaveCount(1);
+    await expect(note.locator("textarea")).toHaveValue("Keep this restored question");
+    await note.getByRole("button", { name: contribution.title, exact: true }).click();
+    await expect(note.getByRole("button", { name: "Stop Dictation" })).toBeVisible();
+    await page.waitForTimeout(1_100);
+    await expect.poll(() => page.evaluate(() => (window as any).__captureHarness.dataEvents)).toBeGreaterThan(0);
+    // The capture surface hides ordinary actions; exercise the same retained
+    // handlers directly so teardown occurs while the microphone is still live.
+    if (action === "remove") await note.locator(".quoteFootnoteRemove").first().evaluate((button: HTMLButtonElement) => button.click());
+    else if (action === "submit") await page.locator("#promptForm").evaluate((form: HTMLFormElement) => form.requestSubmit());
+    else if (action === "clear") await page.locator("#newSessionHeaderButton").evaluate((button: HTMLButtonElement) => button.click());
+    else if (action === "pagehide") await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    else await setDocumentVisibility(page, "hidden");
+    await expect.poll(() => page.evaluate(() => (window as any).__captureHarness.tracksStopped)).toBe(1);
+    // MediaRecorder's final data/stop events are asynchronous: cancellation must
+    // reject those events rather than uploading audio after its owner is gone.
+    await page.waitForTimeout(350);
+    if (action === "visibility") {
+      await expect.poll(() => uploads).toBe(1);
+      await setDocumentVisibility(page, "visible");
+    } else expect(uploads).toBe(0);
+    if (action === "remove") await expect(page.locator(".quoteFootnote")).toHaveCount(0);
+  });
+}
+
+test("Enter in a prefilled comment cannot confirm an active capture", async ({ page }) => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/web-captures?**", fulfillUpload);
+  await page.route("**/api/web-contributions/invoke", async route => {
+    await gate;
+    await route.fulfill({ json: { effects: [{ type: "insert-composer-text", text: " spoken", placement: "end" }] } });
+  });
+  await selectCommentExcerpt(page);
+  await page.getByRole("button", { name: "Reply", exact: true }).click();
+  const note = page.locator(".quoteFootnote.editing.open");
+  const input = note.locator("textarea");
+  await input.fill("Prefilled");
+  await input.press("End");
+  await page.evaluate(() => (window as any).__captureHarness.setPermissionMode("pending"));
+  await note.getByRole("button", { name: contribution.title, exact: true }).click();
+  await expect(note.locator(".composerCaptureStatus")).toHaveText("Microphone…");
+  await input.press("Enter");
+  await expect(note).not.toHaveClass(/saved/);
+  await page.evaluate(() => (window as any).__captureHarness.resolvePermission());
+  await expect(note.getByRole("button", { name: "Stop Dictation" })).toBeVisible();
+  await input.press("Enter");
+  await expect(note.getByRole("button", { name: "Stop Dictation" })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as any).__captureHarness.tracksStopped)).toBe(0);
+  await page.waitForTimeout(1_100);
+  await note.getByRole("button", { name: "Stop Dictation" }).click();
+  await expect(note.locator(".composerCaptureStatus")).toHaveText("Transcribing…");
+  await input.press("Enter");
+  await expect(note).not.toHaveClass(/saved/);
+  release();
+  await expect(input).toHaveValue("Prefilled spoken");
+  await expect(note.locator(".quoteFootnoteEditor")).toHaveAttribute("data-capture-phase", "idle");
+  await input.press("Enter");
+  await expect(page.locator(".quoteFootnote")).toHaveClass(/saved/);
 });
 
 test("compact capture start, stop, and cancel remain genuine pointer targets", async ({ page }) => {

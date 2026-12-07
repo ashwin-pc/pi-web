@@ -1,3 +1,7 @@
+import type { ApiClient } from "../app/api.js";
+import { iconElement, isIconName } from "../app/icons.js";
+import type { ComposerCaptureDescriptor } from "../composer/composerCapture.js";
+import { createQuoteReplyCapture } from "./quoteReplyCapture.js";
 import { createQuoteReplyPositioning } from "./quoteReplyPositioning.js";
 import { readQuoteSelection, selectableBlockSelector, type PendingSelection } from "./quoteSelection.js";
 import type { AttachedImage, QuoteReplyAttachment } from "../app/types.js";
@@ -24,6 +28,7 @@ type QuoteReference = {
 };
 
 export type QuoteRepliesController = {
+  setCaptureContributions: (contributions: ComposerCaptureDescriptor[]) => void;
   hasDrafts: () => boolean;
   hasReplyableSelection: () => boolean;
   replyToSelection: () => void;
@@ -83,10 +88,15 @@ export function createQuoteReplies(options: {
   composerEl: HTMLFormElement;
   getSessionId: () => string;
   drafts: SessionDraftStore;
+  api: ApiClient;
+  onError: (message: string) => void;
   onChange: () => void;
 }): QuoteRepliesController {
   const { messagesEl, composerEl, getSessionId, drafts, onChange } = options;
   let references: QuoteReference[] = [];
+  let captureContributions: ComposerCaptureDescriptor[] = [];
+  const captures = new Map<QuoteReference, ReturnType<typeof createQuoteReplyCapture>>();
+  const editorRevisions = new WeakMap<QuoteReference, number>();
   const positioning = createQuoteReplyPositioning(messagesEl, () => references);
   let pending: PendingSelection | undefined;
   let nextId = 1;
@@ -107,6 +117,9 @@ export function createQuoteReplies(options: {
   reply.title = "Reply to selected text";
   reply.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7 4 12l5 5M4 12h9a7 7 0 0 1 7 7"/></svg><span>Reply</span>';
   toolbar.append(reply);
+  const voiceActions = document.createElement("span");
+  voiceActions.className = "quoteSelectionVoiceActions";
+  toolbar.append(voiceActions);
   document.body.append(toolbar);
 
   const summary = document.createElement("div");
@@ -128,8 +141,8 @@ export function createQuoteReplies(options: {
   }
 
   function serializedDrafts() {
-    return draftReferences().map(({ id, quote, question, sourceMessageId, startOffset, endOffset }) => ({
-      id, quote, question, sourceMessageId, startOffset, endOffset,
+    return draftReferences().map(({ id, quote, question, sourceMessageId, startOffset, endOffset, note }) => ({
+      id, quote, question, sourceMessageId, startOffset, endOffset, editing: note.classList.contains("editing"),
     }));
   }
 
@@ -295,6 +308,8 @@ export function createQuoteReplies(options: {
 
   function removeReferenceImmediately(reference: QuoteReference) {
     if (reference.submitted) return;
+    captures.get(reference)?.destroy();
+    captures.delete(reference);
     reference.mark.replaceWith(...reference.mark.childNodes);
     positioning.remove(reference);
     references = references.filter((candidate) => candidate !== reference);
@@ -308,11 +323,25 @@ export function createQuoteReplies(options: {
     input.style.height = `${input.scrollHeight}px`;
   }
 
+  function attachCapture(reference: QuoteReference) {
+    if (reference.submitted || captures.has(reference)) return;
+    const capture = createQuoteReplyCapture({
+      note: reference.note, api: options.api, getSessionId,
+      getRevision: () => editorRevisions.get(reference) || 0,
+      isEditable: () => references.includes(reference) && !reference.submitted,
+      onError: options.onError, onInsert: () => positioning.schedule(),
+    });
+    capture.setContributions(captureContributions, getSessionId());
+    captures.set(reference, capture);
+  }
+
   function bindEditor(reference: QuoteReference) {
     const { note } = reference;
     const input = note.querySelector<HTMLTextAreaElement>("textarea")!;
     input.value = reference.question;
+    attachCapture(reference);
     input.addEventListener("input", () => {
+      editorRevisions.set(reference, (editorRevisions.get(reference) || 0) + 1);
       resizeEditor(input);
       reference.question = input.value;
       schedulePersistDrafts();
@@ -329,6 +358,7 @@ export function createQuoteReplies(options: {
       if (reference.submitted) return;
       note.classList.remove("saved");
       note.classList.add("editing", "open");
+      persistDrafts();
       resizeEditor(input);
       input.focus();
       input.select();
@@ -346,6 +376,7 @@ export function createQuoteReplies(options: {
   }
 
   function saveReference(reference: QuoteReference) {
+    if (captures.get(reference)?.isActive()) return;
     if (!reference.note.querySelector<HTMLTextAreaElement>("textarea")!.value.trim()) {
       saveReferenceImmediately(reference);
       return;
@@ -354,6 +385,7 @@ export function createQuoteReplies(options: {
   }
 
   function saveReferenceImmediately(reference: QuoteReference) {
+    if (captures.get(reference)?.isActive()) return;
     const input = reference.note.querySelector<HTMLTextAreaElement>("textarea")!;
     const question = input.value.trim();
     if (!question) {
@@ -363,6 +395,7 @@ export function createQuoteReplies(options: {
       input.focus();
       return;
     }
+    captures.get(reference)?.cancel();
     reference.question = question;
     reference.pin.title = question;
     reference.note.querySelector<HTMLElement>(".quoteFootnoteQuestion")!.textContent = question;
@@ -462,7 +495,8 @@ export function createQuoteReplies(options: {
     pin.title = draft.question || "Open linked question";
 
     const note = document.createElement("div");
-    note.className = `quoteFootnote ${draft.question.trim() ? "saved" : "editing"}`;
+    const editing = draft.editing ?? !draft.question.trim();
+    note.className = `quoteFootnote ${editing ? "editing" : "saved"}${draft.editing ? " open" : ""}`;
     note.dataset.quoteReplyUi = "true";
     note.innerHTML = `<span class="quoteFootnoteNumber">${draft.id}</span><div class="quoteFootnoteBody"><div class="quoteFootnoteEditor"><textarea rows="2" aria-label="Question for quote ${draft.id}" placeholder="Question for this quote…"></textarea><button class="quoteFootnoteConfirm" type="button" aria-label="Confirm question" title="Confirm question">✓</button><button class="quoteFootnoteRemove" type="button" aria-label="Remove quote" title="Remove quote">×</button></div><div class="quoteFootnoteRead"><span class="quoteFootnoteQuestion"></span><button class="quoteFootnoteEdit" type="button" aria-label="Edit question" title="Edit question"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4l11-11-4-4L4 16v4Zm9.5-13.5 4 4"/></svg></button><button class="quoteFootnoteRemove" type="button" aria-label="Remove quote" title="Remove quote">×</button></div></div>`;
     note.querySelector<HTMLElement>(".quoteFootnoteQuestion")!.textContent = draft.question;
@@ -501,7 +535,7 @@ export function createQuoteReplies(options: {
     }
   }
 
-  function createReference(selection = pending) {
+  function createReference(selection = pending, dictate = false) {
     if (!selection) return;
     const id = nextId++;
     const mark = document.createElement("mark");
@@ -545,8 +579,9 @@ export function createQuoteReplies(options: {
     const input = bindEditor(reference);
     updateSummary();
     hideToolbar(true);
-    window.setTimeout(() => input.focus(), 30);
+    if (!dictate) window.setTimeout(() => input.focus(), 30);
     window.setTimeout(() => note.classList.remove("quoteFootnoteEntering"), 1800);
+    return reference;
   }
 
   // Artifact text and Mermaid labels arrive after the initial Markdown render.
@@ -636,6 +671,25 @@ export function createQuoteReplies(options: {
   });
 
   return {
+    setCaptureContributions(contributions) {
+      captureContributions = contributions;
+      for (const capture of captures.values()) capture.setContributions(contributions, getSessionId());
+      voiceActions.replaceChildren();
+      for (const descriptor of contributions) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "quoteSelectionReply quoteSelectionDictate";
+        button.title = `Record comment: ${descriptor.title}`;
+        button.setAttribute("aria-label", button.title);
+        button.append(iconElement(descriptor.icon && isIconName(descriptor.icon) ? descriptor.icon : "mic"));
+        button.addEventListener("click", () => {
+          const reference = createReference(pending, true);
+          if (reference) void captures.get(reference)?.start(descriptor);
+        });
+        voiceActions.append(button);
+      }
+      if (!toolbar.hidden) showSelection();
+    },
     hasReplyableSelection: () => Boolean(readQuoteSelection(messagesEl)),
     replyToSelection() {
       const selection = readQuoteSelection(messagesEl);
@@ -676,6 +730,8 @@ export function createQuoteReplies(options: {
       if (getSessionId() !== submission.sessionId) return;
       references.forEach((reference) => {
         if (!submittedIds.has(reference.id)) return;
+        captures.get(reference)?.destroy();
+        captures.delete(reference);
         reference.submitted = true;
         reference.note.classList.add("submitted", "saved");
         reference.note.classList.remove("open");
@@ -687,7 +743,10 @@ export function createQuoteReplies(options: {
       const saved = { references: [...references], pending, nextId, persisted: new Map(persistedReplies) };
       return { restore() {
         references = saved.references;
-        references.forEach(positioning.mount);
+        references.forEach((reference) => {
+          positioning.mount(reference);
+          attachCapture(reference);
+        });
         pending = saved.pending;
         nextId = saved.nextId;
         persistedReplies.clear();
@@ -704,6 +763,8 @@ export function createQuoteReplies(options: {
       // Transcript teardown only clears rendered UI. Draft deletion is reserved
       // for explicit submission/removal paths.
       drafts.flush();
+      for (const capture of captures.values()) capture.destroy();
+      captures.clear();
       references.forEach(positioning.remove);
       references = [];
       persistedReplies.clear();

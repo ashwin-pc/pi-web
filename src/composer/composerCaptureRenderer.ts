@@ -29,9 +29,9 @@ const smooth = (value: number) => { const n = clamp(value); return n * n * (3 - 
 const mix = (a: number, b: number, amount: number) => a + (b - a) * amount;
 const blank = (): Snapshot => ({ envelope: new Float32Array(POINTS + 1), energy: new Float32Array(POINTS + 1), span: HISTORY_MS, end: 0 });
 
-export function createComposerCaptureRenderer(container: HTMLElement) {
-  const composer = container.closest<HTMLElement>(".composer") || container;
-  const prompt = composer.querySelector<HTMLElement>("#prompt");
+export function createComposerCaptureRenderer(container: HTMLElement, host?: HTMLElement, editor?: HTMLElement) {
+  const composer = host || container.closest<HTMLElement>(".composer") || container;
+  const prompt = editor || composer.querySelector<HTMLElement>("#prompt");
   const canvas = document.createElement("canvas");
   canvas.className = "composerCaptureVisual";
   canvas.setAttribute("aria-hidden", "true");

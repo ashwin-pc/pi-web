@@ -351,6 +351,8 @@ const quoteReplies = createQuoteReplies({
   composerEl: elements.formEl,
   getSessionId: () => state.currentSessionId,
   drafts: sessionDrafts,
+  api,
+  onError: showSystemError,
   onChange: () => composer?.updatePrimaryAction(),
 });
 const markdownTestOptions = (globalThis as typeof globalThis & {
@@ -457,6 +459,7 @@ function renderActiveSessionMetadata() {
     entry.kind === "capture" && entry.capture?.media === "audio" && typeof entry.capture.registrationId === "string" && typeof entry.key === "string",
   );
   composer?.setCaptureContributions(captureContributions);
+  quoteReplies.setCaptureContributions(captureContributions);
   statusBar?.setStatusTitle(view?.name?.trim() || view?.title?.trim() || "New session");
   elements.statusPathEl.textContent = state.currentCwd;
   elements.conversationTreeButton.hidden = view?.capabilities?.tree === false;

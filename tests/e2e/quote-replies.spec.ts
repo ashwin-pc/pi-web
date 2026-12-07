@@ -550,8 +550,8 @@ test("restores an outgoing quote draft after switching sessions before its debou
   await switchSession(page, "Current mock session");
 
   await page.locator(".quoteReplyMark").evaluate((mark) => mark.scrollIntoView({ block: "center" }));
-  await page.locator(".quoteReplyPin").click();
-  await expect(page.locator(".quoteFootnote.open .quoteFootnoteQuestion")).toHaveText("Preserve this outgoing draft");
+  await expect(page.locator(".quoteFootnote.editing.open textarea")).toHaveValue("Preserve this outgoing draft");
+  await expect(page.locator(".quoteFootnote")).not.toHaveClass(/saved/);
 });
 
 test("a successful in-flight quote send cannot commit into the destination session", async ({ page }) => {
