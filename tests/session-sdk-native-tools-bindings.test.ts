@@ -15,7 +15,7 @@ describe("approved owned-path native showcase API binding", () => {
   afterEach(async ({ task }) => {
     try { await app?.close(); }
     finally { if (task.result?.state === "fail") console.error(app?.failureDiagnostics()); app = undefined; }
-  }, 70_000);
+  }, 10_000);
 
   it("base-98bb4f0cef29 api:457-477 uses genuine owned native paths in showcase tool calls and results", async () => {
     if (!app) throw new Error("Missing owned native showcase host");
