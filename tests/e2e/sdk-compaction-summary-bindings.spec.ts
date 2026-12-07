@@ -47,13 +47,18 @@ test("compaction animation follows the active pinned SDK session", async ({ page
   catch (cause) {
     const oracleFailedAt = Date.now();
     const errors: unknown[] = [cause];
+    let existingHttp: Awaited<ReturnType<typeof fixture.observeHttpFailure>> | undefined;
+    try {
+      existingHttp = await fixture.observeHttpFailure();
+      errors.push(...existingHttp.errors);
+    } catch (error) { errors.push(error); }
     try {
       // Read only the existing POST response and already-collected native events,
       // AFTER the unchanged original oracle fails. No new request or UI gate.
       const body = await abortResponse.text();
       if (body.length > 131072 || Buffer.byteLength(body) > 131072) throw new Error("Existing abort response observation bound");
       const path = testInfo.outputPath("sdk-compaction-abort-observation.json");
-      await writeFile(path, JSON.stringify({ sessionId: fixture.binding.sessionId, abortStatus: abortResponse.status(), abortBody: body, oracleStartedAt, oracleFailedAt, observedPageUrl: page.url(), events: fixture.observedEvents(), runtimeFrames: fixture.observedRuntimeFrames(), browserErrors: fixture.observedBrowserErrors() }), { flag: "wx", mode: 0o600 });
+      await writeFile(path, JSON.stringify({ sessionId: fixture.binding.sessionId, abortStatus: abortResponse.status(), abortBody: body, oracleStartedAt, oracleFailedAt, observedPageUrl: page.url(), events: fixture.observedEvents(), runtimeFrames: fixture.observedRuntimeFrames(), browserErrors: fixture.observedBrowserErrors(), existingHttp: existingHttp ? { ...existingHttp, errors: existingHttp.errors.map(error => error instanceof Error ? { name: error.name, message: error.message } : { value: String(error) }) } : undefined }), { flag: "wx", mode: 0o600 });
       await testInfo.attach("sdk-compaction-abort-observation", { path, contentType: "application/json" });
     } catch (error) { errors.push(error); }
     throw new AggregateError(errors, "Native compaction cancel oracle and existing observations", { cause });

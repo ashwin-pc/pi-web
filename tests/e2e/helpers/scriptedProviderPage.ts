@@ -22,6 +22,16 @@ export type LegacyBrowserSettings = "stop" | "markdown" | "reset-only" | "quotes
 
 interface NativeCompactionBrowserErrorObservation { receivedAt: number; name: string; message: string; stack?: string }
 
+interface NativeCompactionHttpRow {
+  method: string; pathname: string; status: number; querySessionId: string | null;
+  requestStartedAtBrowserEpoch?: number; responseObservedAtNodeEpoch: number;
+  requestPayload?: string | null; responseText?: string; bodyState: "resolved" | "rejected";
+}
+export interface NativeCompactionHttpObservation {
+  readonly observedResponses: number; readonly overflow: boolean;
+  readonly rows: readonly Readonly<NativeCompactionHttpRow>[]; readonly errors: readonly unknown[];
+}
+
 export interface NativeSubmitFailureObservation {
   observedResponses: number;
   responses: Array<{ pathname: string; status: number; method: string; requestPayload?: string | null; responseText?: string }>;
@@ -121,11 +131,15 @@ export class ScriptedProviderPage {
     } };
   }
   static async prepareCompaction(app: ScriptedProviderHostApp, page: Page, scenario: CompactionScenario): Promise<{
-    readonly binding: Binding; readonly older?: Binding; seedVisual(newResponse: unknown): Promise<void>; tokensBefore(): number; startSummary(): void; observedEvents(): readonly Record<string, unknown>[]; observedRuntimeFrames(): readonly { receivedAt: number; wire: Record<string, unknown> }[]; observedBrowserErrors(): readonly NativeCompactionBrowserErrorObservation[]; drainAndVerify(): Promise<void>;
+    readonly binding: Binding; readonly older?: Binding; seedVisual(newResponse: unknown): Promise<void>; tokensBefore(): number; startSummary(): void; observedEvents(): readonly Record<string, unknown>[]; observedRuntimeFrames(): readonly { receivedAt: number; wire: Record<string, unknown> }[]; observedBrowserErrors(): readonly NativeCompactionBrowserErrorObservation[]; observeHttpFailure(): Promise<NativeCompactionHttpObservation>; drainAndVerify(): Promise<void>;
   }> {
     const events: Record<string, unknown>[] = []; const failures: unknown[] = []; let active: Binding;
     const runtimeFrames: { receivedAt: number; wire: Record<string, unknown> }[] = [];
     const browserErrors: NativeCompactionBrowserErrorObservation[] = [];
+    type HttpBody = { ok: true; text: string } | { ok: false };
+    const httpRecords: Array<{ row: Omit<NativeCompactionHttpRow, "responseText" | "bodyState">; body: Promise<HttpBody> }> = [];
+    const httpErrors: unknown[] = [];
+    let httpObserved = 0, httpOverflow = false;
     const owner = await this.openWith(app, page, scenario === "compactionVisual" ? "visual" : scenario === "compactionSummary" ? "markdown" : "reset-only", async () => {
       const prepared = await app.prepareCompactionHistory(scenario); active = prepared.binding;
       return { ...prepared, ...(scenario === "compactionVisual" ? { ownsAdditionalSession: (id: string) => app.isVisualOwnedSession(prepared.binding, id) } : {}), beforeNavigate: async () => {
@@ -136,6 +150,52 @@ export class ScriptedProviderPage {
           }
           browserErrors.push({ receivedAt: Date.now(), name: error.name, message: error.message, stack: error.stack });
           if (failures.length < 8) failures.push(error);
+        });
+        if (scenario === "compactionAnimation") page.on("response", response => {
+          const url = new URL(response.url());
+          const request = response.request();
+          const method = request.method();
+          if (url.origin !== app.listenerReceipt.origin || !((method === "GET" && (url.pathname === "/api/state" || url.pathname === "/api/sessions"))
+            || (method === "POST" && url.pathname === "/api/sessions/open"))) return;
+          httpObserved += 1;
+          if (httpRecords.length >= 16) {
+            if (!httpOverflow) httpErrors.push(new Error("Animation existing HTTP observation count bound exceeded"));
+            httpOverflow = true;
+            return;
+          }
+          const row: Omit<NativeCompactionHttpRow, "responseText" | "bodyState"> = {
+            method, pathname: url.pathname, status: response.status(), querySessionId: url.searchParams.get("sessionId"),
+            responseObservedAtNodeEpoch: Date.now(),
+          };
+          let requestBytes = 0, requestUnits = 0;
+          try {
+            row.requestStartedAtBrowserEpoch = request.timing().startTime;
+            if (method === "POST") {
+              const payload = request.postData();
+              if (payload !== null) {
+                const bytes = Buffer.byteLength(payload, "utf8");
+                if (payload.length > 131072 || bytes > 131072) throw new Error("Animation existing HTTP request payload bound exceeded");
+                requestUnits = payload.length; requestBytes = bytes;
+              }
+              row.requestPayload = payload;
+            }
+          } catch (error) { httpErrors.push(error); }
+          let body: Promise<HttpBody>;
+          try {
+            // Start only a cached read of this original response. Both handlers
+            // are attached now; no body await or extra HTTP request in the UI flow.
+            body = response.text().then(text => {
+              const bytes = Buffer.byteLength(text, "utf8");
+              if (text.length > 131072 || bytes > 131072 || text.length + requestUnits > 131072 || bytes + requestBytes > 131072)
+                throw new Error("Animation existing HTTP response/record content bound exceeded");
+              return text;
+            }).then<HttpBody, HttpBody>(text => ({ ok: true, text }), error => {
+              httpErrors.push(error); return { ok: false };
+            });
+          } catch (error) {
+            httpErrors.push(error); body = Promise.resolve<HttpBody>({ ok: false });
+          }
+          httpRecords.push({ row, body });
         });
         page.on("websocket", socket => {
           const url = new URL(socket.url()); if (url.origin.replace(/^ws/, "http") !== app.listenerReceipt.origin || url.pathname !== "/ws") return;
@@ -164,9 +224,21 @@ export class ScriptedProviderPage {
       observedEvents: () => [...events], // Existing passive records only; never emit or query SDK state.
       observedRuntimeFrames: () => [...runtimeFrames],
       observedBrowserErrors: () => [...browserErrors],
+      observeHttpFailure: async () => {
+        const rows: NativeCompactionHttpRow[] = [];
+        for (let index = 0; index < httpRecords.length; index++) {
+          const { row, body } = httpRecords[index]!;
+          const result = await body;
+          rows.push(result.ok ? { ...row, bodyState: "resolved", responseText: result.text } : { ...row, bodyState: "rejected" });
+        }
+        return { observedResponses: httpObserved, overflow: httpOverflow, rows, errors: [...httpErrors] };
+      },
       drainAndVerify: async () => {
         const errors = [...failures, ...owner.failures];
         try { await app.compactionDrain(active, events); } catch (error) { errors.push(error); }
+        // No diagnostic await on success; known passive failures/overflow remain
+        // failures at the existing normal post-oracle drain checkpoint.
+        if (scenario === "compactionAnimation") errors.push(...httpErrors);
         if (errors.length) throw new AggregateError(errors, "Native summary browser/source verification failed", { cause: errors[0] });
       },
     };
