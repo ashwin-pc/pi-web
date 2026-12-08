@@ -1020,7 +1020,9 @@ export class ScriptedProviderHostApp {
         const node = nodes.find(row => row.id === entry[0]);
         if (!node || node.parentId !== entry[1] || node.type !== entry[2] || node.timestamp !== entry[4] || node.isOnActivePath !== true) throw new Error("Recovery source/tree active branch join");
       }
-      const sourceMessages = snapshot.nodes.filter(node => node[2] === "message");
+      // System digest nodes remain in the full source graph/tree/physical proof.
+      // Only user/assistant nodes correspond to the system-filtered conversation APIs.
+      const sourceMessages = snapshot.nodes.filter(node => node[2] === "message" && Array.isArray(node[3]) && (node[3][0] === "user" || node[3][0] === "assistant"));
       const branch = rows((await this.get(`/api/messages?sessionId=${binding.sessionId}&scope=branch`)).messages).filter(row => row.role !== "system");
       const projected = rows((await this.messages(binding.sessionId)).messages).filter(row => row.role !== "system");
       const omitted = new Set(snapshot.nodes.filter(node => node[2] === "context_edit").map(node => (node[3] as unknown[])[0]));

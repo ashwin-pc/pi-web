@@ -81,6 +81,13 @@ test("base-09ef519b05d5 visual:400-421 focused transcript and recovery", async (
 
   // All supplemental SDK/history/reload proof is AFTER the last original oracle.
   await fixture.drainAndVerify();
+  // Post-original-oracle ownership check: one settled recovery card, not a raw
+  // terminal error card plus a second externally owned recovery presentation.
+  await expect(page.locator(".runtimeErrorCard")).toHaveCount(1);
+  const settledCard = page.locator(".runtimeErrorCard", { hasText: "response failed" });
+  await expect(settledCard).toBeVisible();
+  await expect(settledCard.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+  await expect(settledCard.getByRole("button", { name: "Switch model", exact: true })).toBeVisible();
   const before = await app.messages(activeSessionId);
   await page.reload();
   const card = page.locator(".runtimeErrorCard", { hasText: "response failed" });
