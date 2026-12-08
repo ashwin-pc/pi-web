@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
+import { sanitizedFixtureStack } from "./helpers/fixtureDiagnostics.js";
 import { visualName } from "./fixtures/scriptedProviderVisual.js";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { API, MODEL, PROVIDER, inputForRequest, maximumRequests, requestOrdinalForScenario, isClosedCommandScenario, type ScriptedControlQueryView } from "./fixtures/scriptedProviderControl.js";
 import { sdkRetrySettings } from "./fixtures/scriptedProviderRetry.js";
 import { isVisualAllocationScenario, isVisualScenario } from "./fixtures/scriptedProviderVisual.js";
 import { isFinalOnlyPresentationScenario } from "./fixtures/scripted-model-provider.js";
-import { visualRecoveryInputs, visualRecoveryRequest, visualRecoveryError, recoveryContent, assertRecoveryStableStat, assertRecoveryHashes, assertRecoveryHeader, assertRecoveryFileStat, assertRecoveryPreset, assertRecoveryInput, assertRecoveryAcquire, assertVisualRecoveryContext, assertRecoveryAssistant, captureVisualRecovery, assertRecoverySnapshot, assertRecoveryNodes, assertRecoveryWire, type RecoveryNode, type RecoveryWire } from "./fixtures/scriptedProviderVisualRecovery.js";
+import { visualRecoveryInputs, visualRecoveryRequest, visualRecoveryError, recoveryContent, recoverySystemDigest, recoveryNodeMessage, visualRecoveryHookDiagnostic, assertRecoveryStableStat, assertRecoveryHashes, assertRecoveryHeader, assertRecoveryFileStat, assertRecoveryPreset, assertRecoveryInput, assertRecoveryAcquire, assertVisualRecoveryContext, assertRecoveryAssistant, captureVisualRecovery, assertRecoverySnapshot, assertRecoveryNodes, assertRecoveryWire, type RecoveryNode, type RecoveryWire } from "./fixtures/scriptedProviderVisualRecovery.js";
 
 // ROOTLESS SYNTHETIC SCHEMA EXAMPLES ONLY. Not AgentSession/history/event evidence.
 const identity = { provider: PROVIDER, model: MODEL, api: API };
@@ -14,6 +15,10 @@ const sessionId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const user = (index: number) => ({ role: "user", content: [{ type: "text", text: visualRecoveryInputs[index] }] });
 const assistant = (request: number) => ({ role: "assistant", ...identity, stopReason: request < 3 ? "stop" : "error", content: recoveryContent(request), ...(request < 3 ? {} : { errorMessage: visualRecoveryError(request) }) });
 const context = (request: number) => [user(0), ...(request > 1 ? [assistant(1), user(1)] : []), ...(request > 2 ? [assistant(2), user(2)] : [])] as TranscriptContext["messages"];
+function syntheticSystem() {
+  return { role: "system", timestamp: 1, content: "Synthetic public system example only.", sections: { synthetic: "Schema test", removed: null },
+    toolsAdded: [{ name: "synthetic", description: "Schema only", parameters: { type: "object", properties: { flag: { type: "boolean" } } } }], toolsRemoved: [{ name: "old-synthetic" }] };
+}
 function source() {
   const entries: Record<string, unknown>[] = []; let previous: string | null = null;
   const add = (type: string, extra: Record<string, unknown> = {}) => {
@@ -22,6 +27,7 @@ function source() {
     entries.push({ id, parentId: previous, type, timestamp: "2026-01-01T00:00:00.000Z", ...extra }); previous = id; return id;
   };
   add("model_change", { provider: PROVIDER, modelId: MODEL }); add("thinking_level_change", { thinkingLevel: "off" }); add("session_info", { name: visualName });
+  add("message", { message: syntheticSystem() });
   add("message", { message: user(0) }); add("message", { message: assistant(1) });
   add("message", { message: user(1) }); add("message", { message: assistant(2) }); add("message", { message: user(2) });
   for (let request = 3; request <= 6; request++) {
@@ -155,6 +161,45 @@ describe("finite visual recovery ROOTLESS schema", () => {
     expect(() => assertRecoveryStableStat(readable644, { ...readable644 })).not.toThrow();
     expect(() => assertRecoveryHashes("a".repeat(64), "a".repeat(64))).not.toThrow();
     for (const pair of [["a".repeat(64), "b".repeat(64)], ["", ""], ["UNAVAILABLE", "UNAVAILABLE"]]) expect(() => assertRecoveryHashes(pair[0]!, pair[1]!)).toThrow();
+  });
+  it("retains a native-shaped system source node and real parent graph without exporting its content", () => {
+    const raw = source(); const value = captureVisualRecovery(raw.entries, raw.leafId, identity);
+    const system = value.nodes.find(node => Array.isArray(node[3]) && node[3][0] === "system")!;
+    const firstUser = value.nodes.find(node => Array.isArray(node[3]) && node[3][0] === "user")!;
+    expect(firstUser[1]).toBe(system[0]);
+    expect(system[3]).toEqual(["system", recoverySystemDigest(syntheticSystem())]);
+    expect(JSON.stringify(value)).not.toContain(syntheticSystem().content);
+    expect(() => recoveryNodeMessage(system)).toThrow();
+    expect(() => assertRecoveryNodes(value.nodes.filter(node => node !== system), value.leafId, identity)).toThrow();
+    const dangling = value.nodes.map(node => node === firstUser ? [node[0], "deadbeef", node[2], node[3], node[4]] as RecoveryNode : node);
+    expect(() => assertRecoveryNodes(dangling, value.leafId, identity)).toThrow();
+    const corrupt = value.nodes.map(node => node === system ? [node[0], node[1], node[2], ["system", "not-a-digest"], node[4]] as RecoveryNode : node);
+    expect(() => assertRecoveryNodes(corrupt, value.leafId, identity)).toThrow();
+    const changed = value.nodes.map(node => node === system ? [node[0], node[1], node[2], ["system", "a".repeat(64)], node[4]] as RecoveryNode : node);
+    expect(changed).not.toEqual(captureVisualRecovery(raw.entries, raw.leafId, identity).nodes); // Physical recomputation, not selected digest shape alone, proves equality.
+  });
+  it("digests all actual validated system meaning and rejects malformed or non-JSON private data safely", () => {
+    const original = syntheticSystem(); const digest = recoverySystemDigest(original);
+    for (const patch of [{ content: "Changed synthetic instructions" }, { sections: { synthetic: "Changed", removed: null } }, { timestamp: 2 },
+      { toolsAdded: [{ ...original.toolsAdded[0]!, description: "Changed" }] }, { toolsRemoved: [{ name: "different" }] }]) expect(recoverySystemDigest({ ...original, ...patch })).not.toBe(digest);
+    expect(recoverySystemDigest({ ...original, toolsRemoved: undefined })).toBe(recoverySystemDigest({ role: original.role, timestamp: original.timestamp, content: original.content, sections: original.sections, toolsAdded: original.toolsAdded }));
+    for (const patch of [{ role: "foreign" }, { timestamp: "1" }, { timestamp: NaN }, { unknown: "private" }, { sections: [] }, { sections: { x: 4 } }, { toolsAdded: [{}] },
+      { toolsRemoved: [{ name: "x", extra: "private" }] }, { toolsAdded: [{ name: "x", description: 2, parameters: {} }] }, { content: [{ type: "image", text: "private" }] }, { content: [{ type: "text", text: "x", extra: "private" }] },
+      { content: "x".repeat(131073) }, { content: "界".repeat(50000) }]) expect(() => recoverySystemDigest({ ...original, ...patch })).toThrow();
+    const cycle: Record<string, unknown> = {}; cycle.self = cycle;
+    for (const parameters of [{ cycle }, { large: 1n }, { fn: () => "private" }]) expect(() => recoverySystemDigest({ ...original, toolsAdded: [{ name: "x", description: "Synthetic", parameters }] })).toThrow();
+    const raw = source(); const index = raw.entries.findIndex(entry => (entry.message as Record<string, unknown> | undefined)?.role === "system");
+    for (const patch of [{ message: { ...original, unknown: "private" } }, { timestamp: undefined }, { extra: "private" }]) expect(() => captureVisualRecovery(raw.entries.map((entry, i) => i === index ? { ...entry, ...patch } : entry), raw.leafId, identity)).toThrow();
+  });
+  it("retains bounded prospective hook stage and safe first-cause callsites through the existing stderr projection", () => {
+    const cause = new Error("Synthetic PRIVATE system instructions must not be logged");
+    cause.stack = "Error: private\n    at /synthetic/tests/fixtures/scripted-model-provider.ts:10:2";
+    const error = new Error("PRIVATE payload", { cause }); error.stack = "Error: private\n    at /synthetic/tests/fixtures/scriptedProviderControl.ts:20:3";
+    const diagnostic = visualRecoveryHookDiagnostic(error, "publish");
+    expect(diagnostic.length).toBeLessThanOrEqual(2048); expect(Buffer.byteLength(diagnostic)).toBeLessThanOrEqual(2048);
+    expect(diagnostic).not.toContain("PRIVATE"); expect(diagnostic).toContain("stage publish"); expect(diagnostic).toContain(":10:2");
+    expect(sanitizedFixtureStack(diagnostic)).toContain("stage publish");
+    expect(sanitizedFixtureStack(diagnostic)).toContain(":10:2");
   });
   it("requires native event owner, ordering, actual error bytes and unchanged delays", () => {
     const value = wire(); expect(() => assertRecoveryWire(value, sessionId, identity)).not.toThrow();

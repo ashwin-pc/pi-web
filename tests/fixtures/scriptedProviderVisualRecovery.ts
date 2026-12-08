@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import type { ScriptedControlQueryView } from "./scriptedProviderControl.js";
 import { assertImageArtifactSystem } from "./scriptedProviderImageArtifact.js";
@@ -80,6 +81,90 @@ export interface VisualRecoverySnapshot {
   readonly version: 1; readonly family: "visualRecovery"; readonly nonce: string; readonly sessionId: string;
   readonly request: 6; readonly source: "agent_end:getEntries"; readonly leafId: string; readonly nodes: readonly RecoveryNode[];
 }
+export function recoverySystemDigest(value: unknown): string {
+  assertImageArtifactSystem(value);
+  const raw = value as Record<string, unknown>;
+  if (Array.isArray(raw.content)) for (const part of raw.content) {
+    if (!object(part)) throw new Error("Recovery system text shape");
+    rawKeys(part, ["type", "text", "textSignature"]);
+    if (part.textSignature !== undefined && typeof part.textSignature !== "string") throw new Error("Recovery system text signature");
+  }
+  for (const field of ["toolsAdded", "toolsRemoved"] as const) {
+    const tools = raw[field];
+    if (Array.isArray(tools)) for (const tool of tools) {
+      if (!object(tool)) throw new Error("Recovery system tool shape");
+      rawKeys(tool, field === "toolsRemoved" ? ["name"] : ["name", "description", "parameters", "constrainedSampling"]);
+      if (field === "toolsAdded" && (typeof tool.description !== "string" || !object(tool.parameters)
+        || tool.constrainedSampling !== undefined && tool.constrainedSampling !== false && !object(tool.constrainedSampling))) throw new Error("Recovery system tool definition");
+      const config = tool.constrainedSampling;
+      if (object(config)) {
+        if (config.type === "json_schema") {
+          rawKeys(config, ["type", "strict"]);
+          if (config.strict !== "prefer" && config.strict !== "require") throw new Error("Recovery system sampling policy");
+        } else if (config.type === "grammar" && object(config.variants)) {
+          rawKeys(config, ["type", "variants"]); rawKeys(config.variants, ["openai_lark", "openai_regex"]);
+          if (Object.values(config.variants).some(item => typeof item !== "string")) throw new Error("Recovery system grammar policy");
+        } else throw new Error("Recovery system sampling shape");
+      }
+    }
+  }
+  // Fixed public outer-field order. Preserve section order (it is meaningful),
+  // array order and all enumerable nested JSON values, including tool schemas.
+  // Explicit undefined OPTIONAL outer fields mean absence, exactly as JSON storage.
+  const selected: Record<string, unknown> = {};
+  for (const key of ["role", "timestamp", "content", "sections", "toolsAdded", "toolsRemoved"]) if (raw[key] !== undefined) selected[key] = raw[key];
+  const active = new Set<object>(); const pieces: string[] = []; let chars = 0; let bytes = 0;
+  const emit = (piece: string) => {
+    chars += piece.length; bytes += Buffer.byteLength(piece);
+    if (chars > 131072 || bytes > 131072) throw new Error("Recovery system representation bound");
+    pieces.push(piece);
+  };
+  const encode = (item: unknown, depth: number): void => {
+    if (depth > 64) throw new Error("Recovery system JSON depth");
+    if (item === null || typeof item === "boolean") { emit(String(item)); return; }
+    if (typeof item === "string") { if (item.length > 131072) throw new Error("Recovery system representation bound"); emit(JSON.stringify(item)); return; }
+    if (typeof item === "number" && Number.isFinite(item)) { emit(JSON.stringify(item)); return; }
+    if (!item || typeof item !== "object" || active.has(item)) throw new Error("Recovery system JSON value");
+    active.add(item);
+    if (Array.isArray(item)) {
+      emit("["); for (let index = 0; index < item.length; index++) { if (index) emit(","); encode(item[index], depth + 1); } emit("]");
+    } else {
+      const proto: unknown = Object.getPrototypeOf(item);
+      if (proto !== Object.prototype && proto !== null) throw new Error("Recovery system JSON object");
+      emit("{"); let count = 0;
+      for (const key of Object.keys(item)) {
+        const descriptor = Object.getOwnPropertyDescriptor(item, key);
+        if (!descriptor || !("value" in descriptor)) throw new Error("Recovery system JSON accessor");
+        if (descriptor.value === undefined) continue; // Optional object properties have JSON absence semantics; array holes/undefined still reject.
+        if (count++) emit(","); encode(key, depth + 1); emit(":"); encode(descriptor.value, depth + 1);
+      }
+      emit("}");
+    }
+    active.delete(item);
+  };
+  encode(selected, 0);
+  return createHash("sha256").update(pieces.join("")).digest("hex");
+}
+export function visualRecoveryHookDiagnostic(error: unknown, stage: "eligible" | "capture" | "publish"): string {
+  const lines = [`Error: Visual recovery hook stage ${stage} failed`];
+  const causes: unknown[] = [error];
+  try { if (error instanceof Error && error.cause instanceof Error) causes.push(error.cause); } catch { /* Unsafe getters are not diagnostic data. */ }
+  for (const cause of causes) {
+    let name = "Error"; let stack: unknown;
+    try {
+      if (cause instanceof Error) {
+        if (["Error", "TypeError", "RangeError", "SyntaxError", "AggregateError"].includes(cause.name)) name = cause.name;
+        stack = cause.stack;
+      }
+    } catch { /* Preserve the safe stage line even for an unknown exception. */ }
+    lines.push(`${name}: Visual recovery original failure details withheld`);
+    if (typeof stack === "string") for (const line of stack.slice(0, 4096).split("\n").slice(1, 9)) {
+      const frame = /((?:\/[A-Za-z0-9_.-]+)+\/tests\/fixtures\/[A-Za-z0-9_.-]+\.[cm]?ts):(\d{1,7}):(\d{1,7})\)?$/.exec(line);
+      if (frame) lines.push(`    at ${frame[1]}:${frame[2]}:${frame[3]}`);
+    }
+  }
+  return lines.join("\n").slice(0, 2048); // Ordinary Error/frames survive the existing stderr sanitizer; no JSON-only record.
+}
 export function captureVisualRecovery(entries: readonly unknown[], leafId: unknown, identity: Identity): { leafId: string; nodes: readonly RecoveryNode[] } {
   if (!id(leafId) || entries.length < 12 || entries.length > 24) throw new Error("Visual recovery entry bound");
   const nodes = entries.map<RecoveryNode>(entry => {
@@ -88,6 +173,7 @@ export function captureVisualRecovery(entries: readonly unknown[], leafId: unkno
     if (entry.type === "message") {
       rawKeys(entry, [...baseKeys, "message"]);
       const m = entry.message; if (!object(m)) throw new Error("Visual recovery source message");
+      if (m.role === "system") return [entry.id, entry.parentId, entry.type, ["system", recoverySystemDigest(m)], entry.timestamp];
       if (m.role === "user") return [entry.id, entry.parentId, entry.type, [m.role, m.content], entry.timestamp];
       if (m.role === "assistant") {
         if (m.errorMessage !== undefined && typeof m.errorMessage !== "string") throw new Error("Malformed recovery source error reason");
@@ -119,18 +205,25 @@ export function captureVisualRecovery(entries: readonly unknown[], leafId: unkno
 }
 export function recoveryNodeMessage(node: RecoveryNode): Record<string, unknown> {
   const p = node[3]; if (node[2] !== "message" || !Array.isArray(p)) throw new Error("Not a recovery message node");
+  if (p[0] !== "user" && p[0] !== "assistant") throw new Error("Recovery digest node is not conversational content");
   return p[0] === "user" ? { role: p[0], content: p[1] } : { role: p[0], content: p[1], provider: p[2], model: p[3], api: p[4], stopReason: p[5], ...(p[6] === null ? {} : { errorMessage: p[6] }) };
 }
 export function assertRecoveryNodes(nodes: readonly RecoveryNode[], leafId: string, identity: Identity): void {
   if (nodes.length < 12 || nodes.length > 24 || !id(leafId)) throw new Error("Recovery snapshot bound");
-  const ids = new Set<string>(); const users: RecoveryNode[] = []; const assistants: RecoveryNode[] = []; const edits: RecoveryNode[] = [];
+  const ids = new Set<string>(); const users: RecoveryNode[] = []; const assistants: RecoveryNode[] = []; const edits: RecoveryNode[] = []; const systems: RecoveryNode[] = [];
   let previous: string | null = null; const roles: string[] = [];
   for (const node of nodes) {
     if (!Array.isArray(node) || node.length !== 5 || !sourceTimestamp(node[4]) || !id(node[0]) || ids.has(node[0]) || node[1] !== previous) throw new Error("Recovery source is not one complete linear active branch");
     ids.add(node[0]); previous = node[0];
     if (node[2] === "message") {
-      const p = node[3]; if (!Array.isArray(p) || p[0] !== "user" && p[0] !== "assistant" || p.length !== (p[0] === "user" ? 2 : 7)) throw new Error("Recovery source tuple schema");
-      roles.push(String(p[0])); (p[0] === "user" ? users : assistants).push(node);
+      const p = node[3]; if (!Array.isArray(p)) throw new Error("Recovery source tuple schema");
+      if (p[0] === "system") {
+        if (p.length !== 2 || typeof p[1] !== "string" || !/^[a-f0-9]{64}$/.test(p[1])) throw new Error("Recovery system digest schema");
+        systems.push(node);
+      } else {
+        if (p[0] !== "user" && p[0] !== "assistant" || p.length !== (p[0] === "user" ? 2 : 7)) throw new Error("Recovery source tuple schema");
+        roles.push(String(p[0])); (p[0] === "user" ? users : assistants).push(node);
+      }
     } else if (node[2] === "context_edit") edits.push(node);
     else {
       const p = node[3];
@@ -139,7 +232,7 @@ export function assertRecoveryNodes(nodes: readonly RecoveryNode[], leafId: stri
           : node[2] === "session_info" ? p.length !== 1 || p[0] !== null && p[0] !== visualName : true)) throw new Error("Recovery source bookkeeping payload");
     }
   }
-  if (leafId !== previous || leafId !== assistants.at(-1)?.[0] || users.length !== 3 || assistants.length !== 6 || edits.length !== 3
+  if (leafId !== previous || leafId !== assistants.at(-1)?.[0] || users.length !== 3 || assistants.length !== 6 || edits.length !== 3 || systems.length !== 1 || nodes.indexOf(systems[0]!) >= nodes.indexOf(users[0]!)
     || roles.join(",") !== "user,assistant,user,assistant,user,assistant,assistant,assistant,assistant") throw new Error("Recovery actual branch/leaf/cardinality");
   users.forEach((node, index) => { if (!same(recoveryNodeMessage(node).content, [{ type: "text", text: visualRecoveryInputs[index] }])) throw new Error("Recovery source user bytes"); });
   assistants.forEach((node, index) => assertRecoveryAssistant(recoveryNodeMessage(node), index + 1, identity));

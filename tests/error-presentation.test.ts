@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { normalizeErrorPresentation } from "../src/errors/errorPresentation.js";
 import { errorRowPresentation } from "../src/tools/toolCards.js";
-import { transcriptRuntimeState } from "../src/messages/messageList.js";
+import { externalOwnsFinalAssistantError, transcriptRuntimeState, type TerminalFailurePresentationOwner } from "../src/messages/messageList.js";
+import { terminalFailureDetails } from "../src/realtime/realtime.js";
 
 // Synthetic frontend transcript inputs, not SDK lifecycle/history evidence.
 describe("settled transcript recovery", () => {
@@ -86,5 +87,112 @@ describe("normalizeErrorPresentation", () => {
   it("tolerates thrown errors and unknown values", () => {
     expect(normalizeErrorPresentation(new RangeError("outside range"))).toMatchObject({ type: "RangeError", message: "outside range" });
     expect(normalizeErrorPresentation(17)).toMatchObject({ message: "17", technicalDetails: "17" });
+  });
+});
+
+// Pure PRODUCTION selection/detail helpers used by the actual render paths.
+// These are not DOM refresh tests or SDK history/callback evidence.
+describe("single generic terminal-error presentation ownership", () => {
+  const failure = { role: "assistant", entryId: "last", isError: true, text: "Service unavailable (503)", raw: { role: "assistant", stopReason: "error", errorMessage: "503 overloaded" } };
+  const observer = () => undefined;
+  function owned(messages: any[], index = messages.length - 1, owner?: TerminalFailurePresentationOwner, consumer?: typeof observer, unsettled = false) {
+    return externalOwnsFinalAssistantError(messages, index, transcriptRuntimeState(messages, unsettled), owner, consumer);
+  }
+
+  it("keeps the raw fallback by default, including a no-op observation callback", () => {
+    expect(owned([failure])).toBe(false);
+    expect(owned([failure], 0, undefined, observer)).toBe(false);
+    expect(owned([failure], 0, "transcript", observer)).toBe(false);
+  });
+
+  it("requires BOTH explicit external ownership and an available consumer", () => {
+    expect(owned([failure], 0, "external")).toBe(false);
+    expect(owned([failure], 0, "external", observer)).toBe(true);
+    expect(transcriptRuntimeState([failure]).terminalFailure).not.toHaveProperty("attempts");
+  });
+
+  it("selects only the same final assistant, never earlier identical error text", () => {
+    const messages = [{ ...failure, entryId: "earlier" }, { role: "user", text: "next" }, failure];
+    expect(owned(messages, 0, "external", observer)).toBe(false);
+    expect(owned(messages, 1, "external", observer)).toBe(false);
+    expect(owned(messages, 2, "external", observer)).toBe(true);
+    expect(messages).toHaveLength(3); // selection does not edit history/IDs
+    expect(messages[0]).toHaveProperty("entryId", "earlier");
+  });
+
+  it("keeps ordinary prose/thinking/tool presentations and nonterminal errors", () => {
+    for (const next of [
+      { role: "assistant", isError: false, raw: { stopReason: "stop", content: [{ type: "text", text: "success" }] } },
+      { role: "assistant", isError: false, raw: { stopReason: "stop", content: [{ type: "thinking", thinking: "thought" }] } },
+      { role: "user", text: "new request" },
+      { role: "custom", text: "continuation" },
+      { role: "toolResult", isError: true, toolName: "read", toolCallId: "t" },
+    ]) {
+      const messages = [failure, next];
+      expect(owned(messages, 0, "external", observer)).toBe(false);
+      expect(owned(messages, 1, "external", observer)).toBe(false);
+    }
+    // Without the existing isError-only row, there is no raw error card to own.
+    expect(owned([{ ...failure, isError: false }], 0, "external", observer)).toBe(false);
+  });
+
+  it("does not hide streaming/retrying errors or replace incomplete priority", () => {
+    // main passes streaming OR retrying as the existing unsettled flag.
+    expect(owned([failure], 0, "external", observer, true)).toBe(false);
+    expect(owned([{ ...failure, raw: { ...failure.raw, stopReason: "aborted" } }], 0, "external", observer)).toBe(false);
+    expect(owned([failure, { role: "toolResult", toolName: "read", toolCallId: "t", isError: true }], 1, "external", observer)).toBe(false);
+    expect(owned([], -1, "external", observer)).toBe(false);
+  });
+
+  it.each([undefined, "", " \n\t "])("owns optional/blank final reasons without new counts (%j)", errorMessage => {
+    const message = { ...failure, raw: { role: "assistant", stopReason: "error", ...(errorMessage === undefined ? {} : { errorMessage }) } };
+    expect(owned([message], 0, "external", observer)).toBe(true);
+    expect(transcriptRuntimeState([message]).terminalFailure).not.toHaveProperty("attempts");
+  });
+
+  it("does not suppress malformed error candidates or change counted terminal grouping", () => {
+    for (const errorMessage of [null, 7, { message: "bad" }]) {
+      expect(owned([{ ...failure, raw: { role: "assistant", stopReason: "error", errorMessage } }], 0, "external", observer)).toBe(false);
+    }
+    const messages = [{ ...failure, entryId: "first" }, failure];
+    expect(transcriptRuntimeState(messages).terminalFailure?.attempts).toBe(2);
+    expect(owned(messages, 1, "external", observer)).toBe(false); // existing grouped renderer owns suppression
+    expect(owned([{ ...failure, role: "user" }], 0, "external", observer)).toBe(false);
+  });
+});
+
+describe("generic recovery diagnostic retention", () => {
+  const explanation = "The model request failed.\nRetry the failed model request from the last good context without adding a new user message, or switch models if this provider remains rate-limited or overloaded.";
+
+  it("retains the classifier's distinct diagnostic body exactly once, not the whole assistant object", () => {
+    const raw = '{"error":{"message":"provider unavailable","requestId":"r1"}}';
+    const state = transcriptRuntimeState([{ role: "assistant", isError: true, raw: { stopReason: "error", errorMessage: raw } }]);
+    const failure = state.terminalFailure!;
+    expect(failure.body).toBe(raw);
+    const details = terminalFailureDetails(failure);
+    expect(details).toEqual({ technicalDetails: raw, explanation });
+    expect(details.technicalDetails.split(raw)).toHaveLength(2);
+    expect(details.technicalDetails).not.toContain('"stopReason"');
+  });
+
+  it("does not repeat an identical reason or alter generic explanatory copy", () => {
+    expect(terminalFailureDetails({ text: "Assistant error", body: "" })).toEqual({ technicalDetails: explanation });
+    expect(terminalFailureDetails({ text: "503 overloaded", body: "503 overloaded" })).toEqual({ technicalDetails: explanation });
+    const state = transcriptRuntimeState([{ role: "assistant", raw: { stopReason: "error", errorMessage: "503 overloaded" } }]);
+    expect(terminalFailureDetails(state.terminalFailure!)).toEqual({ technicalDetails: explanation });
+  });
+
+  it("does not consume the existing diagnostic allowance with the recovery explanation", () => {
+    const body = "diagnostic ".repeat(200);
+    const details = terminalFailureDetails({ text: "failed", body });
+    expect(details.technicalDetails).toBe(body.trim());
+    expect(details.explanation).toBe(explanation);
+    expect(details.technicalDetails).not.toContain(explanation);
+  });
+
+  it("preserves existing counted wording/diagnostics policy for every existing count source", () => {
+    for (const count of [{ attempts: 2 }, { attempt: 2 }, { maxAttempts: 2 }]) {
+      expect(terminalFailureDetails({ text: "failed", body: "previous live detail", ...count })).toEqual({ technicalDetails: "The model request failed after pi exhausted automatic retries.\nRetry the failed model request from the last good context without adding a new user message, or switch models if this provider remains rate-limited or overloaded." });
+    }
   });
 });

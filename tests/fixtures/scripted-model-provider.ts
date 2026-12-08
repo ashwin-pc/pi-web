@@ -7,7 +7,7 @@ import { websiteStoryBootstrap, websiteStoryStartups, websiteOutput, websiteName
 import { assertRecommendedAddonContext, recommendedAddonTurn, registerRecommendedAddonCore } from "./scriptedProviderRecommendedAddons.js";
 import { requiredRecommendedAddonTurn } from "./recommendedAddonsRuntime.js";
 import { githubReferenceBootstrap, assertGithubContext, registerGithubReference } from "./scriptedProviderGithubReference.js";
-import { visualRecoveryText, visualRecoveryError, recoveryHeading, recoveryThought, assertRecoveryInput, assertVisualRecoveryContext, captureVisualRecovery } from "./scriptedProviderVisualRecovery.js";
+import { visualRecoveryText, visualRecoveryError, recoveryHeading, recoveryThought, assertRecoveryInput, assertVisualRecoveryContext, captureVisualRecovery, visualRecoveryHookDiagnostic } from "./scriptedProviderVisualRecovery.js";
 import { retryErrorPlan, retryError, assertRetryContext, assertRetryAssistant, captureRetrySnapshot } from "./scriptedProviderRetry.js";
 import { customMessagePlan, customMessagePayload, customMessageWait, assertCustomMessageInput, assertCustomMessageHook, assertCustomMessageContext, assertCustomAbortedAssistant } from "./scriptedProviderCustomMessage.js";
 import { existsSync, lstatSync, realpathSync } from "node:fs";
@@ -1011,11 +1011,20 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
     if (binding.scenario === "visualRecovery") {
       const attempts = control.attempts();
       if (attempts.length < 6) return; // Passive natural SDK callbacks only; never wait for or force one.
-      assertFixtureModel(ctx.model); assertFixtureTools(pi.getActiveTools()); assertEmptyPublicCommands(pi.getCommands?.()); control.requireStartupCommands(id);
-      if (attempts.length !== 6 || binding.role !== "current" || control.visualRegistry()?.created?.sessionId !== id
-        || ctx.cwd !== join(dirname(control.root), "workspace") || pi.getSessionName() !== binding.name) throw new Error("Recovery final SDK source owner");
-      const snapshot = captureVisualRecovery(ctx.sessionManager.getEntries(), ctx.sessionManager.getLeafId(), { provider: PROVIDER, model: MODEL, api: API });
-      control.recordRetrySnapshot({ version: 1, family: "visualRecovery", nonce: control.nonce, sessionId: id, request: 6, source: "agent_end:getEntries", ...snapshot });
+      if (attempts.length !== 6 || attempts[5]?.outcome !== "error") throw new Error("Recovery final SDK receipt phase");
+      let stage: "eligible" | "capture" | "publish" = "eligible";
+      try {
+        assertFixtureModel(ctx.model); assertFixtureTools(pi.getActiveTools()); assertEmptyPublicCommands(pi.getCommands?.()); control.requireStartupCommands(id);
+        if (binding.role !== "current" || control.visualRegistry()?.created?.sessionId !== id
+          || ctx.cwd !== join(dirname(control.root), "workspace") || pi.getSessionName() !== binding.name) throw new Error("Recovery final SDK source owner");
+        stage = "capture";
+        const snapshot = captureVisualRecovery(ctx.sessionManager.getEntries(), ctx.sessionManager.getLeafId(), { provider: PROVIDER, model: MODEL, api: API });
+        stage = "publish";
+        control.recordRetrySnapshot({ version: 1, family: "visualRecovery", nonce: control.nonce, sessionId: id, request: 6, source: "agent_end:getEntries", ...snapshot });
+      } catch (error) {
+        try { console.error(visualRecoveryHookDiagnostic(error, stage)); } catch { /* Do not replace the original first failure with logging failure. */ }
+        throw error; // Existing SDK/production error forwarding is unchanged.
+      }
       return;
     }
     if (binding.scenario === "retryErrors") {

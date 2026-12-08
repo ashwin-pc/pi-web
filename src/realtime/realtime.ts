@@ -42,6 +42,22 @@ type AssistantErrorInfo = {
   delayMs?: number;
 };
 
+/** Existing counted copy stays byte-for-byte; generic recovery also owns the
+ * distinct diagnostic body formerly displayed by the redundant raw error row. */
+export function terminalFailureDetails(info: Pick<AssistantErrorInfo, "text" | "body" | "attempts" | "maxAttempts" | "attempt">): { technicalDetails: string; explanation?: string } {
+  const failedAfter = info.attempts || info.maxAttempts || info.attempt;
+  const explanation = [
+    failedAfter ? "The model request failed after pi exhausted automatic retries." : "The model request failed.",
+    "Retry the failed model request from the last good context without adding a new user message, or switch models if this provider remains rate-limited or overloaded.",
+  ].join("\n");
+  const diagnostic = !failedAfter ? info.body.trim() : "";
+  // Keep distinct diagnostics in the existing escaped/truncated technical-body
+  // renderer. A separate small explanation in the SAME card avoids consuming
+  // its existing 2000-character diagnostic allowance or truncating recovery copy.
+  return diagnostic && diagnostic !== info.text.trim() && diagnostic !== explanation
+    ? { technicalDetails: diagnostic, explanation } : { technicalDetails: explanation };
+}
+
 export function createRealtime(options: {
   state: AppState;
   elements: AppElements;
@@ -484,11 +500,14 @@ export function createRealtime(options: {
     terminalFailureCard?.remove();
     const failedAfter = info.attempts || info.maxAttempts || info.attempt;
     const subtitle = failedAfter ? `${info.text} · failed after ${failedAfter} attempts` : info.text;
-    const body = [
-      failedAfter ? "The model request failed after pi exhausted automatic retries." : "The model request failed.",
-      "Retry the failed model request from the last good context without adding a new user message, or switch models if this provider remains rate-limited or overloaded.",
-    ].join("\n");
-    terminalFailureCard = tools.addRuntimeErrorCard({ title: "response failed", subtitle, technicalDetails: body });
+    const details = terminalFailureDetails(info);
+    terminalFailureCard = tools.addRuntimeErrorCard({ title: "response failed", subtitle, technicalDetails: details.technicalDetails });
+    if (details.explanation) {
+      const explanation = document.createElement("pre");
+      explanation.className = "toolCardBody";
+      explanation.textContent = details.explanation;
+      terminalFailureCard.append(explanation);
+    }
     expandRuntimeErrorCard(terminalFailureCard);
     const actions = document.createElement("div");
     actions.className = "runtimeErrorActions";

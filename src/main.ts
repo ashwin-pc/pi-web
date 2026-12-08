@@ -358,6 +358,10 @@ const markdown = createMarkdownRenderer(
   markdownTestOptions,
 );
 messages = createMessageList({
+  terminalFailurePresentationOwner: () => {
+    const runtime = sessionRuntime(state);
+    return realtime && !runtime.isStreaming && !runtime.isRetrying ? "external" : "transcript";
+  },
   messagesEl: elements.messagesEl,
   markdown,
   apiHeaders: api.headers,
@@ -578,6 +582,9 @@ const sessionState: SessionStateController = {
 
 async function refreshMessages() {
   const runtime = sessionRuntime(state);
+  // Capture a REAL consumer. Before realtime exists, keep the raw fallback;
+  // an optional-chain/no-op observer must not claim presentation ownership.
+  const recovery = realtime;
   await messages.refreshMessages({
     sessionId: state.currentSessionId,
     headers: api.headers,
@@ -587,7 +594,7 @@ async function refreshMessages() {
     clearActiveToolCards: tools.clearActiveToolCards,
     isStreaming: runtime.isStreaming || runtime.isRetrying,
     updateEmptyCwdChooser: () => sessions.finishTranscriptLoading(),
-    onTranscriptRuntimeState: (transcriptState) => realtime?.applyTranscriptRuntimeState(transcriptState),
+    onTranscriptRuntimeState: recovery ? (transcriptState) => recovery.applyTranscriptRuntimeState(transcriptState) : undefined,
   });
   revealPendingCitation();
 }
