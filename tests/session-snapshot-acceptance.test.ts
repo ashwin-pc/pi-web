@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createModelSettings } from "../src/models/modelSettings.js";
 import { createSessions } from "../src/sessions/sessionDrawer.js";
+import * as sessionInspector from "../src/sessions/sessionInspector.js";
 import {
   captureSessionSnapshotRequest, mergeSessionInfo, patchSessionRuntime,
   reduceSessionSnapshot, removeSessionState, replaceSessionRuntime,
@@ -45,7 +46,7 @@ function replaceOwner(state: AppState) {
   removeSessionState(state, "owner-a");
   reduceSessionSnapshot(state, { sessionId: "owner-a", sessionName: "replacement", cwd: "/kept" });
 }
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("whole-view HTTP rejection at existing public component boundaries", () => {
   it("does not rebuild model/thinking controls from a catalog rejected after same-ID recreation", async () => {
@@ -76,6 +77,10 @@ describe("whole-view HTTP rejection at existing public component boundaries", ()
   });
 
   it("does not write URL, clear transcript, pin or refresh from rejected New response", async () => {
+    // Isolate the unrelated inspector widget's eager document listener. Keep
+    // createSessions and canonical capture/reduce/remove REAL under test.
+    const inspector = { attach: vi.fn(), openAt: vi.fn(), close: vi.fn() } satisfies ReturnType<typeof sessionInspector.buildSessionInspector>;
+    const buildInspector = vi.spyOn(sessionInspector, "buildSessionInspector").mockReturnValue(inspector);
     const state = componentState();
     const pending = deferredResponse();
     const fetch = vi.fn(() => pending.promise);
@@ -113,6 +118,10 @@ describe("whole-view HTTP rejection at existing public component boundaries", ()
     expect(path.textContent).toBe("replacement path");
     expect(state.lanes).toEqual([]); expect(state.pinnedSessions).toEqual([]);
     expect(state.sessionsById["owner-a"].name).toBe("replacement");
+    expect(buildInspector).toHaveBeenCalledTimes(1);
+    expect(inspector.attach).not.toHaveBeenCalled();
+    expect(inspector.openAt).not.toHaveBeenCalled();
+    expect(inspector.close).not.toHaveBeenCalled();
   });
 });
 
