@@ -1,4 +1,8 @@
 import { createHash } from "node:crypto";
+import { isNativeSourceEntryId as id, isNativeSourceTimestamp as sourceTimestamp, assertNativeSourceKeys as rawKeys, assertNativeEntryBase } from "./scriptedProviderNativeSource.js";
+export { assertNativeFreshHeader as assertRecoveryHeader, assertNativeSessionFileStat as assertRecoveryFileStat,
+  assertNativeSourceStableStat as assertRecoveryStableStat, assertNativeSourceHashes as assertRecoveryHashes } from "./scriptedProviderNativeSource.js";
+export type { NativeSourceFileStat as RecoveryFileStat, NativeSourceStableStat as RecoveryStableStat } from "./scriptedProviderNativeSource.js";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import type { ScriptedControlQueryView } from "./scriptedProviderControl.js";
 import { assertImageArtifactSystem } from "./scriptedProviderImageArtifact.js";
@@ -29,7 +33,6 @@ export function visualRecoveryError(request: number): string {
 }
 function object(value: unknown): value is Record<string, unknown> { return !!value && typeof value === "object" && !Array.isArray(value); }
 function same(a: unknown, b: unknown): boolean { return JSON.stringify(a) === JSON.stringify(b); }
-function id(value: unknown): value is string { return typeof value === "string" && /^[a-f0-9]{8}$/.test(value); }
 export function recoveryContent(request: number): unknown[] {
   return request === 1 ? [{ type: "text", text: recoveryMarkdown }] : request === 2
     ? [{ type: "thinking", thinking: recoveryThought }, { type: "text", text: recoveryFinal }] : [];
@@ -63,20 +66,6 @@ export function assertRecoveryInput(text: string, source: string, mode: unknown,
 // Compact tuples preserve actual source fields without repeating schema keys in the
 // existing 4KiB evidence receipt. They are NOT synthesized SessionEntry objects.
 export type RecoveryNode = readonly [id: string, parentId: string | null, type: string, payload: unknown, timestamp: string];
-function sourceTimestamp(value: unknown): value is string {
-  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
-}
-function rawKeys(value: Record<string, unknown>, keys: readonly string[]): void {
-  if (Object.keys(value).some(key => !keys.includes(key))) throw new Error("Unknown recovery source entry field");
-}
-export function assertRecoveryHeader(value: unknown, sessionId: string, cwd: string): void {
-  if (!object(value)) throw new Error("Recovery SDK header object");
-  rawKeys(value, ["type", "version", "id", "timestamp", "cwd", "parentSession"]);
-  // Fresh ordinary New in the pinned SDK writes version3 and no parentSession.
-  // This is not a legacy-import or fork header policy.
-  if (value.type !== "session" || value.version !== 3 || value.id !== sessionId || value.cwd !== cwd || !sourceTimestamp(value.timestamp)
-    || value.parentSession !== undefined) throw new Error("Recovery SDK header source/lineage");
-}
 export interface VisualRecoverySnapshot {
   readonly version: 1; readonly family: "visualRecovery"; readonly nonce: string; readonly sessionId: string;
   readonly request: 6; readonly source: "agent_end:getEntries"; readonly leafId: string; readonly nodes: readonly RecoveryNode[];
@@ -168,7 +157,7 @@ export function visualRecoveryHookDiagnostic(error: unknown, stage: "eligible" |
 export function captureVisualRecovery(entries: readonly unknown[], leafId: unknown, identity: Identity): { leafId: string; nodes: readonly RecoveryNode[] } {
   if (!id(leafId) || entries.length < 12 || entries.length > 24) throw new Error("Visual recovery entry bound");
   const nodes = entries.map<RecoveryNode>(entry => {
-    if (!object(entry) || !id(entry.id) || !(entry.parentId === null || id(entry.parentId)) || typeof entry.type !== "string" || !sourceTimestamp(entry.timestamp)) throw new Error("Visual recovery actual entry identity/timestamp");
+    assertNativeEntryBase(entry);
     const baseKeys = ["id", "parentId", "type", "timestamp"];
     if (entry.type === "message") {
       rawKeys(entry, [...baseKeys, "message"]);
@@ -245,25 +234,6 @@ export function assertRecoverySnapshot(value: unknown, nonce: string, sessionId:
   if (!object(value) || value.version !== 1 || value.family !== "visualRecovery" || value.nonce !== nonce || value.sessionId !== sessionId || value.request !== 6
     || value.source !== "agent_end:getEntries" || !id(value.leafId) || !Array.isArray(value.nodes)) throw new Error("Recovery evidence owner/schema");
   assertRecoveryNodes(value.nodes, value.leafId, identity);
-}
-export interface RecoveryFileStat {
-  readonly dev: bigint; readonly ino: bigint; readonly uid: bigint; readonly nlink: bigint; readonly size: bigint; readonly mode: bigint;
-  isFile(): boolean; isSymbolicLink(): boolean;
-}
-export function assertRecoveryFileStat(value: RecoveryFileStat, uid: number, dev: number): void {
-  if (!value.isFile() || value.isSymbolicLink() || value.uid !== BigInt(uid) || value.dev !== BigInt(dev) || value.nlink !== 1n
-    || value.size <= 0n || value.size > 128n * 1024n || ![0o600n, 0o644n].includes(value.mode & 0o7777n)) throw new Error("Recovery SDK file bounds");
-}
-export interface RecoveryStableStat extends RecoveryFileStat {
-  readonly gid: bigint; readonly mtimeNs: bigint; readonly ctimeNs: bigint; readonly atimeNs: bigint;
-}
-export function assertRecoveryStableStat(a: RecoveryStableStat, b: RecoveryStableStat): void {
-  if (!a.isFile() || a.isSymbolicLink() || !b.isFile() || b.isSymbolicLink() || a.nlink !== 1n || b.nlink !== 1n
-    || (["dev", "ino", "uid", "gid", "nlink", "mode", "size", "mtimeNs", "ctimeNs"] as const).some(key => a[key] !== b[key])) throw new Error("Recovery full stable file tuple mismatch");
-  // atime is an observation, not an immutability requirement for a read.
-}
-export function assertRecoveryHashes(first: string, second: string): void {
-  if (!/^[a-f0-9]{64}$/.test(first) || !/^[a-f0-9]{64}$/.test(second) || first !== second) throw new Error("Recovery same-FD byte hash mismatch");
 }
 export interface RecoveryWire { readonly sessionId: string; readonly event: Record<string, unknown> }
 export function assertRecoveryWire(rows: readonly RecoveryWire[], sessionId: string, identity: Identity): void {

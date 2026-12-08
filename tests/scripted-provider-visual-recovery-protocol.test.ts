@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, lstatSync, realpathSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { assertNativeSessionFileStat, assertPrivateRecoveryInputStat, assertNativeSourceStableStat, assertNativeSourceHashes,
+  assertNativeSourceIdentity, assertNativeSourceUnchanged, assertNativeSourceAppendIdentity, assertNativeFreshHeader,
+  assertNativeEntryBase, assertNativeSourceKeys, isNativeSourceEntryId, isNativeSourceTimestamp, decodeNativeSourceUtf8,
+  parseNativeSourceLine, parseNativeSessionJsonl, withNativeSessionSource, withPrivateRecoveryInput,
+  type NativeSourceRoot, type NativeSourceIdentity } from "./fixtures/scriptedProviderNativeSource.js";
 import { sanitizedFixtureStack } from "./helpers/fixtureDiagnostics.js";
 import { visualName } from "./fixtures/scriptedProviderVisual.js";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
@@ -208,5 +215,157 @@ describe("finite visual recovery ROOTLESS schema", () => {
     expect(() => assertRecoveryWire(value.slice(1), sessionId, identity)).toThrow();
     const index = value.findIndex(row => row.event.type === "auto_retry_start");
     for (const patch of [{ source: "branchSummary" }, { delayMs: 10 }, { attempt: 0 }, { maxAttempts: 1 }, { errorMessage: "foreign" }]) expect(() => assertRecoveryWire(value.map((row, i) => i === index ? { ...row, event: { ...row.event, ...patch } } : row), sessionId, identity)).toThrow();
+  });
+});
+
+// Common rootless contracts: synthetic schema plus isolated private TEMP file
+// mechanics. No AgentSession/native SDK history/process/signal evidence.
+describe("shared fixed native source contract", () => {
+  const stat = { dev: 1n, ino: 2n, uid: 501n, gid: 20n, nlink: 1n, mode: 0o100600n, size: 100n,
+    mtimeNs: 100000000000000001n, ctimeNs: 100000000000000002n, atimeNs: 100000000000000003n,
+    isFile: () => true, isSymbolicLink: () => false };
+  function serial(): NativeSourceIdentity {
+    return { path: "/owned/agent/sessions/native.jsonl", type: "regular", dev: "1", ino: "9007199254740993", uid: "501", gid: "20", nlink: "1", mode: String(0o100600), size: "100", mtimeNs: "100000000000000001", ctimeNs: "100000000000000002" };
+  }
+  function unitRoot(test: (root: NativeSourceRoot, session: string, input: string) => void) {
+    const path = realpathSync(mkdtempSync(join(tmpdir(), "native-source-unit-")));
+    // Retain every allocated unit root on success AND failure as private role
+    // evidence. No cleanup exception, deletion helper or extra evidence store.
+    mkdirSync(join(path, "agent/sessions"), { recursive: true, mode: 0o700 });
+    mkdirSync(join(path, "workspace"), { mode: 0o700 });
+    const rootStat = lstatSync(path);
+    const root = { path, dev: rootStat.dev, ino: rootStat.ino, uid: rootStat.uid, mode: rootStat.mode & 0o7777 };
+    const session = join(path, "agent/sessions/unit.jsonl"); const input = join(path, "workspace/unit.txt");
+    writeFileSync(session, "unit source\n", { mode: 0o600, flag: "wx" });
+    writeFileSync(input, "unit input\n", { mode: 0o600, flag: "wx" });
+    test(root, session, input);
+  }
+
+  it("has fixed native600/644 versus input600 and rejects nonregular/link/owner/size/mode changes", () => {
+    expect(() => assertNativeSessionFileStat(stat, 501, 1)).not.toThrow();
+    expect(() => assertNativeSessionFileStat({ ...stat, mode: 0o100644n }, 501, 1)).not.toThrow();
+    expect(() => assertPrivateRecoveryInputStat(stat, 501, 1)).not.toThrow();
+    expect(() => assertPrivateRecoveryInputStat({ ...stat, mode: 0o100644n }, 501, 1)).toThrow();
+    for (const patch of [{ dev: 3n }, { uid: 502n }, { nlink: 2n }, { mode: 0o104600n }, { size: 0n }, { size: 131073n }, { isFile: () => false }, { isSymbolicLink: () => true }])
+      expect(() => assertNativeSessionFileStat({ ...stat, ...patch }, 501, 1)).toThrow();
+  });
+
+  it("requires gid/full mode/single-nanosecond identity while observing atime separately", () => {
+    expect(() => assertNativeSourceStableStat(stat, { ...stat, atimeNs: stat.atimeNs + 1n })).not.toThrow();
+    for (const patch of [{ gid: 21n }, { nlink: 2n }, { mode: 0o100644n }, { mtimeNs: stat.mtimeNs + 1n }, { ctimeNs: stat.ctimeNs + 1n }])
+      expect(() => assertNativeSourceStableStat(stat, { ...stat, ...patch })).toThrow();
+    expect(() => assertNativeSourceHashes("a".repeat(64), "b".repeat(64))).toThrow(); // synthetic values, not measured hashes
+    expect(() => assertNativeSourceHashes("UNAVAILABLE", "UNAVAILABLE")).toThrow();
+  });
+
+  it("serializes full native identity exactly and rejects rounded/missing/noncanonical fields", () => {
+    const value = serial();
+    expect(() => assertNativeSourceIdentity(value)).not.toThrow();
+    expect(JSON.parse(JSON.stringify(value))).toEqual(value);
+    for (const patch of [{ gid: undefined }, { ino: 9007199254740992 }, { ino: "9e15" }, { uid: "0501" }, { mode: "384" }, { mtimeNs: "-0" }, { ctimeNs: undefined }, { atimeNs: "1" }, { size: "131073" }])
+      expect(() => assertNativeSourceIdentity({ ...value, ...patch })).toThrow();
+    expect(() => assertNativeSourceIdentity({ ...value, mtimeNs: "-1" })).not.toThrow();
+  });
+
+  it("separates immutable stages from append identity without authorizing suffix bytes", () => {
+    const before = serial();
+    expect(() => assertNativeSourceUnchanged(before, { ...before })).not.toThrow();
+    for (const patch of [{ gid: "21" }, { size: "101" }, { mtimeNs: "100000000000000002" }, { ctimeNs: "100000000000000003" }])
+      expect(() => assertNativeSourceUnchanged(before, { ...before, ...patch })).toThrow();
+    expect(() => assertNativeSourceAppendIdentity(before, { ...before, size: "101", mtimeNs: "-1", ctimeNs: "99" })).not.toThrow();
+    for (const patch of [{ path: "/owned/agent/sessions/other.jsonl" }, { ino: "3" }, { gid: "21" }, { nlink: "2" }, { mode: String(0o100644) }, { size: "99" }])
+      expect(() => assertNativeSourceAppendIdentity(before, { ...before, ...patch })).toThrow();
+  });
+
+  it("keeps pinned fresh header and native8hex/ISO base without accepting alias IDs", () => {
+    const timestamp = "2026-01-01T00:00:00.000Z";
+    const header = { type: "session", version: 3, id: sessionId, cwd: "/owned/workspace", timestamp };
+    expect(() => assertNativeFreshHeader(header, sessionId, header.cwd)).not.toThrow();
+    for (const patch of [{ parentSession: null }, { parentSession: "/foreign" }, { extra: true }, { version: 2 }, { timestamp: "not-a-time" }])
+      expect(() => assertNativeFreshHeader({ ...header, ...patch }, sessionId, header.cwd)).toThrow();
+    const entry = { type: "message", id: "deadbeef", parentId: null, timestamp };
+    expect(() => assertNativeEntryBase(entry)).not.toThrow();
+    for (const patch of [{ id: "user" }, { id: sessionId }, { parentId: "assistant" }, { timestamp: "2026-01-01" }, { type: 3 }])
+      expect(() => assertNativeEntryBase({ ...entry, ...patch })).toThrow();
+    expect(isNativeSourceEntryId("DEADBEEF")).toBe(false);
+    expect(isNativeSourceTimestamp("2026-02-30T00:00:00.000Z")).toBe(false);
+    expect(() => assertNativeSourceKeys({ ...entry, foreign: 1 }, ["type", "id", "parentId", "timestamp"])).toThrow();
+  });
+
+  it("preserves raw BOM interpretation separately and never exposes JSON/UTF8 payload failures", () => {
+    const bytes = Buffer.from('\uFEFF{"type":"session"}\n\n');
+    expect(decodeNativeSourceUtf8(bytes).startsWith("\uFEFF")).toBe(true);
+    expect(parseNativeSessionJsonl(bytes)).toEqual([{ type: "session" }]);
+    expect(bytes[0]).toBe(0xef);
+    for (const fail of [() => parseNativeSourceLine('{"PRIVATE_UNIT_SENTINEL":', 2), () => decodeNativeSourceUtf8(Uint8Array.from([0xff]))]) {
+      let caught: unknown;
+      try { fail(); } catch (error) { caught = error; }
+      expect(caught).toBeInstanceOf(Error);
+      expect(String(caught)).not.toContain("PRIVATE_UNIT_SENTINEL");
+      expect(Object.hasOwn(caught as object, "cause")).toBe(false);
+    }
+  });
+
+  it("observes actual isolated TEMP file identity/two hashes and fixed scope without SDK work", () => unitRoot((root, session, input) => {
+    const observed = withNativeSessionSource({ root, path: session }, source => source);
+    expect(decodeNativeSourceUtf8(observed.bytes)).toBe("unit source\n");
+    expect(observed.identity.path).toBe(session);
+    expect(observed.evidence.firstSha256).toBe(observed.evidence.secondSha256);
+    expect(observed.sha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(observed.evidence.opened).not.toBe("UNAVAILABLE");
+    expect(observed.evidence.atimeNs.opened).toMatch(/^-?\d+$/);
+    expect(() => JSON.stringify(observed.identity)).not.toThrow();
+    expect(withPrivateRecoveryInput({ root, path: input }, source => decodeNativeSourceUtf8(source.bytes))).toBe("unit input\n");
+    expect(() => withNativeSessionSource({ root, path: input }, () => undefined)).toThrow();
+    expect(() => withPrivateRecoveryInput({ root, path: session }, () => undefined)).toThrow();
+    expect(() => withNativeSessionSource({ root, path: session }, () => Promise.resolve())).toThrow();
+  }));
+
+  it("rejects a symlink ancestor before observing its named leaf", () => unitRoot((root, session) => {
+    const link = join(root.path, "agent/sessions/link");
+    symlinkSync(join(root.path, "workspace"), link, "dir");
+    let caught: unknown;
+    try { withNativeSessionSource({ root, path: join(link, "unit.txt") }, () => undefined); } catch (error) { caught = error; }
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).toContain('"before":"UNAVAILABLE"');
+    expect((caught as Error).message).toContain('"named":"UNAVAILABLE"');
+    expect(String((caught as Error).cause)).toContain("ancestor identity");
+    expect((caught as Error).message).not.toContain("unit input");
+    expect(session).toContain("/agent/sessions/");
+  }));
+
+  it("retains actual validation first cause and full available private observations, not source bytes", () => unitRoot((root, session) => {
+    const primary = new Error("Synthetic safe validation cause");
+    let caught: unknown;
+    try { withNativeSessionSource({ root, path: session }, () => { throw primary; }); } catch (error) { caught = error; }
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).cause).toBe(primary);
+    const message = (caught as Error).message;
+    expect(message).toContain("Recovery private FD observation failed:");
+    expect(message).toContain(session);
+    expect(message).toContain('"gid":'); expect(message).toContain('"mtimeNs":'); expect(message).toContain('"ctimeNs":');
+    expect(message).not.toContain("unit source");
+    expect(message).not.toContain('"bytes":');
+  }));
+
+  it("keeps case parsing inside the FD collector with sanitized syntax cause", () => unitRoot((root, session) => {
+    writeFileSync(session, '{"PRIVATE_UNIT_SENTINEL":', { flag: "w" });
+    let caught: unknown;
+    try { withNativeSessionSource({ root, path: session }, source => parseNativeSessionJsonl(source.bytes)); } catch (error) { caught = error; }
+    expect(caught).toBeInstanceOf(Error);
+    expect(String(caught)).not.toContain("PRIVATE_UNIT_SENTINEL");
+    expect((caught as Error).cause).toBeInstanceOf(Error);
+    expect(String((caught as Error).cause)).toContain("line 1");
+    expect(String((caught as Error).cause)).not.toContain("PRIVATE_UNIT_SENTINEL");
+    expect(Object.hasOwn((caught as Error).cause as object, "cause")).toBe(false);
+  }));
+
+  it("retains explicit EOF probes and single-close/ordered-close handling (source contract only)", () => {
+    const code = readFileSync(new URL("./fixtures/scriptedProviderNativeSource.ts", import.meta.url), "utf8");
+    expect(code).toContain("readSync(fd!, Buffer.alloc(1), 0, 1, bytes.length)");
+    expect(code).toContain("const bytes = readWhole(); firstHash =");
+    expect(code).toContain("const second = readWhole(); secondHash =");
+    expect(code).toContain("const closing = fd; fd = undefined;");
+    expect(code).toContain('new AggregateError([primary, error], "Recovery reader primary/FD close failures", { cause: primary })');
   });
 });

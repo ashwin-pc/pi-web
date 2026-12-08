@@ -7,7 +7,8 @@ import { assertCustomMessageHistory } from "./scriptedProviderCustomMessage.js";
 import { recommendedAddonTurn, assertRecommendedAddonRegistry, type RecommendedAddonRegistry } from "./scriptedProviderRecommendedAddons.js";
 import { assertRecommendedAddonContributions, assertRecommendedAddonHistory, assertRecommendedAddonTree } from "./recommendedAddonsRuntime.js";
 import { githubReferenceBootstrap, assertGithubDescriptor, assertGithubUser, githubReferencePlan } from "./scriptedProviderGithubReference.js";
-import { assertRecoveryStableStat, assertRecoveryHashes, assertRecoveryHeader, assertRecoveryFileStat, assertRecoveryPreset, assertRecoverySnapshot, assertRecoveryAssistant, recoveryNodeMessage, captureVisualRecovery } from "./scriptedProviderVisualRecovery.js";
+import { assertRecoveryHeader, assertRecoveryPreset, assertRecoverySnapshot, assertRecoveryAssistant, recoveryNodeMessage, captureVisualRecovery } from "./scriptedProviderVisualRecovery.js";
+import { withNativeSessionSource, parseNativeSessionJsonl } from "./scriptedProviderNativeSource.js";
 import { retrySnapshot, sdkRetrySettings, retryErrorPlan, assertRetryAssistant, type SdkRuntimePreset } from "./scriptedProviderRetry.js";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { isGalleryScenario, galleryContextReply, assertGalleryAssistant, type GalleryScenario } from "./scriptedProviderGallery.js";
@@ -1041,63 +1042,15 @@ export class ScriptedProviderHostApp {
         || !startup.sessionFile.startsWith(join(this.root, "agent/sessions") + "/") || startup.extensionPath !== this.extensionPath
         || startup.provider !== PROVIDER || startup.model !== MODEL || startup.api !== API) throw new Error("Recovery actual file/source identity");
       const file = startup.sessionFile;
-      let before: BigIntStats | undefined; let opened: BigIntStats | undefined; let after: BigIntStats | undefined; let named: BigIntStats | undefined;
-      let firstHash: string | undefined; let secondHash: string | undefined; let fd: number | undefined;
-      let failed = false; let primary: unknown; const diagnosticFailures: string[] = [];
-      try {
-        before = lstatSync(file, { bigint: true });
-        assertRecoveryFileStat(before, this.roleRoot.uid, this.roleRoot.dev);
-        if (!this.rootMatches() || realpathSync(file) !== file) throw new Error("Recovery SDK file path/owner");
-        fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
-        opened = fstatSync(fd, { bigint: true });
-        assertRecoveryFileStat(opened, this.roleRoot.uid, this.roleRoot.dev);
-        if (!sameFile(before, opened)) throw new Error("Recovery SDK open identity");
-        assertRecoveryStableStat(before, opened);
-        const readWhole = (): Buffer => {
-          // Both bounded reads are positional on this SAME owned FD. Probe EOF
-          // too, so an append cannot hide beyond the originally observed size.
-          const bytes = Buffer.alloc(Number(opened!.size)); let offset = 0;
-          while (offset < bytes.length) { const n = readSync(fd!, bytes, offset, bytes.length - offset, offset); if (!n) throw new Error("Recovery SDK file truncated"); offset += n; }
-          const extra = Buffer.alloc(1);
-          if (readSync(fd!, extra, 0, 1, bytes.length) !== 0) throw new Error("Recovery SDK file grew beyond observed bound");
-          return bytes;
-        };
-        const bytes = readWhole(); firstHash = createHash("sha256").update(bytes).digest("hex");
-        const second = readWhole(); secondHash = createHash("sha256").update(second).digest("hex");
-        after = fstatSync(fd, { bigint: true }); named = lstatSync(file, { bigint: true });
-        assertRecoveryFileStat(after, this.roleRoot.uid, this.roleRoot.dev); assertRecoveryFileStat(named, this.roleRoot.uid, this.roleRoot.dev);
-        assertRecoveryStableStat(opened, after); assertRecoveryStableStat(after, named);
-        if (!sameFile(opened, after) || !sameFile(after, named) || realpathSync(file) !== file) throw new Error("Recovery SDK file changed during read");
-        assertRecoveryHashes(firstHash, secondHash);
-        let entries: unknown[];
-        try { entries = new TextDecoder("utf-8", { fatal: true }).decode(bytes).trimEnd().split("\n").map(line => JSON.parse(line) as unknown); }
-        catch { throw new Error("Recovery SDK source JSON decoding failed"); } // Never dump file contents in an exception.
-        const header = record(entries.shift());
+      // roleRoot is this Host's canonical spf CASE root (constructor receipt),
+      // not the outer runtime role. Existing source/actor joins remain above.
+      withNativeSessionSource({ root: this.roleRoot, path: file }, source => {
+        if (!this.rootMatches()) throw new Error("Recovery SDK file path/owner");
+        const [header, ...entries] = parseNativeSessionJsonl(source.bytes);
         assertRecoveryHeader(header, binding.sessionId, join(this.root, "workspace"));
         const physical = captureVisualRecovery(entries, snapshot.leafId, identity);
         if (JSON.stringify(physical.nodes) !== JSON.stringify(snapshot.nodes)) throw new Error("Recovery physical/public source disagreement");
-      } catch (error) {
-        failed = true; primary = error;
-        // Best-effort missing observations only; never replace the first cause.
-        if (fd !== undefined && !after) try { after = fstatSync(fd, { bigint: true }); } catch { diagnosticFailures.push("after:UNAVAILABLE"); }
-        if (!named) try { named = lstatSync(file, { bigint: true }); } catch { diagnosticFailures.push("named:UNAVAILABLE"); }
-      } finally {
-        if (fd !== undefined) try { closeSync(fd); } catch (error) {
-          primary = failed ? new AggregateError([primary, error], "Recovery reader primary/FD close failures", { cause: primary }) : error; failed = true;
-        }
-      }
-      if (failed) {
-        const tuple = (value: BigIntStats | undefined) => value ? {
-          dev: String(value.dev), ino: String(value.ino), type: value.isSymbolicLink() ? "symlink" : value.isFile() ? "regular" : "nonregular",
-          uid: String(value.uid), gid: String(value.gid), nlink: String(value.nlink), mode: String(value.mode), size: String(value.size),
-          mtimeNs: String(value.mtimeNs), ctimeNs: String(value.ctimeNs),
-        } : "UNAVAILABLE";
-        // Private existing failure channel only: paths/metadata/hashes, never bytes.
-        const raw = { path: file, before: tuple(before), opened: tuple(opened), after: tuple(after), named: tuple(named),
-          atimeNs: { before: before ? String(before.atimeNs) : "UNAVAILABLE", opened: opened ? String(opened.atimeNs) : "UNAVAILABLE", after: after ? String(after.atimeNs) : "UNAVAILABLE", named: named ? String(named.atimeNs) : "UNAVAILABLE" },
-          firstSha256: firstHash ?? "UNAVAILABLE", secondSha256: secondHash ?? "UNAVAILABLE", diagnosticFailures };
-        throw new Error(`Recovery private FD observation failed: ${JSON.stringify(raw)}`, { cause: primary });
-      }
+      });
       inspectImageArtifacts(join(this.root, "workspace"), this.roleRoot.uid, prepared.ownership, "visual"); return;
     }
     if (!prepared || !binding || !isVisualScenario(binding.scenario) || prepared.root.sessionId !== root.sessionId) throw new Error("No joined visual New session");

@@ -20,6 +20,7 @@
     "fixtures/scriptedProviderImageArtifact.ts",
     "fixtures/scriptedProviderVisual.ts",
     "fixtures/scriptedProviderVisualRecovery.ts",
+    "fixtures/scriptedProviderNativeSource.ts",
     "fixtures/scriptedProviderGallery.ts",
     "fixtures/scriptedProviderCustomMessage.ts",
     "fixtures/scriptedProviderRetry.ts",
