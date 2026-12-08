@@ -4,7 +4,10 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createAgentSession, getAgentDir, SessionManager, SettingsManager, type ModelRuntime, type SessionStartEvent } from "@earendil-works/pi-coding-agent";
+import {
+  createAgentSession, createCodemodeExtension, createMcpExtension, createToolSearchExtension, getAgentDir, SessionManager, SettingsManager,
+  type InlineExtension, type ModelRuntime, type SessionStartEvent,
+} from "@earendil-works/pi-coding-agent";
 import type { PiWebSession, PiWebSessionInfo } from "../types.js";
 import { ResilientResourceLoader } from "../extensions/resilientLoader.js";
 import { WorkspaceExtensionTrust } from "../extensions/workspaceTrust.js";
@@ -52,6 +55,21 @@ const execFileAsync = promisify(execFile);
 function keepIdleCacheWarmingOptIn(settings: SettingsManager) {
   const configured = settings.getCacheWarmingMode.bind(settings);
   settings.getCacheWarmingMode = () => settings.getGlobalSettings().cacheWarming === undefined ? "streaming" : configured();
+}
+
+/** Pi's own MCP, tool search and codemode extensions, loaded the way the `pi`
+ * command loads them so one configuration serves both: `mcp.json` adds
+ * servers, `defaultTools` turns the two tools on, and `-builtin:<name>` in the
+ * `extensions` setting turns one off. A session without that configuration
+ * keeps its tools and system prompt; it only gains the `/mcp` command.
+ * Sign-in links reach the browser through the extension's own notice, so
+ * nothing is opened on the machine that runs the server. */
+function piBuiltInExtensions(): InlineExtension[] {
+  return [
+    { name: "codemode", factory: createCodemodeExtension(), replaceable: true, builtin: true },
+    { name: "tool-search", factory: createToolSearchExtension(), replaceable: true, builtin: true },
+    { name: "mcp", factory: createMcpExtension({ openUrl: () => {} }), replaceable: true, builtin: true },
+  ];
 }
 
 type ProductionFactoryOptions = {
@@ -112,6 +130,7 @@ export class PiSessionFactory implements LocalSessionFactory<LocalSessionInfo> {
         agentDir,
         settingsManager,
         additionalExtensionPaths: [],
+        extensionFactories: piBuiltInExtensions(),
         appendSystemPromptOverride: (base) => [...base, webUiContext].filter(Boolean),
       },
     });

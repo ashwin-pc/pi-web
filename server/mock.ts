@@ -308,7 +308,7 @@ export function createMockHarness(options: MockSessionOptions) {
         sessionFile: mockSession.sessionFile,
         event: mapped.event,
       });
-      else broadcast({ type: "committed_message", sessionId: mockSession.sessionId, sessionFile: mockSession.sessionFile, entryId: mapped.entryId, parentId: mapped.parentId, kind: mapped.entryKind });
+      else if (mapped.kind === "entry") broadcast({ type: "committed_message", sessionId: mockSession.sessionId, sessionFile: mockSession.sessionFile, entryId: mapped.entryId, parentId: mapped.parentId, kind: mapped.entryKind });
       broadcastRuntimeChanged();
       if (committedMessage) broadcast({
         type: "committed_message",

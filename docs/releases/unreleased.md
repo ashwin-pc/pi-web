@@ -16,4 +16,13 @@
 - Pi's prompt-cache warming between runs (`"cacheWarming": "idle"`, Pi's new default) stays off in pi-web unless you set it in Pi's global `settings.json`. pi-web keeps many finished sessions open, such as every tab and every worker, and each of them would go on paying for refreshes. Warming during a run is unchanged.
 - The tokens and cost shown for a session are now the figures Pi reports for it, and pi-web no longer adds them up itself. The total includes what Pi records outside assistant messages: compaction and branch summaries, cache refreshes, and usage reported by tools and extensions. A session that was compacted can show a slightly higher cost than before; it never shows a lower one.
 - The model sees Pi 1.8.0's shorter built-in system prompt, and `find` path patterns are now relative to the search directory: `src/*.ts` no longer matches `pkg/src/a.ts`; use `**/src/*.ts`.
-- Pi's built-in MCP, codemode, tool search and llama.cpp extensions belong to the `pi` command line and are not loaded into pi-web sessions.
+
+## New
+
+- pi-web sessions load Pi's own MCP, tool search and codemode extensions, configured exactly as for the `pi` command:
+  - **MCP servers:** list them in `mcp.json` in Pi's agent directory (`~/.pi/agent/mcp.json`). A server with `"exposure": "direct"` adds its tools to the model's tool list; the default exposure reaches them from codemode scripts; `"deferred"` loads them on demand through tool search. A project's `.pi/mcp.json` is read only for a trusted project.
+  - **Codemode and tool search:** turn them on with `"defaultTools": ["+codemode", "+tool_search"]` in Pi's `settings.json`. An MCP server that needs one turns it on by itself.
+  - **Turning one off:** add `-builtin:mcp`, `-builtin:codemode` or `-builtin:tool-search` to the `extensions` setting.
+  - A session without any of this configuration is unchanged: same tools, same system prompt. It only gains the `/mcp` command.
+  - Calls that a codemode script makes to other tools are shown as part of the codemode card, not as cards of their own.
+  - Pi's llama.cpp provider is still exclusive to the `pi` command.

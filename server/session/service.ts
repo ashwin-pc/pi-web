@@ -1074,6 +1074,7 @@ export class LocalSessionService implements SessionService {
     const sessionId = value.sessionId;
     const sessionFile = value.sessionFile;
     const mapped = mapPiEvent(e);
+    if (mapped.kind === "nested") return;
     const raw = event as any;
     if (mapped.kind === "entry") {
       this.emit({ type: "entry", sessionId, sessionFile, entryId: mapped.entryId, parentId: mapped.parentId, entryKind: mapped.entryKind });
