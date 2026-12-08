@@ -1120,7 +1120,15 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         const messages = decorateMessages(await sessionService.messages(target.sessionId, scope), target.sessionFile);
         // Explicit compatibility opt-in for API clients that consume embedded images.
         const wireMessages = url.searchParams.get("images") === "inline" ? messages : referenceTranscriptImages(messages, target.sessionId);
-        return await sendNegotiatedJson(req, res, 200, { ok: true, messages: wireMessages });
+        // Notices are not transcript entries; each names the entry it follows.
+        const notices = scope ? [] : await sessionService.notices(target.sessionId);
+        return await sendNegotiatedJson(req, res, 200, { ok: true, messages: wireMessages, notices });
+      }
+
+      if (method === "POST" && url.pathname === "/api/notices/dismiss") {
+        const body = await readBody(req) as { sessionId?: unknown; id?: unknown };
+        if (typeof body.id !== "string" || !body.id) return sendJson(res, 400, { ok: false, error: "id is required" });
+        return sendJson(res, 200, { ok: true, ...await sessionService.dismissNotice(resolveSessionId(body.sessionId), body.id) });
       }
 
       if (method === "GET" && url.pathname === "/api/messages/image") {
@@ -1459,7 +1467,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
       }
 
       if (method === "POST" && url.pathname === "/api/prompt") {
-        const body = await readBody(req) as { sessionId?: unknown; clientMessageId?: unknown; message?: unknown; mode?: unknown; attachments?: unknown; images?: unknown; waitFor?: unknown };
+        const body = await readBody(req) as { sessionId?: unknown; clientMessageId?: unknown; message?: unknown; mode?: unknown; attachments?: unknown; images?: unknown; waitFor?: unknown; commandEcho?: unknown };
         if (body.waitFor !== undefined && body.waitFor !== "admission") throw new SessionServiceError("waitFor must be admission");
         const message = String(body.message || "").trim();
         const target = await sessionService.require(resolveSessionId(body.sessionId));
@@ -1480,6 +1488,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
           clientMessageId,
           sourceClientId,
           ...(body.waitFor === "admission" ? { waitFor: "admission" as const } : {}),
+          ...(body.commandEcho === true && message.startsWith("/") && attachments.length === 0 ? { commandEcho: true as const } : {}),
         });
         return sendJson(res, result.admission === "confirmed" ? 200 : 202, { ok: true, ...result });
       }

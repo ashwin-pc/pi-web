@@ -247,6 +247,8 @@ export interface SessionPromptInput {
   clientMessageId?: string;
   sourceClientId?: string;
   waitFor?: "admission";
+  /** Set by a browser that submits an extension command: record the command line as a notice. */
+  commandEcho?: true;
 }
 
 export interface SessionService {
@@ -256,6 +258,9 @@ export interface SessionService {
   tree(sessionId: string): Promise<ConversationTreeDto>;
   /** Default: model context. Branch: uncompacted active lineage, images omitted. */
   messages(sessionId: string, scope?: "branch"): Promise<MessageDto[]>;
+  /** What extensions said outside the conversation while this session has been loaded. */
+  notices(sessionId: string): Promise<import("./notices.js").SessionNoticeDto[]>;
+  dismissNotice(sessionId: string, noticeId: string): Promise<{ sessionId: string; dismissed: boolean }>;
   /** Read bounded saved text without opening or mutating a session runtime. */
   readSession(reference: import("../shared/sessionReference.js").SessionReference, tail: number): Promise<import("./referenceTools.js").SessionReadResult>;
   commands(sessionId: string): Promise<SlashCommandDto[]>;

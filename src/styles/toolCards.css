@@ -499,7 +499,7 @@ details[open] > .toolCardSummary::before { content: "▼ "; }
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 24px;
+  min-height: 22px;
   margin-bottom: 4px;
 }
 .scriptCardTitle {
@@ -529,9 +529,12 @@ details[open] > .toolCardSummary::before { content: "▼ "; }
   color: var(--muted);
   font: inherit;
   font-size: 11px;
+  font-weight: 500;
   line-height: 1;
-  min-height: 24px;
-  padding: 0 9px;
+  /* The global button size does not apply inside a card. */
+  height: 22px;
+  min-height: 0;
+  padding: 0 8px;
   cursor: pointer;
 }
 .scriptCardCopy:hover, .scriptCardMore:hover,
@@ -596,7 +599,8 @@ details[open] > .toolCardSummary::before { content: "▼ "; }
 .scriptCall { min-width: 0; border-radius: 6px; }
 .scriptCallSummary {
   display: grid;
-  grid-template-columns: 16px minmax(0, max-content) minmax(0, 1fr) max-content 10px;
+  /* A long tool name gives way before it squeezes out the arguments. */
+  grid-template-columns: 16px fit-content(55%) minmax(0, 1fr) max-content 10px;
   align-items: center;
   column-gap: 8px;
   min-height: 26px;
@@ -678,13 +682,7 @@ details[open] > .toolCardSummary::before { content: "▼ "; }
   .scriptCardPre { white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: hidden; }
   .scriptCardPre code.hljs { flex: 1 1 0; min-width: 0; }
   .scriptCardGutter { display: none; }
-  .scriptCallSummary { grid-template-columns: 16px minmax(0, max-content) minmax(3ch, 1fr) max-content 10px; column-gap: 6px; }
-}
-/* Touch: every control is a full-size target. */
-@media (pointer: coarse) {
-  .scriptCardCopy, .scriptCardMore { min-height: 36px; padding: 0 14px; font-size: 12px; }
-  .scriptCardHead { min-height: 36px; }
-  .scriptCallSummary { min-height: 40px; }
+  .scriptCallSummary { column-gap: 6px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .scriptCall--running .scriptCallIcon::before { animation: none; border-color: var(--accent); }
