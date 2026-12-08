@@ -68,6 +68,8 @@ export interface PiWebSession {
   getAvailableThinkingLevels(): string[];
   getSessionName?(): string | undefined;
   getContextUsage?(): { tokens: number | null; contextWindow: number; percent: number | null } | undefined;
+  /** The harness's own account of what the session has spent. pi-web never derives one. */
+  getSessionStats(): { tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number }; cost: number };
   setSessionName?(name: string): void;
   setModel(model: unknown): Promise<void>;
   setThinkingLevel(level: string): void;

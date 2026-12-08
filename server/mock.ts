@@ -538,6 +538,21 @@ export function createMockHarness(options: MockSessionOptions) {
         const contextWindow = mockModel.contextWindow;
         return { tokens, contextWindow, percent: tokens === null ? null : Math.round((tokens / contextWindow) * 1000) / 10 };
       },
+      // The mock is its own harness: it accounts for the usage it invents.
+      getSessionStats: () => {
+        const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+        let cost = 0;
+        for (const message of mockMessages as any[]) {
+          if (message?.role !== "assistant" || !message.usage) continue;
+          tokens.input += Number(message.usage.input || 0);
+          tokens.output += Number(message.usage.output || 0);
+          tokens.cacheRead += Number(message.usage.cacheRead || 0);
+          tokens.cacheWrite += Number(message.usage.cacheWrite || 0);
+          cost += Number(message.usage.cost?.total || 0);
+        }
+        tokens.total = tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;
+        return { tokens, cost };
+      },
       setSessionName: (name: string) => {
         const info = mockSessions.find((item) => item.path === mockSession.sessionFile);
         if (info) info.name = name.trim();
