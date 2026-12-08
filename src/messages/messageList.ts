@@ -8,7 +8,7 @@ import { attachImageActions } from "../components/imageActions.js";
 import type { MarkdownRenderer } from "../markdown/render.js";
 import { createActivitySummaries, liveThinkingPreview, setActivityCardMetadata } from "./activitySummary.js";
 import { isCompactDensity, isMinimalDensity } from "../app/appearance.js";
-import { customMessageReportData, renderCustomMessageReport, type CustomMessageReportInput } from "./customMessageReports.js";
+import { customMessageReportData, renderCustomMessageReport, type CustomMessageReportData, type CustomMessageReportInput } from "./customMessageReports.js";
 import { cleanThinkingText, imageFileName, imagesFromRawContent, messageText, shouldCollapseMessage, stripImagePathNote } from "./content.js";
 import { playToolCardEntry, playToolCardStateTransition } from "./entryAnimation.js";
 import { fetchSameOriginAttachmentImage } from "./attachmentImageFetch.js";
@@ -87,7 +87,7 @@ export type MessageList = {
     addPendingToolCard: AddPendingToolCard;
     addRuntimeErrorCard: AddRuntimeErrorCard;
     isStreaming?: boolean;
-  }) => void;
+  }) => boolean;
   scrollToBottom: () => void;
   /** Center, focus, and briefly highlight a normal persisted message. */
   scrollToEntry: (entryId: string) => boolean;
@@ -183,6 +183,7 @@ export function createMessageList(options: {
   const streamingTextContent = new Map<string, string>();
   const streamingTextBodies = new Map<HTMLElement, string>();
   const assistantMessageText = new WeakMap<HTMLDivElement, string>();
+  const userMessageText = new WeakMap<HTMLDivElement, string>();
   let currentStreamingTextKey = "current";
   let assistantResponseSerial = 0;
   let currentAssistantResponseKey = "";
@@ -724,7 +725,10 @@ export function createMessageList(options: {
     invalidatePendingRefreshes();
     const entryId = metadata.entryId?.trim();
     const { element: div, body } = createMessagePresentation(role, extraClass, entryId);
-    if (role === "user") currentAssistantResponseKey = "";
+    if (role === "user") {
+      currentAssistantResponseKey = "";
+      userMessageText.set(div, text);
+    }
     if (role === "assistant") {
       assignAssistantResponseKey(div, entryId, metadata.responseKey);
     }
@@ -841,13 +845,14 @@ export function createMessageList(options: {
     return text.charAt(0).toUpperCase() + text.slice(1);
   }
 
-  function addCustomMessageCard(message: CustomMessageReportInput & { entryId?: string }) {
+  function addCustomMessageCard(message: CustomMessageReportInput & { entryId?: string }, preparedReport?: CustomMessageReportData) {
     invalidatePendingRefreshes();
     const text = String(message.text || "").trim();
     const raw = message.raw && typeof message.raw === "object" ? message.raw as Record<string, unknown> : {};
     const customType = message.customType || (typeof raw.customType === "string" ? raw.customType : "");
     const details = message.details ?? raw.details;
-    const sessionRefs = sessionRefsFromDetails(details);
+    const sessionRefs = preparedReport?.refs ?? sessionRefsFromDetails(details);
+    const reportData = preparedReport ?? customMessageReportData(message);
     // Nothing to show: upstream drops text-less custom messages, so do not
     // leave an empty bordered strip in the conversation.
     if (!text && sessionRefs.length === 0) return undefined;
@@ -862,10 +867,10 @@ export function createMessageList(options: {
       if (existing) return existing;
     }
 
-    if (isMinimalDensity() || customMessageReportData(message)?.badge) {
+    if (isMinimalDensity() || reportData?.badge || reportData?.layout === "brief") {
       const key = message.entryId || `${customType}:${text}`;
       const report = renderCustomMessageReport(message, {
-        markdown, openSession, getSessionName: options.getSessionName, entryId: key, expanded: customReportExpansion.get(key),
+        markdown, data: reportData, openSession, getSessionName: options.getSessionName, entryId: key, expanded: customReportExpansion.get(key),
         onExpandedChange: (id, expanded) => {
           if (id) customReportExpansion.set(id, expanded);
           while (customReportExpansion.size > 500) customReportExpansion.delete(customReportExpansion.keys().next().value!);
@@ -1268,6 +1273,13 @@ export function createMessageList(options: {
         renderAssistantMessageParts(message, { addToolHistoryCard, addPendingToolCard, addRuntimeErrorCard, completedToolResults, renderedToolResultIds, isStreaming, renderText });
         return;
       case "user": {
+        if (presentation.kind === "custom" && presentation.report) {
+          currentAssistantResponseKey = "";
+          const card = addCustomMessageCard({ ...message, customType: "prompt-presentation" }, presentation.report);
+          const body = card?.querySelector<HTMLElement>(".customMessageReportBody");
+          if (card && body) appendMessageActions(card, "user", body, message.text || "", { entryId: message.entryId, parentEntryId: message.parentEntryId });
+          return;
+        }
         if (presentation.kind !== "prose") return;
         const text = presentation.text;
         const attachments = message.attachments || imagesFromRawContent(rawContent(message));
@@ -1304,6 +1316,41 @@ export function createMessageList(options: {
     addRuntimeErrorCard: AddRuntimeErrorCard;
     isStreaming?: boolean;
   }) {
+    if (message.role === "user") {
+      const presentation = messagePresentation(message);
+      const brief = presentation.kind === "custom" && presentation.report?.layout === "brief";
+      if (!message.entryId) return !brief;
+      const exact = Array.from(messagesEl.querySelectorAll<HTMLDivElement>(".message[data-entry-id]"))
+        .find(node => node.dataset.entryId === message.entryId);
+      if (exact?.classList.contains("customMessageReport--brief")) return true;
+      const candidates = exact ? [exact] : Array.from(messagesEl.querySelectorAll<HTMLDivElement>(".message.user:not([data-entry-id])"))
+        .filter(node => userMessageText.get(node) === message.text);
+      // Bind ordinary commits too, so later identical prompts cannot claim them.
+      // Only explicit trusted DTO metadata can change the presentation.
+      if (!brief) {
+        if (candidates.length === 1) candidates[0].dataset.entryId = message.entryId;
+        return true;
+      }
+      // Never assign a native identity by guessing between identical prompts.
+      if (candidates.length !== 1) return false;
+      const original = candidates[0];
+      const existingChildren = new Set(messagesEl.children);
+      const previousBulkRendering = bulkRendering;
+      const responseKey = currentAssistantResponseKey;
+      bulkRendering = true;
+      try {
+        renderMessage(message, { ...options, completedToolResults: new Map(), renderedToolResultIds: new Set() });
+        const replacement = Array.from(messagesEl.children).find(child => !existingChildren.has(child));
+        if (!replacement) return false;
+        original.replaceWith(replacement);
+      } finally {
+        bulkRendering = previousBulkRendering;
+        currentAssistantResponseKey = responseKey;
+      }
+      activity.schedule();
+      scrollToBottom();
+      return true;
+    }
     const streamingAnchor = streamingAssistant?.isConnected ? streamingAssistant : null;
     const existingChildren = new Set(messagesEl.children);
     renderMessage(message, {
@@ -1316,6 +1363,7 @@ export function createMessageList(options: {
         if (!existingChildren.has(child)) messagesEl.insertBefore(child, streamingAnchor);
       }
     }
+    return true;
   }
 
   async function refreshMessages({ sessionId, headers, addToolHistoryCard, addPendingToolCard, addRuntimeErrorCard, clearActiveToolCards, isStreaming: historyIsStreaming, updateEmptyCwdChooser, onTranscriptRuntimeState }: {
