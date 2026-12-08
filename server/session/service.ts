@@ -1077,6 +1077,8 @@ export class LocalSessionService implements SessionService {
     const raw = event as any;
     if (mapped.kind === "entry") {
       this.emit({ type: "entry", sessionId, sessionFile, entryId: mapped.entryId, parentId: mapped.parentId, entryKind: mapped.entryKind });
+      // Spend recorded outside a message, such as a cache refresh or an extension's own model call.
+      if (mapped.entryKind === "usage") this.emit({ type: "stats", sessionId, sessionFile, stats: sessionStats(value) });
       return;
     }
     const correlation = this.takePromptCorrelation(sessionPathKey(value), e);

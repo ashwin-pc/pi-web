@@ -22,7 +22,7 @@ async function fixture(timeout?: number, createRaw?: (cwd: string) => Promise<Pi
     model, thinkingLevel: "off", systemPrompt: "", messages: [], agent: { state: { messages: [] } },
     sessionManager: { getCwd: () => cwd, buildSessionContext: () => ({ messages: [] }), getBranch: () => [], getSessionName: () => "Parent" },
     modelRuntime: { getAvailableSnapshot: () => [model], getModel: () => model },
-    getAvailableThinkingLevels: () => ["off"], setModel: vi.fn(async () => {}), setThinkingLevel: () => {}, setSessionName: vi.fn(),
+    getAvailableThinkingLevels: () => ["off"], getSessionStats: () => ({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }, cost: 0 }), setModel: vi.fn(async () => {}), setThinkingLevel: () => {}, setSessionName: vi.fn(),
     prompt: vi.fn(async (_text, options) => { options?.preflightResult?.("started"); }),
     abort: vi.fn(async () => {}), subscribe: (callback: (event: unknown) => void) => { listener = callback; return () => { listener = undefined; }; },
     navigateTree: vi.fn(async () => ({ cancelled: false })),
