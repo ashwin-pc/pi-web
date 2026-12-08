@@ -2790,7 +2790,7 @@ export class ScriptedProviderHostApp {
     for (const failure of this.failures) if (!errors.includes(failure)) errors.push(failure);
     if (errors.length) {
       console.error(this.failureDiagnostics());
-      throw new AggregateError(errors, "Fixture cleanup failures; retained <owned-root>");
+      throw new AggregateError(errors, "Fixture cleanup failures; retained <owned-root>", { cause: errors[0] });
     }
   }
 }
@@ -2799,7 +2799,7 @@ export async function withScriptedHost<T>(run: (app: ScriptedProviderHostApp) =>
   const app = await ScriptedProviderHostApp.start(); let result: { value: T } | undefined; const errors: unknown[] = [];
   try { const value = await run(app); app.budget.remaining("work"); result = { value }; } catch (error) { errors.push(error); }
   try { await app.close(); } catch (error) { errors.push(error); }
-  if (errors.length) { console.error(app.failureDiagnostics()); throw new AggregateError(errors, "Fixture behavior/cleanup failures"); }
+  if (errors.length) { console.error(app.failureDiagnostics()); throw new AggregateError(errors, "Fixture behavior/cleanup failures", { cause: errors[0] }); }
   if (!result) throw new Error("Fixture callback produced no outcome");
   return result.value;
 }
