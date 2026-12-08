@@ -8,6 +8,7 @@ import { assertGalleryResources, retainedHtmlRequestKind, retainedHtmlPathCandid
 import type { CompactionScenario } from "../../fixtures/scriptedProviderCompaction.js";
 import { seedSessionUiState } from "./sessionUiState.js";
 
+import { assertRecoveryWire, type RecoveryWire } from "../../fixtures/scriptedProviderVisualRecovery.js";
 import { isMarkdownScenario, markdownFrameBound, type MarkdownScenario } from "../../fixtures/scriptedProviderMarkdown.js";
 
 import { isRevealScenario, assertRevealMappedEvents, assertControlledRevealLifecycle, type RevealScenario, type ControlledRevealKind } from "../../fixtures/scriptedProviderReveal.js";
@@ -853,15 +854,36 @@ export class ScriptedProviderPage {
     } };
   }
 
-  static async prepareVisual(app: ScriptedProviderHostApp, page: Page, kind: "mermaid" | "quote" | "queues"): Promise<{
+  static async prepareVisual(app: ScriptedProviderHostApp, page: Page, kind: "mermaid" | "quote" | "queues" | "recovery"): Promise<{
     binding: Binding; bindNewSession(): Promise<void>; drainAndVerify(): Promise<void>;
   }> {
-    if (kind !== "mermaid" && kind !== "quote" && kind !== "queues") throw new Error("Unknown finite visual profile");
-    const scenario = kind === "mermaid" ? "visualMermaid" : kind === "quote" ? "visualQuote" : "visualQueue";
+    if (kind !== "mermaid" && kind !== "quote" && kind !== "queues" && kind !== "recovery") throw new Error("Unknown finite visual profile");
+    const scenario = kind === "mermaid" ? "visualMermaid" : kind === "quote" ? "visualQuote" : kind === "recovery" ? "visualRecovery" : "visualQueue";
     const responses: unknown[] = []; const pending: Promise<void>[] = []; const failures: unknown[] = []; let joined = false;
+    const observed: RecoveryWire[] = []; let collecting = true;
     const owner = await this.openWith(app, page, "visual", async () => {
       const binding = await app.prepareVisual(scenario);
       return { binding, ownsAdditionalSession: id => app.isVisualOwnedSession(binding, id), beforeNavigate: async () => {
+        if (kind === "recovery") {
+          page.on("websocket", socket => {
+            const url = new URL(socket.url()); if (url.origin.replace(/^ws/, "http") !== app.listenerReceipt.origin || url.pathname !== "/ws") return;
+            socket.on("framereceived", frame => {
+              if (!collecting) return;
+              try {
+                const text = typeof frame.payload === "string" ? frame.payload : frame.payload.toString("utf8");
+                if (Buffer.byteLength(text) > 128 * 1024) throw new Error("Recovery native frame bound");
+                const wire = record(JSON.parse(text)); if (wire.type !== "agent_event") return;
+                const event = record(wire.event);
+                if (event.type !== "auto_retry_start" && event.type !== "auto_retry_end" && !(event.type === "message_end" && record(event.message).role === "assistant")) return;
+                if (observed.length >= 10 || typeof wire.sessionId !== "string") throw new Error("Recovery native observation bound/owner");
+                observed.push({ sessionId: wire.sessionId, event });
+              } catch (error) { if (!failures.length) failures.push(error); }
+            });
+          });
+          page.on("request", request => {
+            if (new URL(request.url()).pathname === "/api/session/retry" && !failures.length) failures.push(new Error("Recovery visual case must not manually continue"));
+          });
+        }
         page.on("response", response => {
           const url = new URL(response.url());
           if (url.origin !== app.listenerReceipt.origin || url.pathname !== "/api/sessions/new" || response.request().method() !== "POST") return;
@@ -878,6 +900,11 @@ export class ScriptedProviderPage {
     }, drainAndVerify: async () => {
       if (!joined || failures.length || responses.length !== 1 || owner.failures.length) throw new Error("Visual ownership changed");
       await app.visualDrain(owner.binding);
+      if (kind === "recovery") {
+        const created = app.control.visualRegistry()?.created?.sessionId;
+        if (!created || failures.length || owner.failures.length) throw new Error("Recovery actual browser source observation");
+        assertRecoveryWire(observed, created, { provider: PROVIDER, model: MODEL, api: API }); collecting = false;
+      }
     } };
   }
   static async openScreenshots(app: ScriptedProviderHostApp, page: Page): Promise<{
