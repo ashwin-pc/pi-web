@@ -29,6 +29,8 @@ import {
 import {
   activeSessionState,
   activeSessionStats,
+  captureSessionSnapshotRequest,
+  snapshotRequestOwner,
   mergeSessionInfo,
   patchSessionRuntime,
   reduceSessionSnapshot,
@@ -302,6 +304,7 @@ async function navigateMessageActionTarget(context: MessageActionContext) {
   if (runtime.isStreaming || runtime.isRetrying) throw new Error("Wait for the current response to finish first.");
   if (runtime.isCompacting) throw new Error("Wait for compaction to finish first.");
 
+  const request = sessionState.captureSnapshotRequest(state.currentSessionId);
   const res = await fetch("/api/session/tree/navigate", {
     method: "POST",
     headers: api.headers(),
@@ -314,7 +317,7 @@ async function navigateMessageActionTarget(context: MessageActionContext) {
   if (!res.ok || data.ok === false) throw new Error(data.error || await res.text());
   if (data.cancelled) return data;
 
-  if (data.state) sessionState.applySnapshot(data.state);
+  if (data.state && !sessionState.applySnapshot(data.state, { request })) return undefined;
   await refreshMessages();
   if (conversationTree?.isOpen()) await conversationTree.refreshTree().catch(() => undefined);
   return data;
@@ -323,7 +326,7 @@ async function navigateMessageActionTarget(context: MessageActionContext) {
 async function handleMessageAction(context: MessageActionContext) {
   try {
     const data = await navigateMessageActionTarget(context);
-    if (data?.cancelled) return;
+    if (!data || data.cancelled) return;
 
     if (context.action === "edit") {
       composer.setPromptText(typeof data.editorText === "string" ? data.editorText : context.text);
@@ -506,9 +509,9 @@ function runtimePresentationChanged(
 
 function applySessionSnapshot(value: unknown, options: ApplySessionSnapshotOptions = {}) {
   const data = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-  const requestedId = typeof data?.sessionId === "string" && data.sessionId.trim() ? data.sessionId : state.currentSessionId;
+  const requestedId = typeof data?.sessionId === "string" && data.sessionId.trim() ? data.sessionId : snapshotRequestOwner(options.request) || state.currentSessionId;
   const previous = requestedId ? sessionRuntime(state, requestedId) : undefined;
-  const view = reduceSessionSnapshot(state, value);
+  const view = reduceSessionSnapshot(state, value, state.currentSessionId, options.request);
   if (!view) return undefined;
 
   const activatesSession = Boolean(options.activate || !state.currentSessionId);
@@ -553,8 +556,9 @@ function applyRuntimeTransition(transition: SessionRuntimeTransition, activity: 
 
 const sessionState: SessionStateController = {
   activate: activateSession,
+  captureSnapshotRequest: (sessionId) => captureSessionSnapshotRequest(state, sessionId),
   applySnapshot: applySessionSnapshot,
-  mergeSessionInfo: (session) => mergeSessionInfo(state, session),
+  mergeSessionInfo: (session, request) => mergeSessionInfo(state, session, request),
   patchRuntime: (sessionId, patch, activity = { kind: "sync" }) => {
     const id = sessionId || state.currentSessionId;
     return id ? applyRuntimeTransition(patchSessionRuntime(state, id, patch), activity) : emptyRuntimeTransition("");
@@ -605,6 +609,7 @@ function refreshSettlementDependencies(sessionId: string) {
 async function refreshState() {
   const requestedSessionId = state.currentSessionId;
   const query = requestedSessionId ? `?sessionId=${encodeURIComponent(requestedSessionId)}` : "";
+  const request = sessionState.captureSnapshotRequest(requestedSessionId);
   const res = await fetch(`/api/state${query}`, { headers: api.headers() });
   if (res.status === 401) {
     try {
@@ -622,10 +627,10 @@ async function refreshState() {
   const preferencesWarning = sessionUiUnavailableWarning(data);
   if (preferencesWarning) handleSessionUiStateWarning(preferencesWarning);
   if (requestedSessionId && requestedSessionId !== state.currentSessionId) {
-    sessionState.applySnapshot(data);
+    sessionState.applySnapshot(data, { request });
     return;
   }
-  sessionState.applySnapshot(data, { activate: true });
+  sessionState.applySnapshot(data, { activate: true, request });
   // The first authorized /api/state is the auth gate for UI-state bootstrap.
   // Do not turn a pre-login 401 into a permanent preferences-store failure.
   const uiStateReady = sessions.startUiStateAfterAuth();

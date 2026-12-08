@@ -571,6 +571,7 @@ export function createComposer(options: {
       location.assign(challenge.url || "/api/auth/login");
       return;
     }
+    const request = sessionState.captureSnapshotRequest(name === "clear" ? undefined : state.currentSessionId);
     const res = await fetch("/api/command", {
       method: "POST",
       headers: api.headers(),
@@ -580,9 +581,9 @@ export function createComposer(options: {
     const data = text ? JSON.parse(text) : {};
     if (!res.ok || data.ok === false) throw new Error(data.error || text);
     const resetsSession = name === "clear";
+    if (data.state && !sessionState.applySnapshot(data.state, { activate: resetsSession, request })) return;
     if (resetsSession) beginTranscriptLoading?.();
     if (data.state) {
-      sessionState.applySnapshot(data.state, { activate: resetsSession });
       if (resetsSession && data.state.sessionId) writeActiveSessionIdToUrl(data.state.sessionId);
       if (data.state.thinkingLevels) updateThinkingOptions(data.state.thinkingLevels);
     }
