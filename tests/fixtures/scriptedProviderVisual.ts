@@ -4,8 +4,8 @@ import { assertSessionDefaultsStartup, type SessionDefaultsStartup } from "./scr
 export const visualInputs = Object.freeze({ visualMermaid: "Map the launch handoff as a Mermaid diagram.", visualQuote: "Draft the decision note in markdown.", visualQueue: "Review the research notes slowly while I prepare a redirect." });
 export type VisualScenario = keyof typeof visualInputs;
 export function isVisualScenario(value: unknown): value is VisualScenario { return typeof value === "string" && Object.hasOwn(visualInputs, value); }
-export type VisualAllocationScenario = VisualScenario | "compactionVisual";
-export function isVisualAllocationScenario(value: unknown): value is VisualAllocationScenario { return isVisualScenario(value) || value === "compactionVisual"; }
+export type VisualAllocationScenario = VisualScenario | "compactionVisual" | "visualRecovery";
+export function isVisualAllocationScenario(value: unknown): value is VisualAllocationScenario { return isVisualScenario(value) || value === "compactionVisual" || value === "visualRecovery"; }
 export const visualQueuedInputs = Object.freeze(["Steer toward the customer evidence first.", "Then summarize the unresolved questions."]);
 export const visualInitialDelay = 2500;
 export const visualName = "Launch research workspace";

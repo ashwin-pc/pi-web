@@ -7,6 +7,7 @@ import { websiteStoryBootstrap, websiteStoryStartups, websiteOutput, websiteName
 import { assertRecommendedAddonContext, recommendedAddonTurn, registerRecommendedAddonCore } from "./scriptedProviderRecommendedAddons.js";
 import { requiredRecommendedAddonTurn } from "./recommendedAddonsRuntime.js";
 import { githubReferenceBootstrap, assertGithubContext, registerGithubReference } from "./scriptedProviderGithubReference.js";
+import { visualRecoveryText, visualRecoveryError, recoveryHeading, recoveryThought, assertRecoveryInput, assertVisualRecoveryContext, captureVisualRecovery } from "./scriptedProviderVisualRecovery.js";
 import { retryErrorPlan, retryError, assertRetryContext, assertRetryAssistant, captureRetrySnapshot } from "./scriptedProviderRetry.js";
 import { customMessagePlan, customMessagePayload, customMessageWait, assertCustomMessageInput, assertCustomMessageHook, assertCustomMessageContext, assertCustomAbortedAssistant } from "./scriptedProviderCustomMessage.js";
 import { existsSync, lstatSync, realpathSync } from "node:fs";
@@ -322,6 +323,11 @@ export function makeScriptedStream(control: ScriptedControl) {
           assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
           if (!githubReferenceBootstrap(control)) throw new Error("GitHub startup authority missing");
           assertGithubContext(context.messages, request, options?.maxRetries); control.mark(sessionId, request, "context");
+        } else if (binding.scenario === "visualRecovery") {
+          assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
+          if (control.visualRegistry()?.created?.sessionId !== sessionId) throw new Error("Recovery callback actual New owner");
+          assertVisualRecoveryContext(context.messages, request, { provider: PROVIDER, model: MODEL, api: API }, options?.maxRetries);
+          inspectImageArtifacts(join(dirname(control.root), "workspace"), control.identity.uid, undefined, "visual"); control.mark(sessionId, request, "context");
         } else if (binding.scenario === "retryErrors") {
           assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
           assertRetryContext(context.messages, request, options?.maxRetries); control.mark(sessionId, request, "context");
@@ -418,6 +424,7 @@ export function makeScriptedStream(control: ScriptedControl) {
           : isMarkdownScenario(binding.scenario) ? markdownResponse(binding.scenario, request)
           : isAttachmentScenario(binding.scenario) && request === 2 ? attachmentReportOutput : plan.final;
         if (isQuoteScenario(binding.scenario) && request > 1) control.mark(sessionId, request, "context");
+        if (binding.scenario === "visualRecovery") finalText = visualRecoveryText(request);
         const seeded = seededPlan(binding.scenario);
         if (seeded) {
           assertSeededContext(context.messages, request, binding.scenario);
@@ -454,6 +461,7 @@ export function makeScriptedStream(control: ScriptedControl) {
         if (binding.scenario === "recommendedAddons" && finalText !== requiredRecommendedAddonTurn(control.recommendedAddonIndex(sessionId)).final) throw new Error("Recommended add-ons immutable scene payload refused");
         if (binding.scenario === "minimalScrollAutomatic" && finalText !== (request === 1 ? streamFollowSeed.final : request === 2 ? plans.minimalScrollAutomatic.prefix : plans.minimalScrollAutomatic.final)) throw new Error("Minimal immutable model text refused");
         if ((binding.scenario === "thinkingCardAutomatic" || binding.scenario === "apiEventApproved") && finalText !== plans.thinkingCardAutomatic.final) throw new Error("Automatic thinking immutable final refused");
+        if (binding.scenario === "visualRecovery" && finalText !== visualRecoveryText(request)) throw new Error("Recovery immutable model payload refused");
         if (binding.scenario === "retryErrors" && finalText !== retryErrorPlan.final) throw new Error("Retry immutable recovery payload refused");
         if (binding.scenario === "customMessageCard" && finalText !== customMessagePlan.final) throw new Error("Custom immutable payload refused");
         if (isGalleryScenario(binding.scenario) && finalText !== galleryReplyText(binding.scenario, control.galleryReply(sessionId, request))) throw new Error("Gallery immutable final-only payload refused");
@@ -468,6 +476,7 @@ export function makeScriptedStream(control: ScriptedControl) {
         // There is no HTTP response; do not fabricate an onResponse callback.
         if (binding.scenario === "providerError") throw new Error("fixture provider failure");
         if (binding.scenario === "providerErrorTree") { finiteTreeError = true; throw new Error("finite provider tree presentation error"); }
+        if (binding.scenario === "visualRecovery" && request >= 3) { finiteRetryError = visualRecoveryError(request); throw new Error("finite native visual recovery model failure"); }
         if (binding.scenario === "retryErrors" && request < 5) { finiteRetryError = retryError(request); throw new Error("finite retryable model failure"); }
         if (binding.scenario === "branchSummaryRetry" && (request === 3 || request === 4)) { finiteRetryError = branchRetryFailure; throw new Error("finite native summary transient failure"); }
         stream.push({ type: "start", partial: output });
@@ -481,15 +490,17 @@ export function makeScriptedStream(control: ScriptedControl) {
           control.mark(sessionId, request, "held");
           await control.waitGate(sessionId, request, "model", options?.signal); checkSignal(options?.signal);
         }
-        if (binding.scenario === "thinkingCard" || binding.scenario === "thinkingCardAutomatic" || binding.scenario === "apiEventApproved") {
+        if (binding.scenario === "thinkingCard" || binding.scenario === "thinkingCardAutomatic" || binding.scenario === "apiEventApproved" || binding.scenario === "visualRecovery" && request === 2) {
           const thought = { type: "thinking" as const, thinking: "" }; output.content.push(thought);
           thinkingOpen = true; stream.push({ type: "thinking_start", contentIndex: 0, partial: output });
-          thought.thinking = plans.thinkingCard.heading;
-          stream.push({ type: "thinking_delta", contentIndex: 0, delta: plans.thinkingCard.heading, partial: output });
-          thought.thinking += plans.thinkingCard.body;
-          stream.push({ type: "thinking_delta", contentIndex: 0, delta: plans.thinkingCard.body, partial: output });
+          const heading = binding.scenario === "visualRecovery" ? recoveryHeading : plans.thinkingCard.heading;
+          const body = binding.scenario === "visualRecovery" ? recoveryThought.slice(recoveryHeading.length) : plans.thinkingCard.body;
+          thought.thinking = heading;
+          stream.push({ type: "thinking_delta", contentIndex: 0, delta: heading, partial: output });
+          thought.thinking += body;
+          stream.push({ type: "thinking_delta", contentIndex: 0, delta: body, partial: output });
           control.mark(sessionId, request, "thinking-prefix");
-          if (binding.scenario === "thinkingCardAutomatic" || binding.scenario === "apiEventApproved") await markdownWait(plans.thinkingCardAutomatic.automaticMilliseconds, control, options?.signal);
+          if (binding.scenario === "thinkingCardAutomatic" || binding.scenario === "apiEventApproved" || binding.scenario === "visualRecovery") await markdownWait(plans.thinkingCardAutomatic.automaticMilliseconds, control, options?.signal);
           else await control.waitGate(sessionId, request, "model", options?.signal);
           checkSignal(options?.signal);
           stream.push({ type: "thinking_end", contentIndex: 0, content: thought.thinking, partial: output }); thinkingOpen = false;
@@ -815,6 +826,14 @@ export function fixtureInputGuard(
       control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.()); assertFixtureTools(pi.getActiveTools());
       control.mark(id, 1, "input"); return { action: "continue" };
     }
+    if (binding.scenario === "visualRecovery") {
+      if (binding.role !== "current" || control.visualRegistry()?.created?.sessionId !== id || ctx.cwd !== join(dirname(control.root), "workspace")) return { action: "handled" };
+      const sequence = !control.has(id, 1, "input") ? 1 : !control.has(id, 2, "input") ? 2 : !control.has(id, 3, "input") ? 3 : 4;
+      assertRecoveryInput(event.text, event.source, event.streamingBehavior, ctx.isIdle(), control.busy(id), sequence);
+      if (sequence > 1 && (!control.has(id, sequence - 1, "done") || control.has(id, sequence - 1, "error") || control.has(id, sequence - 1, "aborted"))) return { action: "handled" };
+      control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.()); assertFixtureTools(pi.getActiveTools());
+      inspectImageArtifacts(ctx.cwd, control.identity.uid, undefined, "visual"); control.mark(id, sequence, "input"); return { action: "continue" };
+    }
     if (isGalleryScenario(binding.scenario)) {
       if (binding.role !== "current" || binding.name !== "Current mock session" || ctx.cwd !== join(dirname(control.root), "workspace")) return { action: "handled" };
       control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.()); assertFixtureTools(pi.getActiveTools());
@@ -988,6 +1007,16 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
         || !control.has(id, 1, "input") || !control.has(id, 1, "context") || !control.has(id, 1, "reveal-continuation") || !control.has(id, 1, "done")) throw new Error("Controlled reveal actual SDK end phase refused");
       assertControlledRevealMessages(event.messages, binding.scenario, { provider: PROVIDER, model: MODEL, api: API });
       control.mark(id, 1, "reveal-sdk-ended"); return; // Read-only actual SDK lifecycle receipt; no new hook.
+    }
+    if (binding.scenario === "visualRecovery") {
+      const attempts = control.attempts();
+      if (attempts.length < 6) return; // Passive natural SDK callbacks only; never wait for or force one.
+      assertFixtureModel(ctx.model); assertFixtureTools(pi.getActiveTools()); assertEmptyPublicCommands(pi.getCommands?.()); control.requireStartupCommands(id);
+      if (attempts.length !== 6 || binding.role !== "current" || control.visualRegistry()?.created?.sessionId !== id
+        || ctx.cwd !== join(dirname(control.root), "workspace") || pi.getSessionName() !== binding.name) throw new Error("Recovery final SDK source owner");
+      const snapshot = captureVisualRecovery(ctx.sessionManager.getEntries(), ctx.sessionManager.getLeafId(), { provider: PROVIDER, model: MODEL, api: API });
+      control.recordRetrySnapshot({ version: 1, family: "visualRecovery", nonce: control.nonce, sessionId: id, request: 6, source: "agent_end:getEntries", ...snapshot });
+      return;
     }
     if (binding.scenario === "retryErrors") {
       assertFixtureModel(ctx.model); assertFixtureTools(pi.getActiveTools()); control.requireStartupCommands(id);

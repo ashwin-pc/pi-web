@@ -4,6 +4,7 @@ import { websiteStoryBootstrap, websiteStoryStartups, assertWebsiteStartups, typ
 import { recommendedAddonsPlan, recommendedAddonName, requiredRecommendedAddonTurn, assertRecommendedAddonsBootstrap, type RecommendedAddonsBootstrap } from "./recommendedAddonsRuntime.js";
 import { assertRecommendedAddonRegistry, recommendedAddonMember, type RecommendedAddonRegistry } from "./scriptedProviderRecommendedAddons.js";
 import { githubReferencePlan, githubReferenceBootstrap, type GithubBootstrap } from "./scriptedProviderGithubReference.js";
+import { visualRecoveryInputs, visualRecoveryInput, visualRecoveryRequest, assertRecoveryAcquire, assertRecoverySnapshot, type VisualRecoverySnapshot } from "./scriptedProviderVisualRecovery.js";
 import { retryErrorPlan, retryOrdinal, assertRetrySnapshotNodes, type RetrySnapshot } from "./scriptedProviderRetry.js";
 import { customMessagePlan } from "./scriptedProviderCustomMessage.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -84,6 +85,7 @@ export const plans = Object.freeze({
   recommendedAddons: recommendedAddonsPlan,
   githubReference: githubReferencePlan,
   retryErrors: retryErrorPlan,
+  visualRecovery: Object.freeze({ input: visualRecoveryInputs[0], final: "" }),
   minimalScrollAutomatic: Object.freeze({ input: "slow pending tool refresh", prefix: "Let me check that for you. ", final: "Done reading.", prefixMilliseconds: 750, boundaryMilliseconds: 80, readMilliseconds: 3000 }),
   thinkingCardAutomatic: Object.freeze({ ...thinkingCardPlan, automaticMilliseconds: 800 }),
   apiEventApproved: Object.freeze({ ...thinkingCardPlan, input: "thinking card", automaticMilliseconds: 800 }),
@@ -154,10 +156,10 @@ export const plans = Object.freeze({
   markdownAdjacent: Object.freeze({ input: "streaming markdown adjacent indexes", final: "## Adjacent block zero\n\nFirst independent buffer.\n\n## Adjacent block one\n\nSecond independent buffer." }),
 });
 export type Scenario = keyof typeof plans;
-export type ClosedCommandScenario = CompactionScenario | NativeToolScenario | ControlledRevealScenario | "websiteStory" | "recommendedAddons" | "githubReference" | "retryErrors" | "minimalScrollAutomatic" | "thinkingCardAutomatic" | "markdownBenchmark" | "apiEventApproved" | "customMessageCard" | GalleryScenario | VisualScenario | ArtifactScenario | keyof typeof nextFourPlans | SessionDefaultsScenario;
+export type ClosedCommandScenario = CompactionScenario | NativeToolScenario | ControlledRevealScenario | "websiteStory" | "recommendedAddons" | "githubReference" | "retryErrors" | "visualRecovery" | "minimalScrollAutomatic" | "thinkingCardAutomatic" | "markdownBenchmark" | "apiEventApproved" | "customMessageCard" | GalleryScenario | VisualScenario | ArtifactScenario | keyof typeof nextFourPlans | SessionDefaultsScenario;
 /** Eligibility only; every eligible profile still requires the actual startup receipt and public closure. */
 export function isClosedCommandScenario(value: unknown): value is ClosedCommandScenario {
-  return isCompactionScenario(value) || isNativeToolScenario(value) || isControlledRevealScenario(value) || value === "websiteStory" || value === "recommendedAddons" || value === "githubReference" || value === "retryErrors" || value === "minimalScrollAutomatic" || value === "thinkingCardAutomatic" || value === "markdownBenchmark" || value === "apiEventApproved" || value === "customMessageCard" || isGalleryScenario(value) || isVisualScenario(value) || isArtifactScenario(value) || isNextFourScenario(value) || isSessionDefaultsScenario(value);
+  return isCompactionScenario(value) || isNativeToolScenario(value) || isControlledRevealScenario(value) || value === "websiteStory" || value === "recommendedAddons" || value === "githubReference" || value === "retryErrors" || value === "visualRecovery" || value === "minimalScrollAutomatic" || value === "thinkingCardAutomatic" || value === "markdownBenchmark" || value === "apiEventApproved" || value === "customMessageCard" || isGalleryScenario(value) || isVisualScenario(value) || isArtifactScenario(value) || isNextFourScenario(value) || isSessionDefaultsScenario(value);
 }
 export type MessageActionsScenario = "messageRerun" | "messageContinue";
 export function isMessageActionsScenario(value: unknown): value is MessageActionsScenario { return value === "messageRerun" || value === "messageContinue"; }
@@ -240,6 +242,7 @@ export function inputForRequest(scenario: Scenario, request: number): string {
   if (scenario === "recommendedAddons") throw new Error("Recommended add-ons input requires actual startup role");
   if (scenario === "githubReference") { if (request !== 1) throw new Error("One GitHub reference callback only"); return githubReferencePlan.input; }
   if (scenario === "retryErrors") { retryOrdinal(request); return retryErrorPlan.input; }
+  if (scenario === "visualRecovery") return visualRecoveryInput(request);
   if (scenario === "minimalScrollAutomatic") {
     if (request !== 1 && request !== 2 && request !== 3) throw new Error("Minimal seeded read ordinal refused");
     return request === 1 ? streamFollowSeed.input : plans.minimalScrollAutomatic.input;
@@ -323,6 +326,7 @@ export function maximumRequests(scenario: Scenario): number {
   if (isCompactionScenario(scenario)) return compactionPlans[scenario].callbacks;
   if (scenario === "websiteStory") return 2;
   if (scenario === "retryErrors") return retryErrorPlan.callbacks;
+  if (scenario === "visualRecovery") return 6;
   return scenario === "minimalScrollAutomatic" ? 3 : isGalleryScenario(scenario) ? 2 : scenario === "visualQueue" ? 3 : isNextFourScenario(scenario) ? nextFourPlans[scenario].requests : isAttachmentScenario(scenario) ? attachmentPlans[scenario].requests : isMarkdownScenario(scenario) ? 3 : isQueueScenario(scenario) ? queuePlans[scenario].inputs.length + 1 : isQuoteScenario(scenario) ? quotePlans[scenario].requests
     : isMessageActionsScenario(scenario) || ["tool", "toolError", "twoTurn"].includes(scenario) || seededPlan(scenario) ? 2 : 1;
 }
@@ -334,6 +338,7 @@ export function requestOrdinalForScenario(scenario: Scenario, request: number): 
   if (scenario === "recommendedAddons") { if (request !== 1) throw new Error("One recommended add-ons role ordinal only"); return request; }
   if (scenario === "githubReference") { if (request !== 1) throw new Error("One GitHub reference ordinal only"); return request; }
   if (scenario === "retryErrors") return retryOrdinal(request);
+  if (scenario === "visualRecovery") return visualRecoveryRequest(request);
   if (request === 1 || request === 2 || ((request === 3 || request === 4) && scenario === "queueThree") || (request === 3 && (scenario === "minimalScrollAutomatic" || scenario === "visualQueue" || scenario === "quotePairs" || isMarkdownScenario(scenario)))) return request;
   throw new Error("Invalid scenario request ordinal");
 }
@@ -687,7 +692,7 @@ export class ScriptedControl {
       return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     } finally { closeSync(fd); }
   }
-  private write(key: string, value: SummaryProof | QuietElapsedInputPlan | NativeNewPlan | NativeToolEndReceipt | WebsiteBootstrap | WebsiteOutputReceipt | RecommendedAddonsBootstrap | GithubBootstrap | RetrySnapshot | GalleryInputReceipt | GalleryReplyReceipt | VisualPlan | Binding | LoadedReceipt | StartupCommandReceipt | SessionDefaultsPlan | SessionDefaultsStartup | SessionDefaultsAllocation | SessionDefaultsJoin | AttemptReceipt | QueueInputReceipt | QuoteSourceReceipt | QuoteSelectionReceipt | QuoteInputReceipt | AttachmentInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
+  private write(key: string, value: SummaryProof | QuietElapsedInputPlan | NativeNewPlan | NativeToolEndReceipt | WebsiteBootstrap | WebsiteOutputReceipt | RecommendedAddonsBootstrap | GithubBootstrap | RetrySnapshot | VisualRecoverySnapshot | GalleryInputReceipt | GalleryReplyReceipt | VisualPlan | Binding | LoadedReceipt | StartupCommandReceipt | SessionDefaultsPlan | SessionDefaultsStartup | SessionDefaultsAllocation | SessionDefaultsJoin | AttemptReceipt | QueueInputReceipt | QuoteSourceReceipt | QuoteSelectionReceipt | QuoteInputReceipt | AttachmentInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
     // Every variable-length field is bounded BEFORE JSON serialization.
     if (value.nonce !== this.nonce || ("name" in value && (value.name.length > 100 || value.sessionId.length > 36 || !isScenario(value.scenario)))
       || ("extensionPath" in value && (value.extensionPath.length > 512 || /[\p{Cc}]/u.test(value.extensionPath) || value.provider !== PROVIDER || value.model !== MODEL || value.api !== API))) throw new Error("Invalid control value");
@@ -1072,7 +1077,18 @@ export class ScriptedControl {
     if (request === 1 || request === 2) return ordinal(request);
     return requestOrdinalForScenario(this.binding(sessionId).scenario, request);
   }
-  recordRetrySnapshot(value: RetrySnapshot): void {
+  recordRetrySnapshot(value: RetrySnapshot | VisualRecoverySnapshot): void {
+    if ("family" in value) {
+      const binding = this.binding(value.sessionId);
+      if (binding.scenario !== "visualRecovery" || this.visualRegistry()?.created?.sessionId !== value.sessionId) throw new Error("Recovery snapshot actual New owner");
+      assertRecoverySnapshot(value, this.nonce, binding.sessionId, { provider: PROVIDER, model: MODEL, api: API });
+      const attempts = this.attempts();
+      if (attempts.length !== 6 || attempts.some((row, index) => row.sessionId !== value.sessionId || row.admitted !== index + 1 || row.outcome !== (index < 2 ? "done" : "error"))) throw new Error("Recovery snapshot transport provenance");
+      for (let request = 1; request <= 6; request++) {
+        if (!this.has(value.sessionId, request, "context") || this.has(value.sessionId, request, "aborted") || (request <= 3 ? !this.has(value.sessionId, request, "input") : this.has(value.sessionId, request, "input"))) throw new Error("Recovery snapshot admission provenance");
+      }
+      this.write(`${value.sessionId}.visual-recovery-sdk-6.json`, value); return;
+    }
     if (value.version !== 1 || value.nonce !== this.nonce || value.source !== "agent_end:getEntries" || this.binding(value.sessionId).scenario !== "retryErrors") throw new Error("Retry actual SDK snapshot authority refused");
     assertRetrySnapshotNodes(value.nodes, value.leafId, value.request, { provider: PROVIDER, model: MODEL, api: API });
     this.write(`${value.sessionId}.retry-sdk-${value.request}.json`, value);
@@ -1151,6 +1167,7 @@ export class ScriptedControl {
     sessionKey(sessionId); if (this.active.has(sessionId)) throw new Error("Overlapping fixture request");
     const binding = this.binding(sessionId); const request = this.next.get(sessionId) ?? 1;
     const maximum = maximumRequests(binding.scenario);
+    if (binding.scenario === "visualRecovery") assertRecoveryAcquire(this, sessionId, request);
     if (binding.scenario === "websiteStory" && (binding.role !== "current" || websiteStoryStartups(this)[0]?.sessionId !== sessionId)) throw new Error("Website older role cannot admit a model");
     if (binding.scenario === "recommendedAddons") requiredRecommendedAddonTurn(this.recommendedAddonIndex(sessionId));
     if (binding.scenario === "retryErrors" && request > 1 && (!this.has(sessionId, request - 1, "error") || this.has(sessionId, request - 1, "done") || this.has(sessionId, request - 1, "aborted"))) throw new Error("Retry continuation lacks actual prior model error");
