@@ -27,6 +27,15 @@ describe("pi event wire mapping", () => {
     expect(result.structuredContent.output).toHaveLength(1_048_576); // the SDK's own object is untouched
   });
 
+  it("keeps a call one tool made to another off the wire", () => {
+    const nested = { toolCallId: "call-1/1", toolName: "bash", args: { command: "ls" }, parentToolCallId: "call-1" };
+    expect(mapPiEvent({ type: "tool_execution_start", ...nested } as any)).toEqual({ kind: "nested" });
+    expect(mapPiEvent({ type: "tool_execution_update", ...nested, partialResult: { content: [] } } as any)).toEqual({ kind: "nested" });
+    expect(mapPiEvent({ type: "tool_execution_end", ...nested, result: { content: [] }, isError: false } as any)).toEqual({ kind: "nested" });
+    // The calling tool itself is still reported.
+    expect(mapPiEvent({ type: "tool_execution_start", toolCallId: "call-1", toolName: "codemode", args: {} } as any)).toMatchObject({ kind: "event" });
+  });
+
   it("keeps the open harness escape hatch JSON-round-trip tolerant", () => {
     const event: HarnessEventDto = { type: "harness_event", harness: "future", payload: { type: "new_event", value: 1 } };
     expect(JSON.parse(JSON.stringify(event))).toEqual(event);
