@@ -11,6 +11,8 @@ import { toolErrorPresentation as errorRowPresentation } from "../../server/shar
 export { toolErrorPresentation as errorRowPresentation } from "../../server/shared/errorPresentation.js";
 import { scopeArtifactUrl } from "../artifacts/url.js";
 import { fetchSameOriginAttachmentImage } from "../messages/attachmentImageFetch.js";
+import { nestedCallsOf, scriptFailureCause, type NestedCall } from "./scriptFormat.js";
+import { renderCalls, renderOutput, renderScript, scriptSubtitle, scriptToolName } from "./scriptCard.js";
 
 export type RuntimeErrorPresentation = { title: string; subtitle?: string; technicalDetails?: string };
 
@@ -202,8 +204,53 @@ function addCardHeader(card: HTMLDivElement, title: string, subtitleText = "") {
 }
 
 function addToolHeader(card: HTMLDivElement, toolName: string, args?: Record<string, unknown>) {
+  if (toolName === scriptToolName && typeof args?.code === "string") {
+    // The title line summarizes the run; the script itself is shown as code below it.
+    const code = args.code;
+    addCardHeader(card, toolName, scriptSubtitle([], true));
+    renderWhenVisible(card, () => renderScript(card, code));
+    return;
+  }
   addCardHeader(card, toolName, args ? toolSubtitle(toolName, args) : "");
   renderWhenVisible(card, () => addToolArgsDetails(card, args));
+}
+
+const latestCalls = new WeakMap<HTMLDivElement, { calls: NestedCall[]; running: boolean }>();
+const callsRenderQueued = new WeakSet<HTMLDivElement>();
+
+/**
+ * Show the calls a tool made to other tools. Live updates arrive many times a
+ * second; a card whose details are hidden keeps only the latest list and draws
+ * it once, when it is opened.
+ */
+function showNestedCalls(card: HTMLDivElement, calls: NestedCall[], running: boolean) {
+  latestCalls.set(card, { calls, running });
+  if (card.dataset.toolName === scriptToolName) setCardPresentation(card, scriptToolName, scriptSubtitle(calls, running));
+  if (callsRenderQueued.has(card)) return;
+  callsRenderQueued.add(card);
+  renderWhenVisible(card, () => {
+    callsRenderQueued.delete(card);
+    const latest = latestCalls.get(card);
+    if (latest) renderCalls(card, latest.calls, latest.running);
+  });
+}
+
+/** A finished script: its calls, what it printed, and how it went, in the title line. */
+function showScriptResult(card: HTMLDivElement, result: unknown, isError: boolean) {
+  const calls = nestedCallsOf(result) ?? latestCalls.get(card)?.calls ?? [];
+  latestCalls.set(card, { calls, running: false });
+  let wallTimeSeconds: number | undefined;
+  // Read the run time now: the title line must be right even while the details stay closed.
+  const header = /^Script (?:completed|failed)\nWall time ([\d.]+) seconds/.exec(textFromToolResult(result));
+  if (header) wallTimeSeconds = Number(header[1]);
+  const summary = scriptSubtitle(calls, false, wallTimeSeconds);
+  // A failed card stays folded to this line, so the line leads with what failed and why.
+  setCardPresentation(card, scriptToolName, isError ? `${scriptFailureCause(calls, result) || "script failed"} · ${summary}` : summary);
+  renderWhenVisible(card, () => {
+    callsRenderQueued.delete(card);
+    renderCalls(card, calls, false);
+    renderOutput(card, result);
+  });
 }
 
 function addBashHeader(card: HTMLDivElement, result: unknown, args?: Record<string, unknown>) {
@@ -504,7 +551,10 @@ export function createToolCards(messagesEl: HTMLDivElement, scrollToBottom: () =
   function noteToolActivity(card: HTMLDivElement, partialResult?: unknown) {
     const state = runningToolStates.get(card);
     if (state) state.lastActivityAt = Date.now();
-    if (partialResult !== undefined) updatePartialToolOutput(card, partialResult);
+    // A list of calls to other tools is drawn as a list, never as its raw JSON.
+    const calls = partialResult === undefined ? undefined : nestedCallsOf(partialResult);
+    if (calls) showNestedCalls(card, calls, true);
+    else if (partialResult !== undefined) updatePartialToolOutput(card, partialResult);
     updateRunningToolProgress(card);
     scrollToBottom();
   }
@@ -529,11 +579,23 @@ export function createToolCards(messagesEl: HTMLDivElement, scrollToBottom: () =
 
     card.querySelector(".toolCardBadge")?.remove();
 
+    const sessionId = getSessionId();
+    if (toolName === scriptToolName) {
+      removePartialToolOutput(card);
+      showScriptResult(card, result, isError);
+      renderWhenVisible(card, () => addToolImagePreviews(card, result, apiHeaders, sessionId));
+      playToolCardStateTransition(card);
+      addToolSessionChips(card, result, openSession);
+      onTranscriptChanged();
+      scrollToBottom();
+      return;
+    }
     if (isError) {
       removePartialToolOutput(card);
       addErrorResult(card, result);
     }
-    const sessionId = getSessionId();
+    const finalCalls = nestedCallsOf(result);
+    if (finalCalls?.length) showNestedCalls(card, finalCalls, false);
     renderWhenVisible(card, () => {
       if (toolName === "edit" && !isError) renderEditDiff(card, {}, result);
       const resultStr = isError ? "" : textFromToolResult(result);
@@ -553,23 +615,27 @@ export function createToolCards(messagesEl: HTMLDivElement, scrollToBottom: () =
     const card = createToolPresentation(isError ? "error" : "success");
     if (toolName === "bash") addBashHeader(card, result, args);
     else addToolHeader(card, toolName, args);
-    if (isError) addErrorResult(card, result);
+    card.dataset.toolName = toolName;
     const sessionId = getSessionId();
+    const isScript = toolName === scriptToolName && typeof args?.code === "string";
+    if (isScript) showScriptResult(card, result, isError);
+    else if (isError) addErrorResult(card, result);
+    const savedCalls = isScript ? undefined : nestedCallsOf(result);
     renderWhenVisible(card, () => {
-      if (!isError) {
+      if (!isError && !isScript) {
         if (toolName === "edit" && args) renderEditDiff(card, args, result);
         else {
           const resultStr = textFromToolResult(result);
           if (resultStr) addToolResultBody(card, resultStr);
         }
       }
+      if (savedCalls?.length) renderCalls(card, savedCalls, false);
       addToolImagePreviews(card, result, apiHeaders, sessionId);
     });
     addToolSessionChips(card, result, openSession);
     const record = result && typeof result === "object" ? result as Record<string, unknown> : {};
     const raw = record.raw && typeof record.raw === "object" ? record.raw as Record<string, unknown> : {};
     const id = record.toolCallId || raw.toolCallId || record.entryId;
-    card.dataset.toolName = toolName;
     if (typeof id === "string") setActivityCardMetadata(card, { key: `tool:${id}` });
     messagesEl.append(card);
     onTranscriptChanged();
