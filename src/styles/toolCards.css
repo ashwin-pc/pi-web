@@ -673,24 +673,12 @@ details[open] > .toolCardSummary::before { content: "▼ "; }
 .scriptCallError + .scriptCallFull { margin-top: 6px; }
 .scriptCallEmpty { color: var(--muted); font-size: 11px; }
 
-/* Narrow screens: wrap code instead of scrolling sideways, and give each call two lines. */
+/* Narrow screens: wrap code instead of scrolling sideways. A call stays on one line; its row opens to the full arguments. */
 @media (max-width: 600px) {
   .scriptCardPre { white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: hidden; }
   .scriptCardPre code.hljs { flex: 1 1 0; min-width: 0; }
   .scriptCardGutter { display: none; }
-  .scriptCallSummary {
-    grid-template-columns: 16px minmax(0, 1fr) max-content 10px;
-    grid-template-areas: "icon name time caret" ". args args args";
-    row-gap: 1px;
-    padding-top: 5px;
-    padding-bottom: 5px;
-  }
-  .scriptCallIcon { grid-area: icon; }
-  .scriptCallName { grid-area: name; }
-  .scriptCallTime { grid-area: time; }
-  .scriptCallArgs { grid-area: args; }
-  .scriptCallCaret { grid-area: caret; }
-  .scriptCallArgs:empty { display: none; }
+  .scriptCallSummary { grid-template-columns: 16px minmax(0, max-content) minmax(3ch, 1fr) max-content 10px; column-gap: 6px; }
 }
 /* Touch: every control is a full-size target. */
 @media (pointer: coarse) {
