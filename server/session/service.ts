@@ -19,6 +19,8 @@ import { mapPiEvent } from "./piEventMap.js";
 import { ResponsePreviewReader } from "./responsePreview.js";
 import { PiSessionHandle } from "./piHandle.js";
 import { PromptLifecycle, withSettleTimeout } from "./promptLifecycle.js";
+import { SessionNotices, type SessionNoticeDto } from "./notices.js";
+import { randomUUID } from "node:crypto";
 import { resolveRawTranscriptImage } from "./transcriptImages.js";
 import { createSettingsStore } from "../settings.js";
 import type {
@@ -323,6 +325,7 @@ export class LocalSessionService implements SessionService {
   private readonly workLeaseWatchdogMs = envMs("PI_WEB_WORK_LEASE_WATCHDOG_MS", 3 * 60 * 1000);
   private readonly operationSettleTimeoutMs = Math.max(1, envMs("PI_WEB_OPERATION_SETTLE_TIMEOUT_MS", 10_000));
   private readonly captureStore = new EphemeralCaptureStore();
+  private readonly sessionNotices = new Map<string, SessionNotices>();
   private readonly webUiBridge;
   readonly responsePreviews = new ResponsePreviewReader({
     loaded: id => this.liveById.get(id),
@@ -346,7 +349,9 @@ export class LocalSessionService implements SessionService {
       emit: (input) => {
         const value = input as Record<string, unknown>;
         const request = interactionRequestFromWire(value);
-        if (request) {
+        if (value.type === "interaction_effect" && value.kind === "notify" && typeof value.sessionId === "string") {
+          this.recordExtensionNotice(value);
+        } else if (request) {
           this.emit({ type: "interaction", request });
         } else if (value.type === "settlement_dependencies" && typeof value.sessionId === "string" && Array.isArray(value.childIds)) {
           this.emit({
@@ -694,6 +699,44 @@ export class LocalSessionService implements SessionService {
 
   async executeCommand(sessionId: string, command: string) {
     return this.executeSlashCommand(command, await this.require(sessionId));
+  }
+
+  /** What extensions said in this session outside the conversation, oldest first. */
+  async notices(sessionId: string): Promise<SessionNoticeDto[]> {
+    const value = await this.require(sessionId);
+    return this.sessionNotices.get(value.sessionId)?.list() ?? [];
+  }
+
+  async dismissNotice(sessionId: string, noticeId: string): Promise<{ sessionId: string; dismissed: boolean }> {
+    const value = await this.require(sessionId);
+    const dismissed = this.sessionNotices.get(value.sessionId)?.dismiss(noticeId) ?? false;
+    if (dismissed) this.emit({ type: "wire", value: { type: "session_notice_removed", sessionId: value.sessionId, sessionFile: value.sessionFile, id: noticeId } });
+    return { sessionId: value.sessionId, dismissed };
+  }
+
+  /**
+   * Keep a notice with the session and tell every browser. It is anchored to the
+   * last transcript entry of the moment, so a browser that rebuilds the transcript
+   * later, or opens the session on another device, puts it in the same place.
+   */
+  private addNotice(value: PiWebSession, input: { kind: SessionNoticeDto["kind"]; level?: unknown; text: string }) {
+    let notices = this.sessionNotices.get(value.sessionId);
+    if (!notices) this.sessionNotices.set(value.sessionId, notices = new SessionNotices());
+    let afterEntryId: string | undefined;
+    try { afterEntryId = this.runtimeFor(value).messages().findLast((message) => message.entryId)?.entryId; }
+    catch { /* a transcript that cannot be projected right now anchors the notice at the top */ }
+    const notice = notices.add({ id: randomUUID(), ...input, ...(afterEntryId ? { afterEntryId } : {}) });
+    if (notice) this.emit({ type: "wire", value: { type: "session_notice", sessionId: value.sessionId, sessionFile: value.sessionFile, notice } });
+    return notice;
+  }
+
+  private recordExtensionNotice(wire: Record<string, unknown>) {
+    const value = this.liveById.get(String(wire.sessionId));
+    const payload = wire.payload && typeof wire.payload === "object" ? wire.payload as Record<string, unknown> : {};
+    const notice = value ? this.addNotice(value, { kind: "notice", level: payload.notifyType, text: String(payload.message ?? "") }) : undefined;
+    // Browsers loaded before notices existed still draw the old event. Newer ones
+    // see the notice id on it and leave it to the notice they already received.
+    this.emit({ type: "wire", value: { ...wire, payload: { ...payload, ...(notice ? { noticeId: notice.id } : {}) } } as JsonValue });
   }
 
   async prompt(sessionId: string, input: SessionPromptInput) {
@@ -1274,6 +1317,7 @@ export class LocalSessionService implements SessionService {
     this.liveSessions.delete(key);
     this.pendingPromptCorrelations.delete(key);
     if (this.liveById.get(sessionId) === value) this.liveById.delete(sessionId);
+    this.sessionNotices.delete(sessionId);
     this.emit({ type: "shutdown", sessionId, sessionFile, sessionKey: key });
   }
 
@@ -1498,6 +1542,9 @@ export class LocalSessionService implements SessionService {
     });
     if (!this.deps.sessionFactory?.isMock && input.clientMessageId && input.sourceClientId) this.rememberPromptCorrelation(sessionPathKey(value), { clientMessageId: input.clientMessageId, sourceClientId: input.sourceClientId, createdAt: Date.now() });
     const promptSessionFile = value.sessionFile;
+    // The sender says this input is an extension command line. Keep it as a notice so the notices
+    // the command produces read as its answer. Whether it is a command stays Pi's decision.
+    if (input.commandEcho) this.addNotice(value, { kind: "command", text: promptText.trim() });
     const streamingBehavior = value.isStreaming ? input.mode : undefined;
     void this.withWorkLease(value, "prompt", "general", () => {
       if (!value.isStreaming && !value.isCompacting) this.emitRuntime(value, "ensure");

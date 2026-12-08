@@ -164,6 +164,28 @@ test("a long script written on several lines keeps its own lines and opens on re
   expect(await script.locator(".scriptCardPre").evaluate((element) => element.getBoundingClientRect().height)).toBeGreaterThan(collapsed * 1.4);
 });
 
+test("a call stays on one compact line however long its tool name and arguments are", async ({ page }) => {
+  await page.goto("/");
+  await send(page, "codemode script long arguments");
+  await expect(page.locator(".message.assistant").last()).toContainText("The script finished.");
+  const rows = section(page, "calls").locator(".scriptCallSummary");
+  await expect(rows).toHaveCount(6);
+  const measured = await rows.evaluateAll((list) => list.map((row) => {
+    const name = row.querySelector<HTMLElement>(".scriptCallName")!, args = row.querySelector<HTMLElement>(".scriptCallArgs")!;
+    return { height: Math.round(row.getBoundingClientRect().height), argsWidth: args.clientWidth, argsCut: args.scrollWidth > args.clientWidth, nameShare: name.clientWidth / row.clientWidth };
+  }));
+  // Dense on every screen, touch included: one line, never taller.
+  expect(measured.map((row) => row.height)).toEqual([26, 26, 26, 26, 26, 26]);
+  // Long arguments are cut with an ellipsis, and a long tool name never takes the whole row from them.
+  if ((page.viewportSize()?.width ?? 0) <= 800) expect(measured[4]!.argsCut).toBe(true);
+  expect(measured[5]!.nameShare).toBeLessThan(0.6);
+  expect(measured[5]!.argsWidth).toBeGreaterThan(20);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  // The row still opens to everything.
+  await rows.nth(5).click();
+  await expect(section(page, "calls").locator(".scriptCall").nth(5).locator(".scriptCallFull")).toContainText('"query": "authentication bypass in session restore path"');
+});
+
 test("compact density folds the card to its summary line and opens to the same sections", async ({ page }) => {
   await page.request.patch("/api/settings", { data: { appearance: { density: "compact" } } });
   await page.goto("/");

@@ -602,6 +602,21 @@ export function createMockHarness(options: MockSessionOptions) {
         return result;
       },
       prompt: async (message: string, promptOptions?: { images?: unknown[]; streamingBehavior?: string; preflightResult?: (disposition: "handled" | "queued" | "started") => void }) => {
+        const extensionCommand = /^\/mock-extension(?:\s+(.*))?$/.exec(message.trim());
+        if (extensionCommand) {
+          // An extension command: not a message to the model. It answers through the extension UI.
+          const ui = extensionContext?.ui;
+          const variant = (extensionCommand[1] || "").trim();
+          if (variant === "warn") ui?.notify("mcp.json: server \"scripted\" has no command or url and was skipped.", "warning");
+          else if (variant === "error") ui?.notify("MCP server \"text\" failed to start: spawn node ENOENT", "error");
+          else if (variant === "login") {
+            ui?.notify("Sign in to MCP server \"github\" in your browser:\nhttps://github.com/login/oauth/authorize?client_id=mock&state=abc123.", "info");
+            const pasted = await ui?.input("Waiting for sign-in to \"github\". If the browser cannot reach this machine, paste the URL it was redirected to.", "http://127.0.0.1:8912/callback?code=…");
+            ui?.notify(pasted ? "Signed in to MCP server \"github\" (12 tools)." : "Sign-in cancelled.", "info");
+          } else ui?.notify("text: connected, 2 tools (direct)\nscripted: connected, 2 tools (codemode)", "info");
+          promptOptions?.preflightResult?.("handled");
+          return;
+        }
         promptOptions?.preflightResult?.(mockSession.isStreaming && promptOptions?.streamingBehavior ? "queued" : "started");
         if (mockSession.isStreaming && promptOptions?.streamingBehavior) {
           (promptOptions.streamingBehavior === "followUp" ? followUpQueue : steeringQueue).push(message);
@@ -878,6 +893,11 @@ export function createMockHarness(options: MockSessionOptions) {
             { name: "bash", args: { command: "sleep 1; echo 'done; really'" }, durationMs: 1012 },
             { name: "read", args: { path: failing ? "missing.txt" : "b.txt" }, durationMs: 2, ...(failing ? { error: "ENOENT: no such file or directory, open 'missing.txt'" } : {}) },
             ...(failing ? [] : [{ name: "mcp__text__reverse", args: { text: "abc" }, durationMs: 3 }]),
+            // Arguments far longer than any row, to exercise the one-line summary.
+            ...(/long arguments/i.test(message) ? [
+              { name: "bash", args: { command: `rg --files-with-matches --glob '*.ts' --glob '!node_modules' "createAgentSession|SessionManager" server src tests examples | sort | xargs wc -l | tail -n 40` }, durationMs: 212 },
+              { name: "mcp__tracker__search_issues_by_severity_and_status", args: { query: "authentication bypass in session restore path", severity: "critical", status: "open", limit: "50" }, durationMs: 1480 },
+            ] : []),
           ];
           const calls: Array<Record<string, unknown>> = [];
           const snapshot = () => ({ calls: calls.map((call) => ({ ...call })) });
@@ -889,6 +909,8 @@ export function createMockHarness(options: MockSessionOptions) {
             const call: Record<string, unknown> = { id: `${toolCallId}/${index + 1}`, name: step.name, args: JSON.stringify(step.args), status: "running" };
             calls.push(call);
             broadcastPiEvent({ type: "tool_execution_update", toolName: "codemode", toolCallId, args: { code }, partialResult: { content: [], details: snapshot() } });
+            // An extension may speak in the middle of a run, for example from a tool hook.
+            if (step.name === "bash" && /with notice/i.test(message)) extensionContext?.ui?.notify("Heads up: bash ran outside the sandbox.", "warning");
             if (!(await waitForMockRun(step.name === "bash" ? 700 : 60))) return;
             Object.assign(call, { status: step.error ? "error" : "ok", durationMs: step.durationMs, ...(step.error ? { error: step.error } : {}) });
             broadcastPiEvent({ type: "tool_execution_update", toolName: "codemode", toolCallId, args: { code }, partialResult: { content: [], details: snapshot() } });
