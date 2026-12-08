@@ -24,5 +24,5 @@
   - **Codemode and tool search:** turn them on with `"defaultTools": ["+codemode", "+tool_search"]` in Pi's `settings.json`. An MCP server that needs one turns it on by itself.
   - **Turning one off:** add `-builtin:mcp`, `-builtin:codemode` or `-builtin:tool-search` to the `extensions` setting.
   - A session without any of this configuration is unchanged: same tools, same system prompt. It only gains the `/mcp` command.
-  - Calls that a codemode script makes to other tools are shown as part of the codemode card, not as cards of their own.
+  - A codemode run is one card: the script as highlighted code with a Copy button, the calls it made to other tools as a list (status, arguments, duration, and the error of a failed call), and what it printed with JSON indented. A script written on one line is broken after each statement for reading; Copy gives it as written. The card is the same while the script runs and after a reload. A call's own result is not shown, because Pi does not save it.
   - Pi's llama.cpp provider is still exclusive to the `pi` command.
