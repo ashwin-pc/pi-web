@@ -60,7 +60,18 @@ for (const width of [390, 1280]) {
     expect(style).toEqual({ left: "1px", right: "1px", font: "13px", overflow: "ellipsis", nowrap: "nowrap" });
     const parent = card.locator(".customMessageReportSender");
     await expect(parent).toHaveAttribute("href", "/?sessionId=mock-older");
-    await parent.dispatchEvent("click", { ctrlKey: true, button: 0 });
+    const fixtureUrl = page.url();
+    // Native modified-click tabs need not have a page-level popup opener.
+    const popupPromise = page.context().waitForEvent("page");
+    await parent.click({ modifiers: ["ControlOrMeta"] });
+    const popup = await popupPromise;
+    try {
+      await expect(popup).toHaveURL(new URL("/?sessionId=mock-older", fixtureUrl).href);
+    } finally {
+      await popup.close();
+    }
+    await expect(page).toHaveURL(fixtureUrl);
+    await expect(fixture).toBeVisible();
     await expect(fixture).not.toHaveAttribute("data-opened");
     await expect(card).toHaveClass(/collapsed/);
     await parent.click();
