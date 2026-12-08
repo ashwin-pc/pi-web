@@ -133,6 +133,38 @@ submission also does not prove non-admission. Confirmation does not mean the
 prompt was consumed, saved, or completed; streaming prompts may be queued.
 Core neither adds task markers nor parses commands for the caller.
 
+### Optional prompt presentation
+
+An authenticated extension client with `sessions.write` may add an optional
+browser-only annotation to its initial prompt. Browsers and ordinary API tokens
+cannot submit it (**403**); sender identity is supplied by the scoped client,
+never request JSON.
+
+```ts
+presentation: {
+  id: crypto.randomUUID(), // also included in the submitted text for correlation
+  layout: "brief",
+  label: "Assigned task", // at most 80 characters
+  preview: "Run the isolated tests", // at most 320 characters
+  body: "Run the isolated tests and report the results", // at most 100,000 characters
+}
+```
+
+This changes neither the submitted message nor admission, queuing or model
+context. The host associates an exact, uniquely observed first user entry with a
+state-only `pi-web:prompt-presentation` SDK entry, then projects a user DTO with
+optional presentation. IDs and raw/reference-tool text remain unchanged. The
+annotation is not itself a conversation message or model instruction.
+
+Association is best-effort, not a new SDK admission guarantee: overlap,
+transformation, handled input, cancellation, expiry or missing public SDK support
+leaves the ordinary bubble. Eligibility uses uncompacted lineage. No prefix-only
+classification or old-history retrofit occurs. SDK metadata also follows its
+normal first-assistant disk-flush behavior; annotation does not prove persistence.
+Older hosts ignore the optional field and older readers ignore the state-only
+entry, so rollback retains the original prompt. Callers should omit optional
+presentation when its size bounds would reject an otherwise valid prompt.
+
 ### Awaiting abort
 
 `POST /api/abort` remains **202** by default. With `waitFor: "idle"`, **200** returns

@@ -317,8 +317,24 @@ describe("issue 190 quick fixes", () => {
 
   it("asks for four short labelled outcome lines before report details", async () => {
     await spawn(makeCtx(), { name: "labels", task: "work" });
-    const prompt = calls.find((call) => call.path === "/api/prompt")?.body.message;
+    const request = calls.find((call) => call.path === "/api/prompt")?.body;
+    const prompt = request.message;
     expect(prompt).toMatch(/Lead your final report.*Outcome:.*Changed:.*Verified:.*Blocked:/);
+    expect(prompt).toContain("[pi-web orchestrated worker]");
+    expect(prompt).toContain("TASK: work");
+    expect(request.presentation).toMatchObject({ layout: "brief", label: "Assigned task", body: "work", preview: "work" });
+    expect(prompt.startsWith(`[pi-web-dispatch:${request.presentation.id}]\n\n`)).toBe(true);
+    expect(request.waitFor).toBe("admission");
+  });
+
+  it("omits optional presentation for long tasks without changing dispatch or admission", async () => {
+    const task = "x".repeat(100_001);
+    await spawn(makeCtx(), { name: "long assignment", task });
+    const request = calls.find(call => call.path === "/api/prompt")?.body;
+    expect(request.presentation).toBeUndefined();
+    expect(request.message).toContain(`[pi-web orchestrated worker]`);
+    expect(request.message.endsWith(`TASK: ${task}`)).toBe(true);
+    expect(request.waitFor).toBe("admission");
   });
 
   it("does not mistake old assistant prose followed by tool activity for a finished report", () => {

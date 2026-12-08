@@ -794,7 +794,12 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
         }
         const intent = watched.get(sessionId)!;
         try {
-          const receipt = await api("POST", "/api/prompt", { sessionId, message: trackedText(prompt, dispatchId), waitFor: "admission" });
+          const receipt = await api("POST", "/api/prompt", {
+            sessionId, message: trackedText(prompt, dispatchId), waitFor: "admission",
+            ...(params.task.length <= 100_000 ? {
+              presentation: { id: dispatchId, layout: "brief", label: "Assigned task", preview: params.task.replace(/\s+/g, " ").trim().slice(0, 320), body: params.task },
+            } : {}),
+          });
           if (!admissionConfirmed(receipt)) return admissionWarning(sessionId);
         } catch (error) {
           console.error(`[session-orchestrator] failed to dispatch worker ${sessionId}: ${error instanceof Error ? error.message : error}`);

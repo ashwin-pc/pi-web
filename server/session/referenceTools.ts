@@ -1,6 +1,7 @@
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import { entryMessage, simplifyMessage } from "./projection.js";
+import { promptPresentations } from "./promptPresentation.js";
 import type { MessageDto } from "./dto.js";
 import { isSessionReferenceId, parseSessionReference, sessionReferenceHref, type SessionReference } from "../shared/sessionReference.js";
 
@@ -17,11 +18,12 @@ function omitBranchImages(value: unknown): unknown {
 
 /** Uncompacted active lineage, not a disk-flush receipt. */
 export function branchMessages(branch: unknown[]): MessageDto[] {
+  const presentations = promptPresentations(branch);
   return branch.flatMap(entry => {
     const message = entryMessage(entry);
     if (!message) return [];
     const { id, parentId } = entry as { id?: string; parentId?: string };
-    const projected = simplifyMessage(omitBranchImages(message), { entryId: id, parentEntryId: parentId });
+    const projected = simplifyMessage(omitBranchImages(message), { entryId: id, parentEntryId: parentId, presentation: presentations.get(id || "") });
     return projected ? [projected] : [];
   });
 }

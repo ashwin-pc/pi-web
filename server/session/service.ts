@@ -19,6 +19,7 @@ import { mapPiEvent } from "./piEventMap.js";
 import { ResponsePreviewReader } from "./responsePreview.js";
 import { PiSessionHandle } from "./piHandle.js";
 import { PromptLifecycle, withSettleTimeout } from "./promptLifecycle.js";
+import { PromptPresentationBinding } from "./promptPresentation.js";
 import { resolveRawTranscriptImage } from "./transcriptImages.js";
 import { createSettingsStore } from "../settings.js";
 import type {
@@ -108,6 +109,7 @@ type LiveSessionEntry = {
   viewerClientIds: Set<string>;
   workLeases: Map<symbol, WorkLease>;
   prompts: PromptLifecycle;
+  presentation: PromptPresentationBinding;
   disposeTimer?: ReturnType<typeof setTimeout>;
   disposing?: boolean;
 };
@@ -1058,7 +1060,7 @@ export class LocalSessionService implements SessionService {
     if (!key || this.liveSessions.get(key)?.session === value) return value;
     const handle = this.runtimeFor(value);
     handle.subscribe((event) => this.handlePiEvent(value, event));
-    this.liveSessions.set(key, { session: value, handle, viewerClientIds: new Set(), workLeases: new Map(), prompts: new PromptLifecycle((message, status) => new SessionServiceError(message, status)) });
+    this.liveSessions.set(key, { session: value, handle, viewerClientIds: new Set(), workLeases: new Map(), presentation: new PromptPresentationBinding(), prompts: new PromptLifecycle((message, status) => new SessionServiceError(message, status)) });
     this.liveById.set(value.sessionId, value);
     if (value.sessionFile) this.sessionLocations.set(value.sessionId, { path: resolve(value.sessionFile), cwd: resolve(this.sessionCwd(value)) });
     this.rememberSessionName(value);
@@ -1090,7 +1092,9 @@ export class LocalSessionService implements SessionService {
       // relay persists its entry after listeners return, while idle custom
       // messages persist before emitting. Defer so both paths expose entry metadata.
       queueMicrotask(() => {
-        const message = projectCommittedMessage(value, committed);
+        const ref = projectCommittedMessage(value, committed);
+        const annotated = this.liveSessions.get(sessionPathKey(value))?.presentation.commit(value, committed, ref?.entryId);
+        const message = annotated ? projectCommittedMessage(value, committed) : ref;
         if (message) this.emit({ type: "committed", sessionId, sessionFile: value.sessionFile, message });
       });
     }
@@ -1249,6 +1253,7 @@ export class LocalSessionService implements SessionService {
     if (!entry || entry.disposing || (!force && this.shouldKeepLiveSession(entry))) return;
     entry.disposing = true;
     entry.prompts.stop();
+    entry.presentation.clear();
     this.cancelLiveSessionCleanup(entry);
     for (const lease of entry.workLeases.values()) this.clearTimer(lease.watchdogTimer);
     entry.workLeases.clear();
@@ -1472,6 +1477,7 @@ export class LocalSessionService implements SessionService {
   private abortSession(value: PiWebSession, propagateError = false) {
     const entry = this.liveSessions.get(sessionPathKey(value));
     entry?.prompts.stop();
+    entry?.presentation.clear();
     const wasSdkActive = Boolean(value.isStreaming || value.isCompacting);
     const aborting = this.runtimeFor(value).interrupt().catch((error) => {
       this.emitError(value, error);
@@ -1486,6 +1492,7 @@ export class LocalSessionService implements SessionService {
   private async startSessionPrompt(value: PiWebSession, input: SessionPromptInput) {
     const message = input.message || defaultPromptForAttachments(input.attachments);
     const promptText = serializeAttachmentMarkup(message, input.attachments);
+    const finishPresentation = this.liveSessions.get(sessionPathKey(value))!.presentation.begin(value, promptText, input.presentation);
     const tracking = this.liveSessions.get(sessionPathKey(value))!.prompts.track({ waitForAdmission: input.waitFor === "admission" });
     if (!this.deps.sessionFactory?.isMock && input.clientMessageId && input.sourceClientId) this.rememberPromptCorrelation(sessionPathKey(value), { clientMessageId: input.clientMessageId, sourceClientId: input.sourceClientId, createdAt: Date.now() });
     const promptSessionFile = value.sessionFile;
@@ -1503,6 +1510,7 @@ export class LocalSessionService implements SessionService {
         this.emitError(value, error, input.clientMessageId);
       }
     }).finally(() => {
+      finishPresentation();
       const lastMessage = Array.isArray(value.agent?.state?.messages) ? value.agent.state.messages.at(-1) : undefined;
       this.emitRuntime(value, "completed", promptSessionFile, isAssistantAbortedMessage(lastMessage));
     });

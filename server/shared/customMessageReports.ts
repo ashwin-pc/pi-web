@@ -1,7 +1,7 @@
 import { sessionRefsFromDetails, type SessionRef } from "./sessionRefs.js";
 export type CustomMessageReportInput = { text?: string; customType?: string; details?: unknown; isError?: boolean; raw?: unknown };
 export type CustomMessageReportTone = "neutral" | "accent" | "warning" | "danger";
-export type CustomMessageReportData = { text: string; customType: string; label: string; badge?: string; preview: string; tone: CustomMessageReportTone; refs: SessionRef[]; error: boolean };
+export type CustomMessageReportData = { text: string; customType: string; label: string; badge?: string; layout?: "brief"; technical?: string; preview: string; tone: CustomMessageReportTone; refs: SessionRef[]; error: boolean };
 const tones = new Set<CustomMessageReportTone>(["neutral", "accent", "warning", "danger"]);
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 function cleanText(value: unknown, max: number): string | undefined {
@@ -34,5 +34,23 @@ export function customMessageReportData(message: CustomMessageReportInput): Cust
   const requestedTone = presentation?.tone;
   const tone = typeof requestedTone === "string" && tones.has(requestedTone as CustomMessageReportTone) ? requestedTone as CustomMessageReportTone : "neutral";
   const badge = cleanText(presentation?.badge, 32);
-  return { text, customType, label, ...(badge ? { badge } : {}), preview, tone, refs, error: Boolean(message.isError || raw.isError || tone === "danger" || refs.some(ref => ref.status === "error")) };
+  const brief = presentation?.layout === "brief";
+  const technical = brief && text !== originalText ? originalText.slice(0, 100_000) + (originalText.length > 100_000 ? "\n[Technical text truncated]" : "") : undefined;
+  return { text, customType, label, ...(badge ? { badge } : {}), ...(brief ? { layout: "brief" as const } : {}), ...(technical ? { technical } : {}), preview, tone, refs, error: Boolean(message.isError || raw.isError || tone === "danger" || refs.some(ref => ref.status === "error")) };
+}
+
+/** Only an explicit server-bound annotation opts a user DTO into report UI.
+ * Text prefixes and arbitrary raw SDK properties never authorize this view. */
+export function promptMessageReportData(message: { role?: unknown; text?: string; presentation?: unknown }): CustomMessageReportData | undefined {
+  if (message.role !== "user" || !isRecord(message.presentation)) return;
+  const presentation = message.presentation;
+  if (presentation.layout !== "brief" || typeof presentation.sourceSessionId !== "string" ||
+    typeof presentation.label !== "string" || !presentation.label.trim() || presentation.label.length > 80 ||
+    typeof presentation.body !== "string" || !presentation.body.trim() || presentation.body.length > 100_000 ||
+    typeof presentation.preview !== "string" || presentation.preview.length > 320) return;
+  const refs = sessionRefsFromDetails({ sessionRefs: [{ sessionId: presentation.sourceSessionId }] });
+  if (refs.length !== 1) return;
+  return customMessageReportData({ text: message.text, customType: "prompt-presentation", details: {
+    sessionRefs: refs, presentation: { ...presentation, kind: "expandable-report" },
+  } });
 }

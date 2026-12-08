@@ -635,6 +635,23 @@ The authenticated agent-message transport uses this to keep its attribution/ID
 envelope out of the UI while preserving it in the saved record. Labels remain
 opaque; core does not map them to orchestration behavior.
 
+`layout: "brief"` opts into a two-row collapsed brief instead: heading and source
+link above a single-line task preview, inside a subtle uniformly bordered box.
+There is no left accent. It retains disclosure, explicit session links and
+read-only rendering. When its display body differs from the original text, the
+expanded brief also provides a collapsed, literal **Technical details** disclosure;
+the original model-facing text is not rewritten. Public overview summaries omit
+technical text.
+
+Worker starts use an extension-authenticated prompt annotation rather than parsing
+worker-looking text. The annotated SDK entry remains an ordinary user entry for
+model context, reference tools, edit/rerun/copy and dispatch attribution, but its
+browser presentation is a brief without a misleading “You” label. Only new,
+unambiguous first-user prompts can be annotated; old history, transformed inputs,
+missing metadata and failed annotation writes fall back to the ordinary bubble.
+Very long tasks omit this optional annotation rather than changing admission.
+See [prompt presentation](extension-http.md#optional-prompt-presentation).
+
 The descriptor is optional. Existing custom messages without it use a readable
 label derived mechanically from `customType`, a plain-text preview of `content`,
 and neutral tone. Ordinary user messages are never reclassified from their text.

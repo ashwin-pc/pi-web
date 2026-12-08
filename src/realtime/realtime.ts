@@ -856,22 +856,26 @@ export function createRealtime(options: {
       }
       if (data.type === "committed_message") {
         const appliesToCurrentSession = state.mainView.kind === "conversation" && Boolean(state.currentSessionId) && (!data.sessionId || data.sessionId === state.currentSessionId);
-        if (isReplay && appliesToCurrentSession) {
+        const committed = data.message as MessageDto | undefined;
+        const scheduleTranscriptRefresh = () => {
           if (replayTranscriptRefreshTimer !== undefined) window.clearTimeout(replayTranscriptRefreshTimer);
           replayTranscriptRefreshTimer = window.setTimeout(() => {
             replayTranscriptRefreshTimer = undefined;
-            void refreshMessages().catch((error) => console.error("Could not reconcile replayed transcript messages", error));
+            void refreshMessages().catch((error) => console.error("Could not reconcile committed transcript messages", error));
           }, 100);
+        };
+        if (isReplay && appliesToCurrentSession && (committed?.role !== "user" || committed.presentation?.layout !== "brief")) {
+          scheduleTranscriptRefresh();
           return;
         }
-        const committed = data.message as MessageDto | undefined;
-        if (committed && appliesToCurrentSession && !["user", "assistant", "toolResult"].includes(committed.role)) {
-          messages.appendCommittedMessage(committed, {
+        if (committed && appliesToCurrentSession && !["assistant", "toolResult"].includes(committed.role)) {
+          const reconciled = messages.appendCommittedMessage(committed, {
             addToolHistoryCard: tools.addToolHistoryCard,
             addPendingToolCard: tools.startTool,
             addRuntimeErrorCard: tools.addRuntimeErrorCard,
             isStreaming: sessionRuntime(state).isStreaming || sessionRuntime(state).isRetrying,
           });
+          if (!reconciled) scheduleTranscriptRefresh();
         }
         return;
       }

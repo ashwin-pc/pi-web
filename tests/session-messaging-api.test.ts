@@ -34,6 +34,17 @@ describe("typed peer-message HTTP integration", () => {
     await writeFile(join(agent, "extensions", "peer-probe.ts"), `
       import { writeFileSync } from "node:fs";
       export default function(pi) {
+        pi.registerCommand("presentation-noop", { description: "Offline handled prompt", handler: async () => {} });
+        pi.registerCommand("presentation-probe", { description: "Presentation transport probe", handler: async (_args, ctx) => {
+          const client = ctx.ui.web.createApiClient({ name: "presentation-probe", scopes: ["sessions.write"] });
+          try {
+            const presentation = { id: "12345678-1234-1234-1234-123456789abc", layout: "brief", label: "Assigned task", preview: "actual task", body: "actual task" };
+            const response = await client.request("POST", "/api/prompt", { body: { message: "/presentation-noop", presentation, waitFor: "admission" } });
+            const forged = await client.request("POST", "/api/prompt", { body: { message: "/presentation-noop", presentation: { ...presentation, sourceSessionId: "forged" } } });
+            writeFileSync(process.env.PRESENTATION_PROBE_RESULT, JSON.stringify({ status: response.status, body: await response.json(), forgedStatus: forged.status }));
+          } catch (error) { writeFileSync(process.env.PRESENTATION_PROBE_RESULT, JSON.stringify({ error: String(error) })); }
+          finally { client.dispose(); }
+        } });
         pi.registerCommand("peer-probe", { description: "Offline transport integration probe", handler: async (_args, ctx) => {
           let client;
           try {
@@ -52,7 +63,7 @@ describe("typed peer-message HTTP integration", () => {
     const port = address.port; await new Promise<void>(resolve => listener.close(() => resolve()));
     base = `http://127.0.0.1:${port}`;
     child = spawn(process.execPath, ["--import", "tsx", "server.ts"], {
-      env: { ...env, NODE_ENV: "test", PI_WEB_MOCK: "0", PI_WEB_DEV: "0", PI_OFFLINE: "1", HOME: dir, PI_CODING_AGENT_DIR: agent, PI_WEB_CWD: dir, HOST: "127.0.0.1", PORT: String(port), PEER_PROBE_RESULT: join(dir, "result.json") },
+      env: { ...env, NODE_ENV: "test", PI_WEB_MOCK: "0", PI_WEB_DEV: "0", PI_OFFLINE: "1", HOME: dir, PI_CODING_AGENT_DIR: agent, PI_WEB_CWD: dir, HOST: "127.0.0.1", PORT: String(port), PEER_PROBE_RESULT: join(dir, "result.json"), PRESENTATION_PROBE_RESULT: join(dir, "presentation.json") },
       stdio: ["ignore", "pipe", "pipe"],
     });
     child.stdout?.on("data", data => { output = (output + data).slice(-10_000); });
@@ -73,6 +84,23 @@ describe("typed peer-message HTTP integration", () => {
     }
     if (dir) await rm(dir, { recursive: true, force: true });
     if (home) await rm(home, { recursive: true, force: true });
+  });
+
+  it("ordinary API-token callers cannot attach prompt provenance", async () => {
+    const response = await request("/api/prompt", { sessionId, message: "must not run", presentation: { id: "12345678-1234-1234-1234-123456789abc", layout: "brief", label: "Assigned task", preview: "task", body: "task" } });
+    expect(response.status).toBe(403);
+    expect((await (await request(`/api/messages?sessionId=${sessionId}`)).json()).messages.some((message: any) => message.text === "must not run")).toBe(false);
+  });
+
+  it("accepts bounded presentation only from a scoped extension and rejects JSON sender fields", async () => {
+    expect((await request("/api/prompt", { sessionId, message: "/presentation-probe" })).status).toBe(202);
+    let result: any;
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      try { result = JSON.parse(await readFile(join(dir, "presentation.json"), "utf8")); break; } catch {}
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    expect(result).toMatchObject({ status: 200, body: { admission: "confirmed" }, forgedStatus: 400 });
   });
 
   it("ordinary API-token callers cannot impersonate agents", async () => {
