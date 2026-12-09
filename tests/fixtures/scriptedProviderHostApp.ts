@@ -150,6 +150,50 @@ export function parseRootHandles(result: ObserverResult): { empty: boolean; file
   // Status1 may be partial selection. Presence is not completeness; empty is only the separately calibrated signature.
   return { empty: false, files };
 }
+/** Failure-only projection of ALREADY parsed role selection, never signal authority.
+ * FD tuples: numeric=0, cwd=1, rtd=2, txt=3, mem=4, unavailable=5. */
+export function retirementHolderDetails(files: unknown, controllerPid: unknown, childPid: unknown) {
+  const missing = { unavailable: true, totalRecords: "NOT_CAPTURED" as const, actorCount: "NOT_CAPTURED" as const,
+    actorsTruncated: "NOT_CAPTURED" as const, actors: [] };
+  type Actor = { pid: number; controller: boolean | "NOT_CAPTURED"; child: boolean | "NOT_CAPTURED";
+    recordCount: number; recordsTruncated: boolean; fds: Array<[number, number | "NOT_CAPTURED"]> };
+  try {
+    if (!Array.isArray(files) || files.length > 2048) return missing;
+    const seen = new Set<number>(); const actors: Actor[] = [];
+    for (const value of files) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return missing;
+      const row = value as { pid?: unknown; fd?: unknown }; const pid = row.pid;
+      if (!numericPid(pid)) return missing;
+      seen.add(pid);
+      let actor = actors.find(item => item.pid === pid);
+      if (!actor && actors.length < 4) {
+        actor = { pid, controller: numericPid(controllerPid) ? pid === controllerPid : "NOT_CAPTURED",
+          child: numericPid(childPid) ? pid === childPid : "NOT_CAPTURED",
+          recordCount: 0, recordsTruncated: false, fds: [] };
+        actors.push(actor);
+      }
+      if (!actor) continue;
+      actor.recordCount++;
+      if (actor.fds.length >= 8) { actor.recordsTruncated = true; continue; }
+      const label = row.fd; let kind = 5; let fd: number | "NOT_CAPTURED" = "NOT_CAPTURED";
+      if (typeof label === "string") {
+        if (label.length <= 10 && /^[0-9]+$/.test(label)) {
+          const number = Number(label);
+          if (Number.isSafeInteger(number) && number <= 2147483647) { kind = 0; fd = number; }
+        } else {
+          const index = ["cwd", "rtd", "txt", "mem"].indexOf(label);
+          if (index >= 0) kind = index + 1;
+        }
+      }
+      actor.fds.push([kind, fd]);
+    }
+    return { unavailable: false, totalRecords: files.length, actorCount: seen.size,
+      actorsTruncated: seen.size > actors.length, actors };
+  } catch {
+    // Diagnostic uncertainty must never replace the original retirement error.
+    return missing;
+  }
+}
 function observerPlatform(): ObserverPlatform {
   if (process.platform !== "darwin" && process.platform !== "linux") throw new Error("Unsupported observer platform"); return process.platform;
 }
@@ -2872,9 +2916,10 @@ export class ScriptedProviderHostApp {
       const handles = this.rootHandles("cleanup");
       const retirementEvidence = { exited: this.exitObserved, closed: this.closeObserved && this.sockets.every(owned => owned.isClosed()), groupEmpty: group.length === 0, roleHandlesEmpty: handles.empty, rootMatches: this.rootMatches() };
       if (!retirementConfirmed(retirementEvidence)) throw new Error("Exact owned group/role handles not confirmed empty; quarantine", { cause: new Error(JSON.stringify({
-        v: 1, p: "retirement", exited: retirementEvidence.exited, closed: retirementEvidence.closed,
+        v: 2, p: "retirement", exited: retirementEvidence.exited, closed: retirementEvidence.closed,
         groupEmpty: retirementEvidence.groupEmpty, roleHandlesEmpty: retirementEvidence.roleHandlesEmpty,
         rootMatches: retirementEvidence.rootMatches, groupCount: group.length, closeObserved: this.closeObserved,
+        holders: retirementHolderDetails(handles.files, process.pid, this.owner?.admitted.pid),
       })) });
       this.retirement = "confirmed";
       this.budget.remaining("cleanup");

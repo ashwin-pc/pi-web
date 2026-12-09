@@ -11,14 +11,14 @@ import { normalizeContext, Type, type Api, type Model, type AssistantMessageEven
 import { scriptedControlFromEnvironment, createScriptedControlLookup, fixtureModelState, assertFixtureModel, assertFixtureTools, fixtureInputGuard, assertRoutingContext, assertSeededContext, assertQueuedContext, assertGenericMarkdownContext, makeScriptedStream, registerScriptedProvider, type ScriptedRegistrationAPI } from "./fixtures/scripted-model-provider.js";
 import { API, MODEL, PROVIDER, scriptedModelsConfig, scriptedProviderMetadataConfig, syntheticProviderMetadata, ScriptedControl, scriptedWaitObservation, TOOLS, plans, seededPlan, inputForRequest, queuePlans, streamFollowSeed, roleNames, sessionKey, type Scenario } from "./fixtures/scriptedProviderControl.js";
 import { scriptedProjectRoot } from "./fixtures/scriptedProviderSourceEvidence.js";
-import { scriptedBrowserHeaders, scriptedMutationHeaders, measureCurrentNode, scriptedTempParent, parseKernelIdentity, groupObserverArguments, parseGroupObservation, parseRootHandles, type ObserverResult, ScriptedStartupLineClassifier, ScriptedStartupDiagnostics, captureScriptedStartupDiagnostics, type StartupFailureMetadata, createScriptedNodeBin, type RoleRootReceipt, parseOwnedListener, assertLiveListenerActor, controlledTerminationConfirmed, clientSettlementConfirmed, settleScriptedClient, ScriptedChildOwner, ScriptedChildAdmission, attachScriptedChildObservers, ScriptedLifecycleBudget, retirementConfirmed, type ProcessStartIdentity } from "./fixtures/scriptedProviderHostApp.js";
+import { scriptedBrowserHeaders, scriptedMutationHeaders, measureCurrentNode, scriptedTempParent, parseKernelIdentity, groupObserverArguments, parseGroupObservation, parseRootHandles, retirementHolderDetails, type ObserverResult, ScriptedStartupLineClassifier, ScriptedStartupDiagnostics, captureScriptedStartupDiagnostics, type StartupFailureMetadata, createScriptedNodeBin, type RoleRootReceipt, parseOwnedListener, assertLiveListenerActor, controlledTerminationConfirmed, clientSettlementConfirmed, settleScriptedClient, ScriptedChildOwner, ScriptedChildAdmission, attachScriptedChildObservers, ScriptedLifecycleBudget, retirementConfirmed, type ProcessStartIdentity } from "./fixtures/scriptedProviderHostApp.js";
 
 const roots: string[] = []; // ONLY the eight independent helper roots; never canonical provider fixtures.
 // Fixed once: even empty/partial opt-in is controlled and may NEVER downgrade.
 const retentionControlled = process.env.PI_WEB_SCRIPTED_DIAGNOSTIC_PARENT !== undefined || process.env.PI_WEB_SCRIPTED_RETENTION_SOURCE_SHA256 !== undefined;
 const retentionVersion = "scripted-fixture-retention-v1";
 const retentionFile = join(scriptedProjectRoot, "tests/scripted-model-provider.test.ts");
-const canonicalUnitCaseCount = 151; // Original142 +8queue +1stream-follow; finite authored graph, not a runtime quota.
+const canonicalUnitCaseCount = 156; // Existing151 +5holder-detail tests; exact finite authored graph, not a relaxable admission budget.
 type DiagnosticDirectory = Readonly<{ path: string; dev: number; ino: number; uid: number; mode: number }>;
 type PhysicalRoot = { path: string | null; dev: number | null; ino: number | null; uid: number | null; mode: number | null };
 type RetentionControl = Readonly<{ state: "unavailable" }> | Readonly<{ state: "available"; nonce: string; sessionId: string; scenario: Scenario }>;
@@ -1381,5 +1381,60 @@ describe("finite stream-follow real-history transport UNIT subset", () => {
     expect(f.control.has(abortedId, 2, "done")).toBe(false); expect(f.control.busy(abortedId)).toBe(false);
     expect(() => f.control.release(abortedId, 2, "finish")).toThrow("Gate is early or retired");
     expect(f.control.attempts().map(item => [item.admitted, item.outcome])).toEqual([[1, "done"], [2, "done"], [1, "done"], [2, "aborted"]]);
+  });
+});
+
+// Synthetic observer DTO projection only, NOT real PID/FD/kernel/SDK evidence.
+describe("retirement holder diagnostic projection v2", () => {
+  it("retains selected controller/child/other PID and fixed numeric/kind FD cells without raw extras", () => {
+    const rows = [{ pid: 11, fd: "7", path: "PRIVATE" }, { pid: 11, fd: "cwd" },
+      { pid: 22, fd: "rtd" }, { pid: 33, fd: "txt" }, { pid: 33, fd: "mem" }];
+    const value = retirementHolderDetails(rows, 11, 22);
+    expect(value).toMatchObject({ unavailable: false, totalRecords: 5, actorCount: 3, actorsTruncated: false });
+    expect(value.actors).toEqual([
+      { pid: 11, controller: true, child: false, recordCount: 2, recordsTruncated: false, fds: [[0, 7], [1, "NOT_CAPTURED"]] },
+      { pid: 22, controller: false, child: true, recordCount: 1, recordsTruncated: false, fds: [[2, "NOT_CAPTURED"]] },
+      { pid: 33, controller: false, child: false, recordCount: 2, recordsTruncated: false, fds: [[3, "NOT_CAPTURED"], [4, "NOT_CAPTURED"]] },
+    ]);
+    expect(JSON.stringify(value)).not.toContain("PRIVATE");
+  });
+  it("caps four actors/eight FD cells each while retaining actual totals and truncation", () => {
+    const rows = Array.from({ length: 5 }, (_, actor) => Array.from({ length: 9 }, (_, fd) => ({ pid: actor + 1, fd: String(fd) }))).flat();
+    const value = retirementHolderDetails(rows, 1, 2);
+    expect(value).toMatchObject({ totalRecords: 45, actorCount: 5, actorsTruncated: true });
+    expect(value.actors).toHaveLength(4);
+    for (const actor of value.actors) {
+      expect(actor.recordCount).toBe(9); expect(actor.recordsTruncated).toBe(true); expect(actor.fds).toHaveLength(8);
+    }
+    expect(value.actors.some(actor => actor.pid === 5)).toBe(false);
+  });
+  it("uses NOT_CAPTURED rather than zero/unknown raw labels and never custom conversion", () => {
+    const label = { toString() { throw new Error("conversion forbidden"); } };
+    const value = retirementHolderDetails([{ pid: 1, fd: label }, { pid: 1, fd: "99999999999" }, { pid: 1, fd: "unrecognized" }], undefined, NaN);
+    expect(value.actors[0]).toMatchObject({ controller: "NOT_CAPTURED", child: "NOT_CAPTURED",
+      fds: [[5, "NOT_CAPTURED"], [5, "NOT_CAPTURED"], [5, "NOT_CAPTURED"]] });
+    expect(JSON.stringify(value)).not.toContain("unrecognized");
+    expect(retirementHolderDetails([], 1, 2)).toMatchObject({ unavailable: false, totalRecords: 0, actorCount: 0 });
+  });
+  it("returns explicit unavailable detail for invalid/throwing input without replacing failure", () => {
+    const throwing = { get pid() { throw new Error("controlled diagnostic read failure"); } };
+    for (const rows of [undefined, null, {}, [null], [{ pid: -1, fd: "1" }], [throwing], Array(2049).fill({ pid: 1, fd: "1" })]) {
+      expect(() => retirementHolderDetails(rows, 1, 2)).not.toThrow();
+      expect(retirementHolderDetails(rows, 1, 2)).toMatchObject({ unavailable: true, totalRecords: "NOT_CAPTURED", actorCount: "NOT_CAPTURED", actors: [] });
+    }
+  });
+  it("preserves the same retirement argument/evaluation and stays below the ASCII cause bound", () => {
+    for (const closeObserved of [false, true]) {
+      const closed = vi.fn(() => true); const root = vi.fn(() => true);
+      const evidence = Object.freeze({ exited: true, closed: closeObserved && [1].every(closed), groupEmpty: true, roleHandlesEmpty: false, rootMatches: root() });
+      const rows = Object.freeze(Array.from({ length: 2048 }, (_, i) => Object.freeze({ pid: i % 5 + 1, fd: "99999999999" })));
+      const holders = retirementHolderDetails(rows, undefined, undefined);
+      const cause = JSON.stringify({ v: 2, p: "retirement", ...evidence, groupCount: 0, closeObserved, holders });
+      expect(retirementConfirmed(evidence)).toBe(false);
+      expect(closed).toHaveBeenCalledTimes(closeObserved ? 1 : 0); expect(root).toHaveBeenCalledTimes(1);
+      expect(evidence.roleHandlesEmpty).toBe(false); expect(rows).toHaveLength(2048);
+      expect(cause.length).toBeLessThanOrEqual(2048); expect(Buffer.byteLength(cause, "utf8")).toBeLessThanOrEqual(2048);
+      expect(cause).toMatch(/^[\x00-\x7f]*$/);
+    }
   });
 });
