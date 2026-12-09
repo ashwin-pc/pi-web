@@ -578,7 +578,7 @@ export function createSessions(options: {
       // already-active candidate, which removes transient local-only output.
       // A cached pin can disappear or gain a message between discovery and open.
       const openedId = reusable.id;
-      const result = await openSessionTab(openedId, targetCwd, "push", generation);
+      const result = await openSessionTab(openedId, targetCwd, "push", { navigation: generation });
       if (!ownsNavigation()) return;
       if (result === "failed") return; // Never create a duplicate after a network/server failure.
       reusable = reusableEmptySession(state, targetCwd, options.hasSessionDraft);
@@ -1449,8 +1449,8 @@ export function createSessions(options: {
     renderSessionBar();
   }
 
-  async function openSessionTab(sessionId: string, cwd: string, historyMode: "push" | "none" = "push", navigation?: number, recoverMissingReturn = false): Promise<"opened" | "missing" | "failed"> {
-    const openGeneration = navigation ?? ++sessionOpenGeneration;
+  async function openSessionTab(sessionId: string, cwd: string, historyMode: "push" | "none" = "push", openOptions: { navigation?: number; recoverMissingReturn?: boolean } = {}): Promise<"opened" | "missing" | "failed"> {
+    const openGeneration = openOptions.navigation ?? ++sessionOpenGeneration;
     if (openGeneration !== sessionOpenGeneration) return "failed";
     if (pendingOpen && pendingOpen.targetId !== state.currentSessionId) pendingOpen = undefined;
     const fromOverview = state.mainView.kind === "overview";
@@ -1508,7 +1508,7 @@ export function createSessions(options: {
       pendingOpen = undefined;
       if (transaction.mainView.kind === "overview") {
         showOverview(transaction.mainView.returnSessionId, "replace");
-        if (missing && recoverMissingReturn) {
+        if (missing && openOptions.recoverMissingReturn) {
           discardMissingSession(sessionId);
           const recovery = startNewSession(cwd);
           const recoveryOwner = sessionOpenGeneration;
@@ -2037,7 +2037,7 @@ export function createSessions(options: {
       if (generation !== sessionOpenGeneration || state.mainView.kind !== "overview" || state.mainView.returnSessionId !== returnId) return;
       overviewTransition.run("session", () => {
         const opening = targetId
-          ? openSessionTab(targetId, cachedSessions.find(item => item.id === targetId)?.cwd || state.currentCwd || "", "push", undefined, Boolean(cachedReturn && targetId === returnId))
+          ? openSessionTab(targetId, cachedSessions.find(item => item.id === targetId)?.cwd || state.currentCwd || "", "push", { recoverMissingReturn: Boolean(cachedReturn && targetId === returnId) })
           : startNewSession();
         const owner = sessionOpenGeneration;
         void opening.then(() => {
