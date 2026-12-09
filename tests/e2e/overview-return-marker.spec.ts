@@ -1,3 +1,4 @@
+import { showOverviewOptions } from "./helpers/sessionOverview.js";
 import { expect, test, type Page, type Locator } from "@playwright/test";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
 import { seedOverviewHistory } from "./helpers/overviewHistory.js";
@@ -31,7 +32,7 @@ for (const mode of ["Cards", "List"]) test(`${mode} uses familiar highlights for
   await page.goto("/?sessionId=mock-current"); await page.waitForLoadState("networkidle");
   const oldTabStyle = await familiarStyle(page.locator('.sessionBarTab.active[data-session-id="mock-current"]'));
   const requests: string[] = []; page.on("request", request => requests.push(new URL(request.url()).pathname));
-  await page.getByRole("button", { name: /^Session overview — / }).click(); await page.getByRole("button", { name: mode, exact: true }).click();
+  await page.getByRole("button", { name: /^Session overview — / }).click(); await showOverviewOptions(page); await page.getByRole("button", { name: mode, exact: true }).click();
   const card = page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"]'); const tab = page.locator('.sessionBarTab[data-session-id="mock-current"]');
   await expect(card).toBeVisible(); await expect(card).toHaveClass(/return-target/); await expect(tab).toHaveClass(/return-target/);
   await expect(page.locator('.sessionLaneDrawerCard[data-session-id="mock-older"]')).toBeHidden();

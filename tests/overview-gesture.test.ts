@@ -21,8 +21,29 @@ describe("overview early sequence ownership",()=>{
  it("keeps start pending and preempts native on FIRST matching move, before action threshold",()=>{
   const{install}=setup();const{surface,action}=install();expect(touch(surface,"touchstart",100)).toBe(false);expect(touch(surface,"touchmove",90)).toBe(true);expect(action).not.toHaveBeenCalled();expect(touch(surface,"touchmove",60)).toBe(true);touch(surface,"touchmove",30);expect(action).toHaveBeenCalledTimes(1);
  });
- it("opposite or ambiguous first movement stays native through reversal for the whole sequence",()=>{
-  const{install}=setup();const{surface,action}=install();for(const firstGap of [150,100,99.5]){touch(surface,"touchstart",100,{fresh:true});expect(touch(surface,"touchmove",firstGap)).toBe(false);expect(touch(surface,"touchmove",40)).toBe(false);expect(action).not.toHaveBeenCalled();}
+ it("clear opposite first movement stays native through reversal for the whole sequence",()=>{
+  const{install}=setup();const{surface,action}=install();touch(surface,"touchstart",100,{fresh:true});expect(touch(surface,"touchmove",150)).toBe(false);expect(touch(surface,"touchmove",40)).toBe(false);expect(action).not.toHaveBeenCalled();
+ });
+ for(const direction of ["in","out"] as const)it(`${direction}: reserves stationary and subpixel jitter until clear pinch intent`,()=>{
+  const{install}=setup();const{surface,action}=install(direction);touch(surface,"touchstart",100,{fresh:true});
+  for(const gap of [100,100.5,99.5,101,99]){expect(touch(surface,"touchmove",gap)).toBe(true);expect(action).not.toHaveBeenCalled();}
+  expect(touch(surface,"touchmove",direction==="in"?90:110)).toBe(true);expect(action).not.toHaveBeenCalled();
+  expect(touch(surface,"touchmove",direction==="in"?60:140)).toBe(true);expect(action).toHaveBeenCalledTimes(1);
+ });
+ it("ambiguous prefix still permits clear opposite native intent, and cancellation permits retry",()=>{
+  const{document,install}=setup();const{surface,action}=install();touch(surface,"touchstart",100,{fresh:true});expect(touch(surface,"touchmove",100)).toBe(true);expect(touch(surface,"touchmove",110)).toBe(false);expect(touch(surface,"touchmove",40)).toBe(false);expect(action).not.toHaveBeenCalled();
+  touch(document,"touchcancel",0,{count:0});touch(surface,"touchstart",100,{fresh:true});expect(touch(surface,"touchmove",99.5)).toBe(true);touch(document,"touchcancel",0,{count:0});expect(touch(surface,"touchmove",40)).toBe(false);expect(action).not.toHaveBeenCalled();inward(surface,true);expect(action).toHaveBeenCalledTimes(1);
+ });
+ it("one-finger movement stays native and cannot become a late-adopted pinch",()=>{
+  const{install}=setup();const{surface,action}=install();touch(surface,"touchstart",0,{count:1,fresh:true});expect(touch(surface,"touchmove",0,{count:1})).toBe(false);touch(surface,"touchstart",100);expect(touch(surface,"touchmove",40)).toBe(false);expect(action).not.toHaveBeenCalled();
+ });
+ for(const direction of ["in","out"] as const)for(const initial of [50,200])it(`${direction}: exact ${initial}px-start action boundary preserves jitter protection`,()=>{
+  const{install}=setup();const{surface,action}=install(direction);const sign=direction==="out"?1:-1;
+  const threshold=direction==="out"?Math.max(12,initial*.1):Math.max(24,initial*.2);
+  touch(surface,"touchstart",initial,{fresh:true});
+  for(const delta of [0,.5,-.5,2,threshold-.1]){expect(touch(surface,"touchmove",initial+sign*delta)).toBe(true);expect(action).not.toHaveBeenCalled();}
+  expect(touch(surface,"touchmove",initial+sign*threshold)).toBe(true);expect(action).toHaveBeenCalledTimes(1);
+  touch(surface,"touchmove",initial+sign*(threshold+1));expect(action).toHaveBeenCalledTimes(1);
  });
  it("retains fired ownership across surface handoff until a fresh native sequence",()=>{
   const{install}=setup();const owner=install(),bystander=install();inward(owner.surface);bystander.cleanup();const next=install();inward(next.surface);expect(next.action).not.toHaveBeenCalled();owner.cleanup();inward(next.surface);expect(next.action).not.toHaveBeenCalled();inward(next.surface,true);expect(next.action).toHaveBeenCalledTimes(1);

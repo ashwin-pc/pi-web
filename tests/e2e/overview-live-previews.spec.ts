@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
+import { showOverviewOptions } from "./helpers/sessionOverview.js";
 import { seedOverviewHistory } from "./helpers/overviewHistory.js";
 
 async function seed(page: import("@playwright/test").Page, layout = "cards") {
@@ -12,6 +13,7 @@ test("List is metadata-only; Cards hydrate visible members and clear passive con
   await seed(page, "list"); const calls: string[] = []; page.on("request", request => { if (request.url().includes("/response-previews")) calls.push(request.url()); });
   await page.goto("/"); await expect(page.locator(".sessionLaneDrawer")).toBeVisible(); await page.waitForLoadState("networkidle");
   expect(calls).toEqual([]);
+  await showOverviewOptions(page);
   await page.getByRole("button", { name: "Cards", exact: true }).click();
   const preview = page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"] .sessionLaneDrawerPreview');
   await expect(preview.locator(".sessionPreviewTranscript")).toBeVisible();

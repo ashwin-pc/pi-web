@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
 import { seedOverviewHistory } from "./helpers/overviewHistory.js";
-import { openAllLaneOverview } from "./helpers/sessionOverview.js";
+import { openAllLaneOverview, showOverviewOptions } from "./helpers/sessionOverview.js";
 test.beforeEach(async ({page}) => {
  await page.request.post("/api/mock/reset");
  await seedSessionUiState(page,{lanes:["mock-current","mock-older"].map(sessionId=>({sessionId,lane:"pinned",since:"2026-01-01T00:00:00.000Z"}))});
@@ -10,7 +10,7 @@ test("readiness-only patch enables Create window",async({page})=>{
  await seedOverviewHistory(page,{lane:"pinned",layout:"list",showRead:true});
  let release!:()=>void; const gate=new Promise<void>(resolve=>{release=resolve;});
  await page.route("**/api/session-ui-state",async route=>{if(route.request().method()!=="GET")return route.continue();const response=await route.fetch();await gate;await route.fulfill({response});});
- try { await page.goto("/");const create=page.getByRole("button",{name:"Create window",exact:true});await expect(create).toBeDisabled();release();await expect(create).toBeEnabled(); } finally {release();}
+ try { await page.goto("/");await showOverviewOptions(page);const create=page.getByRole("button",{name:"Create window",exact:true});await expect(create).toBeDisabled();release();await expect(create).toBeEnabled(); } finally {release();}
 });
 test("keyboard reorder retains its handle; cancellation cannot swallow fresh keyboard activation",async({page})=>{
  await page.goto("/");await openAllLaneOverview(page);

@@ -24,8 +24,11 @@ test("pinned candidate discovery cannot open or create over newer overview navig
 test("confirmed-empty overview new-chat failure is visible and can be retried without opening the old session", async ({ page }) => {
   await page.request.post("/api/mock/reset");
   await seedSessionUiState(page, { lanes: [{ sessionId: "mock-current", lane: "pinned", since: "2026-01-01T00:00:00.000Z" }] });
-  await page.goto("/?sessionId=mock-current"); await page.waitForLoadState("networkidle"); await openAllLaneOverview(page);
+  // Start restored overview with an unknown return: cached known returns now
+  // deliberately skip discovery and are covered by overview-cached-return.
+  await page.addInitScript(() => history.replaceState({ ...history.state, piWebSessionId: "unknown-return", piWebMainView: { kind: "overview", returnSessionId: "unknown-return" } }, "", "?sessionId=unknown-return"));
   await page.route(/\/api\/sessions(?:\?|$)/, async route => { const response = await route.fetch(); const data = await response.json(); await route.fulfill({ json: { ...data, sessions: [] } }); });
+  await page.goto("/"); await page.waitForLoadState("networkidle"); await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
   let attempts = 0;
   await page.route("**/api/sessions/new", async route => {
     if (++attempts === 1) await route.fulfill({ status: 503, body: "controlled new-chat failure" });

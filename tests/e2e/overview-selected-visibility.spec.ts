@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { showOverviewOptions } from "./helpers/sessionOverview.js";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
 
 for (const mode of ["Cards", "List"]) test(`${mode}: inactive return target bypasses only the read filter, never explicit filters`, async ({ page }) => {
@@ -9,7 +10,7 @@ for (const mode of ["Cards", "List"]) test(`${mode}: inactive return target bypa
     { sessionId: "remote-session", lane: "parked", since: new Date().toISOString() },
   ], sessionUnreadStates: [] });
   await page.goto("/?sessionId=mock-current"); await page.waitForLoadState("networkidle");
-  await page.getByRole("button", { name: /^Session overview — / }).click(); await page.getByRole("button", { name: mode, exact: true }).click();
+  await page.getByRole("button", { name: /^Session overview — / }).click(); await showOverviewOptions(page); await page.getByRole("button", { name: mode, exact: true }).click();
   const previous = page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"]');
   const older = page.locator('.sessionLaneDrawerCard[data-session-id="mock-older"]');
   const read = page.getByRole("button", { name: "Show read", exact: true });

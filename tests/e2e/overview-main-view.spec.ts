@@ -5,11 +5,11 @@ async function setup(page: Page) {
   await page.request.post("/api/mock/reset");
   await seedSessionUiState(page, { lanes: [{ sessionId: "mock-current", lane: "pinned", since: stamp }], sessionUnreadStates: [{ sessionId: "mock-current", unreadAt: stamp, updatedAt: stamp }] });
 }
-async function overviewBoot(page: Page) {
-  await page.addInitScript(() => {
-    if (!history.state?.piWebMainView) history.replaceState({ ...history.state, piWebSessionId: "mock-current", piWebMainView: { kind: "overview", returnSessionId: "mock-current" } }, "", "?sessionId=mock-current");
+async function overviewBoot(page: Page, returnSessionId = "mock-current") {
+  await page.addInitScript(returnSessionId => {
+    if (!history.state?.piWebMainView) history.replaceState({ ...history.state, piWebSessionId: returnSessionId, piWebMainView: { kind: "overview", returnSessionId } }, "", `?sessionId=${returnSessionId}`);
     localStorage.setItem("pi-web.session-overview.v1", JSON.stringify({ version: 1, open: true, showRead: true, layout: "list", lane: "all" }));
-  });
+  }, returnSessionId);
   await page.goto("/");
   await expect(page.getByRole("region", { name: "Session overview", exact: true })).toBeVisible();
   await page.waitForLoadState("networkidle");
@@ -120,8 +120,8 @@ for (const fail of [false, true]) test(`panel push during a held open survives c
   } finally { release(); }
 });
 
-test("held Close metadata cannot reopen after overview A -> conversation A -> overview A", async ({ page }) => {
-  await setup(page); await overviewBoot(page);
+test("held unknown-return Close metadata cannot reopen after newer conversation and overview navigation", async ({ page }) => {
+  await setup(page); await overviewBoot(page, "unknown-return");
   let release!: () => void, entered!: () => void; let first = true;
   const gate = new Promise<void>(resolve => { release = resolve; }); const held = new Promise<void>(resolve => { entered = resolve; });
   await page.route(/\/api\/sessions(?:\?|$)/, async route => {

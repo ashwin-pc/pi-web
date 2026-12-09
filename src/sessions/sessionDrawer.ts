@@ -1449,7 +1449,7 @@ export function createSessions(options: {
     renderSessionBar();
   }
 
-  async function openSessionTab(sessionId: string, cwd: string, historyMode: "push" | "none" = "push", navigation?: number): Promise<"opened" | "missing" | "failed"> {
+  async function openSessionTab(sessionId: string, cwd: string, historyMode: "push" | "none" = "push", navigation?: number, recoverMissingReturn = false): Promise<"opened" | "missing" | "failed"> {
     const openGeneration = navigation ?? ++sessionOpenGeneration;
     if (openGeneration !== sessionOpenGeneration) return "failed";
     if (pendingOpen && pendingOpen.targetId !== state.currentSessionId) pendingOpen = undefined;
@@ -1508,6 +1508,14 @@ export function createSessions(options: {
       pendingOpen = undefined;
       if (transaction.mainView.kind === "overview") {
         showOverview(transaction.mainView.returnSessionId, "replace");
+        if (missing && recoverMissingReturn) {
+          discardMissingSession(sessionId);
+          const recovery = startNewSession(cwd);
+          const recoveryOwner = sessionOpenGeneration;
+          await recovery;
+          if (recoveryOwner === sessionOpenGeneration && state.mainView.kind !== "overview") addMessage("system", "Previous session was deleted. Opened an empty chat.");
+          return "missing";
+        }
         overview.showError(missing ? "Session is no longer available. Choose another session or retry." : String(error));
       } else {
         // A ready origin keeps its existing local rollback/lease behavior.
@@ -2009,7 +2017,10 @@ export function createSessions(options: {
     const returnId = state.mainView.returnSessionId;
     const generation = sessionOpenGeneration;
     try {
-      await refreshSessions(true);
+      // A known return target can animate immediately. Opening is already an
+      // authoritative existence check; only an unknown target needs discovery.
+      const cachedReturn = cachedSessions.find(item => item.id === returnId);
+      if (!cachedReturn) await refreshSessions(true);
       const existing = new Set(cachedSessions.map(item => item.id));
       const lane = sessionsInLane(focusedLane).filter(entry => existing.has(entry.sessionId));
       const targetId = existing.has(returnId) ? returnId
@@ -2018,7 +2029,9 @@ export function createSessions(options: {
           || [...cachedSessions].sort((a, b) => String(b.modified || "").localeCompare(String(a.modified || "")) || a.id.localeCompare(b.id))[0]?.id;
       if (generation !== sessionOpenGeneration || state.mainView.kind !== "overview" || state.mainView.returnSessionId !== returnId) return;
       overviewTransition.run("session", () => {
-        const opening = targetId ? openSessionById(targetId) : startNewSession();
+        const opening = targetId
+          ? openSessionTab(targetId, cachedSessions.find(item => item.id === targetId)?.cwd || state.currentCwd || "", "push", undefined, Boolean(cachedReturn && targetId === returnId))
+          : startNewSession();
         const owner = sessionOpenGeneration;
         void opening.then(() => {
           if (owner === sessionOpenGeneration && document.activeElement === document.body) document.querySelector<HTMLElement>(".sessionOverviewButton")?.focus({ preventScroll: true });

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { showOverviewOptions } from "./helpers/sessionOverview.js";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
 
 async function observe(page: Page) {
@@ -72,6 +73,7 @@ test("missing/filtered cards and list layout retain Focus zoom scale/dissolve wi
     if (mode === "missing") await page.getByRole("tab", { name: "Parked", exact: true }).click();
     if (mode === "filtered") await page.getByRole("searchbox", { name: "Search lanes" }).fill("no-session-matches");
     if (mode === "list") {
+      await showOverviewOptions(page);
       await page.getByRole("searchbox", { name: "Search lanes" }).clear();
       await page.getByRole("button", { name: "List", exact: true }).click();
       let previewRequests = 0; page.on("request", request => { if (request.url().includes("/api/sessions/response-previews")) previewRequests++; });
@@ -116,6 +118,7 @@ test("pinch directions share the wrapper once, modal Escape is scoped, unsupport
   await page.locator(".sessionLaneDrawerBody").evaluate(node => { for (let i = 0; i < 32; i++) node.dispatchEvent(new WheelEvent("wheel", { ctrlKey: true, deltaY: -2.5, bubbles: true, cancelable: true })); });
   await settled(page, 2); await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
   await open(page); await settled(page, 3);
+  await showOverviewOptions(page);
   await page.getByRole("button", { name: "Show read", exact: true }).click();
   const actions = page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"]').getByRole("button", { name: "Session actions", exact: true });
   await actions.click(); await expect(page.locator(".sessionInspectorBackdrop")).toBeVisible();
@@ -146,6 +149,7 @@ test("rapid close/open/close skips stale native callbacks without losing the fin
 
 test("initial drawer restoration cannot overwrite user scroll/focus before its first rendering frame", async ({ page }) => {
   await open(page); await settled(page, 1);
+  await showOverviewOptions(page);
   await page.getByRole("button", { name: "Show read", exact: true }).click();
   const result = await page.evaluate(async () => {
     document.querySelector<HTMLButtonElement>('.sessionOverviewModes [aria-label="List"]')!.click();
@@ -179,6 +183,7 @@ test("immediate real reverse touch pinch interrupts snapshots, without replaying
 
 test("an immediate post-selection shortcut sees the synchronously activated session, not a stale modal", async ({ page }) => {
   await open(page); await settled(page, 1);
+  await showOverviewOptions(page);
   await page.getByRole("button", { name: "Show read", exact: true }).click();
   await page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"] .sessionLaneDrawerItem').click();
   await page.keyboard.press("Control+Shift+ArrowRight");
@@ -193,18 +198,20 @@ test("the first real mouse click reaches geometrically stable incoming controls 
   await page.evaluate(() => {
     const state = window as typeof window & { clickBounds: Array<{ x: number; y: number; width: number; height: number }> }; state.clickBounds = [];
     for (const kind of ["pointerdown", "pointerup"]) for (const capture of [true, false]) document.addEventListener(kind, () => {
-      const button = document.querySelector('[aria-label="Show read"]'); if (!button) return;
+      const button = document.querySelector(innerWidth <= 600 ? '.sessionOverviewOptionsToggle' : '[aria-label="Show read"]'); if (!button) return;
       const r = button.getBoundingClientRect(); state.clickBounds.push({ x: r.x, y: r.y, width: r.width, height: r.height });
     }, capture);
   });
   await open(page);
-  const read = page.getByRole("button", { name: "Show read", exact: true });
+  const mobile = page.viewportSize()!.width <= 600;
+  const read = page.getByRole("button", { name: mobile ? "Options" : "Show read", exact: true });
   const controlsBox = (await read.boundingBox())!;
   await expect(page.locator("html")).toHaveClass(/overviewFocusTransition/);
   await page.mouse.click(controlsBox.x + controlsBox.width / 2, controlsBox.y + controlsBox.height / 2);
-  await expect(read).toHaveAttribute("aria-pressed", "true");
+  await expect(read).toHaveAttribute(mobile ? "aria-expanded" : "aria-pressed", "true");
   const clickBounds = await page.evaluate(() => (window as typeof window & { clickBounds: Array<{ x: number; y: number; width: number; height: number }> }).clickBounds);
   expect(clickBounds).toHaveLength(4); for (const bounds of clickBounds) expect(bounds).toEqual(controlsBox);
+  if (mobile) await page.getByRole("button", { name: "Show read", exact: true }).click();
   await page.keyboard.press("Escape"); await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
   await open(page);
   const card = page.locator('.sessionLaneDrawerCard[data-session-id="mock-older"] .sessionLaneDrawerItem');
