@@ -1307,7 +1307,7 @@ describe("issue 190 durable delivery", () => {
     await spawn(makeCtx(), { name: "existing", task: "old task" });
     calls.length = 0;
     const message = "x".repeat(length);
-    await tools.get("sessions_prompt").execute("follow-up", { id: "worker-1", message });
+    await action("prompt").execute("follow-up", { id: "worker-1", message });
     expect(calls.map(({ method, path }) => `${method} ${path}`)).toEqual(["POST /api/prompt"]);
     const body = calls[0].body;
     expect(body).toMatchObject({ sessionId: "worker-1", mode: "steer", waitFor: "admission" });
