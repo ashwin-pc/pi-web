@@ -29,7 +29,12 @@ export type AgentEventDto =
 
 export type HarnessEventDto = AgentEventDto | { type: "harness_event"; harness: string; payload: JsonValue };
 export type MessageRefDto = { role: string; timestamp?: string };
-export type PiEventMapResult = { kind: "event"; event: AgentEventDto } | { kind: "entry"; entryId: string; parentId?: string; entryKind: string };
+export type PiEventMapResult =
+  | { kind: "event"; event: AgentEventDto }
+  | { kind: "entry"; entryId: string; parentId?: string; entryKind: string }
+  /** A call one tool made to another, for example from a codemode script. It has no transcript
+   * entry of its own, so a live card for it would vanish on reload; its parent's card stands for it. */
+  | { kind: "nested" };
 
 function value(input: unknown): JsonValue {
   return jsonRoundTrip(input) as JsonValue;
@@ -97,14 +102,17 @@ export function mapPiEvent(event: AgentSessionEvent): PiEventMapResult {
       } };
     }
     case "tool_execution_start": {
+      if (event.parentToolCallId) return { kind: "nested" };
       const timed = event as typeof event & { startedAt?: string };
       return { kind: "event", event: { type: "tool_execution_start", toolCallId: event.toolCallId, toolName: event.toolName, args: value(event.args), ...(timed.startedAt ? { startedAt: timed.startedAt } : {}) } };
     }
     case "tool_execution_update": {
+      if (event.parentToolCallId) return { kind: "nested" };
       const timed = event as typeof event & { startedAt?: string };
       return { kind: "event", event: { type: "tool_execution_update", toolCallId: event.toolCallId, toolName: event.toolName, args: value(event.args), partialResult: toolResult(event.partialResult), ...(timed.startedAt ? { startedAt: timed.startedAt } : {}) } };
     }
     case "tool_execution_end": {
+      if (event.parentToolCallId) return { kind: "nested" };
       const timed = event as typeof event & { startedAt?: string };
       return { kind: "event", event: { type: "tool_execution_end", toolCallId: event.toolCallId, toolName: event.toolName, result: toolResult(event.result), isError: event.isError, ...(timed.startedAt ? { startedAt: timed.startedAt } : {}) } };
     }

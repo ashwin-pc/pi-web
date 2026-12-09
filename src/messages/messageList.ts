@@ -17,6 +17,7 @@ import type { QuoteRepliesController } from "../quotes/quoteReplies.js";
 import type { PiWebPanelEvent } from "../extensions.js";
 import type { RuntimeErrorPresentation } from "../tools/toolCards.js";
 import { createArtifactOwnerRegistry, placeNodes, planRetention, recordOwner, textBlockOwner } from "./artifactOwnerRetention.js";
+import { noticeSegments, parseNotices, placeNotices, type SessionNotice } from "./notices.js";
 
 export type AddToolHistoryCard = (toolName: string, isError: boolean, result: unknown, args?: Record<string, unknown>) => void;
 export type AddPendingToolCard = (toolCallId: string | undefined, toolName: string, args: Record<string, unknown>, startedAt?: string | number | Date) => void;
@@ -71,6 +72,9 @@ export type MessageList = {
     updateEmptyCwdChooser?: () => void;
     onTranscriptRuntimeState?: (state: TranscriptRuntimeState) => void;
   }) => Promise<void>;
+  /** Show what an extension said outside the conversation. Safe to call again for the same notice. */
+  addNotice: (notice: SessionNotice, sessionId: string) => void;
+  removeNotice: (noticeId: string, sessionId: string) => void;
   resetStreamingAssistant: () => void;
   invalidateRefreshes: () => void;
   reconcileActivity: () => void;
@@ -1044,6 +1048,88 @@ export function createMessageList(options: {
     setJumpButtonVisible(false);
   }
 
+  // Notices are kept by the server with the session. This is the browser's view of them for the
+  // session on screen: it lets a transcript rebuild keep a notice that arrived after the rebuild's
+  // snapshot was taken, and keeps a dismissed one from coming back out of an older snapshot.
+  let noticeSessionId = "";
+  const knownNotices = new Map<string, SessionNotice>();
+  const dismissedNotices = new Set<string>();
+
+  function noticesFor(sessionId: string) {
+    if (sessionId === noticeSessionId) return;
+    noticeSessionId = sessionId;
+    knownNotices.clear();
+    dismissedNotices.clear();
+  }
+
+  function dismissNotice(notice: SessionNotice, button: HTMLButtonElement) {
+    const sessionId = noticeSessionId;
+    button.disabled = true;
+    void fetch("/api/notices/dismiss", { method: "POST", headers: apiHeaders?.() ?? { "content-type": "application/json" }, body: JSON.stringify({ sessionId, id: notice.id }) })
+      .then(async (response) => { if (!response.ok) throw new Error(await response.text()); })
+      .then(() => removeNotice(notice.id, sessionId), (error) => {
+        button.disabled = false;
+        addMessage("system", `Could not dismiss the notice. ${error instanceof Error ? error.message : String(error)}`, "error");
+      });
+  }
+
+  function noticeElement(notice: SessionNotice) {
+    const { element, body } = createMessagePresentation("system", `notice notice--${notice.kind} notice--${notice.level}`);
+    element.dataset.noticeId = notice.id;
+    if (notice.kind === "command") body.textContent = `› ${notice.text}`;
+    else {
+      for (const segment of noticeSegments(notice.text)) {
+        if (!segment.href) { body.append(segment.text); continue; }
+        const link = document.createElement("a");
+        link.href = segment.href;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = segment.text;
+        body.append(link);
+      }
+      if (notice.level !== "info") element.setAttribute("role", notice.level === "error" ? "alert" : "status");
+    }
+    const dismiss = document.createElement("button");
+    dismiss.type = "button";
+    dismiss.className = "noticeDismiss";
+    dismiss.textContent = "×";
+    dismiss.title = "Dismiss";
+    dismiss.setAttribute("aria-label", notice.kind === "command" ? "Dismiss this command line" : "Dismiss this notice");
+    dismiss.addEventListener("click", () => dismissNotice(notice, dismiss));
+    element.append(dismiss);
+    return element;
+  }
+
+  function addNotice(notice: SessionNotice, sessionId: string) {
+    if (!sessionId || sessionId !== getSessionId()) return;
+    noticesFor(sessionId);
+    if (knownNotices.has(notice.id) || dismissedNotices.has(notice.id)) return;
+    knownNotices.set(notice.id, notice);
+    // Said now, so it goes at the end for now; a later rebuild puts it after the entry it names.
+    messagesEl.append(noticeElement(notice));
+    activity.schedule();
+    scrollToBottom();
+  }
+
+  function removeNotice(noticeId: string, sessionId: string) {
+    if (sessionId !== noticeSessionId) return;
+    dismissedNotices.add(noticeId);
+    knownNotices.delete(noticeId);
+    messagesEl.querySelector(`[data-notice-id="${CSS.escape(noticeId)}"]`)?.remove();
+  }
+
+  /** The notices to draw in a rebuild: the server's snapshot, plus any that arrived after it was taken. */
+  function reconcileNotices(sessionId: string, snapshot: SessionNotice[]) {
+    noticesFor(sessionId);
+    const listed = new Set(snapshot.map((notice) => notice.id));
+    const newest = snapshot.reduce((order, notice) => Math.max(order, notice.order), 0);
+    // Known here, older than the snapshot, and absent from it: it was dismissed in another browser.
+    for (const [id, notice] of knownNotices) if (!listed.has(id) && notice.order <= newest) knownNotices.delete(id);
+    for (const notice of snapshot) if (!dismissedNotices.has(notice.id)) knownNotices.set(notice.id, notice);
+    const newer = [...knownNotices.values()].filter((notice) => !listed.has(notice.id));
+    return { placed: [...knownNotices.values()].filter((notice) => listed.has(notice.id)), newer: newer.sort((a, b) => a.order - b.order) };
+  }
+
   function checkpoint() {
     invalidatePendingRefreshes();
     const nodes = Array.from(messagesEl.childNodes);
@@ -1351,7 +1437,23 @@ export function createMessageList(options: {
       for (const message of allMessages) {
         if (message.role === "toolResult" && message.toolCallId) completedToolResults.set(message.toolCallId, message);
       }
+      const notices = reconcileNotices(sessionId, parseNotices(data.notices));
+      const noticePlacement = placeNotices(notices.placed, allMessages);
+      const drawNotices = (list: readonly SessionNotice[] | undefined) => {
+        for (const notice of list ?? []) {
+          const node = noticeElement(notice);
+          messagesEl.append(node);
+          orderedNodes.push(node);
+        }
+      };
+      let noticesDrawnThrough = -1;
+      /** Draw the notices that follow every message up to and including `index`. */
+      const drawNoticesThrough = (index: number) => {
+        for (; noticesDrawnThrough < index; noticesDrawnThrough += 1) drawNotices(noticePlacement.afterIndex.get(noticesDrawnThrough + 1));
+      };
+      drawNotices(noticePlacement.top);
       for (let index = 0; index < allMessages.length; index += 1) {
+        drawNoticesThrough(index - 1);
         const message = allMessages[index];
         const retryGroup = retryGroupPresentation(allMessages, index);
         if (retryGroup) {
@@ -1401,6 +1503,9 @@ export function createMessageList(options: {
         });
         collectFreshNodes();
       }
+      drawNoticesThrough(allMessages.length - 1);
+      // Said after this snapshot was taken: still the newest thing on the page.
+      drawNotices(notices.newer);
       // Insert newly rendered nodes around connected owners; never move owners.
       placeNodes(messagesEl, orderedNodes, retained);
       activity.restore();
@@ -1437,6 +1542,8 @@ export function createMessageList(options: {
     endStreamFollow,
     endStreamingThinking,
     refreshMessages,
+    addNotice,
+    removeNotice,
     checkpoint,
     resetStreamingAssistant,
     invalidateRefreshes: invalidateExternalRefreshes,

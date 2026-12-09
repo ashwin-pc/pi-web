@@ -308,7 +308,7 @@ export function createMockHarness(options: MockSessionOptions) {
         sessionFile: mockSession.sessionFile,
         event: mapped.event,
       });
-      else broadcast({ type: "committed_message", sessionId: mockSession.sessionId, sessionFile: mockSession.sessionFile, entryId: mapped.entryId, parentId: mapped.parentId, kind: mapped.entryKind });
+      else if (mapped.kind === "entry") broadcast({ type: "committed_message", sessionId: mockSession.sessionId, sessionFile: mockSession.sessionFile, entryId: mapped.entryId, parentId: mapped.parentId, kind: mapped.entryKind });
       broadcastRuntimeChanged();
       if (committedMessage) broadcast({
         type: "committed_message",
@@ -602,6 +602,21 @@ export function createMockHarness(options: MockSessionOptions) {
         return result;
       },
       prompt: async (message: string, promptOptions?: { images?: unknown[]; streamingBehavior?: string; preflightResult?: (disposition: "handled" | "queued" | "started") => void }) => {
+        const extensionCommand = /^\/mock-extension(?:\s+(.*))?$/.exec(message.trim());
+        if (extensionCommand) {
+          // An extension command: not a message to the model. It answers through the extension UI.
+          const ui = extensionContext?.ui;
+          const variant = (extensionCommand[1] || "").trim();
+          if (variant === "warn") ui?.notify("mcp.json: server \"scripted\" has no command or url and was skipped.", "warning");
+          else if (variant === "error") ui?.notify("MCP server \"text\" failed to start: spawn node ENOENT", "error");
+          else if (variant === "login") {
+            ui?.notify("Sign in to MCP server \"github\" in your browser:\nhttps://github.com/login/oauth/authorize?client_id=mock&state=abc123.", "info");
+            const pasted = await ui?.input("Waiting for sign-in to \"github\". If the browser cannot reach this machine, paste the URL it was redirected to.", "http://127.0.0.1:8912/callback?code=…");
+            ui?.notify(pasted ? "Signed in to MCP server \"github\" (12 tools)." : "Sign-in cancelled.", "info");
+          } else ui?.notify("text: connected, 2 tools (direct)\nscripted: connected, 2 tools (codemode)", "info");
+          promptOptions?.preflightResult?.("handled");
+          return;
+        }
         promptOptions?.preflightResult?.(mockSession.isStreaming && promptOptions?.streamingBehavior ? "queued" : "started");
         if (mockSession.isStreaming && promptOptions?.streamingBehavior) {
           (promptOptions.streamingBehavior === "followUp" ? followUpQueue : steeringQueue).push(message);
@@ -631,6 +646,7 @@ export function createMockHarness(options: MockSessionOptions) {
         const withProviderError = /provider error|assistant error|usage limit/i.test(message);
         const withRetryFailure = /retry failure|retry exhausted|throttle failure/i.test(message);
         const withRetrySuccess = !withRetryFailure && /retry demo|retry success|throttle retry/i.test(message);
+        const withScript = /codemode script/i.test(message);
         const withInterruptedTool = /incomplete tool|interrupted tool|timed out tool|timeout after tool/i.test(message);
         const withAbortedAssistant = /aborted assistant|interrupted assistant/i.test(message);
         const withThinking = /thinking card|explain your reasoning/i.test(message);
@@ -654,7 +670,7 @@ export function createMockHarness(options: MockSessionOptions) {
         const withStreamingRevealDuplicate = /streaming reveal duplicate/i.test(message);
         const streamingMarkdownBursty = withStreamingMarkdownBenchmark && /bursty/i.test(message);
         const streamingMarkdownInteractionPause = withStreamingMarkdownBenchmark && /interaction pause/i.test(message);
-        const withTools = !withStreamingMarkdownBenchmark && !withStreamingMarkdownBoundaries && !withStreamingMarkdownAdjacent && !withStreamingReveal && !withStreamingRevealRapid && !withStreamingRevealReference && !withStreamingRevealDuplicate && !withShowcase && !withEditTool && !withMalformedEditTool && !withInterruptedTool && (/tool|interleav/i.test(message) || withProgressDemo || withLateToolTimestamp);
+        const withTools = !withStreamingMarkdownBenchmark && !withStreamingMarkdownBoundaries && !withStreamingMarkdownAdjacent && !withStreamingReveal && !withStreamingRevealRapid && !withStreamingRevealReference && !withStreamingRevealDuplicate && !withShowcase && !withEditTool && !withMalformedEditTool && !withInterruptedTool && !withScript && (/tool|interleav/i.test(message) || withProgressDemo || withLateToolTimestamp);
         mockSession.isStreaming = true;
         if (withQuietRuntime) {
           setRuntimeStartedAt(new Date(Date.now() - 45_000).toISOString(), new Date(Date.now() - 31_000).toISOString());
@@ -864,6 +880,48 @@ export function createMockHarness(options: MockSessionOptions) {
           broadcastPiEvent({ type: "tool_execution_end", toolName: "read", toolCallId, isError: false, result: { content: [image] } });
           appendMockMessage({ role: "toolResult", toolCallId, toolName: "read", content: [image], timestamp });
           appendMockMessage({ role: "assistant", content: "Image transport fixture complete.", timestamp });
+        } else if (withScript) {
+          // A script that calls other tools from inside one tool call, as Pi's codemode reports it.
+          const failing = /failure/i.test(message);
+          const toolCallId = `call-script-${entrySequence}`;
+          const code = /multiline/i.test(message)
+            ? ["// @options: { \"timeoutMs\": 60000 }", "const files = [\"a.txt\", \"b.txt\"];", "const texts = [];", "for (const path of files) {", "  texts.push(await tools.read({ path }));", "}",
+              ...Array.from({ length: 14 }, (_, index) => `const step${index + 1} = texts.length + ${index + 1};`), "const listing = await tools.bash({ command: \"ls\" });", "text({ texts, listing: listing.output });"].join("\n")
+            : 'const a = await tools.read({path:"a.txt"}); await tools.bash({command:"sleep 1; echo \'done; really\'"}); const b = await tools.read({path:"b.txt"}); const reversed = await tools.mcp__text__reverse({text:"abc"}); text({a,b,reversed}); text("plain words; not JSON");';
+          const plan: Array<{ name: string; args: Record<string, string>; durationMs: number; error?: string }> = [
+            { name: "read", args: { path: "a.txt" }, durationMs: 4 },
+            { name: "bash", args: { command: "sleep 1; echo 'done; really'" }, durationMs: 1012 },
+            { name: "read", args: { path: failing ? "missing.txt" : "b.txt" }, durationMs: 2, ...(failing ? { error: "ENOENT: no such file or directory, open 'missing.txt'" } : {}) },
+            ...(failing ? [] : [{ name: "mcp__text__reverse", args: { text: "abc" }, durationMs: 3 }]),
+            // Arguments far longer than any row, to exercise the one-line summary.
+            ...(/long arguments/i.test(message) ? [
+              { name: "bash", args: { command: `rg --files-with-matches --glob '*.ts' --glob '!node_modules' "createAgentSession|SessionManager" server src tests examples | sort | xargs wc -l | tail -n 40` }, durationMs: 212 },
+              { name: "mcp__tracker__search_issues_by_severity_and_status", args: { query: "authentication bypass in session restore path", severity: "critical", status: "open", limit: "50" }, durationMs: 1480 },
+            ] : []),
+          ];
+          const calls: Array<Record<string, unknown>> = [];
+          const snapshot = () => ({ calls: calls.map((call) => ({ ...call })) });
+          const assistantMessage = { role: "assistant", content: [{ type: "toolCall", id: toolCallId, toolName: "codemode", arguments: { code } }], stopReason: "toolUse", timestamp: new Date().toISOString() };
+          appendMockMessage(assistantMessage);
+          broadcastPiEvent({ type: "message_end", message: assistantMessage });
+          broadcastPiEvent({ type: "tool_execution_start", toolName: "codemode", toolCallId, args: { code } });
+          for (const [index, step] of plan.entries()) {
+            const call: Record<string, unknown> = { id: `${toolCallId}/${index + 1}`, name: step.name, args: JSON.stringify(step.args), status: "running" };
+            calls.push(call);
+            broadcastPiEvent({ type: "tool_execution_update", toolName: "codemode", toolCallId, args: { code }, partialResult: { content: [], details: snapshot() } });
+            // An extension may speak in the middle of a run, for example from a tool hook.
+            if (step.name === "bash" && /with notice/i.test(message)) extensionContext?.ui?.notify("Heads up: bash ran outside the sandbox.", "warning");
+            if (!(await waitForMockRun(step.name === "bash" ? 700 : 60))) return;
+            Object.assign(call, { status: step.error ? "error" : "ok", durationMs: step.durationMs, ...(step.error ? { error: step.error } : {}) });
+            broadcastPiEvent({ type: "tool_execution_update", toolName: "codemode", toolCallId, args: { code }, partialResult: { content: [], details: snapshot() } });
+          }
+          const printed = failing
+            ? [{ type: "text", text: "Script error:\nError: ENOENT: no such file or directory, open 'missing.txt'\n    at <anonymous>:1:140" }]
+            : [{ type: "text", text: `==> text 1/2 <==\n${JSON.stringify({ a: "alpha\n", b: "beta\n", reversed: { content: [{ type: "text", text: "cba" }] } })}` }, { type: "text", text: "==> text 2/2 <==\nplain words; not JSON" }];
+          const content = [{ type: "text", text: `Script ${failing ? "failed" : "completed"}\nWall time 1.1 seconds\nOutput:\n` }, ...printed];
+          broadcastPiEvent({ type: "tool_execution_end", toolName: "codemode", toolCallId, isError: failing, result: { content, details: snapshot() } });
+          appendMockMessage({ role: "toolResult", toolCallId, toolName: "codemode", content, details: snapshot(), isError: failing, timestamp: new Date().toISOString() });
+          appendMockMessage({ role: "assistant", content: failing ? "The script failed on the third call." : "The script finished.", timestamp: new Date().toISOString() });
         } else if (withInterruptedTool) {
           const toolCallId = "call-incomplete-read";
           const assistantMessage = { role: "assistant", content: [

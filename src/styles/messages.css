@@ -859,6 +859,62 @@ body.artifactPreviewDocument {
   background: rgba(250, 204, 21, .14);
 }
 .message.error { border-color: var(--danger); color: #fecdd3; }
+/* Notices: what an extension said outside the conversation. The same quiet pill as other
+   system lines, kept tight so a command and its answer read as one pair. The `:root` prefix
+   keeps these sizes in every density: the compact rules for ordinary messages are looser. */
+:root .message.system.notice {
+  max-width: min(760px, 100%);
+  margin: 3px 0;
+  padding: 5px 28px 5px 11px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-align: left;
+}
+:root .message.system.notice.notice--command {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  border-color: transparent;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  margin-top: 8px;
+}
+:root .message.system.notice--command + .message.system.notice--notice { margin-top: 0; }
+.message.system.notice--warning { border-color: rgba(250, 204, 21, .32); color: #fde68a; }
+.message.system.notice--error { border-color: color-mix(in srgb, var(--danger) 70%, transparent); color: #fecdd3; }
+.message.system.notice a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+/* Sits on the notice's first line, inside its padding; the global button size does not apply. */
+.noticeDismiss {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 18px;
+  text-align: center;
+  cursor: pointer;
+  opacity: 0;
+}
+.notice--command .noticeDismiss { top: 1px; }
+.message.system.notice:hover .noticeDismiss,
+.message.system.notice:focus-within .noticeDismiss { opacity: 1; }
+.noticeDismiss:hover { color: var(--text); background: rgba(255, 255, 255, .06); }
+.noticeDismiss:disabled { opacity: .35; cursor: default; }
+/* No hover on touch: the control stays visible, quietly. */
+@media (hover: none) { .noticeDismiss { opacity: .45; } }
 /* Extension-injected custom messages. */
 .message.customCard {
   --message-bg: color-mix(in srgb, var(--accent) 4%, var(--panel));

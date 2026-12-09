@@ -651,6 +651,9 @@ export function createComposer(options: {
         return;
       }
 
+      // An extension command is not a message to the model. The server records the command line and
+      // what the extension answers as notices, so no user bubble is drawn for it.
+      let extensionCommand = false;
       if (rawMessage.startsWith("/") && attachments.length === 0 && contexts.length === 0 && !quoteSubmission) {
         let commandInfo: SlashCommand | undefined;
         try {
@@ -680,6 +683,7 @@ export function createComposer(options: {
           }
           return;
         }
+        extensionCommand = commandInfo.source === "extension";
       }
 
       composerCapture.cancel();
@@ -700,7 +704,7 @@ export function createComposer(options: {
       }, { kind: "start", label: "starting" });
       beginStreamFollow?.();
       const clientMessageId = crypto.randomUUID?.() || `message-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-      if (!submittedWhileRunning) {
+      if (!submittedWhileRunning && !extensionCommand) {
         optimisticUserMessages.add(clientMessageId);
         addMessage("user", message || "", "", attachments);
       }
@@ -709,7 +713,7 @@ export function createComposer(options: {
         const res = await fetch("/api/prompt", {
           method: "POST",
           headers: api.headers(),
-          body: JSON.stringify({ sessionId, clientMessageId, message, mode: state.queueMode, attachments }),
+          body: JSON.stringify({ sessionId, clientMessageId, message, mode: state.queueMode, attachments, ...(extensionCommand ? { commandEcho: true } : {}) }),
         });
         if (!res.ok) throw new Error(await res.text());
         if (quoteSubmission) quoteReplies.commitSubmission(quoteSubmission);
