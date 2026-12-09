@@ -18,7 +18,7 @@ const roots: string[] = []; // ONLY the eight independent helper roots; never ca
 const retentionControlled = process.env.PI_WEB_SCRIPTED_DIAGNOSTIC_PARENT !== undefined || process.env.PI_WEB_SCRIPTED_RETENTION_SOURCE_SHA256 !== undefined;
 const retentionVersion = "scripted-fixture-retention-v1";
 const retentionFile = join(scriptedProjectRoot, "tests/scripted-model-provider.test.ts");
-const canonicalUnitCaseCount = 156; // Existing151 +5holder-detail tests; exact finite authored graph, not a relaxable admission budget.
+const canonicalUnitCaseCount = 146; // Exact C prefix140 +5holder-detail tests +1collected-graph guard; fixed authored graph, not a dynamic quota.
 type DiagnosticDirectory = Readonly<{ path: string; dev: number; ino: number; uid: number; mode: number }>;
 type PhysicalRoot = { path: string | null; dev: number | null; ino: number | null; uid: number | null; mode: number | null };
 type RetentionControl = Readonly<{ state: "unavailable" }> | Readonly<{ state: "available"; nonce: string; sessionId: string; scenario: Scenario }>;
@@ -1386,6 +1386,19 @@ describe("finite stream-follow real-history transport UNIT subset", () => {
 
 // Synthetic observer DTO projection only, NOT real PID/FD/kernel/SDK evidence.
 describe("retirement holder diagnostic projection v2", () => {
+  it("matches the complete collected file topology to the independent fixed contract", (context: TestContext) => {
+    const file = context.task.file;
+    expect(file.filepath).toBe(retentionFile);
+    const pending = [...file.tasks];
+    let leaves = 0;
+    while (pending.length) {
+      const task = pending.pop()!;
+      if (task.type === "test") leaves++;
+      else if (task.type === "suite") pending.push(...task.tasks);
+      else throw new Error("Unknown collected task kind");
+    }
+    expect(leaves).toBe(canonicalUnitCaseCount);
+  });
   it("retains selected controller/child/other PID and fixed numeric/kind FD cells without raw extras", () => {
     const rows = [{ pid: 11, fd: "7", path: "PRIVATE" }, { pid: 11, fd: "cwd" },
       { pid: 22, fd: "rtd" }, { pid: 33, fd: "txt" }, { pid: 33, fd: "mem" }];
