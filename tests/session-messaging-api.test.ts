@@ -34,14 +34,30 @@ describe("typed peer-message HTTP integration", () => {
     await writeFile(join(agent, "extensions", "peer-probe.ts"), `
       import { writeFileSync } from "node:fs";
       export default function(pi) {
+        const whitespaceInputs = [];
+        pi.on("input", event => {
+          if (event.text.startsWith("[pi-web-dispatch:12345678-1234-1234-1234-123456789abc]")) {
+            whitespaceInputs.push(event.text);
+            return { action: "handled" };
+          }
+        });
         pi.registerCommand("presentation-noop", { description: "Offline handled prompt", handler: async () => {} });
         pi.registerCommand("presentation-probe", { description: "Presentation transport probe", handler: async (_args, ctx) => {
           const client = ctx.ui.web.createApiClient({ name: "presentation-probe", scopes: ["sessions.write"] });
           try {
-            const presentation = { id: "12345678-1234-1234-1234-123456789abc", layout: "brief", label: "Assigned task", preview: "actual task", body: "actual task" };
+            const presentation = { label: "Assigned task", body: "/presentation-noop" };
             const response = await client.request("POST", "/api/prompt", { body: { message: "/presentation-noop", presentation, waitFor: "admission" } });
             const forged = await client.request("POST", "/api/prompt", { body: { message: "/presentation-noop", presentation: { ...presentation, sourceSessionId: "forged" } } });
-            writeFileSync(process.env.PRESENTATION_PROBE_RESULT, JSON.stringify({ status: response.status, body: await response.json(), forgedStatus: forged.status }));
+            const mismatch = await client.request("POST", "/api/prompt", { body: { message: "/presentation-noop", presentation: { ...presentation, body: "unrelated harmless text" } } });
+            const preview = await client.request("POST", "/api/prompt", { body: { message: "/presentation-noop", presentation: { ...presentation, preview: "forged preview" } } });
+            const whitespace = [];
+            for (const task of ["whitespace-probe-task\\n", "  whitespace-probe-task \\t "]) {
+              const message = "[pi-web-dispatch:12345678-1234-1234-1234-123456789abc]\\n\\n" + task;
+              const trimmed = await client.request("POST", "/api/prompt", { body: { message, presentation: { label: "Assigned task", body: task.trimEnd() }, mode: "steer", waitFor: "admission" } });
+              const invalid = await client.request("POST", "/api/prompt", { body: { message, presentation: { label: "Assigned task", body: task }, mode: "steer", waitFor: "admission" } });
+              whitespace.push({ status: trimmed.status, admission: (await trimmed.json()).admission, sdkInput: whitespaceInputs.at(-1), expectedInput: message.trim(), invalidStatus: invalid.status });
+            }
+            writeFileSync(process.env.PRESENTATION_PROBE_RESULT, JSON.stringify({ status: response.status, body: await response.json(), forgedStatus: forged.status, mismatchStatus: mismatch.status, previewStatus: preview.status, whitespace, whitespaceInputCount: whitespaceInputs.length }));
           } catch (error) { writeFileSync(process.env.PRESENTATION_PROBE_RESULT, JSON.stringify({ error: String(error) })); }
           finally { client.dispose(); }
         } });
@@ -87,7 +103,7 @@ describe("typed peer-message HTTP integration", () => {
   });
 
   it("ordinary API-token callers cannot attach prompt provenance", async () => {
-    const response = await request("/api/prompt", { sessionId, message: "must not run", presentation: { id: "12345678-1234-1234-1234-123456789abc", layout: "brief", label: "Assigned task", preview: "task", body: "task" } });
+    const response = await request("/api/prompt", { sessionId, message: "must not run", presentation: { label: "Assigned task", body: "must not run" } });
     expect(response.status).toBe(403);
     expect((await (await request(`/api/messages?sessionId=${sessionId}`)).json()).messages.some((message: any) => message.text === "must not run")).toBe(false);
   });
@@ -100,7 +116,13 @@ describe("typed peer-message HTTP integration", () => {
       try { result = JSON.parse(await readFile(join(dir, "presentation.json"), "utf8")); break; } catch {}
       await new Promise(resolve => setTimeout(resolve, 20));
     }
-    expect(result).toMatchObject({ status: 200, body: { admission: "confirmed" }, forgedStatus: 400 });
+    expect(result).toMatchObject({ status: 200, body: { admission: "confirmed" }, forgedStatus: 400, mismatchStatus: 400, previewStatus: 400, whitespaceInputCount: 2 });
+    expect(result.whitespace).toHaveLength(2);
+    for (const receipt of result.whitespace) {
+      expect(receipt).toMatchObject({ status: 200, admission: "confirmed", invalidStatus: 400 });
+      expect(receipt.sdkInput).toBe(receipt.expectedInput);
+      expect(receipt.sdkInput).toMatch(/^\[pi-web-dispatch:12345678-1234-1234-1234-123456789abc\]\n\n/);
+    }
   });
 
   it("ordinary API-token callers cannot impersonate agents", async () => {

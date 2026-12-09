@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { parsePromptPresentationRecord, type PromptPresentationRecord } from "./session/promptPresentation.js";
 
 export type SessionMarkerColorId = "blue" | "purple" | "yellow" | "red" | "green" | "orange" | "cyan" | "pink";
 
@@ -49,6 +50,8 @@ export type SessionUiState = {
   sessionMarkers: SessionMarker[];
   sessionUnreadStates: SessionUnreadState[];
   sessionOrigins: SessionOrigin[];
+  /** Server-authored only; client PATCH cannot replace or remove these records. */
+  promptPresentations?: PromptPresentationRecord[];
   selectedMarkerColor: SessionMarkerColorId;
   allowedMarkerColors: SessionMarkerColorId[];
   bucketLabels: Partial<Record<SessionMarkerColorId, string>>;
@@ -292,6 +295,10 @@ export function normalizeSessionUiState(value: unknown): SessionUiState {
     state.sessionOrigins = uniqueBy(value.sessionOrigins.map(normalizeSessionOrigin).filter(Boolean) as SessionOrigin[], (item) => item.sessionId);
   }
 
+  if (Array.isArray(value.promptPresentations)) {
+    state.promptPresentations = uniqueBy(value.promptPresentations.map(parsePromptPresentationRecord).filter((item): item is PromptPresentationRecord => Boolean(item)), item => JSON.stringify([item.sessionId, item.entryId]));
+  }
+
   state.selectedMarkerColor = normalizeMarkerColor(value.selectedMarkerColor) || state.selectedMarkerColor;
   state.allowedMarkerColors = normalizeMarkerColors(value.allowedMarkerColors);
   state.bucketLabels = normalizeBucketLabels(value.bucketLabels);
@@ -301,6 +308,7 @@ export function normalizeSessionUiState(value: unknown): SessionUiState {
 
 export function applySessionUiStatePatch(current: SessionUiState, patch: unknown): SessionUiState {
   if (!isRecord(patch)) return cloneState(current);
+  if ("promptPresentations" in patch) throw new SessionUiStatePreconditionError(400, "Prompt presentations are server-owned metadata");
   const next = cloneState(current);
   if ("pinnedSessions" in patch && (!Array.isArray(patch.pinnedSessions) || !patch.pinnedSessions.every((item) => isRecord(item) && typeof item.id === "string" && item.id.trim() && (item.cwd === undefined || typeof item.cwd === "string")))) throw new SessionUiStatePreconditionError(400, "Invalid legacy pinned sessions");
 
@@ -396,6 +404,7 @@ function validPersistedState(raw: unknown): SessionUiState {
     ["sessionMarkers", (item) => Boolean(normalizeSessionMarker(item)) && isRecord(item) && timestamp(item.updatedAt)],
     ["sessionUnreadStates", (item) => Boolean(normalizeSessionUnreadState(item)) && isRecord(item) && timestamp(item.unreadAt) && timestamp(item.updatedAt)],
     ["sessionOrigins", (item) => Boolean(normalizeSessionOrigin(item)) && isRecord(item) && timestamp(item.updatedAt)],
+    ["promptPresentations", (item) => Boolean(parsePromptPresentationRecord(item))],
   ];
   for (const [key, valid] of entries) if (key in migrated && (!Array.isArray(migrated[key]) || !migrated[key].every(valid))) throw new Error(`Invalid ${key} entry`);
   if (version === 1 && (raw.pinnedSessions !== undefined && (!Array.isArray(raw.pinnedSessions) || !raw.pinnedSessions.every((item) => isRecord(item) && typeof item.id === "string" && item.id.trim() && (item.cwd === undefined || typeof item.cwd === "string"))))) throw new Error("Invalid pinnedSessions entry");
@@ -538,7 +547,7 @@ export function createSessionUiStateStore(file: string, hooks: { beforeLoad?: ()
       return next ? writeState(next) : current;
     });
   }
-  async function reset() { return update(() => cloneState(defaultSessionUiState)); }
+  async function reset() { return update(current => ({ ...cloneState(defaultSessionUiState), ...(current.promptPresentations ? { promptPresentations: current.promptPresentations } : {}) })); }
   async function patch(value: SessionUiStatePatch | unknown) {
     if (!isRecord(value) || !Object.hasOwn(value, "expectedRevision")) throw new SessionUiStatePreconditionError(428, "expectedRevision is required");
     if (!Number.isSafeInteger(value.expectedRevision) || (value.expectedRevision as number) < 0) throw new SessionUiStatePreconditionError(400, "expectedRevision must be a safe nonnegative integer");
@@ -583,8 +592,15 @@ export function createSessionUiStateStore(file: string, hooks: { beforeLoad?: ()
       sessionMarkers: current.sessionMarkers.filter((item) => item.sessionId !== sessionId),
       sessionUnreadStates: current.sessionUnreadStates.filter((item) => item.sessionId !== sessionId),
       sessionOrigins: current.sessionOrigins.filter((item) => item.sessionId !== sessionId && item.originSessionId !== sessionId),
+      ...(current.promptPresentations ? { promptPresentations: current.promptPresentations.filter(item => item.sessionId !== sessionId) } : {}),
     }));
   }
 
-  return { file, read, update, reset, patch, markUnread, markRead, removeSession, setSessionOrigin };
+  async function setPromptPresentation(value: PromptPresentationRecord) {
+    const record = parsePromptPresentationRecord(value);
+    if (!record) throw new SessionUiStatePreconditionError(400, "Invalid prompt presentation record");
+    return update(current => ({ ...current, promptPresentations: [...(current.promptPresentations || []).filter(item => item.sessionId !== record.sessionId || item.entryId !== record.entryId), record] }));
+  }
+
+  return { file, read, update, reset, patch, markUnread, markRead, removeSession, setSessionOrigin, setPromptPresentation };
 }
