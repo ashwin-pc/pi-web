@@ -659,9 +659,14 @@ annotation rather than changing admission.
 
 The host renders a matching observed SDK event immediately, without replacing a
 previous user bubble, and asynchronously saves entry-ID/hash/offset metadata in
-server-owned UI state. No SDK state entry, tree rewrite or leaf rollback is used.
-If cosmetic storage fails, a live brief can become the original ordinary bubble
-on reload; SDK history and execution are unaffected. Matching is scoped to
+server-only per-session files adjacent to the configured UI-state file. Each
+session retains its newest 256 records; replacement moves an existing entry to
+newest, and eviction restores ordinary rendering for that older message. Saves
+never change shared UI-state revisions, initialization or backups and never
+broadcast metadata. Native session deletion schedules best-effort cosmetic-file
+cleanup. No SDK state entry, tree rewrite or leaf rollback is used. If cosmetic
+storage fails or a record is evicted, a live brief can become the original ordinary
+bubble on reload; SDK history and execution are unaffected. Matching is scoped to
 host-observable operations, not arbitrary trusted direct SDK submissions, and the
 live snapshot cannot promise immunity to later trusted listener mutations. See
 [prompt presentation](extension-http.md#optional-prompt-presentation).

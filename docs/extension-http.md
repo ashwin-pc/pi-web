@@ -178,21 +178,38 @@ public event boundary, not a promise against another trusted listener mutating
 that message afterward. The host rechecks the actual persisted entry's hash before
 saving reload metadata.
 
-Reload metadata is server-owned UI state keyed by session ID, actual SDK entry ID,
+Reload metadata is server-only, keyed by session ID, actual SDK entry ID,
 prompt SHA-256 (UTF-16LE code units), UTF-16 excerpt offsets, label and authenticated
-source. Browser UI-state
-PATCH cannot supply or remove `promptPresentations`; unrelated patches and UI
-resets preserve them. There are **no new SDK state entries or hidden tree nodes**:
-SDK IDs, parent links, file history and model context remain canonical. History
-and branch user DTOs receive the same optional `presentation` only when the
-entry ID and original content hash match.
+source. It lives in `<configured-ui-state-file>.prompt-presentations/`, in one
+atomically replaced JSON file per session with a SHA-256 filename derived from the
+session ID. No request supplies a filesystem path. Each file retains **the newest
+256 records** in save order; saving an existing entry replaces its record and moves
+it to newest. Eviction only removes cosmetic formatting: older messages remain
+available as ordinary user bubbles with their complete SDK text and actions.
+
+These records are not part of shared UI state: saving does **not** initialize that
+state, bump its revision, rotate its five backups, or broadcast anything to tabs.
+Neither UI-state GET nor live UI-state events expose them, and browser PATCH/reset
+cannot modify the separate files. There are no age-based expiry or background
+cross-session scans. Successful native session deletion schedules best-effort
+removal of that session's cosmetic file; cleanup failure is logged without changing
+the native deletion receipt. Deletions performed outside pi-web may leave an
+orphaned cosmetic file.
+
+There are **no new SDK state entries or hidden tree nodes**: SDK IDs, parent links,
+file history and model context remain canonical. History and branch user DTOs
+receive the same optional `presentation` only when the entry ID and original
+content hash match.
 
 Host metadata persistence is best-effort and asynchronous. Slow/rejected storage
 never delays admission, SDK execution or live output. A live brief can therefore
 revert to the original ordinary bubble on reload if cosmetic metadata could not
-be saved, or after rollback to an older host that drops the optional UI-state
-field. This never loses or rewrites the original prompt. Presentation does not
-prove that SDK history or host metadata was durably saved.
+be saved, after retention eviction, or after rollback to a host that does not read
+the separate files. Missing, corrupt or unreadable cosmetic files also fall back
+to ordinary rendering. There is no migration of metadata from the unreleased
+shared-UI-state prototype; those previews fall back cosmetically. This never loses
+or rewrites the original prompt. Presentation does not prove that SDK history or
+host metadata was durably saved.
 
 ### Awaiting abort
 

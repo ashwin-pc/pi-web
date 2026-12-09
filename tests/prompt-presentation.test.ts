@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +9,7 @@ import { projectMessages, conversationTreeForSession, simplifyMessage } from "..
 import { branchMessages } from "../server/session/referenceTools.js";
 import { decoratePromptMessages, parsePromptPresentation, preparePromptPresentation, promptHash, PromptPresentationOperation, type PromptPresentationRecord } from "../server/session/promptPresentation.js";
 import { createSessionUiStateStore } from "../server/sessionUiState.js";
+import { createPromptPresentationStore } from "../server/session/promptPresentationStore.js";
 import { mapPiEvent } from "../server/session/piEventMap.js";
 import type { PiWebSession } from "../server/types.js";
 import type { SessionServiceEvent } from "../server/session/dto.js";
@@ -40,9 +41,9 @@ async function fixture(inputAction?: "handled" | "transform", saveOverride?: (re
     return stream;
   };
   const file = join(cwd, "ui-state.json");
-  const store = createSessionUiStateStore(file);
-  const save = vi.fn(saveOverride || (async record => store.setPromptPresentation(record)));
-  const service = new LocalSessionService({ modelRuntime: runtime, sessionFactory: { create: async () => ({ session: session as unknown as PiWebSession }), list: async () => [] }, promptPresentations: { read: async id => (await store.read()).promptPresentations?.filter(record => record.sessionId === id) || [], save }, additionalExtensionPaths: () => [], sessionConfig: { defaultsFor: async () => ({}), finalizeCreatedSession: async () => {} }, globalCwd: () => cwd, clientCount: () => 1 });
+  const store = createPromptPresentationStore(`${file}.prompt-presentations`);
+  const save = vi.fn(saveOverride || store.save);
+  const service = new LocalSessionService({ modelRuntime: runtime, sessionFactory: { create: async () => ({ session: session as unknown as PiWebSession }), list: async () => (await SessionManager.list(cwd, join(cwd, "sessions"))).map(info => ({ ...info, name: info.name || "" })), remove: async (_id, path) => { await rm(path, { force: true }); return "deleted"; } }, promptPresentations: { read: store.read, save, remove: id => store.remove(id) }, additionalExtensionPaths: () => [], sessionConfig: { defaultsFor: async () => ({}), finalizeCreatedSession: async () => {} }, globalCwd: () => cwd, clientCount: () => 1 });
   await service.initialize();
   const events: SessionServiceEvent[] = [];
   service.subscribe(event => events.push(event));
@@ -72,12 +73,12 @@ describe("faithful host-only prompt presentation", () => {
     expect(live.event.presentation).toEqual(expected);
     expect(live.event.message).toMatchObject({ role: "user", content: [{ type: "text", text }] });
     expect(live.event.message).not.toHaveProperty("presentation");
-    await vi.waitFor(async () => expect((await store.read()).promptPresentations).toHaveLength(1));
+    await vi.waitFor(async () => expect(await store.read(session.sessionId)).toHaveLength(1));
     await session.waitForIdle();
     const user = (await service.messages(session.sessionId)).find(message => message.role === "user")!;
     expect(user).toMatchObject({ text, presentation: expected });
     expect(user.raw).toEqual(live.event.message);
-    const records = (await store.read()).promptPresentations!;
+    const records = await store.read(session.sessionId);
     expect(records[0]).toMatchObject({ sessionId: session.sessionId, entryId: user.entryId, promptHash: promptHash(text), sourceSessionId: "parent-session" });
     expect(records[0]).not.toHaveProperty("body");
     expect(records[0]).not.toHaveProperty("preview");
@@ -91,7 +92,7 @@ describe("faithful host-only prompt presentation", () => {
     expect((await service.readSession({ sessionId: session.sessionId, entryId: user.entryId }, 1)).entries[0].text).toContain(text);
     const saved = SessionManager.open(session.sessionFile!);
     const cold = { ...session, sessionManager: saved, messages: saved.buildSessionContext().messages } as unknown as PiWebSession;
-    const persisted = (await createSessionUiStateStore(file).read()).promptPresentations!;
+    const persisted = await createPromptPresentationStore(`${file}.prompt-presentations`).read(session.sessionId);
     expect(decoratePromptMessages(projectMessages(cold), session.sessionId, persisted).find(message => message.entryId === user.entryId)).toMatchObject({ text, presentation: expected });
     expect(decoratePromptMessages(branchMessages(saved.getBranch()), session.sessionId, persisted).find(message => message.entryId === user.entryId)).toMatchObject({ presentation: expected });
     await session.prompt(text);
@@ -102,7 +103,7 @@ describe("faithful host-only prompt presentation", () => {
     const { session, service, store } = await fixture();
     await session.prompt("earlier ordinary user input");
     await service.prompt(session.sessionId, { message: text, mode: "steer", attachments: [], waitFor: "admission", presentation: trusted });
-    await vi.waitFor(async () => expect((await store.read()).promptPresentations).toHaveLength(1));
+    await vi.waitFor(async () => expect(await store.read(session.sessionId)).toHaveLength(1));
     const users = (await service.messages(session.sessionId)).filter(message => message.role === "user");
     expect(users[0]).not.toHaveProperty("presentation");
     expect(users[1]).toMatchObject({ text, presentation: expected });
@@ -123,13 +124,13 @@ describe("faithful host-only prompt presentation", () => {
     const { session, service, store, events, clearInputAction } = await fixture(action);
     await service.prompt(session.sessionId, { message: text, mode: "steer", attachments: [], waitFor: "admission", presentation: trusted });
     await session.waitForIdle();
-    expect((await store.read()).promptPresentations || []).toHaveLength(0);
+    expect(await store.read(session.sessionId)).toHaveLength(0);
     expect(events.some(event => event.type === "agent" && event.event.type === "message_end" && event.event.presentation)).toBe(false);
     clearInputAction();
     await service.prompt(session.sessionId, { message: text, mode: "steer", attachments: [], waitFor: "admission" });
     await vi.waitFor(() => expect(events.some(event => event.type === "committed" && event.message.role === "user" && event.message.text === text)).toBe(true));
     expect(events.some(event => event.type === "agent" && event.event.type === "message_end" && event.event.presentation)).toBe(false);
-    expect((await store.read()).promptPresentations || []).toHaveLength(0);
+    expect(await store.read(session.sessionId)).toHaveLength(0);
   });
 
   it("real SDK overlapping preflights do not borrow another host invocation's presentation", async () => {
@@ -144,7 +145,7 @@ describe("faithful host-only prompt presentation", () => {
     await results;
     await session.waitForIdle();
     expect(events.some(event => event.type === "agent" && event.event.type === "message_end" && event.event.presentation)).toBe(false);
-    expect((await store.read()).promptPresentations || []).toHaveLength(0);
+    expect(await store.read(session.sessionId)).toHaveLength(0);
   });
 
   it.each([false, true])("invalidates overlapping host invocations in either order (ordinary first=%s)", ordinaryFirst => {
@@ -175,9 +176,10 @@ describe("faithful host-only prompt presentation", () => {
     expect(guard.take(message)).toBeUndefined();
   });
 
-  it.each(["reject", "slow"])("host metadata %s does not delay admission, live events, SDK completion or alter lineage", async mode => {
+  it.each(["reject", "slow", "filesystem"])("host metadata %s does not delay admission, live events, SDK completion or alter lineage", async mode => {
     let finish!: () => void;
-    const { session, service, events, save } = await fixture(undefined, mode === "reject" ? async () => { throw new Error("disk full"); } : () => new Promise<void>(resolve => { finish = resolve; }));
+    const { session, service, events, save, store } = await fixture(undefined, mode === "reject" ? async () => { throw new Error("disk full"); } : mode === "slow" ? () => new Promise<void>(resolve => { finish = resolve; }) : undefined);
+    if (mode === "filesystem") await writeFile(store.directory, "blocked directory");
     expect((await service.prompt(session.sessionId, { message: text, mode: "steer", attachments: [], waitFor: "admission", presentation: trusted })).admission).toBe("confirmed");
     await vi.waitFor(() => expect(events.some(event => event.type === "committed" && event.message.role === "assistant")).toBe(true));
     await session.waitForIdle();
@@ -191,6 +193,7 @@ describe("faithful host-only prompt presentation", () => {
     expect(SessionManager.open(session.sessionFile!).getBranch().map(entry => entry.id)).toEqual(branch.map(entry => entry.id));
     expect(events.some(event => event.type === "agent" && event.event.type === "message_end" && event.event.presentation)).toBe(true);
     if (mode === "slow") finish();
+    else expect((await service.messages(session.sessionId)).find(message => message.role === "user")).not.toHaveProperty("presentation");
   });
 
   it("snapshots observed live text and refuses to persist after a later SDK listener mutates the entry", async () => {
@@ -213,19 +216,41 @@ describe("faithful host-only prompt presentation", () => {
     expect(promptHash("\ud800")).not.toBe(promptHash("\ud801"));
   });
 
-  it("browser PATCH cannot spoof/remove records; unrelated, concurrent and reset operations preserve them", async () => {
+  it("UI-state PATCH/reset cannot forge or clear the separate server store", async () => {
     const { session, service, store, file } = await fixture();
     await service.prompt(session.sessionId, { message: text, mode: "steer", attachments: [], waitFor: "admission", presentation: trusted });
-    await vi.waitFor(async () => expect((await store.read()).promptPresentations).toHaveLength(1));
-    const before = await store.read();
-    for (const records of [[], [{ ...before.promptPresentations![0], sourceSessionId: "forged" }]]) await expect(store.patch({ expectedRevision: before.revision, promptPresentations: records })).rejects.toMatchObject({ status: 400 });
-    await store.patch({ expectedRevision: before.revision, pinnedFolders: ["/tmp/project"], sessionOrigins: [] });
-    const record = before.promptPresentations![0];
-    const snapshot = await store.read();
-    const results = await Promise.allSettled([store.setPromptPresentation({ ...record, entryId: "another-entry" }), store.patch({ expectedRevision: snapshot.revision, favoriteFolders: ["/tmp/other"] })]);
-    expect(results[0].status).toBe("fulfilled");
-    expect((await store.read()).promptPresentations).toHaveLength(2);
-    await store.reset();
-    expect((await createSessionUiStateStore(file).read()).promptPresentations).toHaveLength(2);
+    await vi.waitFor(async () => expect(await store.read(session.sessionId)).toHaveLength(1));
+    const records = await store.read(session.sessionId);
+    const ui = createSessionUiStateStore(file);
+    const before = await ui.read();
+    for (const incoming of [[], [{ ...records[0], sourceSessionId: "forged" }]]) {
+      const state = await ui.patch({ expectedRevision: (await ui.read()).revision, promptPresentations: incoming });
+      expect(state).not.toHaveProperty("promptPresentations");
+      expect(await store.read(session.sessionId)).toEqual(records);
+    }
+    await ui.reset();
+    expect(await store.read(session.sessionId)).toEqual(records);
+    expect(before).not.toHaveProperty("promptPresentations");
+  });
+
+  it("cosmetic cleanup failure does not turn a successful native deletion into failure", async () => {
+    const { session, service, store } = await fixture();
+    await session.prompt("ordinary native history");
+    const cleanup = vi.spyOn(store, "remove").mockRejectedValue(new Error("read-only directory"));
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      expect(await service.delete(session.sessionId)).toEqual({ id: session.sessionId, disposition: "deleted" });
+      await vi.waitFor(() => expect(warning).toHaveBeenCalledWith("Could not remove prompt presentation metadata after session deletion"));
+      expect(cleanup).toHaveBeenCalledWith(session.sessionId);
+    } finally { cleanup.mockRestore(); warning.mockRestore(); }
+  });
+
+  it("native session deletion independently removes cosmetic metadata", async () => {
+    const { session, service, store } = await fixture();
+    await service.prompt(session.sessionId, { message: text, mode: "steer", attachments: [], waitFor: "admission", presentation: trusted });
+    await vi.waitFor(async () => expect(await store.read(session.sessionId)).toHaveLength(1));
+    await session.waitForIdle();
+    expect(await service.delete(session.sessionId)).toEqual({ id: session.sessionId, disposition: "deleted" });
+    await vi.waitFor(async () => expect(await store.read(session.sessionId)).toEqual([]));
   });
 });

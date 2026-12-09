@@ -9,6 +9,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { getAgentDir, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { createMockHarness } from "./server/mock.js";
 import { parsePromptPresentation } from "./server/session/promptPresentation.js";
+import { createPromptPresentationStore } from "./server/session/promptPresentationStore.js";
 import { resolveBundledExtensionPaths, resolveGlobalPiWebExtensionPaths } from "./server/extensions.js";
 import { handleArtifactDerivedRoute, mintArtifactDerivedSelection } from "./server/extensions/artifactDerivedRoute.js";
 import { ArtifactDerivations } from "./server/extensions/artifactDerived.js";
@@ -335,6 +336,7 @@ function envMs(name: string, fallback: number) {
 
 const modelRuntime = await ModelRuntime.create();
 const sessionUiStateStore = createSessionUiStateStore(resolveWebHomePath("pi-web-session-ui-state.json", join(agentDir, "pi-web-session-ui-state.json"), process.env.PI_WEB_SESSION_UI_STATE_FILE));
+const promptPresentationStore = createPromptPresentationStore(`${sessionUiStateStore.file}.prompt-presentations`);
 const pushNotifications = createPushNotificationService(
   resolveWebHomePath("pi-web-push.json", join(agentDir, "pi-web-push.json"), process.env.PI_WEB_PUSH_FILE),
   process.env.PI_WEB_VAPID_SUBJECT || "https://github.com/ashwin-pc/pi-web",
@@ -530,13 +532,7 @@ const mockSessionFactory = mockMode ? {
 
 sessionService = new LocalSessionService({
   extensionHttp,
-  promptPresentations: {
-    read: async sessionId => (await sessionUiStateStore.read()).promptPresentations?.filter(record => record.sessionId === sessionId) || [],
-    save: async record => {
-      const sessionUiState = await sessionUiStateStore.setPromptPresentation(record);
-      broadcast({ type: "session_ui_state_changed", sessionUiState });
-    },
-  },
+  promptPresentations: promptPresentationStore,
   invalidateArtifactPreview: (sessionId, key) => artifactBridges.releaseSession(sessionId, key),
   modelRuntime,
   sessionFactory: mockSessionFactory,

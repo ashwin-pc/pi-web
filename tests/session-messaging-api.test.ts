@@ -1,10 +1,13 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
 import { once } from "node:events";
-import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { beforeAll, afterAll, describe, expect, it } from "vitest";
+import { beforeAll, afterAll, describe, expect, it, vi } from "vitest";
+import WebSocket from "ws";
+import { createPromptPresentationStore } from "../server/session/promptPresentationStore.js";
+import { preparePromptPresentation } from "../server/session/promptPresentation.js";
 import { isolatedAuthEnv } from "./auth-isolation.js";
 import { AuthStore } from "../server/auth/kernel.js";
 import { mintStoredApiToken } from "./auth-fixture.js";
@@ -79,7 +82,7 @@ describe("typed peer-message HTTP integration", () => {
     const port = address.port; await new Promise<void>(resolve => listener.close(() => resolve()));
     base = `http://127.0.0.1:${port}`;
     child = spawn(process.execPath, ["--import", "tsx", "server.ts"], {
-      env: { ...env, NODE_ENV: "test", PI_WEB_MOCK: "0", PI_WEB_DEV: "0", PI_OFFLINE: "1", HOME: dir, PI_CODING_AGENT_DIR: agent, PI_WEB_CWD: dir, HOST: "127.0.0.1", PORT: String(port), PEER_PROBE_RESULT: join(dir, "result.json"), PRESENTATION_PROBE_RESULT: join(dir, "presentation.json") },
+      env: { ...env, NODE_ENV: "test", PI_WEB_MOCK: "0", PI_WEB_DEV: "0", PI_OFFLINE: "1", HOME: dir, PI_CODING_AGENT_DIR: agent, PI_WEB_CWD: dir, HOST: "127.0.0.1", PORT: String(port), PI_WEB_SESSION_UI_STATE_FILE: join(dir, "ui-state.json"), PEER_PROBE_RESULT: join(dir, "result.json"), PRESENTATION_PROBE_RESULT: join(dir, "presentation.json") },
       stdio: ["ignore", "pipe", "pipe"],
     });
     child.stdout?.on("data", data => { output = (output + data).slice(-10_000); });
@@ -123,6 +126,36 @@ describe("typed peer-message HTTP integration", () => {
       expect(receipt.sdkInput).toBe(receipt.expectedInput);
       expect(receipt.sdkInput).toMatch(/^\[pi-web-dispatch:12345678-1234-1234-1234-123456789abc\]\n\n/);
     }
+  });
+
+  it("server-only metadata is absent from UI-state GET and live broadcasts without revision or backup churn", async () => {
+    const initial = (await (await request("/api/session-ui-state")).json()).sessionUiState;
+    const ticketResponse = await request("/api/ws-ticket", {});
+    expect(ticketResponse.status).toBe(201);
+    const { ticket } = await ticketResponse.json();
+    const ws = new WebSocket(`${base.replace(/^http/, "ws")}/ws?ticket=${encodeURIComponent(ticket)}`, { origin: base });
+    const messages: any[] = [];
+    ws.on("message", data => messages.push(JSON.parse(data.toString())));
+    try {
+      await once(ws, "open");
+      await vi.waitFor(() => expect(messages.some(message => message.type === "hello")).toBe(true));
+      const snapshot = async () => Promise.all((await readdir(dir)).filter(name => name === "ui-state.json" || name.startsWith("ui-state.json.bak-") || name === "ui-state.json.history.json").sort().map(async name => [name, await readFile(join(dir, name), "utf8")]));
+      const before = await snapshot();
+      const store = createPromptPresentationStore(join(dir, "ui-state.json.prompt-presentations"));
+      const record = { ...preparePromptPresentation("retention-only", { label: "Task", body: "retention-only", sourceSessionId: sessionId })!.descriptor, sessionId, entryId: "retention-test" };
+      await store.save(record);
+      const after = (await (await request("/api/session-ui-state")).json()).sessionUiState;
+      expect(after).toEqual(initial);
+      expect(after).not.toHaveProperty("promptPresentations");
+      expect(await snapshot()).toEqual(before);
+      expect(messages.filter(message => message.type === "session_ui_state_changed")).toHaveLength(0);
+      const patched = await fetch(base + "/api/session-ui-state", { method: "PATCH", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ expectedRevision: after.revision, promptPresentations: [] }), signal: AbortSignal.timeout(5000) });
+      expect(patched.status).toBe(200);
+      await vi.waitFor(() => expect(messages.some(message => message.type === "session_ui_state_changed")).toBe(true));
+      for (const message of messages) if (message.sessionUiState) expect(message.sessionUiState).not.toHaveProperty("promptPresentations");
+      expect(JSON.stringify(messages)).not.toContain("retention-only");
+      expect(await store.read(sessionId)).toEqual([record]);
+    } finally { ws.terminate(); }
   });
 
   it("ordinary API-token callers cannot impersonate agents", async () => {

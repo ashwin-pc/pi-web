@@ -84,7 +84,7 @@ export interface LocalSessionServiceDependencies {
   invalidateArtifactPreview?(sessionId: string, key?: string): void;
   extensionHttp?: Pick<import("../auth/extensionHttp.js").ExtensionHttpRegistry, "createClient" | "revokeOwner">;
   modelRuntime: ModelRuntime;
-  promptPresentations?: { read(sessionId: string): Promise<PromptPresentationRecord[]>; save(record: PromptPresentationRecord): Promise<unknown> };
+  promptPresentations?: { read(sessionId: string): Promise<PromptPresentationRecord[]>; save(record: PromptPresentationRecord): Promise<unknown>; remove?(sessionId: string): Promise<unknown> };
   sessionFactory?: LocalSessionFactory;
   additionalExtensionPaths(cwd: string, projectTrusted?: boolean): string[];
   sessionConfig: LocalSessionConfiguration;
@@ -911,6 +911,10 @@ export class LocalSessionService implements SessionService {
       ? await this.deps.sessionFactory.remove(sessionId, info.path)
       : await this.productionFactory.remove(sessionId, info.path);
     this.sessionNamesByPath.delete(resolve(info.path));
+    // Native deletion succeeded; cosmetic cleanup must not change its receipt.
+    void Promise.resolve().then(() => this.deps.promptPresentations?.remove?.(sessionId)).catch(() => {
+      console.warn("Could not remove prompt presentation metadata after session deletion");
+    });
     return { id: sessionId, disposition };
   }
 
