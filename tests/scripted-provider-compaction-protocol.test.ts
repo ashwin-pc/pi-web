@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { estimateTokens, findCutPoint, type SessionEntry } from "@earendil-works/pi-coding-agent";
@@ -153,5 +154,13 @@ describe("approved finite native compaction/branch summary protocol ROOTLESS", (
     expect(sdkRetrySettings("branchSummaryRetry")).toEqual({ enabled: true, maxRetries: 3, baseDelayMs: 400, maxAgentDelayMs: 800, provider: { maxRetries: 0 } });
     expect(sdkRetrySettings("standard")).toEqual({ enabled: false, maxRetries: 0, provider: { maxRetries: 0 } });
     expect(sdkRetrySettings("retryErrors")).toEqual({ enabled: true, maxRetries: 3, baseDelayMs: 1500, maxAgentDelayMs: 1500, provider: { maxRetries: 0 } });
+  });
+  it("joins the existing owned hello before launching, not awaiting, the same native operation", async () => {
+    const page = await readFile(new URL("./e2e/helpers/scriptedProviderPage.ts", import.meta.url), "utf8");
+    const start = page.slice(page.indexOf("startSummary: async () => {"), page.indexOf("observedEvents: () => [...events]"));
+    expect(start).toMatch(/await owner\.waitHello\(\);\s+app\.startBranchSummary\(active\);/);
+    expect(start).not.toContain("await app.startBranchSummary");
+    const spec = await readFile(new URL("./e2e/sdk-compaction-summary-bindings.spec.ts", import.meta.url), "utf8");
+    expect(spec).toContain('await fixture.startSummary();\n    const card = page.locator(".toolCard.runtimeErrorCard").last();');
   });
 });
