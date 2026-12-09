@@ -554,7 +554,7 @@ export function createComposer(options: {
   }
 
   async function runSlashCommand(command: string) {
-    const name = command.trim().replace(/^\/+/, "").split(/\s+/, 1)[0]?.toLowerCase();
+    const name = slashCommandName(command);
     if (name === "new") {
       await options.startNewSession();
       return;
@@ -592,7 +592,9 @@ export function createComposer(options: {
     await refreshModels();
     if (name === "reload" || name === "commands") await refreshSlashCommands(true).catch(() => undefined);
     if (resetsSession) await refreshMessages();
-    if (data.message && !resetsSession) addMessage("system", data.message);
+    // /compact returns admission, not history; SDK runtime and canonical history own its lifecycle.
+    // A late admission row could invalidate or append after the completed transcript refresh.
+    if (data.message && !resetsSession && name !== "compact") addMessage("system", data.message);
   }
 
   function init() {
