@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { normalizeErrorPresentation } from "../src/errors/errorPresentation.js";
 import { errorRowPresentation } from "../src/tools/toolCards.js";
 import { externalOwnsFinalAssistantError, transcriptRuntimeState, type TerminalFailurePresentationOwner } from "../src/messages/messageList.js";
-import { terminalFailureDetails } from "../src/realtime/realtime.js";
+import { terminalFailureDetails, terminalFailurePresentation } from "../src/realtime/realtime.js";
 
 // Synthetic frontend transcript inputs, not SDK lifecycle/history evidence.
 describe("settled transcript recovery", () => {
@@ -194,5 +194,57 @@ describe("generic recovery diagnostic retention", () => {
     for (const count of [{ attempts: 2 }, { attempt: 2 }, { maxAttempts: 2 }]) {
       expect(terminalFailureDetails({ text: "failed", body: "previous live detail", ...count })).toEqual({ technicalDetails: "The model request failed after pi exhausted automatic retries.\nRetry the failed model request from the last good context without adding a new user message, or switch models if this provider remains rate-limited or overloaded." });
     }
+  });
+});
+
+// Pure selection tests for the SAME policy consumed by addTerminalFailureCard.
+// Browser density, actual DOM height/disclosure, and SDK provenance remain separate gates.
+describe("single-owner typed provider card selection", () => {
+  const raw = 'Codex error: {"type":"error","error":{"type":"quota_policy","message":"Provider diagnostic"},"status_code":429}';
+  const message = { role: "assistant", entryId: "provider-error", isError: true, raw: { role: "assistant", stopReason: "error", errorMessage: raw } };
+
+  it("retains one external owner with provider header/body and no forced expansion", () => {
+    const state = transcriptRuntimeState([message]);
+    expect(externalOwnsFinalAssistantError([message], 0, state, "external", () => undefined)).toBe(true);
+    expect(state.terminalFailure).not.toHaveProperty("attempts");
+    expect(terminalFailurePresentation(state.terminalFailure!)).toEqual({
+      title: "assistant error", subtitle: "Error: Provider diagnostic", technicalDetails: raw, expand: false,
+    });
+  });
+
+  it("keeps distinct generic structured diagnostics in expanded recovery exactly once", () => {
+    const generic = '{"error":{"message":"provider unavailable","requestId":"r1"}}';
+    const state = transcriptRuntimeState([{ ...message, raw: { ...message.raw, errorMessage: generic } }]);
+    const result = terminalFailurePresentation(state.terminalFailure!);
+    expect(result).toMatchObject({ title: "response failed", technicalDetails: generic, expand: true });
+    expect(result.explanation).toContain("The model request failed.");
+    expect(result.technicalDetails.split(generic)).toHaveLength(2);
+    expect(result.explanation).not.toContain(generic);
+  });
+
+  it.each([undefined, "", "  ", "plain failure", "503 overloaded"])("keeps optional/plain/status recovery generic (%j)", errorMessage => {
+    const state = transcriptRuntimeState([{ ...message, raw: { ...message.raw, ...(errorMessage === undefined ? { errorMessage: undefined } : { errorMessage }) } }]);
+    expect(terminalFailurePresentation(state.terminalFailure!)).toMatchObject({ title: "response failed", expand: true });
+  });
+
+  it("keeps counted recovery copy/expansion even with a typed raw diagnostic", () => {
+    const info = transcriptRuntimeState([message]).terminalFailure!;
+    for (const count of [{ attempts: 3 }, { maxAttempts: 3 }, { attempt: 3 }]) {
+      const result = terminalFailurePresentation({ ...info, ...count });
+      expect(result).toMatchObject({ title: "response failed", expand: true });
+      expect(result.subtitle).toContain("failed after 3 attempts");
+      expect(result.technicalDetails).toContain("exhausted automatic retries");
+    }
+  });
+
+  it("does not change incomplete precedence, final-row ownership or runtime/history inputs", () => {
+    const aborted = { ...message, raw: { ...message.raw, stopReason: "aborted" } };
+    const state = transcriptRuntimeState([aborted]);
+    expect(state.incomplete).toBeDefined();
+    expect(externalOwnsFinalAssistantError([aborted], 0, state, "external", () => undefined)).toBe(false);
+    const messages = [message, { role: "user", text: "next" }];
+    expect(externalOwnsFinalAssistantError(messages, 0, transcriptRuntimeState(messages), "external", () => undefined)).toBe(false);
+    expect(message.raw.errorMessage).toBe(raw);
+    expect(message.entryId).toBe("provider-error");
   });
 });
