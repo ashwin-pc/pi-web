@@ -1512,7 +1512,25 @@ export class ScriptedProviderHostApp {
         if (events.length !== 5 || retries.length !== 5 || retries[0]?.source !== "summarization" || retries[0].attempt !== 1 || retries[0].maxAttempts !== 3 || retries[0].delayMs !== 400
           || retries[0].errorMessage !== branchRetryFailure || retries[1]?.source !== "branchSummary" || retries[2]?.source !== "summarization" || retries[2].attempt !== 2 || retries[2].maxAttempts !== 3 || retries[2].delayMs !== 800
           || retries[2].errorMessage !== branchRetryFailure || retries[3]?.source !== "branchSummary" || retries[4]?.type !== "auto_retry_end" || retries[4].source !== "summarization" || retries[4].success !== true
-          || [retries[1], retries[3]].some(event => ["attempt", "maxAttempts", "delayMs", "errorMessage"].some(key => event[key] !== undefined))) throw new Error("Actual native summary retry sequence refused");
+          || [retries[1], retries[3]].some(event => ["attempt", "maxAttempts", "delayMs", "errorMessage"].some(key => event[key] !== undefined))) {
+          // Failure-only, source-controlled primitive codes from the existing detached JSON ledger.
+          const typeCode = (value: unknown) => ["undefined", "object", "boolean", "number", "string"].indexOf(typeof value);
+          const enumCode = (value: unknown, allowed: readonly string[]) => typeof value === "string" ? allowed.indexOf(value) + 1 : 0;
+          const numberCode = (value: unknown) => value === undefined ? -1 : typeof value !== "number" ? -2
+            : !Number.isFinite(value) ? -3 : !Number.isInteger(value) ? -4 : value < 0 || value > 10000 ? -5 : value;
+          const fields = ["type", "source", "attempt", "maxAttempts", "delayMs", "errorMessage", "success"] as const;
+          throw new Error("Actual native summary retry sequence refused", { cause: new Error(JSON.stringify({
+            v: 1, p: "branchRetry", n: events.length,
+            r: events.slice(0, 5).map(event => [
+              typeCode(event.type), enumCode(event.type, ["auto_retry_start", "auto_retry_end", "compaction_start", "compaction_end"]),
+              typeCode(event.source), enumCode(event.source, ["summarization", "branchSummary"]),
+              numberCode(event.attempt), numberCode(event.maxAttempts), numberCode(event.delayMs),
+              typeCode(event.success), event.success === true ? 1 : event.success === false ? 0 : -1,
+              typeCode(event.errorMessage), event.errorMessage === branchRetryFailure,
+              fields.reduce((mask, field, index) => mask | (Object.hasOwn(event, field) ? 1 << index : 0), 0),
+            ]),
+          })) });
+        }
       } else {
         if (!prepared.files) throw new Error("Summary input identity missing");
         assertSummarySeedOwner(this.control, binding.sessionId, join(this.root, "workspace"));
@@ -2840,7 +2858,12 @@ export class ScriptedProviderHostApp {
       if (!this.groupObservable || !this.fdObservable) throw new Error("Retirement observers not calibrated; UNKNOWN");
       const group = this.groupMembers(this.owner.admitted.pgid, "cleanup");
       const handles = this.rootHandles("cleanup");
-      if (!retirementConfirmed({ exited: this.exitObserved, closed: this.closeObserved && this.sockets.every(owned => owned.isClosed()), groupEmpty: group.length === 0, roleHandlesEmpty: handles.empty, rootMatches: this.rootMatches() })) throw new Error("Exact owned group/role handles not confirmed empty; quarantine");
+      const retirementEvidence = { exited: this.exitObserved, closed: this.closeObserved && this.sockets.every(owned => owned.isClosed()), groupEmpty: group.length === 0, roleHandlesEmpty: handles.empty, rootMatches: this.rootMatches() };
+      if (!retirementConfirmed(retirementEvidence)) throw new Error("Exact owned group/role handles not confirmed empty; quarantine", { cause: new Error(JSON.stringify({
+        v: 1, p: "retirement", exited: retirementEvidence.exited, closed: retirementEvidence.closed,
+        groupEmpty: retirementEvidence.groupEmpty, roleHandlesEmpty: retirementEvidence.roleHandlesEmpty,
+        rootMatches: retirementEvidence.rootMatches, groupCount: group.length, closeObserved: this.closeObserved,
+      })) });
       this.retirement = "confirmed";
       this.budget.remaining("cleanup");
     } catch (error) { errors.push(error); }
