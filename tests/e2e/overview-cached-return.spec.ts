@@ -65,6 +65,15 @@ test("confirmed deleted cached return opens an empty chat and retains deletion n
   expect(created).toBe(1);
 });
 
+test("deleted cached return recovery hydration failure restores a retryable overview", async ({ page }) => {
+  await page.route("**/api/sessions/open", route => route.fulfill({ status: 404, body: "Session not found" }));
+  await page.route("**/api/state?*", route => route.fulfill({ status: 503, body: "controlled recovery hydration failure" }));
+  await pinchReturn(page);
+  await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
+  await expect(page.locator(".overviewNavigationError")).toContainText("controlled recovery hydration failure");
+  await expect(page.locator("#messages")).toBeHidden();
+});
+
 for (const failure of ["server", "network"] as const) test(`${failure} failure rolls back without creating a replacement or deletion notice`, async ({ page }) => {
   let created = 0;
   page.on("request", request => { if (new URL(request.url()).pathname === "/api/sessions/new") created++; });

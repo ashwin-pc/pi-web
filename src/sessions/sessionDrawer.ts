@@ -1512,8 +1512,15 @@ export function createSessions(options: {
           discardMissingSession(sessionId);
           const recovery = startNewSession(cwd);
           const recoveryOwner = sessionOpenGeneration;
-          await recovery;
-          if (recoveryOwner === sessionOpenGeneration && state.mainView.kind !== "overview") addMessage("system", "Previous session was deleted. Opened an empty chat.");
+          try {
+            await recovery;
+            if (recoveryOwner === sessionOpenGeneration && state.mainView.kind !== "overview") addMessage("system", "Previous session was deleted. Opened an empty chat.");
+          } catch (recoveryError) {
+            if (recoveryOwner === sessionOpenGeneration) {
+              showOverview(transaction.mainView.returnSessionId, "replace");
+              overview.showError(String(recoveryError));
+            }
+          }
           return "missing";
         }
         overview.showError(missing ? "Session is no longer available. Choose another session or retry." : String(error));
