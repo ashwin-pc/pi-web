@@ -704,7 +704,19 @@ export class ScriptedProviderHostApp {
         if (readyFinished) return;
         this.observeStartupClassification(() => this.startupClassifier.flush()); // one settlement boundary, including owned kernel-listener success
         if (!error && !receipt && phase === "ready-classifier") {
-          error = new Error("CLI setup failed before owned listener readiness"); reason = "CLI_SETUP_FAILED";
+          error = new Error("CLI setup failed before owned listener readiness", { cause: new Error(JSON.stringify({
+            v: 1, p: "startupReady", reason: "CLI_SETUP_FAILED", phase: "ready-classifier",
+            listenerObserved: this.pipeObserversInstalled && !this.classifierUnknown ? this.listenerObserved : "unknown",
+            registrationFailure: this.pipeObserversInstalled && !this.classifierUnknown ? this.registrationFailure : "unknown",
+            pipeObserversInstalled: this.pipeObserversInstalled, classifierUnknown: this.classifierUnknown,
+            diagnosticBoundExceeded: this.diagnosticsBytes > 256 * 1024,
+            loadedReceiptsCount: typeof this.startupLoadedCount === "number" && Number.isSafeInteger(this.startupLoadedCount)
+              && this.startupLoadedCount >= 0 && this.startupLoadedCount <= 10000 ? this.startupLoadedCount : "NOT_CAPTURED",
+            attemptsCount: typeof this.startupAttemptCount === "number" && Number.isSafeInteger(this.startupAttemptCount)
+              && this.startupAttemptCount >= 0 && this.startupAttemptCount <= 10000 ? this.startupAttemptCount : "NOT_CAPTURED",
+            pidIdentityStatus: this.owner ? "admitted" : "unknown",
+            exitObserved: this.exitObserved, closeObserved: this.closeObserved,
+          })) }); reason = "CLI_SETUP_FAILED";
         }
         if (!error && (this.classifierUnknown || this.registrationFailure || this.failures.length)) {
           error = new Error("CLI setup failed before readiness; not a capability RED"); reason = "CLI_SETUP_FAILED";

@@ -128,7 +128,7 @@ test.describe("native summarized branch retries", () => {
     // base-43c9045c0832: approved real branch navigation replaces mock-only summary-retry fill/click.
     const fixture = await ScriptedProviderPage.prepareCompaction(sdkApp, page, "branchSummaryRetry");
     await page.goto(`${sdkApp.listenerReceipt.origin}/?sessionId=${fixture.binding.sessionId}`);
-    fixture.startSummary();
+    await fixture.startSummary();
     const card = page.locator(".toolCard.runtimeErrorCard").last();
     await expect(card).toContainText("retrying summary");
     await expect(card).toContainText("attempt 2/3");

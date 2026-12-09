@@ -146,7 +146,7 @@ export class ScriptedProviderPage {
     } };
   }
   static async prepareCompaction(app: ScriptedProviderHostApp, page: Page, scenario: CompactionScenario): Promise<{
-    readonly binding: Binding; readonly older?: Binding; seedVisual(newResponse: unknown): Promise<void>; tokensBefore(): number; startSummary(): void; observedEvents(): readonly Record<string, unknown>[]; observedRuntimeFrames(): readonly { receivedAt: number; wire: Record<string, unknown> }[]; observedBrowserErrors(): readonly NativeCompactionBrowserErrorObservation[]; observeHttpFailure(): Promise<NativeCompactionHttpObservation>; observeDomTrace(): Promise<NativeCompactionDomObservation>; drainAndVerify(): Promise<void>;
+    readonly binding: Binding; readonly older?: Binding; seedVisual(newResponse: unknown): Promise<void>; tokensBefore(): number; startSummary(): Promise<void>; observedEvents(): readonly Record<string, unknown>[]; observedRuntimeFrames(): readonly { receivedAt: number; wire: Record<string, unknown> }[]; observedBrowserErrors(): readonly NativeCompactionBrowserErrorObservation[]; observeHttpFailure(): Promise<NativeCompactionHttpObservation>; observeDomTrace(): Promise<NativeCompactionDomObservation>; drainAndVerify(): Promise<void>;
   }> {
     const events: Record<string, unknown>[] = []; const failures: unknown[] = []; let active: Binding;
     const runtimeFrames: { receivedAt: number; wire: Record<string, unknown> }[] = [];
@@ -303,7 +303,10 @@ export class ScriptedProviderPage {
     }, false);
     return { get binding() { return active; }, ...(owner.older ? { older: owner.older } : {}),
       seedVisual: async payload => { active = await app.seedCompactionVisual(owner.binding, payload); },
-      tokensBefore: () => app.compactionTokensBefore(active), startSummary: () => app.startBranchSummary(active),
+      tokensBefore: () => app.compactionTokensBefore(active), startSummary: async () => {
+        await owner.waitHello();
+        app.startBranchSummary(active);
+      },
       observedEvents: () => [...events], // Existing passive records only; never emit or query SDK state.
       observedRuntimeFrames: () => [...runtimeFrames],
       observedBrowserErrors: () => [...browserErrors],

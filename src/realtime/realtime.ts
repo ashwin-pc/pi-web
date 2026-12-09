@@ -731,8 +731,14 @@ export function createRealtime(options: {
           break;
         }
         sessionState.patchRuntime(state.currentSessionId, { isCompacting: false, isRetrying: false }, { kind: "end" });
-        const extraClass = event.errorMessage && !event.aborted ? "compaction error" : "compaction";
-        setCompactionMessage(compactionEndText(event), extraClass);
+        if (!event.result || event.aborted || event.errorMessage) {
+          const extraClass = event.errorMessage && !event.aborted ? "compaction error" : "compaction";
+          setCompactionMessage(compactionEndText(event), extraClass);
+        } else {
+          // The completed historical card belongs to authoritative transcript
+          // application, not a live caption before that application can commit.
+          messages.scrollToBottom();
+        }
         compactionMessage = null;
         if (event.result) {
           if (!isReplay) refreshMessages()
