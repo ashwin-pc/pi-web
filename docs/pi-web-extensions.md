@@ -643,14 +643,28 @@ expanded brief also provides a collapsed, literal **Technical details** disclosu
 the original model-facing text is not rewritten. Public overview summaries omit
 technical text.
 
-Worker starts use an extension-authenticated prompt annotation rather than parsing
-worker-looking text. The annotated SDK entry remains an ordinary user entry for
-model context, reference tools, edit/rerun/copy and dispatch attribution, but its
-browser presentation is a brief without a misleading “You” label. Only new,
-unambiguous first-user prompts can be annotated; old history, transformed inputs,
-missing metadata and failed annotation writes fall back to the ordinary bubble.
-Very long tasks omit this optional annotation rather than changing admission.
-See [prompt presentation](extension-http.md#optional-prompt-presentation).
+Worker starts use the generic extension-authenticated prompt excerpt rather than
+parsing worker-looking text. The request supplies only `presentation: { label,
+body }`; the server requires `body` to be a literal submitted-prompt excerpt and
+derives its preview. The SDK entry remains an ordinary user entry for context,
+reference tools, edit/rerun/copy and dispatch attribution. This also supports later
+ordinary prompts; there is no first-user rule. Unsupported structured/image input
+and ambiguous host-observed operations retain ordinary rendering. The orchestrator
+also uses the same optional excerpt for `sessions_prompt` (labelled “Session
+prompt”), without changing its original steering/admission behavior or forcing
+queued input into a brief. Both producers trim trailing whitespace only from the
+optional display excerpt to match the HTTP endpoint's existing normalization;
+their tracked prompt payloads are unchanged. Very long tasks omit this optional
+annotation rather than changing admission.
+
+The host renders a matching observed SDK event immediately, without replacing a
+previous user bubble, and asynchronously saves entry-ID/hash/offset metadata in
+server-owned UI state. No SDK state entry, tree rewrite or leaf rollback is used.
+If cosmetic storage fails, a live brief can become the original ordinary bubble
+on reload; SDK history and execution are unaffected. Matching is scoped to
+host-observable operations, not arbitrary trusted direct SDK submissions, and the
+live snapshot cannot promise immunity to later trusted listener mutations. See
+[prompt presentation](extension-http.md#optional-prompt-presentation).
 
 The descriptor is optional. Existing custom messages without it use a readable
 label derived mechanically from `customType`, a plain-text preview of `content`,

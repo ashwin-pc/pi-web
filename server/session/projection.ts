@@ -1,6 +1,5 @@
 import type { SessionProjection } from "@earendil-works/pi-coding-agent";
 import { agentMessageView } from "./agentMessages.js";
-import { isPromptPresentationEntry, promptPresentations, type PromptPresentation } from "./promptPresentation.js";
 import { parseAttachmentMarkup } from "../shared/attachments.js";
 import type { PiWebSession } from "../types.js";
 import { jsonRoundTrip, type BaseSessionStateDto, type ConversationTreeDto, type MessageDto, type ModelDto, type SessionStatsDto, type SlashCommandDto } from "./dto.js";
@@ -105,7 +104,7 @@ export function isVisibleTranscriptMessage(message: unknown): message is Record<
 
 export function simplifyMessage(
   message: unknown,
-  options: { toolCallArgs?: Map<string, Record<string, unknown>>; decorateContent?: ContentDecorator; entryId?: string; parentEntryId?: string; presentation?: PromptPresentation } = {},
+  options: { toolCallArgs?: Map<string, Record<string, unknown>>; decorateContent?: ContentDecorator; entryId?: string; parentEntryId?: string } = {},
 ): MessageDto | undefined {
   if (!isVisibleTranscriptMessage(message)) return undefined;
   const m = message;
@@ -191,7 +190,6 @@ export function simplifyMessage(
   return jsonRoundTrip({
     ...entry,
     role: m.role,
-    ...(m.role === "user" && options.presentation ? { presentation: options.presentation } : {}),
     text: attachmentProjection.text,
     ...(attachmentProjection.attachments.length ? { attachments: attachmentProjection.attachments } : {}),
     toolCalls,
@@ -209,13 +207,13 @@ function messageProjectionContext(targetSession: PiWebSession) {
       if (part?.type === "toolCall" && part.id) toolCallArgs.set(part.id, part.arguments || {});
     }
   }
-  return { toolCallArgs, refs: messageEntryRefs(targetSession), presentations: promptPresentations(targetSession.sessionManager.getBranch?.() || []) };
+  return { toolCallArgs, refs: messageEntryRefs(targetSession) };
 }
 
 export function projectMessages(targetSession: PiWebSession): MessageDto[] {
-  const { toolCallArgs, refs, presentations } = messageProjectionContext(targetSession);
+  const { toolCallArgs, refs } = messageProjectionContext(targetSession);
   return targetSession.messages.flatMap((message, index) => {
-    const projected = simplifyMessage(message, { toolCallArgs, ...refs[index], presentation: presentations.get(refs[index]?.entryId || "") });
+    const projected = simplifyMessage(message, { toolCallArgs, ...refs[index] });
     return projected ? [projected] : [];
   });
 }
@@ -223,8 +221,8 @@ export function projectMessages(targetSession: PiWebSession): MessageDto[] {
 export function projectCommittedMessage(targetSession: PiWebSession, committed: unknown): MessageDto | undefined {
   const index = targetSession.messages.lastIndexOf(committed as never);
   if (index < 0) return undefined;
-  const { toolCallArgs, refs, presentations } = messageProjectionContext(targetSession);
-  return simplifyMessage(targetSession.messages[index], { toolCallArgs, ...refs[index], presentation: presentations.get(refs[index]?.entryId || "") });
+  const { toolCallArgs, refs } = messageProjectionContext(targetSession);
+  return simplifyMessage(targetSession.messages[index], { toolCallArgs, ...refs[index] });
 }
 
 export function truncatePreview(value: string, max = 220) {
@@ -459,29 +457,11 @@ export function simplifyTreeNodesFlat(roots: any[], activePathIds: Set<string>, 
 export function conversationTreeForSession(targetSession: PiWebSession): ConversationTreeDto {
   const manager = targetSession.sessionManager;
   if (typeof manager.getTree !== "function") throw new Error("Session tree is not available");
-  let leafId = typeof manager.getLeafId === "function" ? manager.getLeafId() : null;
+  const leafId = typeof manager.getLeafId === "function" ? manager.getLeafId() : null;
   const activePath = typeof manager.getBranch === "function" ? manager.getBranch() : [];
   const activePathIds = new Set(activePath.map((entry: any) => String(entry?.id || "")).filter(Boolean));
   const roots = manager.getTree();
-  const allNodes = simplifyTreeNodesFlat(roots, activePathIds, leafId);
-  const hidden = new Map<string, string | null>();
-  const stack: any[] = [...roots];
-  while (stack.length) {
-    const node = stack.pop()!;
-    if (isPromptPresentationEntry(node.entry)) hidden.set(node.entry.id, node.entry.parentId);
-    stack.push(...(node.children || []));
-  }
-  const visibleParent = (id: string | null): string | null => {
-    const seen = new Set<string>();
-    while (id && hidden.has(id) && !seen.has(id)) { seen.add(id); id = hidden.get(id) || null; }
-    return id;
-  };
-  leafId = visibleParent(leafId);
-  for (const id of hidden.keys()) activePathIds.delete(id);
-  const nodes = allNodes.filter(node => !hidden.has(node.id));
-  for (const node of nodes) { node.parentId = visibleParent(node.parentId); node.childCount = 0; node.isCurrentLeaf = node.id === leafId; }
-  const byId = new Map(nodes.map(node => [node.id, node]));
-  for (const node of nodes) { const parent = byId.get(node.parentId); if (parent) parent.childCount++; }
+  const nodes = simplifyTreeNodesFlat(roots, activePathIds, leafId);
   return {
     ok: true,
     sessionId: targetSession.sessionId,

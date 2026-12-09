@@ -3,9 +3,10 @@ import { promptMessageReportData } from "../server/shared/customMessageReports.j
 import { messagePresentation } from "../server/shared/transcriptPresentation.js";
 import { publicPresentation } from "../server/shared/publicPresentation.js";
 import type { MessageDto } from "../server/session/dto.js";
+import type { PromptPresentation } from "../server/session/promptPresentation.js";
 
 const original = "[pi-web-dispatch:12345678-1234-1234-1234-123456789abc]\n\nWorker bootstrap instructions.\n\nTASK: Run the isolated tests.";
-const annotation = { layout: "brief" as const, label: "Assigned task", preview: "Run the isolated tests.", body: "Run the isolated tests.", sourceSessionId: "parent-session" };
+const annotation = { layout: "brief" as const, label: "Assigned task", preview: "Run the isolated tests.", body: "Run the isolated tests.", sourceSessionId: "parent-session" } satisfies PromptPresentation;
 const user = { role: "user" as const, text: original, raw: { role: "user", content: original } };
 
 describe("explicit prompt presentation", () => {

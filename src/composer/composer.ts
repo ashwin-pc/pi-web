@@ -1,4 +1,5 @@
 import type { ApiClient } from "../app/api.js";
+import type { PromptPresentation } from "../../server/session/promptPresentation.js";
 import type { AppElements } from "../app/elements.js";
 import { sessionUiMutationWarning, writeActiveSessionIdToUrl } from "../app/types.js";
 import type { AppState, ComposerContextAttachment, FileAttachment, SlashCommand } from "../app/types.js";
@@ -29,7 +30,7 @@ export type ComposerController = {
   updatePendingQueue: (steering: unknown, followUp: unknown) => void;
   trackOptimisticUserMessage: (clientMessageId: string) => void;
   discardOptimisticUserMessage: (clientMessageId: string) => void;
-  handleUserMessage: (text: string, clientMessageId?: string, sourceClientId?: string, images?: any[]) => boolean;
+  handleUserMessage: (text: string, clientMessageId?: string, sourceClientId?: string, images?: any[], presentation?: PromptPresentation) => boolean;
 };
 
 export function createComposer(options: {
@@ -37,6 +38,7 @@ export function createComposer(options: {
   elements: AppElements;
   api: ApiClient;
   addMessage: (role: "user" | "system", text: string, extraClass?: string, images?: any[]) => void;
+  appendUserMessage?: (text: string, images?: any[], presentation?: PromptPresentation) => void;
   addToolHistoryCard?: (toolName: string, isError: boolean, result: unknown, args?: Record<string, unknown>) => void;
   sessionState: SessionStateController;
   updateThinkingOptions: (levels?: string[]) => void;
@@ -132,9 +134,10 @@ export function createComposer(options: {
     optimisticUserMessages.delete(clientMessageId);
   }
 
-  function handleUserMessage(text: string, clientMessageId?: string, sourceClientId?: string, images: any[] = []) {
+  function handleUserMessage(text: string, clientMessageId?: string, sourceClientId?: string, images: any[] = [], presentation?: PromptPresentation) {
     if (clientMessageId && sourceClientId === api.clientId && optimisticUserMessages.delete(clientMessageId)) return true;
-    addMessage("user", text, "", images);
+    if (options.appendUserMessage) options.appendUserMessage(text, images, presentation);
+    else addMessage("user", text, "", images);
     return true;
   }
 

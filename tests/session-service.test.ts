@@ -617,12 +617,13 @@ describe("LocalSessionService contract", () => {
     unsubscribe();
   });
 
-  it("keeps eight true externals including direct preview lifecycle and scoped extension transport", async () => {
+  it("keeps nine true externals including host-only presentation storage and scoped extension transport", async () => {
     const source = await readFile(new URL("../server/session/service.ts", import.meta.url), "utf8");
     const body = source.slice(source.indexOf("export interface LocalSessionServiceDependencies"), source.indexOf("}\n\ntype WorkLeaseKind"));
-    expect(body.match(/^  \w+[^\n]*;/gm)).toHaveLength(8);
+    expect(body.match(/^  \w+[^\n]*;/gm)).toHaveLength(9);
     expect(body).toContain("invalidateArtifactPreview?");
     expect(body).toContain("extensionHttp?");
+    expect(body).toContain("promptPresentations?");
     expect(body).not.toContain("decorateState");
     expect(body).not.toContain("resolve(sessionId");
   });

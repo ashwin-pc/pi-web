@@ -19,7 +19,7 @@ import { mapPiEvent } from "./piEventMap.js";
 import { ResponsePreviewReader } from "./responsePreview.js";
 import { PiSessionHandle } from "./piHandle.js";
 import { PromptLifecycle, withSettleTimeout } from "./promptLifecycle.js";
-import { PromptPresentationBinding } from "./promptPresentation.js";
+import { decoratePromptMessages, preparePromptPresentation, promptMessageHash, PromptPresentationOperation, type PromptPresentationRecord } from "./promptPresentation.js";
 import { resolveRawTranscriptImage } from "./transcriptImages.js";
 import { createSettingsStore } from "../settings.js";
 import type {
@@ -84,6 +84,7 @@ export interface LocalSessionServiceDependencies {
   invalidateArtifactPreview?(sessionId: string, key?: string): void;
   extensionHttp?: Pick<import("../auth/extensionHttp.js").ExtensionHttpRegistry, "createClient" | "revokeOwner">;
   modelRuntime: ModelRuntime;
+  promptPresentations?: { read(sessionId: string): Promise<PromptPresentationRecord[]>; save(record: PromptPresentationRecord): Promise<unknown> };
   sessionFactory?: LocalSessionFactory;
   additionalExtensionPaths(cwd: string, projectTrusted?: boolean): string[];
   sessionConfig: LocalSessionConfiguration;
@@ -109,7 +110,7 @@ type LiveSessionEntry = {
   viewerClientIds: Set<string>;
   workLeases: Map<symbol, WorkLease>;
   prompts: PromptLifecycle;
-  presentation: PromptPresentationBinding;
+  presentation: PromptPresentationOperation;
   disposeTimer?: ReturnType<typeof setTimeout>;
   disposing?: boolean;
 };
@@ -584,9 +585,14 @@ export class LocalSessionService implements SessionService {
     const value = await this.require(sessionId);
     if (scope === "branch") {
       if (!value.sessionManager.getBranch) throw new SessionServiceError("Active session branch is unavailable", 503);
-      return jsonSafe(branchMessages(value.sessionManager.getBranch()));
+      return this.decoratePromptMessages(sessionId, branchMessages(value.sessionManager.getBranch()));
     }
-    return jsonSafe(this.runtimeFor(value).messages());
+    return this.decoratePromptMessages(sessionId, this.runtimeFor(value).messages());
+  }
+
+  private async decoratePromptMessages(sessionId: string, messages: MessageDto[]): Promise<MessageDto[]> {
+    const records = await this.deps.promptPresentations?.read(sessionId).catch(() => []) || [];
+    return jsonSafe(decoratePromptMessages(messages, sessionId, records));
   }
 
   async transcriptImage(sessionId: string, imageId: string): Promise<{ data: Buffer; mimeType: string } | undefined> {
@@ -1060,7 +1066,7 @@ export class LocalSessionService implements SessionService {
     if (!key || this.liveSessions.get(key)?.session === value) return value;
     const handle = this.runtimeFor(value);
     handle.subscribe((event) => this.handlePiEvent(value, event));
-    this.liveSessions.set(key, { session: value, handle, viewerClientIds: new Set(), workLeases: new Map(), presentation: new PromptPresentationBinding(), prompts: new PromptLifecycle((message, status) => new SessionServiceError(message, status)) });
+    this.liveSessions.set(key, { session: value, handle, viewerClientIds: new Set(), workLeases: new Map(), presentation: new PromptPresentationOperation(), prompts: new PromptLifecycle((message, status) => new SessionServiceError(message, status)) });
     this.liveById.set(value.sessionId, value);
     if (value.sessionFile) this.sessionLocations.set(value.sessionId, { path: resolve(value.sessionFile), cwd: resolve(this.sessionCwd(value)) });
     this.rememberSessionName(value);
@@ -1078,12 +1084,13 @@ export class LocalSessionService implements SessionService {
       this.emit({ type: "entry", sessionId, sessionFile, entryId: mapped.entryId, parentId: mapped.parentId, entryKind: mapped.entryKind });
       return;
     }
+    const presentation = raw?.type === "message_end" ? this.liveSessions.get(sessionPathKey(value))?.presentation.take(raw.message) : undefined;
     const correlation = this.takePromptCorrelation(sessionPathKey(value), e);
     this.emit({
       type: "agent",
       sessionId,
       sessionFile,
-      event: mapped.event,
+      event: mapped.event.type === "message_end" && presentation ? { ...mapped.event, presentation: presentation.presentation } : mapped.event,
       ...(correlation ? { clientMessageId: correlation.clientMessageId, sourceClientId: correlation.sourceClientId } : {}),
     });
     if (raw?.type === "message_end") {
@@ -1093,8 +1100,12 @@ export class LocalSessionService implements SessionService {
       // messages persist before emitting. Defer so both paths expose entry metadata.
       queueMicrotask(() => {
         const ref = projectCommittedMessage(value, committed);
-        const annotated = this.liveSessions.get(sessionPathKey(value))?.presentation.commit(value, committed, ref?.entryId);
-        const message = annotated ? projectCommittedMessage(value, committed) : ref;
+        if (presentation && ref?.entryId && promptMessageHash(entryMessage(value.sessionManager.getEntry?.(ref.entryId))) === presentation.descriptor.promptHash) {
+          // Cosmetic host persistence never blocks SDK work, admission or live UI.
+          const record = { ...presentation.descriptor, sessionId, entryId: ref.entryId };
+          void Promise.resolve().then(() => this.deps.promptPresentations?.save(record)).catch(() => undefined);
+        }
+        const message = ref;
         if (message) this.emit({ type: "committed", sessionId, sessionFile: value.sessionFile, message });
       });
     }
@@ -1492,7 +1503,9 @@ export class LocalSessionService implements SessionService {
   private async startSessionPrompt(value: PiWebSession, input: SessionPromptInput) {
     const message = input.message || defaultPromptForAttachments(input.attachments);
     const promptText = serializeAttachmentMarkup(message, input.attachments);
-    const finishPresentation = this.liveSessions.get(sessionPathKey(value))!.presentation.begin(value, promptText, input.presentation);
+    const prepared = input.presentation ? preparePromptPresentation(promptText, input.presentation) : undefined;
+    if (input.presentation && !prepared) throw new SessionServiceError("Prompt presentation body must be a nonempty literal excerpt of the submitted prompt");
+    const finishPresentation = this.liveSessions.get(sessionPathKey(value))!.presentation.begin(promptText, prepared, value.isStreaming || Boolean(value.isCompacting));
     const tracking = this.liveSessions.get(sessionPathKey(value))!.prompts.track({ waitForAdmission: input.waitFor === "admission" });
     if (!this.deps.sessionFactory?.isMock && input.clientMessageId && input.sourceClientId) this.rememberPromptCorrelation(sessionPathKey(value), { clientMessageId: input.clientMessageId, sourceClientId: input.sourceClientId, createdAt: Date.now() });
     const promptSessionFile = value.sessionFile;

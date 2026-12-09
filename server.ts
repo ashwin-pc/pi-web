@@ -530,6 +530,13 @@ const mockSessionFactory = mockMode ? {
 
 sessionService = new LocalSessionService({
   extensionHttp,
+  promptPresentations: {
+    read: async sessionId => (await sessionUiStateStore.read()).promptPresentations?.filter(record => record.sessionId === sessionId) || [],
+    save: async record => {
+      const sessionUiState = await sessionUiStateStore.setPromptPresentation(record);
+      broadcast({ type: "session_ui_state_changed", sessionUiState });
+    },
+  },
   invalidateArtifactPreview: (sessionId, key) => artifactBridges.releaseSession(sessionId, key),
   modelRuntime,
   sessionFactory: mockSessionFactory,

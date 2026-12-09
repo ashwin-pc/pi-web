@@ -41,7 +41,6 @@ export interface PiWebSession {
     branch?(entryId: string): void;
     resetLeaf?(): void;
     appendLabelChange?(targetId: string, label: string | undefined): string;
-    appendCustomEntry?(customType: string, data?: unknown): string;
   };
   modelRuntime: {
     getAvailableSnapshot(): readonly PiWebModel[];

@@ -640,7 +640,9 @@ export function createRealtime(options: {
         const deliveredMessage = messageFromEvent(event.message);
         const deliveredRole = String(deliveredMessage?.role || deliveredMessage?.raw?.role || "");
         if (deliveredRole === "user") {
-          composer.handleUserMessage(messageText(deliveredMessage), envelope?.clientMessageId, envelope?.sourceClientId, deliveredMessage.attachments || []);
+          const content = deliveredMessage.raw?.content ?? deliveredMessage.content;
+          const textOnly = typeof content === "string" || Array.isArray(content) && content.every(part => part?.type === "text");
+          composer.handleUserMessage(messageText(deliveredMessage), envelope?.clientMessageId, envelope?.sourceClientId, deliveredMessage.attachments || [], textOnly ? event.presentation : undefined);
         } else if (deliveredRole === "assistant") {
           // message_end separates assistant rounds and is also the fallback
           // flush when a provider omits text_end before a tool or error.
@@ -856,26 +858,22 @@ export function createRealtime(options: {
       }
       if (data.type === "committed_message") {
         const appliesToCurrentSession = state.mainView.kind === "conversation" && Boolean(state.currentSessionId) && (!data.sessionId || data.sessionId === state.currentSessionId);
-        const committed = data.message as MessageDto | undefined;
-        const scheduleTranscriptRefresh = () => {
+        if (isReplay && appliesToCurrentSession) {
           if (replayTranscriptRefreshTimer !== undefined) window.clearTimeout(replayTranscriptRefreshTimer);
           replayTranscriptRefreshTimer = window.setTimeout(() => {
             replayTranscriptRefreshTimer = undefined;
-            void refreshMessages().catch((error) => console.error("Could not reconcile committed transcript messages", error));
+            void refreshMessages().catch((error) => console.error("Could not reconcile replayed transcript messages", error));
           }, 100);
-        };
-        if (isReplay && appliesToCurrentSession && (committed?.role !== "user" || committed.presentation?.layout !== "brief")) {
-          scheduleTranscriptRefresh();
           return;
         }
-        if (committed && appliesToCurrentSession && !["assistant", "toolResult"].includes(committed.role)) {
-          const reconciled = messages.appendCommittedMessage(committed, {
+        const committed = data.message as MessageDto | undefined;
+        if (committed && appliesToCurrentSession && !["user", "assistant", "toolResult"].includes(committed.role)) {
+          messages.appendCommittedMessage(committed, {
             addToolHistoryCard: tools.addToolHistoryCard,
             addPendingToolCard: tools.startTool,
             addRuntimeErrorCard: tools.addRuntimeErrorCard,
             isStreaming: sessionRuntime(state).isStreaming || sessionRuntime(state).isRetrying,
           });
-          if (!reconciled) scheduleTranscriptRefresh();
         }
         return;
       }

@@ -135,35 +135,64 @@ Core neither adds task markers nor parses commands for the caller.
 
 ### Optional prompt presentation
 
-An authenticated extension client with `sessions.write` may add an optional
-browser-only annotation to its initial prompt. Browsers and ordinary API tokens
-cannot submit it (**403**); sender identity is supplied by the scoped client,
-never request JSON.
+An authenticated extension client with `sessions.write` may add a browser-only
+brief to an ordinary prompt, including later prompts in an existing session.
+Browsers and ordinary API tokens cannot submit it (**403**). Sender identity is
+derived from the authenticated extension client, never JSON or editable session
+origin metadata.
 
 ```ts
 presentation: {
-  id: crypto.randomUUID(), // also included in the submitted text for correlation
-  layout: "brief",
-  label: "Assigned task", // at most 80 characters
-  preview: "Run the isolated tests", // at most 320 characters
-  body: "Run the isolated tests and report the results", // at most 100,000 characters
+  label: "Assigned task", // nonempty, at most 80 characters
+  body: "Run the isolated tests and report the results", // literal prompt excerpt
 }
 ```
 
-This changes neither the submitted message nor admission, queuing or model
-context. The host associates an exact, uniquely observed first user entry with a
-state-only `pi-web:prompt-presentation` SDK entry, then projects a user DTO with
-optional presentation. IDs and raw/reference-tool text remain unchanged. The
-annotation is not itself a conversation message or model instruction.
+Only `label` and `body` are accepted. `body` must be nonblank, at most 100,000
+characters, and a literal substring of the actual submitted text **after attachment
+serialization**. An unrelated excerpt, caller-supplied preview, ID or source field
+is rejected with **400 before SDK dispatch**. The server derives the preview by
+collapsing whitespace in that excerpt and taking at most 320 characters. Callers
+should omit this optional field when its bounds would reject an otherwise valid
+prompt.
 
-Association is best-effort, not a new SDK admission guarantee: overlap,
-transformation, handled input, cancellation, expiry or missing public SDK support
-leaves the ordinary bubble. Eligibility uses uncompacted lineage. No prefix-only
-classification or old-history retrofit occurs. SDK metadata also follows its
-normal first-assistant disk-flush behavior; annotation does not prove persistence.
-Older hosts ignore the optional field and older readers ignore the state-only
-entry, so rollback retains the original prompt. Callers should omit optional
-presentation when its size bounds would reject an otherwise valid prompt.
+The SDK receives the original user prompt, roles and content unchanged. Admission,
+queuing, dispatch markers, raw/reference/copy text and model context are unchanged.
+The complete original text remains available in the brief's literal Technical
+details disclosure. Prefix-looking ordinary text never opts itself into a brief.
+
+The public SDK does not expose an invocation ID. A small operation-scoped guard
+matches an exact, all-text user `message_end` observed during a single immediate
+host invocation. Overlapping host invocations, queued prompts, transformed or
+handled input, cancellation, and unsupported image/non-text content fall back to
+ordinary rendering; no timer or first-user policy is involved. These guarantees
+cover **host-observable operations**, not arbitrary trusted extension code that
+calls the SDK directly (for example, a handled-input hook emitting identical text).
+This is not an additional admission, consumption, or delivery guarantee.
+
+For a matching event the host immediately adds top-level `event.presentation`:
+`{ layout: "brief", label, body, preview, sourceSessionId }`. The SDK message is
+not mutated; an SDK-supplied `presentation` property is not trusted as host UI
+metadata. Presentation is faithful to the SDK text snapshot observed at this
+public event boundary, not a promise against another trusted listener mutating
+that message afterward. The host rechecks the actual persisted entry's hash before
+saving reload metadata.
+
+Reload metadata is server-owned UI state keyed by session ID, actual SDK entry ID,
+prompt SHA-256 (UTF-16LE code units), UTF-16 excerpt offsets, label and authenticated
+source. Browser UI-state
+PATCH cannot supply or remove `promptPresentations`; unrelated patches and UI
+resets preserve them. There are **no new SDK state entries or hidden tree nodes**:
+SDK IDs, parent links, file history and model context remain canonical. History
+and branch user DTOs receive the same optional `presentation` only when the
+entry ID and original content hash match.
+
+Host metadata persistence is best-effort and asynchronous. Slow/rejected storage
+never delays admission, SDK execution or live output. A live brief can therefore
+revert to the original ordinary bubble on reload if cosmetic metadata could not
+be saved, or after rollback to an older host that drops the optional UI-state
+field. This never loses or rewrites the original prompt. Presentation does not
+prove that SDK history or host metadata was durably saved.
 
 ### Awaiting abort
 
