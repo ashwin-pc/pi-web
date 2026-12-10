@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
+import { showOverviewOptions } from "./helpers/sessionOverview.js";
 
 async function pinchReturn(page: Page) {
   const cdp = await page.context().newCDPSession(page);
@@ -52,26 +53,54 @@ test("cached return visually animates without waiting for metadata or session hy
   } finally { release(); }
 });
 
-test("confirmed deleted cached return opens an empty chat and retains deletion notice", async ({ page }) => {
-  let created = 0;
+for (const cached of [true, false]) for (const scenario of ["alternate", "empty", "fallback-race", "superseded"] as const) test(`${cached ? "cached" : "uncached"} deleted return: ${scenario}`, async ({ page }) => {
+  if (!cached) {
+    await page.addInitScript(() => history.replaceState({ ...history.state, piWebSessionId: "deleted-return", piWebMainView: { kind: "overview", returnSessionId: "deleted-return" } }, "", "?sessionId=deleted-return"));
+    await page.reload(); await page.waitForLoadState("networkidle");
+    await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
+  }
+  const opened: string[] = []; let created = 0;
   page.on("request", request => { if (new URL(request.url()).pathname === "/api/sessions/new") created++; });
+  let release!: () => void, entered!: () => void;
+  const held = new Promise<void>(resolve => { entered = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route(/\/api\/sessions(?:\?.*)?$/, async route => {
+    const response = await route.fetch(); const data = await response.json();
+    if (scenario === "superseded") { entered(); await gate; }
+    await route.fulfill({ json: { ...data, sessions: scenario === "empty" ? [] : data.sessions.filter((item: { id: string }) => item.id !== "mock-current") } });
+  });
   await page.route("**/api/sessions/open", async route => {
-    if (route.request().postDataJSON().sessionId === "mock-current") await route.fulfill({ status: 404, body: "Session not found" });
+    const id = route.request().postDataJSON().sessionId; opened.push(id);
+    if (id === "mock-current" || scenario === "fallback-race" && id === "mock-older") await route.fulfill({ status: 404, body: "Session not found" });
     else await route.continue();
   });
-  await pinchReturn(page);
-  await expect(page.locator("#messages")).toContainText("Previous session was deleted. Opened an empty chat.");
-  await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
-  expect(created).toBe(1);
-});
-
-test("deleted cached return recovery hydration failure restores a retryable overview", async ({ page }) => {
-  await page.route("**/api/sessions/open", route => route.fulfill({ status: 404, body: "Session not found" }));
-  await page.route("**/api/state?*", route => route.fulfill({ status: 503, body: "controlled recovery hydration failure" }));
-  await pinchReturn(page);
-  await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
-  await expect(page.locator(".overviewNavigationError")).toContainText("controlled recovery hydration failure");
-  await expect(page.locator("#messages")).toBeHidden();
+  try {
+    await pinchReturn(page);
+    if (scenario === "superseded") {
+      await held;
+      // A newer overview intent invalidates the held discovery response.
+      await showOverviewOptions(page);
+      const read = page.getByRole("button", { name: "Show read", exact: true });
+      if (await read.getAttribute("aria-pressed") !== "true") await read.click();
+      await page.locator(".sessionLaneDrawerCard[data-session-id=mock-older] .sessionLaneDrawerItem").click();
+      await expect(page).toHaveURL(/sessionId=mock-older/);
+      await page.getByRole("button", { name: /^Session overview — / }).click();
+      release(); await page.waitForLoadState("networkidle");
+      await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
+      expect(created).toBe(0);
+    } else {
+      await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
+      await expect(page.locator("#messages")).toBeVisible();
+      if (scenario === "empty" || scenario === "fallback-race") {
+        await expect.poll(() => created).toBe(1); await expect(page).not.toHaveURL(/sessionId=mock-(?:current|older)/);
+        if (scenario === "fallback-race") expect(opened.filter(id => id === "mock-older")).toHaveLength(1);
+      }
+      else {
+        expect(created).toBe(0);
+        await expect(page).toHaveURL(/sessionId=mock-older/);
+      }
+    }
+  } finally { release(); }
 });
 
 for (const failure of ["server", "network"] as const) test(`${failure} failure rolls back without creating a replacement or deletion notice`, async ({ page }) => {

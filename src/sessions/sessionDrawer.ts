@@ -1449,7 +1449,7 @@ export function createSessions(options: {
     renderSessionBar();
   }
 
-  async function openSessionTab(sessionId: string, cwd: string, historyMode: "push" | "none" = "push", openOptions: { navigation?: number; recoverMissingReturn?: boolean } = {}): Promise<"opened" | "missing" | "failed"> {
+  async function openSessionTab(sessionId: string, cwd: string, historyMode: "push" | "none" = "push", openOptions: { navigation?: number; onMissing?: () => void } = {}): Promise<"opened" | "missing" | "failed"> {
     const openGeneration = openOptions.navigation ?? ++sessionOpenGeneration;
     if (openGeneration !== sessionOpenGeneration) return "failed";
     if (pendingOpen && pendingOpen.targetId !== state.currentSessionId) pendingOpen = undefined;
@@ -1508,21 +1508,6 @@ export function createSessions(options: {
       pendingOpen = undefined;
       if (transaction.mainView.kind === "overview") {
         showOverview(transaction.mainView.returnSessionId, "replace");
-        if (missing && openOptions.recoverMissingReturn) {
-          discardMissingSession(sessionId);
-          const recovery = startNewSession(cwd);
-          const recoveryOwner = sessionOpenGeneration;
-          try {
-            await recovery;
-            if (recoveryOwner === sessionOpenGeneration && state.mainView.kind !== "overview") addMessage("system", "Previous session was deleted. Opened an empty chat.");
-          } catch (recoveryError) {
-            if (recoveryOwner === sessionOpenGeneration) {
-              showOverview(transaction.mainView.returnSessionId, "replace");
-              overview.showError(String(recoveryError));
-            }
-          }
-          return "missing";
-        }
         overview.showError(missing ? "Session is no longer available. Choose another session or retry." : String(error));
       } else {
         // A ready origin keeps its existing local rollback/lease behavior.
@@ -1553,7 +1538,10 @@ export function createSessions(options: {
         if (!missing) addMessage("system", error instanceof Error ? error.message : String(error), "error");
       }
       renderSessionBar();
-      if (missing) discardMissingSession(sessionId);
+      if (missing) {
+        discardMissingSession(sessionId);
+        openOptions.onMissing?.();
+      }
       options.onDerivedSessionStateChanged?.();
       return missing ? "missing" : "failed";
     } finally {
@@ -2019,25 +2007,26 @@ export function createSessions(options: {
     renderSessionList(cachedSessions);
     renderSessionBar();
   }
-  async function leaveOverview() {
+  async function leaveOverview(missingIds: ReadonlySet<string> = new Set()) {
     if (state.mainView.kind !== "overview") return;
     const returnId = state.mainView.returnSessionId;
     const generation = sessionOpenGeneration;
     try {
       // A known return target can animate immediately. Opening is already an
       // authoritative existence check; only an unknown target needs discovery.
-      const cachedReturn = cachedSessions.find(item => item.id === returnId);
+      const cachedReturn = cachedSessions.find(item => item.id === returnId && !missingIds.has(item.id));
       if (!cachedReturn) await refreshSessions(true);
-      const existing = new Set(cachedSessions.map(item => item.id));
+      const available = cachedSessions.filter(item => !missingIds.has(item.id));
+      const existing = new Set(available.map(item => item.id));
       const lane = sessionsInLane(focusedLane).filter(entry => existing.has(entry.sessionId));
       const targetId = existing.has(returnId) ? returnId
         : lane.find(entry => entry.sessionId === focusedSessionByLane[focusedLane])?.sessionId
           || lane[0]?.sessionId
-          || [...cachedSessions].sort((a, b) => String(b.modified || "").localeCompare(String(a.modified || "")) || a.id.localeCompare(b.id))[0]?.id;
+          || [...available].sort((a, b) => String(b.modified || "").localeCompare(String(a.modified || "")) || a.id.localeCompare(b.id))[0]?.id;
       if (generation !== sessionOpenGeneration || state.mainView.kind !== "overview" || state.mainView.returnSessionId !== returnId) return;
       overviewTransition.run("session", () => {
         const opening = targetId
-          ? openSessionTab(targetId, cachedSessions.find(item => item.id === targetId)?.cwd || state.currentCwd || "", "push", { recoverMissingReturn: Boolean(cachedReturn && targetId === returnId) })
+          ? openSessionTab(targetId, cachedSessions.find(item => item.id === targetId)?.cwd || state.currentCwd || "", "push", { onMissing: () => { void leaveOverview(new Set([...missingIds, targetId])); } })
           : startNewSession();
         const owner = sessionOpenGeneration;
         void opening.then(() => {
