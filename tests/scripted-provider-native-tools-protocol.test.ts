@@ -215,31 +215,34 @@ describe("native visual completion ownership order", () => {
     const run = () => ScriptedProviderHostApp.prototype.nativeToolDrain.call(host as unknown as ScriptedProviderHostApp, root);
     return { root, order, idle, marker, idleStarted, markerStarted, host, control, checkpoint, run };
   }
-  it("awaits visualTool settlement before the unchanged done4 waiter and proof preflight", async () => {
+  it("awaits the actual visualTool SDK-ended4 marker before strict idle and proof preflight", async () => {
     const h = collector("visualTool"); const result = h.run().catch(error => error);
-    expect(h.order).toEqual(["idle"]); expect(h.control.waitMarker).not.toHaveBeenCalled();
-    h.idle.resolve({}); await h.markerStarted.promise;
-    expect(h.order).toEqual(["idle", "marker"]);
+    expect(h.order).toEqual(["marker"]); expect(h.host.idle).not.toHaveBeenCalled();
+    expect(h.control.waitMarker).toHaveBeenCalledExactlyOnceWith(id, 4, "native-sdk-ended");
+    h.marker.resolve(undefined); await h.idleStarted.promise;
+    expect(h.order).toEqual(["marker", "idle"]);
     expect(h.host.idle).toHaveBeenCalledExactlyOnceWith(id, true);
-    expect(h.control.waitMarker).toHaveBeenCalledExactlyOnceWith(id, 4, "done");
     expect(h.host.preflight).not.toHaveBeenCalled();
-    h.marker.resolve(undefined);
+    h.idle.resolve({});
     expect(await result).toBe(h.checkpoint);
-    expect(h.order).toEqual(["idle", "marker", "preflight"]);
+    expect(h.order).toEqual(["marker", "idle", "preflight"]);
     expect(h.host.preflight).toHaveBeenCalledExactlyOnceWith(h.root);
   });
-  it("propagates visualTool settlement failure without entering the marker/proof phases", async () => {
-    const h = collector("visualTool"); const failure = new Error("settlement failed");
-    const result = h.run().catch(error => error); h.idle.reject(failure);
+  it("propagates visualTool SDK-ended marker refusal without entering idle/proof phases", async () => {
+    const h = collector("visualTool"); const failure = new Error("SDK completion marker failed");
+    const result = h.run().catch(error => error); h.marker.reject(failure);
     expect(await result).toBe(failure);
-    expect(h.order).toEqual(["idle"]); expect(h.control.waitMarker).not.toHaveBeenCalled();
+    expect(h.order).toEqual(["marker"]); expect(h.host.idle).not.toHaveBeenCalled();
+    expect(h.control.waitMarker).toHaveBeenCalledExactlyOnceWith(id, 4, "native-sdk-ended");
     expect(h.host.preflight).not.toHaveBeenCalled();
   });
-  it("preserves marker refusal after settlement instead of treating idle as proof", async () => {
-    const h = collector("visualTool"); const failure = new Error("marker failed");
-    const result = h.run().catch(error => error); h.idle.resolve({}); await h.markerStarted.promise;
-    h.marker.reject(failure); expect(await result).toBe(failure);
-    expect(h.order).toEqual(["idle", "marker"]); expect(h.host.preflight).not.toHaveBeenCalled();
+  it("preserves strict idle refusal after SDK-ended instead of treating the marker as idle/proof", async () => {
+    const h = collector("visualTool"); const failure = new Error("idle settlement failed");
+    const result = h.run().catch(error => error); h.marker.resolve(undefined); await h.idleStarted.promise;
+    h.idle.reject(failure); expect(await result).toBe(failure);
+    expect(h.order).toEqual(["marker", "idle"]); expect(h.host.preflight).not.toHaveBeenCalled();
+    expect(h.control.waitMarker).toHaveBeenCalledExactlyOnceWith(id, 4, "native-sdk-ended");
+    expect(h.host.idle).toHaveBeenCalledExactlyOnceWith(id, true);
   });
   it.each(Object.values(nativeToolPlans).filter(plan => plan.kind !== "visualTool"))(
     "preserves the existing $kind collection order and callback ordinal", async plan => {
