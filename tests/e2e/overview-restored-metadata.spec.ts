@@ -1,3 +1,4 @@
+import { showOverviewOptions } from "./helpers/sessionOverview.js";
 import { expect, test, type Page } from "@playwright/test";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
 import { seedOverviewHistory } from "./helpers/overviewHistory.js";
@@ -53,6 +54,7 @@ test("late restored metadata patches only content and preserves newer controls a
   await seedRestoredOverview(page, "parked", "older mock"); const held = await holdMetadata(page);
   try {
     await page.goto("/"); await expect(page.locator(".sessionLaneDrawer")).toBeVisible(); await expect.poll(held.count).toBe(1);
+    await showOverviewOptions(page);
     const search = page.getByRole("searchbox"); await search.fill("composer layout");
     await page.getByRole("button", { name: "List", exact: true }).click(); await search.focus();
     const body = page.locator(".sessionLaneDrawerBody"); const scroll = await body.evaluate(el => el.scrollTop);

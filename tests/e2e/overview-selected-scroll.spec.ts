@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
+import { showOverviewOptions } from "./helpers/sessionOverview.js";
 import { seedOverviewHistory } from "./helpers/overviewHistory.js";
 
 test("return target reveals once while saved scroll and explicit filters remain authoritative", async ({ page }) => {
@@ -28,6 +29,7 @@ test("return target reveals once while saved scroll and explicit filters remain 
   await page.request.post("/api/session-ui-state/unread", { data: { sessionId: "mock-current" } });
   await expect(selected.locator(".sessionLaneDrawerStatus")).toHaveText("Unread");
   expect(await body.evaluate(el => el.scrollTop)).toBe(0);
+  await showOverviewOptions(page);
   await page.getByRole("button", { name: "List", exact: true }).click();
   await expect(page.locator(".sessionLaneDrawer")).toHaveAttribute("data-layout", "list");
   // Observe steady-state List traffic, not legitimate Cards work initiated

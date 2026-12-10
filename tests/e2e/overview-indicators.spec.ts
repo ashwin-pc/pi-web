@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { showOverviewOptions } from "./helpers/sessionOverview.js";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
 test("metadata overview reuses canonical running/waiting/unread activity and reduced-motion styles", async ({ page }) => {
   await page.request.post("/api/mock/reset");
@@ -23,7 +24,7 @@ test("metadata overview reuses canonical running/waiting/unread activity and red
   await page.request.post("/api/mock/event", { data: { type: "session_runtime_changed", sessionId: "mock-current", runtime: runtime(false) } });
   await expect(card.locator(".auroraRibbon")).toHaveCount(1); expect(await card.locator(".auroraRibbon").evaluate(el => getComputedStyle(el).animationName)).toBe("none");
   for (const width of [320, 390]) {
-    await page.setViewportSize({ width, height: 844 }); await page.getByRole("button", { name: "List", exact: true }).click();
+    await page.setViewportSize({ width, height: 844 }); await showOverviewOptions(page); await page.getByRole("button", { name: "List", exact: true }).click();
     expect(await page.locator(".sessionLaneDrawer").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     const bounds = (await card.boundingBox())!, ribbon = (await card.locator(".auroraRibbon").boundingBox())!;
     expect(Math.abs(bounds.x + bounds.width - ribbon.x - ribbon.width)).toBeLessThanOrEqual(1);

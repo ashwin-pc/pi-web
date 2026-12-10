@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
-import { openAllLaneOverview } from "./helpers/sessionOverview.js";
+import { openAllLaneOverview, showOverviewOptions } from "./helpers/sessionOverview.js";
 import { sessionLaneMeta } from "../../src/sessions/lanes.js";
 import { seedOverviewHistory } from "./helpers/overviewHistory.js";
 const now = "2026-01-01T00:00:00.000Z";
@@ -89,6 +89,7 @@ test("default hidden-read and filtered handles expose keyboard reorder while exp
   await page.goto("/"); await page.getByRole("button", { name: /^Session overview — / }).click();
   const handle = page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"] .sessionLaneDragHandle');
   await expect(handle).toBeEnabled(); await expect(handle).toHaveAttribute("data-drag-disabled", "true"); await expect(handle).toHaveAttribute("title", /Enable Show read.*arrow keys/);
+  await showOverviewOptions(page);
   await page.getByRole("button", { name: "Show read", exact: true }).click(); await expect(handle).toBeEnabled();
   await page.getByRole("searchbox").fill("mock"); await expect(handle).toHaveAttribute("title", /Clear search/);
   await page.getByRole("searchbox").fill("");

@@ -1,5 +1,6 @@
 import type { SessionLaneDefinition, SessionLaneEntry, SessionLaneId, SessionMarkerColorId } from "../app/types.js";
 import { sessionLaneIcon } from "./lanes.js";
+import { iconElement, setIcon } from "../app/icons.js";
 import { renderSessionActivity, type SessionActivityIndicator } from "./sessionActivity.js";
 import { overviewCardSizes, readOverviewPreferences, writeOverviewPreferences } from "./overviewPreferences.js";
 import { animateReorderLayout, prefersReducedReorderMotion } from "../components/reorderMotion.js";
@@ -54,6 +55,7 @@ export function createSessionOverview(actions: OverviewActions) {
   let cardSize = saved?.cardSize ?? 1;
   let search = saved?.search || "";
   let showRead = saved?.showRead || false;
+  let optionsOpen = false;
   let bucket = saved?.bucket;
   let scrollTop = saved?.scrollTop || 0;
   let restoringScroll: { top: number; revealReturn: boolean } | undefined;
@@ -118,6 +120,7 @@ export function createSessionOverview(actions: OverviewActions) {
     scrollTop = restoringScroll?.top ?? body?.scrollTop ?? 0;
     restoringScroll = undefined;
     cleanup?.(); cleanup = undefined; previews.close(); root = body = undefined;
+    optionsOpen = false;
     save();
     if (!document.querySelector(".sessionInspectorBackdrop,.sessionNoteEditorBackdrop")) (returnFocus?.isConnected ? returnFocus : document.querySelector<HTMLElement>(".sessionOverviewButton"))?.focus({ preventScroll: true });
     returnFocus = undefined;
@@ -128,7 +131,15 @@ export function createSessionOverview(actions: OverviewActions) {
     const header = document.createElement("header");
     const title = document.createElement("h2"); title.textContent = "Sessions";
     const summary = document.createElement("span"); summary.className = "sessionLaneDrawerSummary";
-    header.append(title, summary, button("Recents", () => select(actions.openRecents)), button("Close session overview", close)); drawer.append(header);
+    const recents = button("Recents", () => select(actions.openRecents));
+    const closeButton = button("Close session overview", close);
+    for (const [control, icon] of [[recents, "rotate-ccw"], [closeButton, "x"]] as const) {
+      const label = document.createElement("span"); label.textContent = control.textContent;
+      control.title = control.getAttribute("aria-label")!;
+      control.className = "sessionOverviewHeaderAction";
+      control.replaceChildren(label, iconElement(icon));
+    }
+    header.append(title, summary, recents, closeButton); drawer.append(header);
   }
   function buildTabs(drawer: HTMLElement) {
     const tabs = document.createElement("div"); tabs.className = "sessionOverviewTabs"; tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "Session lanes");
@@ -142,7 +153,7 @@ export function createSessionOverview(actions: OverviewActions) {
       const next = event.key === "Home" ? 0 : event.key === "End" ? ids.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + ids.length) % ids.length;
       event.preventDefault(); choose(ids[next]);
     }); drawer.append(tabs);
-    const management = document.createElement("div"); management.className = "sessionOverviewWindowActions";
+    const management = document.createElement("div"); management.className = "sessionOverviewWindowActions"; management.id = "sessionOverviewWindowActions";
     const create = button("Create window", actions.createLane); create.dataset.createLane = "true"; create.disabled = !snapshot.writable || laneOrder().length >= 32;
     const rename = button("Rename window", () => actions.renameLane(lane)); rename.dataset.customLaneAction = "true";
     const remove = button("Delete window", () => actions.deleteLane(lane)); remove.dataset.customLaneAction = "true";
@@ -166,7 +177,20 @@ export function createSessionOverview(actions: OverviewActions) {
     const slider = document.createElement("input"); slider.type = "range"; slider.min = "0"; slider.max = String(overviewCardSizes.length - 1); slider.step = "1"; slider.value = String(cardSize); slider.setAttribute("aria-label", "Preview size");
     slider.addEventListener("input", () => { cancelReorder?.(); cardSize = Number(slider.value); changeView(); });
     size.append(sizeLabel, slider);
-    controls.append(input, read, modes, buckets, size); drawer.append(controls);
+    const options = button("Options", () => {
+      optionsOpen = !optionsOpen;
+      options.setAttribute("aria-expanded", String(optionsOpen));
+      drawer.classList.toggle("options-open", optionsOpen);
+    });
+    options.className = "sessionOverviewOptionsToggle";
+    options.title = "Options";
+    setIcon(options, "settings");
+    options.setAttribute("aria-expanded", String(optionsOpen));
+    options.setAttribute("aria-controls", "sessionOverviewWindowActions sessionOverviewDisplayOptions");
+    drawer.classList.toggle("options-open", optionsOpen);
+    const secondary = document.createElement("div"); secondary.className = "sessionOverviewDisplayOptions"; secondary.id = "sessionOverviewDisplayOptions";
+    secondary.append(read, modes, buckets, size);
+    controls.append(input, options, secondary); drawer.append(controls);
   }
   function buildLaneSection(id: SessionLaneId, drawer: HTMLElement, backdrop: HTMLElement, container: HTMLElement) {
     const section = document.createElement("section"); section.className = `sessionLaneDrawerSection lane-${id}`; section.dataset.lane = id;

@@ -36,12 +36,14 @@ for(const count of [1,3])test(`real 2→${count}→2 contact replacement cannot 
  await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:pair(39,count===1?3:1)});await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);expect(await metrics(page)).toEqual(before);
  await pinch(page,cdp,"#messages",140,50);await expect(page.locator(".sessionLaneDrawer")).toBeVisible();expect(await metrics(page)).toEqual(before);await cdp.detach();
 });
-test("native opposite-first touch never late-adopts after reversal and unzoom",async({page,context})=>{
+for(const ambiguousPrefix of [false,true])test(`native opposite touch ${ambiguousPrefix?"after ambiguous prefix ":""}never late-adopts after reversal and unzoom`,async({page,context})=>{
  const cdp=await context.newCDPSession(page);await cdp.send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:2});
  const box=(await page.locator("#messages").boundingBox())!;const x=box.x+box.width/2,y=box.y+100;const points=(spread:number)=>[{x:x-spread/2,y,id:1},{x:x+spread/2,y,id:2}];
- await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:points(140)});for(const spread of [160,180]){await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:points(spread)});await page.waitForTimeout(20);}await expect.poll(async()=>(await metrics(page)).scale).toBeGreaterThan(1);
+ await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:points(140)});
+ if(ambiguousPrefix){await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:points(140).map(point=>({...point,y:point.y+25}))});await page.waitForTimeout(30);}
+ for(const spread of [160,180]){await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:points(spread)});await page.waitForTimeout(20);}await expect.poll(async()=>(await metrics(page)).scale).toBeGreaterThan(1);
  for(let step=1;step<=6;step++){await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:points(180-130*step/6)});await page.waitForTimeout(20);}await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
- await expect.poll(async()=>(await metrics(page)).scale).toBeCloseTo(1,2);await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);const samples=await page.evaluate(()=>(window as unknown as {gestureSamples:{prevented:boolean}[]}).gestureSamples);expect(samples.every(sample=>!sample.prevented)).toBe(true);await cdp.detach();
+ await expect.poll(async()=>(await metrics(page)).scale).toBeCloseTo(1,2);await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);const samples=await page.evaluate(()=>(window as unknown as {gestureSamples:{prevented:boolean}[]}).gestureSamples);expect(samples.filter(sample=>!sample.prevented).length).toBeGreaterThan(0);if(!ambiguousPrefix)expect(samples.every(sample=>!sample.prevented)).toBe(true);else expect(samples.some(sample=>sample.prevented)).toBe(true);await cdp.detach();
 });
 test("opposite-first fractional wheel stays native through matching-direction reversal",async({page,context})=>{
  const cdp=await context.newCDPSession(page);await wheel(page,cdp,"#messages",-2.5,8);await wheel(page,cdp,"#messages",2.5,40);await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
@@ -53,11 +55,14 @@ test("opposite-first fractional wheel stays native through matching-direction re
 });
 test("real fractional wheel is owned from first event through one-action surface handoff",async({page,context})=>{
  const cdp=await context.newCDPSession(page);const before=await metrics(page);
+ // Keep the logical burst clock deterministic while retaining trusted CDP
+ // wheel events. Slow protocol round trips must not invent a quiet gap.
+ await page.evaluate(()=>{const clock={now:performance.now()};(window as unknown as {wheelClock:typeof clock}).wheelClock=clock;performance.now=()=>clock.now;});
  await wheel(page,cdp,"#messages",2.5);expect(await metrics(page)).toEqual(before);
  expect(await page.evaluate(()=>(window as unknown as {gestureSamples:{prevented:boolean}[]}).gestureSamples[0].prevented)).toBe(true);
  await wheel(page,cdp,"#messages",2.5,31);await expect(page.locator(".sessionLaneDrawer")).toBeVisible();expect(await metrics(page)).toEqual(before);
  await wheel(page,cdp,".sessionLaneDrawerBody",-2.5,32);await expect(page.locator(".sessionLaneDrawer")).toBeVisible();expect(await metrics(page)).toEqual(before);
- await page.waitForTimeout(260);await wheel(page,cdp,".sessionLaneDrawerBody",-2.5,32);await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);expect(await metrics(page)).toEqual(before);await cdp.detach();
+ await page.evaluate(()=>{(window as unknown as {wheelClock:{now:number}}).wheelClock.now+=260;});await wheel(page,cdp,".sessionLaneDrawerBody",-2.5,32);await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);expect(await metrics(page)).toEqual(before);await cdp.detach();
 });
 test("outside/excluded first wheel cannot be adopted after moving into an app surface",async({page,context})=>{
  const cdp=await context.newCDPSession(page);await wheel(page,cdp,".sessionOverviewButton",2.5);await wheel(page,cdp,"#messages",2.5,40);await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
@@ -77,4 +82,25 @@ for(const dual of [false,true])test(`${dual?"remaining right Control after left 
  if(dual)await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Control",code:"ControlRight",windowsVirtualKeyCode:17,modifiers:0});else await page.keyboard.up("ControlLeft");
  await wheel(page,cdp,"#messages",2.5,40);await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
  const samples=await page.evaluate(()=>(window as unknown as {gestureSamples:{prevented:boolean}[]}).gestureSamples);expect(samples.length).toBeGreaterThan(1);expect(samples.every(sample=>!sample.prevented)).toBe(true);await cdp.detach();
+});
+
+test("staggered contacts and translated first move still pinch both ways after cancellation",async({page,context})=>{
+ const cdp=await context.newCDPSession(page);await cdp.send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:2});const before=await metrics(page);
+ const sequence=async(selector:string,from:number,to:number,cancel=false)=>{
+  const box=(await page.locator(selector).boundingBox())!;const x=box.x+box.width/2,y=Math.min(box.y+100,(await page.evaluate(()=>innerHeight))-70);
+  const points=(spread:number,shift=0)=>[{x:x-spread/2,y:y+shift,id:1},{x:x+spread/2,y:y+shift,id:2}];
+  await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[points(from)[0]]});
+  await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:points(from)});
+  // Real hardware commonly reports centroid movement before distance changes.
+  // Translation exceeds Chrome's event-delivery slop without pinch intent.
+  await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:points(from,25)});
+  await page.waitForTimeout(30);
+  if(cancel){await cdp.send("Input.dispatchTouchEvent",{type:"touchCancel",touchPoints:[]});return;}
+  for(let step=1;step<=6;step++){await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:points(from+(to-from)*step/6,25)});await page.waitForTimeout(20);}
+  await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+ };
+ await sequence("#messages",140,50,true);await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
+ await sequence("#messages",140,50);await expect(page.locator(".sessionLaneDrawer")).toBeVisible();expect(await metrics(page)).toEqual(before);
+ await sequence(".sessionLaneDrawerBody",50,150);await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);expect(await metrics(page)).toEqual(before);
+ const samples=await page.evaluate(()=>(window as unknown as {gestureSamples:{prevented:boolean;scale:number}[]}).gestureSamples);expect(samples.length).toBeGreaterThan(2);expect(samples.every(sample=>sample.prevented&&Math.abs(sample.scale-1)<.01)).toBe(true);await cdp.detach();
 });

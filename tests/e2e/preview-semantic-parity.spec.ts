@@ -1,3 +1,4 @@
+import { showOverviewOptions } from "./helpers/sessionOverview.js";
 import { expect, test } from "@playwright/test";
 import { build } from "esbuild";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -47,7 +48,7 @@ for (const fixture of fixtures) test(`canonical saved minimal session versus pas
   const fullRefsStatus = fixture.name === "tool-worker-refs" ? await main.locator(".activitySessionRefs > .activitySessionLink").first().getAttribute("data-status") : null;
   const fullRefs = await main.first().getAttribute("data-session-refs");
   const fullClass = await main.first().getAttribute("class");
-  await page.getByRole("button", { name: /^Session overview — / }).click(); await page.getByRole("button", { name: "Show read", exact: true }).click();
+  await page.getByRole("button", { name: /^Session overview — / }).click(); await showOverviewOptions(page); await page.getByRole("button", { name: "Show read", exact: true }).click();
   const card = page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"] .sessionLaneDrawerPreview');
   const passive = card.locator(fixture.selector); await expect(passive).toHaveCount(count);
   for (let index = 0; index < fixture.compare.length; index++) await expect(passive.locator(fixture.compare[index])).toHaveText(baseline[index]);

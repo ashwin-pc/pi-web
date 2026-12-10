@@ -578,7 +578,7 @@ export function createSessions(options: {
       // already-active candidate, which removes transient local-only output.
       // A cached pin can disappear or gain a message between discovery and open.
       const openedId = reusable.id;
-      const result = await openSessionTab(openedId, targetCwd, "push", generation);
+      const result = await openSessionTab(openedId, targetCwd, "push", { navigation: generation });
       if (!ownsNavigation()) return;
       if (result === "failed") return; // Never create a duplicate after a network/server failure.
       reusable = reusableEmptySession(state, targetCwd, options.hasSessionDraft);
@@ -1449,8 +1449,8 @@ export function createSessions(options: {
     renderSessionBar();
   }
 
-  async function openSessionTab(sessionId: string, cwd: string, historyMode: "push" | "none" = "push", navigation?: number): Promise<"opened" | "missing" | "failed"> {
-    const openGeneration = navigation ?? ++sessionOpenGeneration;
+  async function openSessionTab(sessionId: string, cwd: string, historyMode: "push" | "none" = "push", openOptions: { navigation?: number; onMissing?: () => void } = {}): Promise<"opened" | "missing" | "failed"> {
+    const openGeneration = openOptions.navigation ?? ++sessionOpenGeneration;
     if (openGeneration !== sessionOpenGeneration) return "failed";
     if (pendingOpen && pendingOpen.targetId !== state.currentSessionId) pendingOpen = undefined;
     const fromOverview = state.mainView.kind === "overview";
@@ -1538,7 +1538,10 @@ export function createSessions(options: {
         if (!missing) addMessage("system", error instanceof Error ? error.message : String(error), "error");
       }
       renderSessionBar();
-      if (missing) discardMissingSession(sessionId);
+      if (missing) {
+        discardMissingSession(sessionId);
+        openOptions.onMissing?.();
+      }
       options.onDerivedSessionStateChanged?.();
       return missing ? "missing" : "failed";
     } finally {
@@ -2004,21 +2007,27 @@ export function createSessions(options: {
     renderSessionList(cachedSessions);
     renderSessionBar();
   }
-  async function leaveOverview() {
+  async function leaveOverview(missingIds: ReadonlySet<string> = new Set()) {
     if (state.mainView.kind !== "overview") return;
     const returnId = state.mainView.returnSessionId;
     const generation = sessionOpenGeneration;
     try {
-      await refreshSessions(true);
-      const existing = new Set(cachedSessions.map(item => item.id));
+      // A known return target can animate immediately. Opening is already an
+      // authoritative existence check; only an unknown target needs discovery.
+      const cachedReturn = cachedSessions.find(item => item.id === returnId && !missingIds.has(item.id));
+      if (!cachedReturn) await refreshSessions(true);
+      const available = cachedSessions.filter(item => !missingIds.has(item.id));
+      const existing = new Set(available.map(item => item.id));
       const lane = sessionsInLane(focusedLane).filter(entry => existing.has(entry.sessionId));
       const targetId = existing.has(returnId) ? returnId
         : lane.find(entry => entry.sessionId === focusedSessionByLane[focusedLane])?.sessionId
           || lane[0]?.sessionId
-          || [...cachedSessions].sort((a, b) => String(b.modified || "").localeCompare(String(a.modified || "")) || a.id.localeCompare(b.id))[0]?.id;
+          || [...available].sort((a, b) => String(b.modified || "").localeCompare(String(a.modified || "")) || a.id.localeCompare(b.id))[0]?.id;
       if (generation !== sessionOpenGeneration || state.mainView.kind !== "overview" || state.mainView.returnSessionId !== returnId) return;
       overviewTransition.run("session", () => {
-        const opening = targetId ? openSessionById(targetId) : startNewSession();
+        const opening = targetId
+          ? openSessionTab(targetId, cachedSessions.find(item => item.id === targetId)?.cwd || state.currentCwd || "", "push", { onMissing: () => { void leaveOverview(new Set([...missingIds, targetId])); } })
+          : startNewSession();
         const owner = sessionOpenGeneration;
         void opening.then(() => {
           if (owner === sessionOpenGeneration && document.activeElement === document.body) document.querySelector<HTMLElement>(".sessionOverviewButton")?.focus({ preventScroll: true });

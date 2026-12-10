@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
-import { openAllLaneOverview } from "./helpers/sessionOverview.js";
+import { openAllLaneOverview, showOverviewOptions } from "./helpers/sessionOverview.js";
 const since = "2026-01-01T00:00:00.000Z";
 test.beforeEach(async ({ page }) => {
   await page.request.post("/api/mock/reset");
@@ -30,12 +30,14 @@ test("snapping preview sizes persist and keep list metadata compact", async ({ p
   await page.screenshot({ path: `.pi/web/artifacts/overview-complete/comfortable-${page.viewportSize()!.width}.png` });
   await slider.fill("3"); await expect(slider).toHaveAttribute("aria-valuetext", "Extra large");
   await page.screenshot({ path: `.pi/web/artifacts/overview-complete/extra-large-${page.viewportSize()!.width}.png` });
-  await page.reload(); await expect(slider).toHaveValue("3");
+  await page.reload(); await showOverviewOptions(page); await expect(slider).toHaveValue("3");
   await page.getByRole("button", { name: "List", exact: true }).click(); await expect(slider).toBeHidden();
 });
 for (const layout of ["Cards", "List"] as const) for (const input of ["mouse", "touch"] as const) test(`${input} ${layout} reorder and cross-window drop`, async ({ page, context }) => {
   await page.getByRole("button", { name: layout, exact: true }).click();
   const card = (id: string) => page.locator(`.sessionLaneDrawerCard[data-session-id="${id}"]`);
+  const options = page.getByRole("button", { name: "Options", exact: true });
+  if (await options.isVisible()) await options.click();
   const from = await card("mock-current").locator(".sessionLaneDragHandle").boundingBox();
   const target = await card("mock-older").boundingBox(); expect(from).toBeTruthy(); expect(target).toBeTruthy();
   const start = { x: from!.x + from!.width / 2, y: from!.y + from!.height / 2 };

@@ -62,8 +62,8 @@ function observeTouchStart(event: TouchEvent) {
     touchSequence.initial = distance(event.touches); touchSequence.direction = candidate[1].direction;
     touchGestureOwner = candidate[0];
   }
-  // Start remains pending: FIRST move decides ownership before browser default.
-  // No unprevented movement prefix is allowed before a later app admission.
+  // Start remains pending. Reserve ambiguous two-contact movement before
+  // browser default, so sensor jitter cannot permanently reject a real pinch.
 }
 function observeTouchMove(event: TouchEvent) {
   if (observed.has(event)) return;
@@ -74,9 +74,12 @@ function observeTouchMove(event: TouchEvent) {
     const initial = touchSequence.initial;
     if (!touchSequence.eligible || event.defaultPrevented || !touchGestureOwner || initial === undefined || event.touches.length !== 2) { nativeTouchSequence(); return; }
     const delta = (touchSequence.direction === "in" ? -1 : 1) * (distance(event.touches) - initial);
-    // Opposite, stationary or subpixel-ambiguous first movement is native for
-    // the WHOLE sequence. Only clear matching intent preempts native default.
-    if (delta <= 1) { nativeTouchSequence(); return; }
+    // Real contacts often report translation or subpixel jitter before their
+    // distance changes. Reserve that undecided prefix rather than irrevocably
+    // handing the sequence to browser zoom. Single-contact scrolling never
+    // reaches this branch; clear opposite intent still stays native.
+    if (Math.abs(delta) <= 1) { event.preventDefault(); return; }
+    if (delta < 0) { nativeTouchSequence(); return; }
     touchSequence.mode = "app";
     retainTouchTail(event);
   }
@@ -113,9 +116,9 @@ function installSharedObservers() {
   document.addEventListener("wheel", observeWheel, { capture: true, passive: false, signal });
 }
 
-/** Original baseline app-pinch surfaces: FIRST matching movement preempts native
- * default, independently of the later action threshold. Opposite movement,
- * media/inputs and zoomed/unclaimable sequences stay native. Wheel has
+/** Original baseline app-pinch surfaces: ambiguous two-contact movement is
+ * reserved until direction is clear, independently of the later action threshold.
+ * Opposite movement, media/inputs and zoomed/unclaimable sequences stay native. Wheel has
  * no reliable device ID; observed physical Control is native, but a key pressed
  * outside the page is unobservable. visualViewport.scale is pinch scale, not
  * desktop browser-menu zoom. Browser menu/key zoom remains available. */
@@ -131,7 +134,11 @@ export function installOverviewGesture(surface: HTMLElement, action: () => void,
     const initial = touchSequence?.initial;
     if (initial === undefined || event.touches.length !== 2 || touchSequence?.mode !== "app" || touchGestureOwner !== controller) return;
     const delta = (direction === "in" ? -1 : 1) * (distance(event.touches) - initial);
-    if (touchSequence.eligible && !touchSequence.fired && delta >= Math.max(24, initial * .2)) { touchSequence.fired = true; action(); }
+    // Returning from overview is a lighter-weight intent than entering it.
+    // Keep a jitter floor and proportional travel for widely spaced contacts,
+    // but require half as much outward travel; inward admission is unchanged.
+    const threshold = direction === "out" ? Math.max(12, initial * .1) : Math.max(24, initial * .2);
+    if (touchSequence.eligible && !touchSequence.fired && delta >= threshold) { touchSequence.fired = true; action(); }
   }, { passive: false, signal });
   surface.addEventListener("wheel", event => {
     observeWheel(event);

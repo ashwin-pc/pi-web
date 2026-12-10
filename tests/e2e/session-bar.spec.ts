@@ -3,7 +3,7 @@ import { openLauncherAction } from "./helpers/actionLauncher.js";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
 import { nextRealtimeHello } from "./helpers/realtimeReady.js";
 import { sessionTabBox } from "./helpers/sessionBar.js";
-import { openAllLaneOverview } from "./helpers/sessionOverview.js";
+import { openAllLaneOverview, showOverviewOptions } from "./helpers/sessionOverview.js";
 import { panelOverlayModeQuery } from "../../src/layout/responsive.js";
 
 async function seedServerSessionUiState(page: import("@playwright/test").Page, state: {
@@ -699,6 +699,7 @@ test.describe("session quick bar", () => {
     expect([...new Set(hydratedIds)]).toEqual(["mock-current"]); // Only the filtered visible Card hydrates; List remains metadata-only.
     for (const handle of await page.locator(".sessionLaneDragHandle").all()) { await expect(handle).toBeEnabled(); await expect(handle).toHaveAttribute("data-drag-disabled", "true"); await expect(handle).toHaveAttribute("title", /arrow keys/); }
     await expect(page.locator(".sessionLaneDrawerSummary")).toHaveText("1 sessions");
+    await showOverviewOptions(page);
 
     await page.locator(".sessionOverviewBuckets summary").click();
     await filters.getByRole("button", { name: "All buckets", exact: true }).click();
