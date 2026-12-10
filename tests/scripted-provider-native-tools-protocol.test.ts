@@ -303,8 +303,8 @@ describe("scoped native visual model presentation", () => {
 describe("visual metadata registered-hook scope", () => {
   afterEach(() => { vi.restoreAllMocks(); });
   function harness(scenario: "plain" | "nativeVisualTool" | "nativeHero" | "nativeDiffReview" = "plain") {
-    vi.spyOn(websiteRuntimePolicy, "websiteStoryBootstrap").mockReturnValue(undefined);
-    vi.spyOn(githubRuntimePolicy, "githubReferenceBootstrap").mockReturnValue(undefined);
+    vi.spyOn(websiteRuntimePolicy, "websiteStoryBootstrap").mockReturnValue(false);
+    vi.spyOn(githubRuntimePolicy, "githubReferenceBootstrap").mockReturnValue(false);
     const nativeLookup = vi.spyOn(nativeToolsPolicy, "nativeToolNewRegistry").mockImplementation(() => { throw new Error("Unexpected extra native-plan lookup"); });
     const binding = { version: 1, nonce: "policy-only", sessionId: id, scenario, name: scenario === "plain" ? "Fixture plain" : scenario === "nativeHero" ? "showcase" : scenario === "nativeDiffReview" ? "edit diff" : "Launch research workspace" };
     const owner = {
@@ -323,11 +323,13 @@ describe("visual metadata registered-hook scope", () => {
       if (!model || typeof model.name !== "string" || typeof model.reasoning !== "boolean") throw new Error("Policy registration missing model presentation");
       latest = { modelName: model.name, reasoning: model.reasoning };
     });
-    const registerTool = vi.fn<ScriptedRegistrationAPI["registerTool"]>();
+    // Preserve the SDK generic method at the API boundary; record the common structural field only.
+    const registerTool = vi.fn<(tool: { readonly name: string }) => void>();
+    const registerToolFacade: ScriptedRegistrationAPI["registerTool"] = tool => { registerTool(tool); };
     const setThinkingLevel = vi.fn<NonNullable<ScriptedRegistrationAPI["setThinkingLevel"]>>(value => { thinking = value; });
     const getThinkingLevel = vi.fn<NonNullable<ScriptedRegistrationAPI["getThinkingLevel"]>>(() => thinking);
     const api: ScriptedRegistrationAPI = {
-      registerProvider, registerTool, on(event, handler) { handlers.set(event, handler as unknown as CapturedHandler); },
+      registerProvider, registerTool: registerToolFacade, on(event, handler) { handlers.set(event, handler as unknown as CapturedHandler); return () => undefined; },
       setActiveTools: vi.fn(), getActiveTools: () => ["fixture_echo", "fixture_fail"], getSessionName: () => binding.name,
       getCommands: () => [], setThinkingLevel, getThinkingLevel,
     };
