@@ -72,6 +72,8 @@ async function prepareNeutralWorkspace(app: App, page: Page, projectName: string
 }
 async function seedSessionShowcaseState(app: App, page: Page, fixture: Fixture, currentSessionId: string, currentLabel: string) {
   if (!fixture.older || !fixture.release || !fixture.git) throw new Error("Missing genuine showcase roles");
+  // Original unqualified /api/state seeds the prepared default root, not the executing New session.
+  currentSessionId = fixture.binding.sessionId; currentLabel = fixture.binding.name;
   const older = fixture.older.sessionId, release = fixture.release.sessionId, git = fixture.git.sessionId;
   for (const [sessionId, name] of [[currentSessionId, currentLabel], [older, "Customer evidence"], [release, "Release handoff"], [git, "Reference implementation"]] as const) {
     await page.request.post(`${app.listenerReceipt.origin}/api/session/name`, { headers: app.mutationHeaders, data: { sessionId, name } });

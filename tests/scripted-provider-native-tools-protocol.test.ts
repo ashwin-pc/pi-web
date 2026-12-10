@@ -1,5 +1,6 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
+import { getSupportedThinkingLevels } from "@earendil-works/pi-ai/compat";
 import { ScriptedProviderHostApp } from "./fixtures/scriptedProviderHostApp.js";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -267,21 +268,45 @@ describe("native visual completion ownership order", () => {
 describe("scoped native visual model presentation", () => {
   it("selects original Mock Model/reasoning/medium only for Hero and Diff Review", () => {
     for (const kind of ["hero", "diffReview"] as const) {
-      expect(scriptedProviderPresentation(kind)).toEqual({ modelName: "Mock Model", reasoning: true, thinkingLevel: "medium" });
+      const presentation = scriptedProviderPresentation(kind);
+      expect(presentation).toEqual({ modelName: "Mock Model", reasoning: true, thinkingLevel: "medium", thinkingLevelMap: { minimal: null } });
+      expect(Object.isFrozen(presentation.thinkingLevelMap)).toBe(true);
       const config = scriptedProviderMetadataConfig(kind);
       expect(config.api).toBe(API);
       expect(config.models[0]!.id).toBe(MODEL);
       expect(config.models[0]!.name).toBe("Mock Model");
       expect(config.models[0]!.reasoning).toBe(true);
+      const model = config.models[0]!;
+      expect(model.thinkingLevelMap).toEqual({ minimal: null });
+      // Public pure metadata semantics, NOT an actual SDK catalog/session/DOM receipt.
+      expect(getSupportedThinkingLevels({ ...model, provider: PROVIDER, api: config.api, baseUrl: config.baseUrl }))
+        .toEqual(["off", "low", "medium", "high"]);
+      const independent = scriptedProviderMetadataConfig(kind);
+      expect(model.thinkingLevelMap).not.toBe(presentation.thinkingLevelMap);
+      expect(model.thinkingLevelMap).not.toBe(independent.models[0]!.thinkingLevelMap);
+      if (!model.thinkingLevelMap) throw new Error("Configured visual capability map missing");
+      model.thinkingLevelMap.low = null; // SDK values stay mutable; only this local policy copy changes.
+      expect(independent.models[0]!.thinkingLevelMap).toEqual({ minimal: null });
+      expect(scriptedProviderMetadataConfig(kind).models[0]!.thinkingLevelMap).toEqual({ minimal: null });
+      expect(scriptedProviderPresentation(kind).thinkingLevelMap).toEqual({ minimal: null });
     }
   });
   it("keeps every other native kind and the default models file unchanged", () => {
     const defaults = scriptedProviderMetadataConfig();
     expect(scriptedProviderPresentation()).toEqual({ modelName: "Finite synthetic fixture", reasoning: false, thinkingLevel: "off" });
+    expect(defaults).toStrictEqual({
+      name: syntheticProviderMetadata.name, api: syntheticProviderMetadata.api,
+      baseUrl: syntheticProviderMetadata.baseUrl, apiKey: syntheticProviderMetadata.apiKey,
+      models: [{ ...syntheticProviderMetadata.model, input: [...syntheticProviderMetadata.model.input], cost: { ...syntheticProviderMetadata.model.cost } }],
+    });
+    expect(defaults.models[0]).not.toHaveProperty("thinkingLevelMap");
+    expect(scriptedProviderPresentation()).not.toHaveProperty("thinkingLevelMap");
     for (const { kind } of Object.values(nativeToolPlans)) {
       if (kind === "hero" || kind === "diffReview") continue;
       expect(scriptedProviderMetadataConfig(kind)).toEqual(defaults);
       expect(scriptedProviderPresentation(kind)).toEqual(scriptedProviderPresentation());
+      expect(scriptedProviderMetadataConfig(kind).models[0]).not.toHaveProperty("thinkingLevelMap");
+      expect(scriptedProviderPresentation(kind)).not.toHaveProperty("thinkingLevelMap");
     }
     expect(scriptedModelsConfig()).toEqual({ providers: { [PROVIDER]: defaults } });
   });
@@ -289,7 +314,10 @@ describe("scoped native visual model presentation", () => {
     const before = JSON.stringify(syntheticProviderMetadata);
     const defaults = scriptedProviderMetadataConfig();
     const visual = scriptedProviderMetadataConfig("hero");
-    expect({ ...visual.models[0], name: defaults.models[0]!.name, reasoning: defaults.models[0]!.reasoning }).toEqual(defaults.models[0]);
+    // Explicit allowed visual differences: display name, reasoning flag, and supported-level map ONLY.
+    const { thinkingLevelMap, ...visualIdentity } = visual.models[0]!;
+    expect(thinkingLevelMap).toEqual({ minimal: null });
+    expect({ ...visualIdentity, name: defaults.models[0]!.name, reasoning: defaults.models[0]!.reasoning }).toEqual(defaults.models[0]);
     expect({ ...visual, models: defaults.models }).toEqual(defaults);
     visual.models[0]!.cost.input = 7;
     visual.models[0]!.input.push("image");

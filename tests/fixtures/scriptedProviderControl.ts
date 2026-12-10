@@ -26,6 +26,7 @@ import { revealPlans, revealFinal, isRevealScenario, isControlledRevealScenario,
 
 import { attachmentPlans, isAttachmentScenario, parseAttachmentInput, assertAttachmentDescriptor, attachmentBytes, attachmentReportInput, assertAttachmentAdmission, type AttachmentScenario, type AttachmentFileIdentity, type AttachmentInputReceipt } from "./scriptedProviderAttachments.js";
 import type { FileMessageAttachment } from "../../server/shared/attachments.js";
+import type { ProviderModelConfig } from "@earendil-works/pi-coding-agent";
 
 export function inspectOwnedAttachment(workspace: string, uid: number, scenario: AttachmentScenario, file: FileMessageAttachment, expected?: AttachmentFileIdentity): AttachmentFileIdentity {
   assertAttachmentDescriptor(scenario, workspace, file);
@@ -67,13 +68,16 @@ export const syntheticProviderMetadata = Object.freeze({
     input: Object.freeze<Array<"text" | "image">>(["text"]), contextWindow: 200_000, maxTokens: 1024,
     cost: Object.freeze({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }) }),
 });
-/** Presentation only: actual finite provider/model/API identity remains unchanged. */
+/** Visual metadata/capabilities only: finite provider/model/API identity remains unchanged. */
 export function scriptedProviderPresentation(kind?: NativeToolKind) {
   const visual = kind === "hero" || kind === "diffReview";
+  // Original Mock exposes off/low/medium/high: the public SDK map declares minimal unsupported.
+  const thinkingLevelMap: ProviderModelConfig["thinkingLevelMap"] = visual ? { minimal: null } : undefined;
   return Object.freeze({
     modelName: visual ? "Mock Model" : syntheticProviderMetadata.model.name,
     reasoning: visual ? true : syntheticProviderMetadata.model.reasoning,
     thinkingLevel: visual ? "medium" as const : "off" as const,
+    ...(thinkingLevelMap ? { thinkingLevelMap: Object.freeze(thinkingLevelMap) } : {}),
   });
 }
 /** Fresh mutable SDK/config values, both derived from the same immutable finite metadata. */
@@ -82,7 +86,9 @@ export function scriptedProviderMetadataConfig(kind?: NativeToolKind) {
   const presentation = scriptedProviderPresentation(kind);
   const cost: { input: number; output: number; cacheRead: number; cacheWrite: number } = { ...value.model.cost };
   return { name: value.name, api: value.api, baseUrl: value.baseUrl, apiKey: value.apiKey,
-    models: [{ ...value.model, name: presentation.modelName, reasoning: presentation.reasoning, input: [...value.model.input], cost }] };
+    models: [{ ...value.model, name: presentation.modelName, reasoning: presentation.reasoning,
+      ...(presentation.thinkingLevelMap ? { thinkingLevelMap: { ...presentation.thinkingLevelMap } } : {}),
+      input: [...value.model.input], cost }] };
 }
 export function scriptedModelsConfig() { return { providers: { [syntheticProviderMetadata.provider]: scriptedProviderMetadataConfig() } }; }
 export const providerTreeError = 'Codex error: {"type":"error","error":{"type":"usage_limit_reached","message":"The usage limit has been reached","resets_in_seconds":120},"status_code":429}';
