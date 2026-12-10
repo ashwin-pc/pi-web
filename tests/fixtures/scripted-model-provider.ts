@@ -1,3 +1,4 @@
+import { terminatePlan, terminateEchoResult, assertTerminateMessages, assertTerminateEntries } from "./scriptedProviderTerminate.js";
 import { assertQuietElapsedPlan, assertQuietContext } from "./scriptedProviderQuietElapsed.js";
 import { inspectCompactToolFile } from "./scriptedProviderCompactTool.js";
 import { nativeToolNewRegistry, isNativeToolScenario, nativeToolPlans, nativeToolNames, nativeToolCalls, nativeToolContent, nativeToolInput, nativeToolNeedsNew, nativeToolNewName, nativeToolDelay, assertNativeToolLoadout, assertNativeToolCall, assertNativeToolResult, assertNativeToolContext, inspectNativeToolFile } from "./scriptedProviderNativeTools.js";
@@ -421,6 +422,14 @@ export function makeScriptedStream(control: ScriptedControl) {
             || !context.messages.some(item => item.role === "assistant" && item.stopReason === "stop" && text(item.content) === plans.twoTurn.final)) throw new Error("Retained SDK context missing");
           control.mark(sessionId, request, "context"); finalText = "Second retained context verified.";
         }
+        if (binding.scenario === "incompleteTerminate") {
+          assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
+          if (binding.role !== "current" || options?.maxRetries !== 0 || control.has(sessionId, 2, "input")) throw new Error("Terminate callback owner refused");
+          if (request === 2 && (!control.has(sessionId, 1, "native-sdk-ended") || !control.has(sessionId, 1, "sdk-tool-end") || !control.has(sessionId, 1, "tool-final"))) throw new Error("Terminate continuation precedes real SDK end");
+          assertTerminateMessages(context.messages, sessionId, request === 1 ? "input" : "tail", { provider: PROVIDER, model: MODEL, api: API, name: binding.name });
+          control.mark(sessionId, request, "context");
+          if (request === 2) control.mark(sessionId, request, "tool-result");
+        }
         if ((binding.scenario === "tool" || binding.scenario === "toolError") && request === 2) {
           const toolName = binding.scenario === "tool" ? "fixture_echo" : "fixture_fail";
           const results = context.messages.filter(item => item.role === "toolResult");
@@ -443,6 +452,7 @@ export function makeScriptedStream(control: ScriptedControl) {
         if (binding.scenario === "minimalScrollAutomatic" && finalText !== (request === 1 ? streamFollowSeed.final : request === 2 ? plans.minimalScrollAutomatic.prefix : plans.minimalScrollAutomatic.final)) throw new Error("Minimal immutable model text refused");
         if ((binding.scenario === "thinkingCardAutomatic" || binding.scenario === "apiEventApproved") && finalText !== plans.thinkingCardAutomatic.final) throw new Error("Automatic thinking immutable final refused");
         if (binding.scenario === "visualRecovery" && finalText !== visualRecoveryText(request)) throw new Error("Recovery immutable model payload refused");
+        if (binding.scenario === "incompleteTerminate" && finalText !== terminatePlan.final) throw new Error("Terminate immutable output refused");
         if (binding.scenario === "retryErrors" && finalText !== retryErrorPlan.final) throw new Error("Retry immutable recovery payload refused");
         if (binding.scenario === "customMessageCard" && finalText !== customMessagePlan.final) throw new Error("Custom immutable payload refused");
         if (isGalleryScenario(binding.scenario) && finalText !== galleryReplyText(binding.scenario, control.galleryReply(sessionId, request))) throw new Error("Gallery immutable final-only payload refused");
@@ -621,8 +631,8 @@ export function makeScriptedStream(control: ScriptedControl) {
           // No UI settlement wait or fabricated SDK lifecycle event is involved.
           output.content.push({ type: "text", text: finalText });
           output.stopReason = "stop";
-        } else if ((binding.scenario === "tool" || binding.scenario === "toolError") && request === 1) {
-          const toolCall: ToolCall = { type: "toolCall", id: `fixture-${sessionId}`, name: binding.scenario === "tool" ? "fixture_echo" : "fixture_fail", arguments: {} };
+        } else if ((binding.scenario === "tool" || binding.scenario === "toolError" || binding.scenario === "incompleteTerminate") && request === 1) {
+          const toolCall: ToolCall = { type: "toolCall", id: `fixture-${sessionId}`, name: binding.scenario === "toolError" ? "fixture_fail" : "fixture_echo", arguments: {} };
           output.content.push(toolCall); stream.push({ type: "toolcall_start", contentIndex: 0, partial: output });
           toolCall.arguments = { value: "synthetic" };
           stream.push({ type: "toolcall_delta", contentIndex: 0, delta: '{"value":"synthetic"}', partial: output });
@@ -868,6 +878,13 @@ export function fixtureInputGuard(
       control.mark(id, request, "input"); return { action: "continue" };
     }
     assertFixtureTools(pi.getActiveTools());
+    if (binding.scenario === "incompleteTerminate") {
+      if (binding.role !== "current" || ctx.cwd !== join(dirname(control.root), "workspace") || pi.getSessionName() !== binding.name
+        || event.source !== "interactive" || event.streamingBehavior !== undefined || event.text !== terminatePlan.input
+        || control.busy(id) || !ctx.isIdle() || control.has(id, 1, "input")) return { action: "handled" };
+      control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.());
+      control.mark(id, 1, "input"); return { action: "continue" };
+    }
     if (isQuoteScenario(binding.scenario)) {
       if (event.streamingBehavior !== undefined || control.busy(id) || !ctx.isIdle()) return { action: "handled" };
       control.admitQuotedInput(id, event.text); return { action: "continue" };
@@ -919,6 +936,14 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
   pi.registerTool(defineTool({ name: "fixture_echo", label: "Fixture echo", description: "Pure synthetic echo", parameters,
     async execute(toolCallId, args, signal, onUpdate, ctx) {
       checkSignal(signal); const id = ctx.sessionManager.getSessionId(); const binding = control.binding(id);
+      if (binding.scenario === "incompleteTerminate") {
+        if (binding.role !== "current" || ctx.cwd !== join(dirname(control.root), "workspace") || pi.getSessionName() !== binding.name
+          || toolCallId !== `fixture-${id}` || args.value !== "synthetic" || !control.has(id, 1, "input")
+          || !control.has(id, 1, "done") || !control.has(id, 1, "sdk-tool-start") || control.has(id, 1, "tool-final")) throw new Error("Terminate actual tool execution refused");
+        assertFixtureModel(ctx.model); assertFixtureTools(pi.getActiveTools()); control.requireStartupCommands(id);
+        control.mark(id, 1, "tool-final");
+        return terminateEchoResult(); // Real execute return; SDK owns ToolResult and clean turn end.
+      }
       if (binding.scenario !== "tool" || toolCallId !== `fixture-${id}` || args.value !== "synthetic" || !control.has(id, 1, "done")) throw new Error("fixture tool refused");
       onUpdate?.({ content: [{ type: "text", text: "Echo pending" }], details: undefined }); control.mark(id, 1, "tool-partial");
       try { await control.waitGate(id, 1, "tool", signal); checkSignal(signal); control.mark(id, 1, "tool-final"); }
@@ -950,6 +975,17 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
   });
   pi.on("agent_end", (event, ctx) => {
     const id = ctx.sessionManager.getSessionId(); const binding = control.binding(id);
+    if (binding.scenario === "incompleteTerminate") {
+      const attempts = control.attempts().filter(item => item.sessionId === id); const request = attempts.length;
+      if (binding.role !== "current" || (request !== 1 && request !== 2) || attempts.some(item => item.outcome !== "done")
+        || !control.has(id, 1, "sdk-tool-end") || control.has(id, 2, "input") || ctx.signal?.aborted
+        || pi.getSessionName() !== binding.name || ctx.cwd !== join(dirname(control.root), "workspace")) throw new Error("Terminate actual SDK end refused");
+      assertFixtureModel(ctx.model); assertFixtureTools(pi.getActiveTools()); control.requireStartupCommands(id);
+      const entries = ctx.sessionManager.getEntries();
+      assertTerminateEntries(entries, id, request === 1 ? "tail" : "complete", { provider: PROVIDER, model: MODEL, api: API, name: binding.name });
+      if (ctx.sessionManager.getLeafId() !== entries.at(-1)?.id) throw new Error("Terminate actual SDK leaf refused");
+      control.mark(id, request, "native-sdk-ended"); return;
+    }
     if (isNativeToolScenario(binding.scenario)) {
       assertFixtureModel(ctx.model); control.requireStartupCommands(id);
       const attempts = control.attempts().filter(row => row.sessionId === id); const request = attempts.at(-1)?.admitted;

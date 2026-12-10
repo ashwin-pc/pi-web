@@ -1,3 +1,4 @@
+import { assertTerminateMessages, assertTerminateEntries } from "./scriptedProviderTerminate.js";
 import { isNativeToolScenario, nativeToolNames, nativeToolNewRegistry, nativeToolEnd, nativeToolPlans, nativeToolScenario, nativeToolPath, nativeToolNeedsNew, nativeToolCalls, nativeToolContent, nativeToolInput, assertNativeToolContext, assertNativeToolResult, inspectNativeToolFile, prepareNativeToolFile, type NativeToolKind, type NativeOwnership } from "./scriptedProviderNativeTools.js";
 import { sdkBudgetLimits, assertQuietElapsedPlan, type SdkBudgetProfile } from "./scriptedProviderQuietElapsed.js";
 import { entryRole } from "../../server/session/projection.js";
@@ -8,7 +9,7 @@ import { recommendedAddonTurn, assertRecommendedAddonRegistry, type RecommendedA
 import { assertRecommendedAddonContributions, assertRecommendedAddonHistory, assertRecommendedAddonTree } from "./recommendedAddonsRuntime.js";
 import { githubReferenceBootstrap, assertGithubDescriptor, assertGithubUser, githubReferencePlan } from "./scriptedProviderGithubReference.js";
 import { assertRecoveryHeader, assertRecoveryPreset, assertRecoverySnapshot, assertRecoveryAssistant, recoveryNodeMessage, captureVisualRecovery } from "./scriptedProviderVisualRecovery.js";
-import { withNativeSessionSource, parseNativeSessionJsonl } from "./scriptedProviderNativeSource.js";
+import { withNativeSessionSource, parseNativeSessionJsonl, assertNativeFreshHeader } from "./scriptedProviderNativeSource.js";
 import { retrySnapshot, sdkRetrySettings, retryErrorPlan, assertRetryAssistant, type SdkRuntimePreset } from "./scriptedProviderRetry.js";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { isGalleryScenario, galleryContextReply, assertGalleryAssistant, type GalleryScenario } from "./scriptedProviderGallery.js";
@@ -1011,6 +1012,30 @@ export class ScriptedProviderHostApp {
     return this.prepare(id, scenario, role);
   }
   /** Independently bind the sole startup SDK receipt, never a session-list/default guess. */
+  async terminateFixtureDrain(binding: Binding): Promise<void> {
+    if (binding.scenario !== "incompleteTerminate" || binding.role !== "current") throw new Error("Terminate proof binding refused");
+    await this.control.waitMarker(binding.sessionId, 2, "native-sdk-ended");
+    const state = await this.idle(binding.sessionId, true); await this.preflight(binding);
+    const attempts = this.control.attempts(); const queue = record(state.queue); const id = binding.sessionId;
+    if (this.owned.size !== 1 || this.control.loadedSessions().length !== 1 || attempts.length !== 2
+      || attempts.some((item, index) => item.sessionId !== id || item.admitted !== index + 1 || item.outcome !== "done")
+      || !Array.isArray(queue.steering) || queue.steering.length || !Array.isArray(queue.followUp) || queue.followUp.length
+      || !this.control.has(id, 1, "input") || this.control.has(id, 2, "input") || !this.control.has(id, 2, "tool-result")
+      || [1, 2].some(n => !this.control.has(id, n, "context") || !this.control.has(id, n, "native-sdk-ended") || this.control.has(id, n, "error") || this.control.has(id, n, "aborted"))) throw new Error("Terminate callback/queue closure refused");
+    const identity = { provider: PROVIDER, model: MODEL, api: API, name: binding.name };
+    const history = rows((await this.messages(id)).messages);
+    history.filter(item => item.role === "system").forEach(item => assertImageArtifactSystem(item.raw));
+    assertTerminateMessages(history.map(item => item.raw), id, "complete", identity);
+    if (state.sessionId !== id || state.cwd !== join(this.root, "workspace") || typeof state.sessionFile !== "string"
+      || record(state.stats).conversationMessages !== history.length) throw new Error("Terminate persisted owner refused");
+    withNativeSessionSource({ root: this.roleRoot, path: state.sessionFile }, source => {
+      const entries = parseNativeSessionJsonl(source.bytes);
+      assertNativeFreshHeader(entries[0], id, String(state.cwd));
+      assertTerminateEntries(entries.slice(1), id, "complete", identity);
+      const native = entries.slice(1).map(record).filter(item => item.type === "message").map(item => item.message);
+      if (JSON.stringify(native) !== JSON.stringify(history.map(item => item.raw))) throw new Error("Terminate native/projected history disagrees");
+    });
+  }
   async prepareInitial(scenario: Scenario, role?: RoleName): Promise<Binding> {
     if (this.budget.profile === "quietElapsed" && (scenario !== "quietRuntime" || role !== "current")) throw new Error("Quiet elapsed only permits its original current startup");
     assertRecoveryPreset(scenario, this.runtimePreset);

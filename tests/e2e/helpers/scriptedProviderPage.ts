@@ -333,6 +333,35 @@ export class ScriptedProviderPage {
       },
     };
   }
+  static async prepareTerminateFixture(app: ScriptedProviderHostApp, page: Page): Promise<{ target: string; drainAndVerify(): Promise<void> }> {
+    let manualCount = 0; let failed = false; const responses: Response[] = [];
+    const owner = await this.openWith(app, page, "reset-only", async () => {
+      const binding = await app.prepareInitial("incompleteTerminate", "current");
+      return { binding, beforeNavigate: async () => {
+        page.on("request", request => {
+          const url = new URL(request.url()); if (url.pathname !== "/api/session/retry") return;
+          try {
+            const body = record(request.postDataJSON()); manualCount++;
+            if (manualCount !== 1 || request.method() !== "POST" || url.origin !== app.listenerReceipt.origin || url.search || url.hash
+              || Object.keys(body).join(",") !== "sessionId" || body.sessionId !== binding.sessionId) throw new Error("Terminate manual request refused");
+          } catch { failed = true; }
+        });
+        page.on("response", response => {
+          if (new URL(response.url()).pathname !== "/api/session/retry") return;
+          if (responses.length) failed = true; else responses.push(response);
+        });
+        page.on("requestfailed", request => { if (new URL(request.url()).pathname === "/api/session/retry") failed = true; });
+      } };
+    }, false);
+    const target = new URL("/", app.listenerReceipt.origin); target.searchParams.set("sessionId", owner.binding.sessionId);
+    return { target: target.href, drainAndVerify: async () => {
+      await app.terminateFixtureDrain(owner.binding); // Only AFTER all original UI oracles.
+      if (failed || owner.failures.length || manualCount !== 1 || responses.length !== 1) throw new Error("Terminate browser lifecycle refused");
+      const response = responses[0]!; const body = record(await response.json());
+      if (response.status() !== 202 || body.ok !== true) throw new Error("Terminate public Continue response refused");
+      if (failed || owner.failures.length || manualCount !== 1 || responses.length !== 1) throw new Error("Terminate browser observation changed");
+    } };
+  }
   static async openRetryErrors(app: ScriptedProviderHostApp, page: Page): Promise<{ owner: ScriptedProviderPage; binding: Binding; drainAndVerify(): Promise<void> }> {
     const observed: RetryWire[] = []; const responses: Response[] = []; let failed = false; let manualCount = 0;
     const push = (row: RetryWire) => { if (observed.length >= 16) failed = true; else observed.push(row); };
