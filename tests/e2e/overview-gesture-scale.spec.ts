@@ -55,11 +55,14 @@ test("opposite-first fractional wheel stays native through matching-direction re
 });
 test("real fractional wheel is owned from first event through one-action surface handoff",async({page,context})=>{
  const cdp=await context.newCDPSession(page);const before=await metrics(page);
+ // Keep the logical burst clock deterministic while retaining trusted CDP
+ // wheel events. Slow protocol round trips must not invent a quiet gap.
+ await page.evaluate(()=>{const clock={now:performance.now()};(window as unknown as {wheelClock:typeof clock}).wheelClock=clock;performance.now=()=>clock.now;});
  await wheel(page,cdp,"#messages",2.5);expect(await metrics(page)).toEqual(before);
  expect(await page.evaluate(()=>(window as unknown as {gestureSamples:{prevented:boolean}[]}).gestureSamples[0].prevented)).toBe(true);
  await wheel(page,cdp,"#messages",2.5,31);await expect(page.locator(".sessionLaneDrawer")).toBeVisible();expect(await metrics(page)).toEqual(before);
  await wheel(page,cdp,".sessionLaneDrawerBody",-2.5,32);await expect(page.locator(".sessionLaneDrawer")).toBeVisible();expect(await metrics(page)).toEqual(before);
- await page.waitForTimeout(260);await wheel(page,cdp,".sessionLaneDrawerBody",-2.5,32);await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);expect(await metrics(page)).toEqual(before);await cdp.detach();
+ await page.evaluate(()=>{(window as unknown as {wheelClock:{now:number}}).wheelClock.now+=260;});await wheel(page,cdp,".sessionLaneDrawerBody",-2.5,32);await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);expect(await metrics(page)).toEqual(before);await cdp.detach();
 });
 test("outside/excluded first wheel cannot be adopted after moving into an app surface",async({page,context})=>{
  const cdp=await context.newCDPSession(page);await wheel(page,cdp,".sessionOverviewButton",2.5);await wheel(page,cdp,"#messages",2.5,40);await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
