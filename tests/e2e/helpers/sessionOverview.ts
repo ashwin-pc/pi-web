@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-/** Secondary controls are always visible on desktop and disclosed on phones. */
+/** Secondary controls use the same disclosure at every viewport. */
 export async function showOverviewOptions(page: Page) {
   const options = page.getByRole("button", { name: "Options", exact: true, includeHidden: true });
   await expect(options).toBeAttached();

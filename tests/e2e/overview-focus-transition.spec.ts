@@ -198,20 +198,19 @@ test("the first real mouse click reaches geometrically stable incoming controls 
   await page.evaluate(() => {
     const state = window as typeof window & { clickBounds: Array<{ x: number; y: number; width: number; height: number }> }; state.clickBounds = [];
     for (const kind of ["pointerdown", "pointerup"]) for (const capture of [true, false]) document.addEventListener(kind, () => {
-      const button = document.querySelector(innerWidth <= 600 ? '.sessionOverviewOptionsToggle' : '[aria-label="Show read"]'); if (!button) return;
+      const button = document.querySelector('.sessionOverviewOptionsToggle'); if (!button) return;
       const r = button.getBoundingClientRect(); state.clickBounds.push({ x: r.x, y: r.y, width: r.width, height: r.height });
     }, capture);
   });
   await open(page);
-  const mobile = page.viewportSize()!.width <= 600;
-  const read = page.getByRole("button", { name: mobile ? "Options" : "Show read", exact: true });
+  const read = page.getByRole("button", { name: "Options", exact: true });
   const controlsBox = (await read.boundingBox())!;
   await expect(page.locator("html")).toHaveClass(/overviewFocusTransition/);
   await page.mouse.click(controlsBox.x + controlsBox.width / 2, controlsBox.y + controlsBox.height / 2);
-  await expect(read).toHaveAttribute(mobile ? "aria-expanded" : "aria-pressed", "true");
+  await expect(read).toHaveAttribute("aria-expanded", "true");
   const clickBounds = await page.evaluate(() => (window as typeof window & { clickBounds: Array<{ x: number; y: number; width: number; height: number }> }).clickBounds);
   expect(clickBounds).toHaveLength(4); for (const bounds of clickBounds) expect(bounds).toEqual(controlsBox);
-  if (mobile) await page.getByRole("button", { name: "Show read", exact: true }).click();
+  await page.getByRole("button", { name: "Show read", exact: true }).click();
   await page.keyboard.press("Escape"); await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
   await open(page);
   const card = page.locator('.sessionLaneDrawerCard[data-session-id="mock-older"] .sessionLaneDrawerItem');
