@@ -2130,8 +2130,11 @@ export class ScriptedProviderHostApp {
     const prepared = this.nativeToolPreparation; if (!prepared || prepared.root.sessionId !== root.sessionId || !this.rootMatches()) throw new Error("Native ownership unavailable");
     const { kind } = prepared; const current = this.nativeToolCurrent(root); const scenario = nativeToolScenario(kind); const count = nativeToolPlans[scenario].requests;
     if (nativeToolNeedsNew(kind) && prepared.joined !== current.sessionId) throw new Error("Native public New was not independently joined");
+    // The visual read intentionally runs for 15s; let the existing SDK-settlement owner finish first.
+    // Each kind still invokes idle once; the same marker waiter keeps its unchanged 15s cap.
+    const settled = kind === "visualTool" ? await this.idle(current.sessionId, true) : undefined;
     if (kind !== "activity") await this.control.waitMarker(current.sessionId, count, "done");
-    const state = await this.idle(current.sessionId, true); await this.preflight(current);
+    const state = settled ?? await this.idle(current.sessionId, true); await this.preflight(current);
     const queue = record(state.queue); if (!Array.isArray(queue.steering) || queue.steering.length || !Array.isArray(queue.followUp) || queue.followUp.length) throw new Error("Native final queues not empty");
     const globalAttempts = this.control.attempts(); const olderSeed = kind === "activity" ? prepared.older : undefined;
     if (kind === "activity" && !olderSeed) throw new Error("Native activity exact older setup role missing");

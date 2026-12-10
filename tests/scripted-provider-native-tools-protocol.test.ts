@@ -1,5 +1,6 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
+import { ScriptedProviderHostApp } from "./fixtures/scriptedProviderHostApp.js";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -187,4 +188,70 @@ describe("native tools finite protocol policy (rootless)", () => {
     expect(() => assertNativeNew({ ...plan, scenario: "nativeTool" }, root, created)).toThrow();
     expect(Object.values(nativeToolPlans).filter(plan => nativeToolNeedsNew(plan.kind))).toHaveLength(3);
   });
+});
+
+// Rootless workflow-order tests invoke the actual drain method but deliberately
+// stop at preflight: these stubs are NOT SDK sessions, histories or proof receipts.
+describe("native visual completion ownership order", () => {
+  function deferred<T>() {
+    let resolve!: (value: T | PromiseLike<T>) => void;
+    let reject!: (reason: Error) => void;
+    const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+    return { promise, resolve, reject };
+  }
+  function collector(kind: typeof nativeToolPlans[keyof typeof nativeToolPlans]["kind"]) {
+    const root = { sessionId: id } as Parameters<ScriptedProviderHostApp["nativeToolDrain"]>[0];
+    const order: string[] = [];
+    const idle = deferred<Record<string, unknown>>(); const marker = deferred<void>();
+    const idleStarted = deferred<void>(); const markerStarted = deferred<void>();
+    const checkpoint = new Error("intentional stop before private/native proof");
+    const control = { waitMarker: vi.fn(async () => { order.push("marker"); markerStarted.resolve(undefined); await marker.promise; }) };
+    const host = {
+      nativeToolPreparation: { root, kind, joined: id }, rootMatches: () => true,
+      nativeToolCurrent: () => root, control,
+      idle: vi.fn(async () => { order.push("idle"); idleStarted.resolve(undefined); return idle.promise; }),
+      preflight: vi.fn(async () => { order.push("preflight"); throw checkpoint; }),
+    };
+    const run = () => ScriptedProviderHostApp.prototype.nativeToolDrain.call(host as unknown as ScriptedProviderHostApp, root);
+    return { root, order, idle, marker, idleStarted, markerStarted, host, control, checkpoint, run };
+  }
+  it("awaits visualTool settlement before the unchanged done4 waiter and proof preflight", async () => {
+    const h = collector("visualTool"); const result = h.run().catch(error => error);
+    expect(h.order).toEqual(["idle"]); expect(h.control.waitMarker).not.toHaveBeenCalled();
+    h.idle.resolve({}); await h.markerStarted.promise;
+    expect(h.order).toEqual(["idle", "marker"]);
+    expect(h.host.idle).toHaveBeenCalledExactlyOnceWith(id, true);
+    expect(h.control.waitMarker).toHaveBeenCalledExactlyOnceWith(id, 4, "done");
+    expect(h.host.preflight).not.toHaveBeenCalled();
+    h.marker.resolve(undefined);
+    expect(await result).toBe(h.checkpoint);
+    expect(h.order).toEqual(["idle", "marker", "preflight"]);
+    expect(h.host.preflight).toHaveBeenCalledExactlyOnceWith(h.root);
+  });
+  it("propagates visualTool settlement failure without entering the marker/proof phases", async () => {
+    const h = collector("visualTool"); const failure = new Error("settlement failed");
+    const result = h.run().catch(error => error); h.idle.reject(failure);
+    expect(await result).toBe(failure);
+    expect(h.order).toEqual(["idle"]); expect(h.control.waitMarker).not.toHaveBeenCalled();
+    expect(h.host.preflight).not.toHaveBeenCalled();
+  });
+  it("preserves marker refusal after settlement instead of treating idle as proof", async () => {
+    const h = collector("visualTool"); const failure = new Error("marker failed");
+    const result = h.run().catch(error => error); h.idle.resolve({}); await h.markerStarted.promise;
+    h.marker.reject(failure); expect(await result).toBe(failure);
+    expect(h.order).toEqual(["idle", "marker"]); expect(h.host.preflight).not.toHaveBeenCalled();
+  });
+  it.each(Object.values(nativeToolPlans).filter(plan => plan.kind !== "visualTool"))(
+    "preserves the existing $kind collection order and callback ordinal", async plan => {
+      const h = collector(plan.kind); const result = h.run().catch(error => error);
+      expect(h.order).toEqual(plan.kind === "activity" ? ["idle"] : ["marker"]);
+      if (plan.kind !== "activity") h.marker.resolve(undefined);
+      await h.idleStarted.promise;
+      expect(h.host.idle).toHaveBeenCalledExactlyOnceWith(id, true);
+      if (plan.kind === "activity") expect(h.control.waitMarker).not.toHaveBeenCalled();
+      else expect(h.control.waitMarker).toHaveBeenCalledExactlyOnceWith(id, plan.requests, "done");
+      h.idle.resolve({}); expect(await result).toBe(h.checkpoint);
+      expect(h.order).toEqual(plan.kind === "activity" ? ["idle", "preflight"] : ["marker", "idle", "preflight"]);
+    },
+  );
 });

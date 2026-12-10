@@ -108,6 +108,7 @@
     "e2e/sdk-recommended-addons-bindings.spec.ts",
     "e2e/sdk-website-story-bindings.spec.ts",
     "e2e/sdk-native-tools-bindings.spec.ts",
+    "e2e/sdk-native-tool-visual-bindings.spec.ts",
     "e2e/sdk-native-activity-video-bindings.spec.ts",
     "e2e/sdk-minimal-bindings.spec.ts",
     "e2e/sdk-attachment-bindings.spec.ts",
