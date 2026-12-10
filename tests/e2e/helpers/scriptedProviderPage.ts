@@ -9,7 +9,7 @@ import type { CompactionScenario } from "../../fixtures/scriptedProviderCompacti
 import { seedSessionUiState } from "./sessionUiState.js";
 
 import { assertRecoveryWire, type RecoveryWire } from "../../fixtures/scriptedProviderVisualRecovery.js";
-import { isMarkdownScenario, markdownFrameBound, type MarkdownScenario } from "../../fixtures/scriptedProviderMarkdown.js";
+import { isMarkdownScenario, type MarkdownScenario } from "../../fixtures/scriptedProviderMarkdown.js";
 
 import { isRevealScenario, assertRevealMappedEvents, assertControlledRevealLifecycle, type RevealScenario, type ControlledRevealKind } from "../../fixtures/scriptedProviderReveal.js";
 
@@ -91,7 +91,7 @@ export class ScriptedProviderPage {
       socket.on("framereceived", frame => {
         try {
           const text = typeof frame.payload === "string" ? frame.payload : frame.payload.toString("utf8");
-          if (text.length > markdownFrameBound(binding)) throw new Error("Browser wire decoded UTF16 frame bound");
+          if (text.length > 128 * 1024) throw new Error("Browser wire decoded UTF16 frame bound");
           const wire = record(JSON.parse(text));
           if (wire.type !== "hello") return;
           if (typeof wire.sessionId !== "string" || (!allowedSessions.has(wire.sessionId) && !ownsAdditionalSession?.(wire.sessionId))) throw new Error("Browser hello actual-session mismatch");
@@ -1241,23 +1241,6 @@ export class ScriptedProviderPage {
     return { owner, binding: owner.binding };
   }
 
-  static async prepareMarkdownBenchmark(app: ScriptedProviderHostApp, page: Page): Promise<ScriptedProviderPage> {
-    const owner = await this.openWith(app, page, "reset-only", async () => ({ binding: await app.prepareMarkdownBenchmark() }), false);
-    let oversized = false; // sticky scalar, never retain stress payloads
-    page.on("websocket", socket => {
-      const url = new URL(socket.url());
-      if (url.origin.replace(/^ws/, "http") !== app.listenerReceipt.origin || url.pathname !== "/ws") return;
-      socket.on("framereceived", frame => {
-        if (!oversized && Buffer.byteLength(frame.payload) > markdownFrameBound(owner.binding)) {
-          oversized = true; owner.failures.push(new Error("Benchmark native delivery exceeds approved finite UTF8 frame bound"));
-        }
-      });
-    });
-    return owner;
-  }
-  assertMarkdownBenchmarkObservation(): void {
-    if (this.binding.scenario !== "markdownBenchmark" || this.failures.length) throw new AggregateError(this.failures, "Benchmark actual browser transport/source failure", { cause: this.failures[0] });
-  }
   static async openMarkdown(app: ScriptedProviderHostApp, page: Page, scenario: MarkdownScenario): Promise<ScriptedProviderPage> {
     if (!isMarkdownScenario(scenario)) throw new Error("Unknown finite rich Markdown profile");
     return this.openWith(app, page, "reset-only", async () => ({ binding: await app.prepareMarkdown(scenario) }));

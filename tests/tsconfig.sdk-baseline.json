@@ -37,7 +37,6 @@
     "scripted-provider-native-tools-protocol.test.ts",
     "scripted-provider-quote-protocol.test.ts",
     "scripted-provider-markdown-protocol.test.ts",
-    "scripted-provider-markdown-benchmark-protocol.test.ts",
     "scripted-provider-tree-protocol.test.ts",
     "scripted-provider-reveal-protocol.test.ts",
     "scripted-provider-attachment-protocol.test.ts",

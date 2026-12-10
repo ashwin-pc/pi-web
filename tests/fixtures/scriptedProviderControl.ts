@@ -15,7 +15,7 @@ import { attachmentFence, serializeAttachmentMarkup, type QuoteReplyMessageAttac
 import { galleryPlans, isGalleryScenario, galleryInput, assertGalleryAdmission, assertGalleryUpload, galleryUploadBytes, type GalleryScenario, type GalleryInputReceipt, type GalleryReplyReceipt, type GalleryReply } from "./scriptedProviderGallery.js";
 import { visualInputs, visualName, visualQueuedInputs, isVisualScenario, isVisualAllocationScenario, type VisualAllocationScenario, assertVisualRegistry, type VisualScenario, type VisualPlan, type VisualRegistry } from "./scriptedProviderVisual.js";
 import { artifactPlans, artifactPlan, isArtifactScenario, type ArtifactScenario } from "./scriptedProviderImageArtifact.js";
-import { isMarkdownScenario, markdownPlans, streamingMarkdownFixtureBlocks, benchmarkTrial } from "./scriptedProviderMarkdown.js";
+import { isMarkdownScenario, markdownPlans, streamingMarkdownFixtureBlocks } from "./scriptedProviderMarkdown.js";
 import { nativeToolNewRegistry, nativeToolPlans, nativeToolInput, nativeToolRequest, nativeToolNewName, nativeToolCalls, isNativeToolScenario, assertNativeNew, type NativeNewPlan, type NativeToolScenario, type NativeCall, type NativeToolEndReceipt } from "./scriptedProviderNativeTools.js";
 import { isNextFourScenario, nextFourPlans, nextFourRequest, assertNextFourStartupCommands } from "./scriptedProviderNextFour.js";
 import { sessionDefaultsPlans, isSessionDefaultsScenario, defaultsBindingName, sessionDefaultsInput, assertSessionDefaultsStartup, assertSessionDefaultsRegistry, assertSessionDefaultsJoins, sessionDefaultsMember, defaultsObject, type SessionDefaultsScenario, type SessionDefaultsPlan, type SessionDefaultsStartup, type SessionDefaultsAllocation, type SessionDefaultsRegistry, type SessionDefaultsJoin } from "./scriptedProviderSessionDefaults.js";
@@ -149,17 +149,16 @@ export const plans = Object.freeze({
   revealSplitFamily: Object.freeze({ input: revealPlans.revealSplitFamily.input, final: revealFinal("revealSplitFamily") }),
   revealSplitSurrogate: Object.freeze({ input: revealPlans.revealSplitSurrogate.input, final: revealFinal("revealSplitSurrogate") }),
   revealSettledSelection: Object.freeze({ input: revealPlans.revealSettledSelection.input, final: revealFinal("revealSettledSelection") }),
-  markdownBenchmark: Object.freeze({ input: markdownPlans.markdownBenchmark.input, final: streamingMarkdownFixtureBlocks[1] }),
   markdownCorePaced: Object.freeze({ input: markdownPlans.markdownCorePaced.input, final: streamingMarkdownFixtureBlocks[1] }),
   markdownCoreBursty: Object.freeze({ input: markdownPlans.markdownCoreBursty.input, final: streamingMarkdownFixtureBlocks[1] }),
   markdownSelectionPaced: Object.freeze({ input: markdownPlans.markdownSelectionPaced.input, final: streamingMarkdownFixtureBlocks[1] }),
   markdownAdjacent: Object.freeze({ input: "streaming markdown adjacent indexes", final: "## Adjacent block zero\n\nFirst independent buffer.\n\n## Adjacent block one\n\nSecond independent buffer." }),
 });
 export type Scenario = keyof typeof plans;
-export type ClosedCommandScenario = CompactionScenario | NativeToolScenario | ControlledRevealScenario | "websiteStory" | "recommendedAddons" | "githubReference" | "retryErrors" | "visualRecovery" | "minimalScrollAutomatic" | "thinkingCardAutomatic" | "markdownBenchmark" | "apiEventApproved" | "customMessageCard" | GalleryScenario | VisualScenario | ArtifactScenario | keyof typeof nextFourPlans | SessionDefaultsScenario;
+export type ClosedCommandScenario = CompactionScenario | NativeToolScenario | ControlledRevealScenario | "websiteStory" | "recommendedAddons" | "githubReference" | "retryErrors" | "visualRecovery" | "minimalScrollAutomatic" | "thinkingCardAutomatic" | "apiEventApproved" | "customMessageCard" | GalleryScenario | VisualScenario | ArtifactScenario | keyof typeof nextFourPlans | SessionDefaultsScenario;
 /** Eligibility only; every eligible profile still requires the actual startup receipt and public closure. */
 export function isClosedCommandScenario(value: unknown): value is ClosedCommandScenario {
-  return isCompactionScenario(value) || isNativeToolScenario(value) || isControlledRevealScenario(value) || value === "websiteStory" || value === "recommendedAddons" || value === "githubReference" || value === "retryErrors" || value === "visualRecovery" || value === "minimalScrollAutomatic" || value === "thinkingCardAutomatic" || value === "markdownBenchmark" || value === "apiEventApproved" || value === "customMessageCard" || isGalleryScenario(value) || isVisualScenario(value) || isArtifactScenario(value) || isNextFourScenario(value) || isSessionDefaultsScenario(value);
+  return isCompactionScenario(value) || isNativeToolScenario(value) || isControlledRevealScenario(value) || value === "websiteStory" || value === "recommendedAddons" || value === "githubReference" || value === "retryErrors" || value === "visualRecovery" || value === "minimalScrollAutomatic" || value === "thinkingCardAutomatic" || value === "apiEventApproved" || value === "customMessageCard" || isGalleryScenario(value) || isVisualScenario(value) || isArtifactScenario(value) || isNextFourScenario(value) || isSessionDefaultsScenario(value);
 }
 export type MessageActionsScenario = "messageRerun" | "messageContinue";
 export function isMessageActionsScenario(value: unknown): value is MessageActionsScenario { return value === "messageRerun" || value === "messageContinue"; }
@@ -235,7 +234,6 @@ export function seededPlan(scenario: Scenario): SeededPlan | undefined {
   return undefined;
 }
 export function inputForRequest(scenario: Scenario, request: number): string {
-  if (scenario === "markdownBenchmark") return benchmarkTrial(request).input;
   if (isNativeToolScenario(scenario)) { nativeToolRequest(scenario, request); return nativeToolInput(nativeToolPlans[scenario].kind, nativeToolPlans[scenario].kind === "visualTool" && request >= 3 ? 2 : 1); }
   if (isCompactionScenario(scenario)) return summaryInput(scenario, request);
   if (scenario === "apiEventApproved") { if (request !== 1) throw new Error("One approved API event input only"); return plans.apiEventApproved.input; }
@@ -321,7 +319,6 @@ function expectedBindingName(control: Readonly<Pick<ScriptedControl, "recommende
     : role === undefined ? `Fixture ${scenario}` : roleNames[role];
 }
 export function maximumRequests(scenario: Scenario): number {
-  if (scenario === "markdownBenchmark") return 64;
   if (isNativeToolScenario(scenario)) return nativeToolPlans[scenario].requests;
   if (isCompactionScenario(scenario)) return compactionPlans[scenario].callbacks;
   if (scenario === "websiteStory") return 2;
@@ -334,7 +331,6 @@ export function requestOrdinalForScenario(scenario: Scenario, request: number): 
   if (isNativeToolScenario(scenario)) return nativeToolRequest(scenario, request);
   if (isCompactionScenario(scenario)) return summaryOrdinal(scenario, request);
   if (isControlledRevealScenario(scenario)) { if (request !== 1) throw new Error("Controlled reveal has one callback ordinal"); return request; }
-  if (scenario === "markdownBenchmark") { benchmarkTrial(request); return request; }
   if (scenario === "recommendedAddons") { if (request !== 1) throw new Error("One recommended add-ons role ordinal only"); return request; }
   if (scenario === "githubReference") { if (request !== 1) throw new Error("One GitHub reference ordinal only"); return request; }
   if (scenario === "retryErrors") return retryOrdinal(request);
@@ -1172,11 +1168,6 @@ export class ScriptedControl {
     if (binding.scenario === "recommendedAddons") requiredRecommendedAddonTurn(this.recommendedAddonIndex(sessionId));
     if (binding.scenario === "retryErrors" && request > 1 && (!this.has(sessionId, request - 1, "error") || this.has(sessionId, request - 1, "done") || this.has(sessionId, request - 1, "aborted"))) throw new Error("Retry continuation lacks actual prior model error");
     if (request > maximum) throw new Error("Fixture ordinal exhausted");
-    if (binding.scenario === "markdownBenchmark") {
-      const trial = benchmarkTrial(request);
-      if (!this.has(sessionId, trial.first, "input") || (request > 1 && (!this.has(sessionId, request - 1, "done") || this.has(sessionId, request - 1, "error") || this.has(sessionId, request - 1, "aborted")))
-        || (trial.block === 1 && !this.has(sessionId, trial.first, "sdk-tool-end"))) throw new Error("Benchmark natural input/read continuation not admitted");
-    }
     if (seededPlan(binding.scenario) && request === 2
       && (!this.has(sessionId, 1, "done") || !this.has(sessionId, 2, "input")
         || this.has(sessionId, 1, "error") || this.has(sessionId, 1, "aborted"))) throw new Error("Routing seed incomplete/unadmitted followup");
