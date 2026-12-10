@@ -17,7 +17,7 @@ import { galleryPlans, isGalleryScenario, galleryInput, assertGalleryAdmission, 
 import { visualInputs, visualName, visualQueuedInputs, isVisualScenario, isVisualAllocationScenario, type VisualAllocationScenario, assertVisualRegistry, type VisualScenario, type VisualPlan, type VisualRegistry } from "./scriptedProviderVisual.js";
 import { artifactPlans, artifactPlan, isArtifactScenario, type ArtifactScenario } from "./scriptedProviderImageArtifact.js";
 import { isMarkdownScenario, markdownPlans, streamingMarkdownFixtureBlocks } from "./scriptedProviderMarkdown.js";
-import { nativeToolNewRegistry, nativeToolPlans, nativeToolInput, nativeToolRequest, nativeToolNewName, nativeToolCalls, isNativeToolScenario, assertNativeNew, type NativeNewPlan, type NativeToolScenario, type NativeCall, type NativeToolEndReceipt } from "./scriptedProviderNativeTools.js";
+import { nativeToolNewRegistry, nativeToolPlans, nativeToolInput, nativeToolRequest, nativeToolNewName, nativeToolCalls, isNativeToolScenario, assertNativeNew, type NativeNewPlan, type NativeToolScenario, type NativeToolKind, type NativeCall, type NativeToolEndReceipt } from "./scriptedProviderNativeTools.js";
 import { isNextFourScenario, nextFourPlans, nextFourRequest, assertNextFourStartupCommands } from "./scriptedProviderNextFour.js";
 import { sessionDefaultsPlans, isSessionDefaultsScenario, defaultsBindingName, sessionDefaultsInput, assertSessionDefaultsStartup, assertSessionDefaultsRegistry, assertSessionDefaultsJoins, sessionDefaultsMember, defaultsObject, type SessionDefaultsScenario, type SessionDefaultsPlan, type SessionDefaultsStartup, type SessionDefaultsAllocation, type SessionDefaultsRegistry, type SessionDefaultsJoin } from "./scriptedProviderSessionDefaults.js";
 
@@ -67,12 +67,22 @@ export const syntheticProviderMetadata = Object.freeze({
     input: Object.freeze<Array<"text" | "image">>(["text"]), contextWindow: 200_000, maxTokens: 1024,
     cost: Object.freeze({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }) }),
 });
+/** Presentation only: actual finite provider/model/API identity remains unchanged. */
+export function scriptedProviderPresentation(kind?: NativeToolKind) {
+  const visual = kind === "hero" || kind === "diffReview";
+  return Object.freeze({
+    modelName: visual ? "Mock Model" : syntheticProviderMetadata.model.name,
+    reasoning: visual ? true : syntheticProviderMetadata.model.reasoning,
+    thinkingLevel: visual ? "medium" as const : "off" as const,
+  });
+}
 /** Fresh mutable SDK/config values, both derived from the same immutable finite metadata. */
-export function scriptedProviderMetadataConfig() {
+export function scriptedProviderMetadataConfig(kind?: NativeToolKind) {
   const value = syntheticProviderMetadata;
+  const presentation = scriptedProviderPresentation(kind);
   const cost: { input: number; output: number; cacheRead: number; cacheWrite: number } = { ...value.model.cost };
   return { name: value.name, api: value.api, baseUrl: value.baseUrl, apiKey: value.apiKey,
-    models: [{ ...value.model, input: [...value.model.input], cost }] };
+    models: [{ ...value.model, name: presentation.modelName, reasoning: presentation.reasoning, input: [...value.model.input], cost }] };
 }
 export function scriptedModelsConfig() { return { providers: { [syntheticProviderMetadata.provider]: scriptedProviderMetadataConfig() } }; }
 export const providerTreeError = 'Codex error: {"type":"error","error":{"type":"usage_limit_reached","message":"The usage limit has been reached","resets_in_seconds":120},"status_code":429}';

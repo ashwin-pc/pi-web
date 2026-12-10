@@ -1,7 +1,7 @@
 import { terminatePlan, terminateEchoResult, assertTerminateMessages, assertTerminateEntries } from "./scriptedProviderTerminate.js";
 import { assertQuietElapsedPlan, assertQuietContext } from "./scriptedProviderQuietElapsed.js";
 import { inspectCompactToolFile } from "./scriptedProviderCompactTool.js";
-import { nativeToolNewRegistry, isNativeToolScenario, nativeToolPlans, nativeToolNames, nativeToolCalls, nativeToolContent, nativeToolInput, nativeToolNeedsNew, nativeToolNewName, nativeToolDelay, assertNativeToolLoadout, assertNativeToolCall, assertNativeToolResult, assertNativeToolContext, inspectNativeToolFile } from "./scriptedProviderNativeTools.js";
+import { nativeToolNewRegistry, isNativeToolScenario, nativeToolPlans, nativeToolNames, nativeToolCalls, nativeToolContent, nativeToolInput, nativeToolNeedsNew, nativeToolNewName, nativeToolDelay, assertNativeToolLoadout, assertNativeToolCall, assertNativeToolResult, assertNativeToolContext, inspectNativeToolFile, type NativeToolKind } from "./scriptedProviderNativeTools.js";
 import { compactionPlans, isCompactionScenario, isSummaryCallback, summaryOutput, summaryInput, summaryReadIndexes, summaryReadPath, summaryReadCallId, summaryReadIndex, summaryReadMarker, assertSummaryReadCall, assertSummaryReadResult, assertSummarySeedOwner, inspectSummaryFiles, captureSummaryProof, matchesSummaryContext, assertSummaryRoutingHistory, assertSummaryAgentContext, fixtureEstimatedUsage, branchRetryFailure } from "./scriptedProviderCompaction.js";
 import { websiteStoryPlan, registerWebsiteStoryUi } from "./scriptedProviderWebsiteStory.js";
 import { websiteStoryBootstrap, websiteStoryStartups, websiteOutput, websiteNames, websiteCalls, websiteToolMarker, assertWebsiteTools, assertWebsiteCall, assertWebsiteResult, assertWebsiteContext, inspectWebsiteFiles } from "./scriptedProviderWebsiteStoryRuntime.js";
@@ -16,7 +16,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAssistantMessageEventStream, getCurrentTools, Type, type AssistantMessage, type Model, type Api, type TranscriptContext, type SimpleStreamOptions, type ToolCall } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI, type ExtensionContext, type InputEvent, type InputEventResult, type ProviderConfig } from "@earendil-works/pi-coding-agent";
-import { API, MODEL, PROVIDER, TOOLS, scriptedProviderMetadataConfig, ScriptedControl, verifyScriptedControlOwner, checkSignal, plans, seededPlan, inputForRequest, isQueueScenario, isQuoteScenario, quotePlans, adjacentTextParts, streamFollowSeed, providerTreeError, isMessageActionsScenario, sessionKey, nativeInputRefusalMarkers, type NativeInputRefusalMarker, type Scenario, type AttemptReceipt } from "./scriptedProviderControl.js";
+import { API, MODEL, PROVIDER, TOOLS, scriptedProviderMetadataConfig, scriptedProviderPresentation, ScriptedControl, verifyScriptedControlOwner, checkSignal, plans, seededPlan, inputForRequest, isQueueScenario, isQuoteScenario, quotePlans, adjacentTextParts, streamFollowSeed, providerTreeError, isMessageActionsScenario, sessionKey, nativeInputRefusalMarkers, type NativeInputRefusalMarker, type Scenario, type AttemptReceipt } from "./scriptedProviderControl.js";
 
 import { isGalleryScenario, galleryContextReply, galleryReplyText } from "./scriptedProviderGallery.js";
 import { isVisualScenario, visualInputs, visualInitialDelay, assertVisualContext } from "./scriptedProviderVisual.js";
@@ -927,11 +927,13 @@ export function fixtureInputGuard(
   }
 }
 
-export type ScriptedRegistrationAPI = Pick<ExtensionAPI, "registerTool" | "on" | "setActiveTools" | "getActiveTools" | "getSessionName"> & Partial<Pick<ExtensionAPI, "getAllTools" | "getCommands" | "setSessionName">> & {
+export type ScriptedRegistrationAPI = Pick<ExtensionAPI, "registerTool" | "on" | "setActiveTools" | "getActiveTools" | "getSessionName"> & Partial<Pick<ExtensionAPI, "getAllTools" | "getCommands" | "setSessionName" | "setThinkingLevel" | "getThinkingLevel">> & {
   registerProvider(name: string, config: ProviderConfig): void;
 };
 export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: ScriptedControl): void {
-  pi.registerProvider(PROVIDER, { ...scriptedProviderMetadataConfig(), streamSimple: makeScriptedStream(control) });
+  const streamSimple = makeScriptedStream(control);
+  const registerModelProfile = (kind?: NativeToolKind) => pi.registerProvider(PROVIDER, { ...scriptedProviderMetadataConfig(kind), streamSimple });
+  registerModelProfile();
   const parameters = Type.Object({ value: Type.Literal("synthetic") }, { additionalProperties: false });
   pi.registerTool(defineTool({ name: "fixture_echo", label: "Fixture echo", description: "Pure synthetic echo", parameters,
     async execute(toolCallId, args, signal, onUpdate, ctx) {
@@ -964,6 +966,23 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
   // explicitly increase provider contributions from6 to8 (closed guards updated).
   pi.on("before_agent_start", async (event, ctx) => {
     const id = ctx.sessionManager.getSessionId(); const binding = control.binding(id);
+    if (isNativeToolScenario(binding.scenario)) {
+      const kind = nativeToolPlans[binding.scenario].kind;
+      const presentation = scriptedProviderPresentation(kind);
+      if (presentation.thinkingLevel === "medium") {
+        // The existing native input guard has already admitted the actual New owner/CWD/input.
+        if (ctx.cwd !== join(dirname(control.root), "workspace") || ctx.cwd !== ctx.sessionManager.getCwd()
+          || pi.getSessionName() !== binding.name || !control.has(id, 1, "input")) throw new Error("Visual metadata actual input owner refused");
+        if (!pi.setThinkingLevel || !pi.getThinkingLevel) throw new Error("Public visual thinking configuration unavailable");
+        // App creation defaults have finished. Public before_agent_start explicitly supports model selection.
+        registerModelProfile(kind);
+        const registered = ctx.modelRegistry.find(PROVIDER, MODEL);
+        if (registered?.name !== presentation.modelName || registered.reasoning !== presentation.reasoning) throw new Error("Public visual model registration refused");
+        pi.setThinkingLevel(presentation.thinkingLevel);
+        if (pi.getThinkingLevel() !== presentation.thinkingLevel) throw new Error("Actual SDK visual thinking level refused");
+      }
+      return;
+    }
     if (binding.scenario !== "customMessageCard") return;
     assertFixtureModel(ctx.model); assertFixtureTools(pi.getActiveTools()); assertEmptyPublicCommands(pi.getCommands?.());
     if (pi.getSessionName() !== binding.name || ctx.cwd !== join(dirname(control.root), "workspace")) throw new Error("Custom public hook ownership refused");

@@ -1,11 +1,15 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { ScriptedProviderHostApp } from "./fixtures/scriptedProviderHostApp.js";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { observeNativeInputRefusal } from "./fixtures/scripted-model-provider.js";
-import { ScriptedControl, nativeInputRefusalMarkers, type Marker, type NativeInputRefusalMarker, plans, isClosedCommandScenario, inputForRequest, maximumRequests, requestOrdinalForScenario } from "./fixtures/scriptedProviderControl.js";
+import { observeNativeInputRefusal, registerScriptedProvider, type ScriptedRegistrationAPI } from "./fixtures/scripted-model-provider.js";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import * as nativeToolsPolicy from "./fixtures/scriptedProviderNativeTools.js";
+import * as websiteRuntimePolicy from "./fixtures/scriptedProviderWebsiteStoryRuntime.js";
+import * as githubRuntimePolicy from "./fixtures/scriptedProviderGithubReference.js";
+import { scriptedProviderPresentation, scriptedProviderMetadataConfig, scriptedModelsConfig, syntheticProviderMetadata, PROVIDER, MODEL, API, ScriptedControl, nativeInputRefusalMarkers, type Marker, type NativeInputRefusalMarker, plans, isClosedCommandScenario, inputForRequest, maximumRequests, requestOrdinalForScenario } from "./fixtures/scriptedProviderControl.js";
 import { nativeToolPlans, nativeToolPaths, nativeToolScenario, nativeToolInput, nativeToolCalls, nativeToolContent, nativeToolDelay, nativeToolNeedsNew, nativeToolFileModeAllowed, assertNativeToolCall, assertNativeToolLoadout, assertNativeToolContext, assertNativeToolResult, assertNativeNew, nativeReadText, nativeCssBefore, nativeCssAfter, type NativeNewPlan } from "./fixtures/scriptedProviderNativeTools.js";
 import type { SessionDefaultsStartup } from "./fixtures/scriptedProviderSessionDefaults.js";
 import { entryRole } from "../server/session/projection.js";
@@ -257,4 +261,125 @@ describe("native visual completion ownership order", () => {
       expect(h.order).toEqual(plan.kind === "activity" ? ["idle", "preflight"] : ["marker", "idle", "preflight"]);
     },
   );
+});
+
+// Pure metadata policy only; not evidence of actual SDK registration or persistence.
+describe("scoped native visual model presentation", () => {
+  it("selects original Mock Model/reasoning/medium only for Hero and Diff Review", () => {
+    for (const kind of ["hero", "diffReview"] as const) {
+      expect(scriptedProviderPresentation(kind)).toEqual({ modelName: "Mock Model", reasoning: true, thinkingLevel: "medium" });
+      const config = scriptedProviderMetadataConfig(kind);
+      expect(config.api).toBe(API);
+      expect(config.models[0]!.id).toBe(MODEL);
+      expect(config.models[0]!.name).toBe("Mock Model");
+      expect(config.models[0]!.reasoning).toBe(true);
+    }
+  });
+  it("keeps every other native kind and the default models file unchanged", () => {
+    const defaults = scriptedProviderMetadataConfig();
+    expect(scriptedProviderPresentation()).toEqual({ modelName: "Finite synthetic fixture", reasoning: false, thinkingLevel: "off" });
+    for (const { kind } of Object.values(nativeToolPlans)) {
+      if (kind === "hero" || kind === "diffReview") continue;
+      expect(scriptedProviderMetadataConfig(kind)).toEqual(defaults);
+      expect(scriptedProviderPresentation(kind)).toEqual(scriptedProviderPresentation());
+    }
+    expect(scriptedModelsConfig()).toEqual({ providers: { [PROVIDER]: defaults } });
+  });
+  it("retains actual finite identity/nonpresentation fields and fresh mutable config values", () => {
+    const before = JSON.stringify(syntheticProviderMetadata);
+    const defaults = scriptedProviderMetadataConfig();
+    const visual = scriptedProviderMetadataConfig("hero");
+    expect({ ...visual.models[0], name: defaults.models[0]!.name, reasoning: defaults.models[0]!.reasoning }).toEqual(defaults.models[0]);
+    expect({ ...visual, models: defaults.models }).toEqual(defaults);
+    visual.models[0]!.cost.input = 7;
+    visual.models[0]!.input.push("image");
+    expect(scriptedProviderMetadataConfig("hero").models[0]!.cost.input).toBe(0);
+    expect(scriptedProviderMetadataConfig("hero").models[0]!.input).toEqual(["text"]);
+    expect(JSON.stringify(syntheticProviderMetadata)).toBe(before);
+  });
+});
+
+// Registered-hook collaborator tests ONLY: synthetic policy inputs, no SDK session/factory/history or role roots.
+describe("visual metadata registered-hook scope", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+  function harness(scenario: "plain" | "nativeVisualTool" | "nativeHero" | "nativeDiffReview" = "plain") {
+    vi.spyOn(websiteRuntimePolicy, "websiteStoryBootstrap").mockReturnValue(undefined);
+    vi.spyOn(githubRuntimePolicy, "githubReferenceBootstrap").mockReturnValue(undefined);
+    const nativeLookup = vi.spyOn(nativeToolsPolicy, "nativeToolNewRegistry").mockImplementation(() => { throw new Error("Unexpected extra native-plan lookup"); });
+    const binding = { version: 1, nonce: "policy-only", sessionId: id, scenario, name: scenario === "plain" ? "Fixture plain" : scenario === "nativeHero" ? "showcase" : scenario === "nativeDiffReview" ? "edit diff" : "Launch research workspace" };
+    const owner = {
+      root: "/policy-only/role/bindings", binding: vi.fn(() => binding), has: vi.fn(() => true), mark: vi.fn(),
+      recordStartupCommands: vi.fn(), loaded: vi.fn(), recordSessionDefaultsStartup: vi.fn(), recommendedAddonsBootstrap: vi.fn(() => undefined),
+    };
+    type CapturedHandler = (event: unknown, ctx: ExtensionContext) => unknown;
+    const handlers = new Map<string, CapturedHandler>();
+    const baseModel = { ...syntheticProviderMetadata.model, input: [...syntheticProviderMetadata.model.input], cost: { ...syntheticProviderMetadata.model.cost }, provider: PROVIDER, api: API, baseUrl: syntheticProviderMetadata.baseUrl };
+    let latest: { modelName: string; reasoning: boolean } = { modelName: baseModel.name, reasoning: baseModel.reasoning };
+    const find = vi.fn<ExtensionContext["modelRegistry"]["find"]>(() => ({ ...baseModel, name: latest.modelName, reasoning: latest.reasoning }));
+    let thinking: ReturnType<NonNullable<ScriptedRegistrationAPI["getThinkingLevel"]>> = "off";
+    const registerProvider = vi.fn<ScriptedRegistrationAPI["registerProvider"]>((_name, config) => {
+      // Capture the REAL helper's config argument; registry is an inert collaborator, not SDK evidence.
+      const model = config.models?.[0];
+      if (!model || typeof model.name !== "string" || typeof model.reasoning !== "boolean") throw new Error("Policy registration missing model presentation");
+      latest = { modelName: model.name, reasoning: model.reasoning };
+    });
+    const registerTool = vi.fn<ScriptedRegistrationAPI["registerTool"]>();
+    const setThinkingLevel = vi.fn<NonNullable<ScriptedRegistrationAPI["setThinkingLevel"]>>(value => { thinking = value; });
+    const getThinkingLevel = vi.fn<NonNullable<ScriptedRegistrationAPI["getThinkingLevel"]>>(() => thinking);
+    const api: ScriptedRegistrationAPI = {
+      registerProvider, registerTool, on(event, handler) { handlers.set(event, handler as unknown as CapturedHandler); },
+      setActiveTools: vi.fn(), getActiveTools: () => ["fixture_echo", "fixture_fail"], getSessionName: () => binding.name,
+      getCommands: () => [], setThinkingLevel, getThinkingLevel,
+    };
+    const ctx = { cwd: "/policy-only/role/workspace", model: baseModel, modelRegistry: { find },
+      sessionManager: { getSessionId: () => id, getCwd: () => "/policy-only/role/workspace", getSessionFile: () => "/policy-only/role/agent/sessions/policy.jsonl" },
+    } as unknown as ExtensionContext;
+    registerScriptedProvider(api, owner as unknown as ScriptedControl);
+    const invoke = (event: "session_start" | "before_agent_start") => {
+      const handler = handlers.get(event); if (!handler) throw new Error("Actual registered handler missing");
+      return handler({ type: event, reason: "startup", prompt: "policy input" }, ctx);
+    };
+    return { owner, api, ctx, handlers, invoke, nativeLookup, find, registerProvider, registerTool, setThinkingLevel, getThinkingLevel };
+  }
+  it("keeps actual default startup and default/Tool before-agent hooks free of extra lookup or thinking changes", async () => {
+    for (const scenario of ["plain", "nativeVisualTool"] as const) {
+      const h = harness(scenario);
+      h.invoke("session_start");
+      await h.invoke("before_agent_start"); // the registered before-agent handler is genuinely async
+      expect(h.nativeLookup).not.toHaveBeenCalled(); expect(h.find).not.toHaveBeenCalled();
+      expect(h.setThinkingLevel).not.toHaveBeenCalled(); expect(h.getThinkingLevel).not.toHaveBeenCalled();
+      expect(h.registerProvider).toHaveBeenCalledOnce(); expect(h.registerTool).toHaveBeenCalledTimes(2);
+      expect(h.handlers.size).toBe(8); expect(h.owner.recordSessionDefaultsStartup).toHaveBeenCalledOnce();
+      vi.restoreAllMocks();
+    }
+  });
+  it.each(["nativeHero", "nativeDiffReview"] as const)("uses public registration/catalog/thinking only after admitted %s input", async scenario => {
+    const h = harness(scenario);
+    h.invoke("session_start");
+    expect(h.registerProvider).toHaveBeenCalledOnce(); expect(h.setThinkingLevel).not.toHaveBeenCalled();
+    await h.invoke("before_agent_start");
+    expect(h.nativeLookup).not.toHaveBeenCalled(); expect(h.owner.has).toHaveBeenCalledWith(id, 1, "input");
+    expect(h.registerProvider).toHaveBeenCalledTimes(2); expect(h.registerTool).toHaveBeenCalledTimes(2); expect(h.handlers.size).toBe(8);
+    expect(h.find).toHaveBeenCalledExactlyOnceWith(PROVIDER, MODEL);
+    expect(h.setThinkingLevel).toHaveBeenCalledExactlyOnceWith("medium"); expect(h.getThinkingLevel).toHaveBeenCalledOnce();
+    expect(h.registerProvider.mock.invocationCallOrder[1]!).toBeLessThan(h.find.mock.invocationCallOrder[0]!);
+    expect(h.find.mock.invocationCallOrder[0]!).toBeLessThan(h.setThinkingLevel.mock.invocationCallOrder[0]!);
+    expect(h.setThinkingLevel.mock.invocationCallOrder[0]!).toBeLessThan(h.getThinkingLevel.mock.invocationCallOrder[0]!);
+    expect(h.registerProvider.mock.calls[0]![1].streamSimple).toBe(h.registerProvider.mock.calls[1]![1].streamSimple);
+  });
+  it("refuses foreign CWD before scoped public mutation", async () => {
+    const h = harness("nativeHero"); h.ctx.cwd = "/foreign";
+    await expect(h.invoke("before_agent_start")).rejects.toThrow("actual input owner refused");
+    expect(h.registerProvider).toHaveBeenCalledOnce(); expect(h.find).not.toHaveBeenCalled(); expect(h.setThinkingLevel).not.toHaveBeenCalled();
+  });
+  it("does not pretend a rejected public registry profile succeeded", async () => {
+    const h = harness("nativeHero"); h.find.mockReturnValue({ ...h.ctx.model!, name: "wrong", reasoning: false });
+    await expect(h.invoke("before_agent_start")).rejects.toThrow("model registration refused");
+    expect(h.setThinkingLevel).not.toHaveBeenCalled();
+  });
+  it("does not pretend the public thinking setter avoided clamping", async () => {
+    const h = harness("nativeHero"); h.getThinkingLevel.mockReturnValue("off");
+    await expect(h.invoke("before_agent_start")).rejects.toThrow("thinking level refused");
+    expect(h.setThinkingLevel).toHaveBeenCalledExactlyOnceWith("medium");
+  });
 });
