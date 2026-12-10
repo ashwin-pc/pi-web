@@ -69,6 +69,7 @@ export function createStatusBar(options: {
     const previous = state.currentSessionTitle;
     setStatusTitle(name || "New session");
     try {
+      const request = sessionState.captureSnapshotRequest(state.currentSessionId);
       const res = await fetch("/api/session/name", {
         method: "POST",
         headers: api.headers(),
@@ -77,7 +78,7 @@ export function createStatusBar(options: {
       const text = await res.text();
       const data = text ? JSON.parse(text) : {};
       if (!res.ok || data.ok === false) throw new Error(data.error || text);
-      sessionState.applySnapshot(data);
+      sessionState.applySnapshot(data, { request });
     } catch (error) {
       setStatusTitle(previous);
       addMessage("system", error instanceof Error ? error.message : String(error), "error");
@@ -301,11 +302,12 @@ export function createStatusBar(options: {
   async function refreshSessionTitle(sessionId = state.currentSessionId) {
     try {
       const query = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : "";
+      const request = sessionState.captureSnapshotRequest(sessionId);
       const res = await fetch(`/api/state${query}`, { headers: api.headers() });
       if (!res.ok || sessionId !== state.currentSessionId) return;
       const data = await res.json();
       if (sessionId !== state.currentSessionId || data.sessionId !== sessionId) return;
-      sessionState.applySnapshot(data);
+      sessionState.applySnapshot(data, { request });
     } catch (_e) { /* best-effort */ }
   }
 

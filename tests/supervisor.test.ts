@@ -9,6 +9,7 @@ import { AuthStore } from "../server/auth/kernel.js";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { mintStoredApiToken } from "./auth-fixture.js";
+import { captureSupervisorReadiness, recordReadinessHttp, recordReadinessError, readinessSummary } from "./helpers/supervisorReadinessDiagnostics.js";
 
 const projectRoot = process.env.PI_WEB_TEST_SOURCE_ROOT || new URL("..", import.meta.url).pathname;
 const supervisors = new Set<ChildProcess>();
@@ -37,8 +38,8 @@ function pollingErrorCode(error: unknown): string | undefined {
   return undefined;
 }
 
-function isTransientPollingError(error: unknown): boolean {
-  return ["ECONNREFUSED", "ECONNRESET"].includes(pollingErrorCode(error) || "");
+function isTransientPollingErrorCode(code: string | undefined): boolean {
+  return ["ECONNREFUSED", "ECONNRESET"].includes(code || "");
 }
 
 async function waitFor<T>(
@@ -47,34 +48,34 @@ async function waitFor<T>(
   timeoutMs = 10_000,
 ): Promise<T> {
   const deadline = Date.now() + timeoutMs;
+  captureSupervisorReadiness(supervisor);
   while (Date.now() < deadline) {
     let value: T | undefined;
     try {
       value = await operation();
     } catch (error) {
-      if (!isTransientPollingError(error)) throw error;
+      const code = pollingErrorCode(error);
+      recordReadinessError(supervisor, error, code);
+      if (!isTransientPollingErrorCode(code)) throw error;
     }
     if (value !== undefined) return value;
     if (supervisor.exitCode !== null || supervisor.signalCode !== null) {
-      throw new Error(`Supervisor exited early: code=${supervisor.exitCode} signal=${supervisor.signalCode}`);
+      throw new Error(`Supervisor exited early; ${readinessSummary(supervisor)}`);
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  throw new Error(`Timed out after ${timeoutMs}ms`);
+  throw new Error(`Timed out after ${timeoutMs}ms; ${readinessSummary(supervisor)}`);
 }
 
 async function status(port: number, supervisor: ChildProcess, token: string, host?: string) {
-  let last = "no response";
   return waitFor(async () => {
     const response = await fetch(`http://127.0.0.1:${port}/__supervisor/status`, {
       headers: { authorization: `Bearer ${token}`, ...(host ? { host } : {}) },
     });
-    last = `HTTP ${response.status}: ${await response.clone().text()}`;
+    recordReadinessHttp(supervisor, response.status);
     if (!response.ok) return undefined;
     return response.json() as Promise<{ childPid?: number; childGeneration: number }>;
-  }, supervisor).catch(error => {
-    throw new Error(`${String(error)}; last supervisor status: ${last}`);
-  });
+  }, supervisor);
 }
 
 async function apiReady(port: number, supervisor: ChildProcess, token: string) {
@@ -82,6 +83,7 @@ async function apiReady(port: number, supervisor: ChildProcess, token: string) {
     const response = await fetch(`http://127.0.0.1:${port}/api/state`, {
       headers: { authorization: `Bearer ${token}` },
     });
+    recordReadinessHttp(supervisor, response.status);
     return response.ok ? true : undefined;
   }, supervisor);
 }
@@ -291,12 +293,14 @@ describe("pi-web supervisor", () => {
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
+    captureSupervisorReadiness(supervisor, { publicPort, childPort });
     supervisors.add(supervisor);
 
     const response = await waitFor(async () => {
       const candidate = await fetch(`http://127.0.0.1:${publicPort}/api/state`, {
         headers: { "x-amzn-tunnel-user": "synthetic-owner", "x-pi-web-client-id": "cookie-regression" },
       });
+      recordReadinessHttp(supervisor, candidate.status);
       return candidate.ok ? candidate : undefined;
     }, supervisor);
     const setCookie = response.headers.get("set-cookie") || "";
@@ -677,13 +681,9 @@ describe("pi-web supervisor", () => {
       stdio: ["ignore", "pipe", "pipe"],
     });
     supervisors.add(supervisor);
-    const output: string[] = [];
-    supervisor.stdout?.on("data", data => output.push(String(data)));
-    supervisor.stderr?.on("data", data => output.push(String(data)));
+    captureSupervisorReadiness(supervisor, { publicPort, childPort });
 
-    await status(publicPort, supervisor, machineToken.secret, publicHost).catch(error => {
-      throw new Error(`${String(error)}\n${output.join("")}`);
-    });
+    await status(publicPort, supervisor, machineToken.secret, publicHost);
     const external = await waitFor(async () => {
       const response = await fetch(`http://127.0.0.1:${publicPort}/api/state`, {
         headers: {
@@ -693,9 +693,10 @@ describe("pi-web supervisor", () => {
           "x-pi-web-client-id": "browser-client",
         },
       });
+      recordReadinessHttp(supervisor, response.status);
       return response.status === 502 ? undefined : response;
     }, supervisor);
-    expect(external.status, output.join("")).toBe(200);
+    expect(external.status, readinessSummary(supervisor)).toBe(200);
     const cookie = external.headers.get("set-cookie")?.split(";")[0];
     expect(cookie).toContain("pi_web_session=");
 
@@ -877,16 +878,14 @@ describe("pi-web supervisor", () => {
       },
     );
     supervisors.add(supervisor);
-    let output = "";
-    supervisor.stdout?.on("data", (chunk) => (output += chunk));
-    supervisor.stderr?.on("data", (chunk) => (output += chunk));
+    captureSupervisorReadiness(supervisor, { publicPort, childPort });
     const base = `http://127.0.0.1:${publicPort}`;
     const externalHeaders = {
       "x-amzn-tunnel-user": "synthetic-owner",
       "x-pi-web-client-id": "compatibility-test",
     };
 
-    try {
+    {
       const signedIn = await waitFor(async () => {
         const response = await fetch(`${base}/api/state`, {
           headers: externalHeaders,
@@ -998,8 +997,6 @@ describe("pi-web supervisor", () => {
         reconnected.once("error", reject);
       });
       reconnected.close();
-    } catch (error) {
-      throw new Error(`${String(error)}\n${output}`);
     }
   }, 35_000);
 });

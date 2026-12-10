@@ -122,12 +122,23 @@ function parsedErrorDetail(parsed: unknown): string {
   return "";
 }
 
-function parseWholeJsonError(text: string) {
-  if (!isJsonLike(text)) return "";
+function parseWholeJsonError(text: string): { detail: string; providerDiagnostic: boolean } | undefined {
+  if (!isJsonLike(text)) return undefined;
   try {
-    return parsedErrorDetail(JSON.parse(text));
+    const parsed: unknown = JSON.parse(text);
+    const envelope = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : undefined;
+    const error = envelope?.error;
+    const diagnostic = error && typeof error === "object" && !Array.isArray(error) ? error as Record<string, unknown> : undefined;
+    const status = envelope?.status_code;
+    // A complete typed provider envelope, not just JSON or a provider prefix.
+    // Untyped/partial diagnostics retain generic terminal-recovery presentation.
+    const providerDiagnostic = envelope?.type === "error"
+      && typeof diagnostic?.type === "string" && diagnostic.type.trim().length > 0
+      && typeof diagnostic.message === "string" && diagnostic.message.trim().length > 0
+      && typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599;
+    return { detail: parsedErrorDetail(parsed), providerDiagnostic };
   } catch {
-    return "";
+    return undefined;
   }
 }
 
@@ -170,25 +181,38 @@ export function isRetryableAssistantError(rawError: unknown) {
   return new Set(["429", "500", "502", "503", "504", "529"]).has(assistantErrorStatusCode(rawError));
 }
 
-export function normalizeAssistantError(rawError: unknown) {
+export type AssistantErrorPresentation = {
+  kind: "provider-diagnostic" | "generic";
+  text: string;
+  body: string;
+};
+
+/** One parsing/normalization policy for existing error text, detail and presentation. */
+export function assistantErrorPresentation(rawError: unknown, fallback = ""): AssistantErrorPresentation {
   const raw = rawErrorText(rawError);
-  if (!raw) return "";
+  if (!raw) return { kind: "generic", text: "", body: fallback };
   const jsonText = withoutCodexPrefix(raw);
-  const parsedDetail = parseWholeJsonError(jsonText);
-  if (parsedDetail) return `Error: ${parsedDetail}`;
+  const parsed = parseWholeJsonError(jsonText);
+  if (parsed?.detail) return {
+    kind: parsed.providerDiagnostic ? "provider-diagnostic" : "generic",
+    text: `Error: ${parsed.detail}`,
+    body: raw,
+  };
   const statusSummary = statusErrorSummary(jsonText) || statusErrorSummary(raw);
-  if (statusSummary) return statusSummary;
-  return raw.length > 180 ? `${raw.slice(0, 179)}…` : raw;
+  if (statusSummary) return { kind: "generic", text: statusSummary, body: statusSummary };
+  return {
+    kind: "generic",
+    text: raw.length > 180 ? `${raw.slice(0, 179)}…` : raw,
+    body: raw.length > 2000 ? `${raw.slice(0, 1999)}…` : raw,
+  };
+}
+
+export function normalizeAssistantError(rawError: unknown) {
+  return assistantErrorPresentation(rawError).text;
 }
 
 export function assistantErrorBody(rawError: unknown, fallback = "") {
-  const raw = rawErrorText(rawError);
-  if (!raw) return fallback;
-  const jsonText = withoutCodexPrefix(raw);
-  if (parseWholeJsonError(jsonText)) return raw;
-  const statusSummary = statusErrorSummary(jsonText) || statusErrorSummary(raw);
-  if (statusSummary) return statusSummary;
-  return raw.length > 2000 ? `${raw.slice(0, 1999)}…` : raw;
+  return assistantErrorPresentation(rawError, fallback).body;
 }
 
 function errorTextFromRaw(message: any) {

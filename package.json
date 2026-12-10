@@ -45,7 +45,7 @@
     "website:preview": "astro preview --root website",
     "start": "node --import tsx server.ts",
     "start:supervised": "node --import tsx supervisor.ts",
-    "typecheck": "tsc --noEmit && npm run typecheck:product-lifecycle",
+    "typecheck": "tsc --noEmit && npm run typecheck:product-lifecycle && tsc -p tests/tsconfig.sdk-baseline.json",
     "typecheck:product-lifecycle": "tsc --noEmit -p tests/tsconfig.product-lifecycle.json",
     "test": "node scripts/run-all-tests.mjs",
     "test:serial": "npm run typecheck && vitest run && playwright test",

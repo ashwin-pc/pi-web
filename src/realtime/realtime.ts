@@ -14,7 +14,7 @@ import type { SettingsController } from "../settings/settings.js";
 import type { StatusBar } from "../status/statusBar.js";
 import type { ToolCards } from "../tools/toolCards.js";
 import type { ConversationTreeController } from "../tree/conversationTree.js";
-import { assistantErrorBody, normalizeAssistantError } from "../messages/content.js";
+import { assistantErrorBody, assistantErrorPresentation, normalizeAssistantError } from "../messages/content.js";
 import { playCompletionAlerts } from "../app/completionAlerts.js";
 
 export function shouldRefreshSessionsForPiEvent(event: PiEvent | undefined) {
@@ -41,6 +41,38 @@ type AssistantErrorInfo = {
   attempts?: number;
   delayMs?: number;
 };
+
+/** Existing counted copy stays byte-for-byte; generic recovery also owns the
+ * distinct diagnostic body formerly displayed by the redundant raw error row. */
+export function terminalFailureDetails(info: Pick<AssistantErrorInfo, "text" | "body" | "attempts" | "maxAttempts" | "attempt">): { technicalDetails: string; explanation?: string } {
+  const failedAfter = info.attempts || info.maxAttempts || info.attempt;
+  const explanation = [
+    failedAfter ? "The model request failed after pi exhausted automatic retries." : "The model request failed.",
+    "Retry the failed model request from the last good context without adding a new user message, or switch models if this provider remains rate-limited or overloaded.",
+  ].join("\n");
+  const diagnostic = !failedAfter ? info.body.trim() : "";
+  // Keep distinct diagnostics in the existing escaped/truncated technical-body
+  // renderer. A separate small explanation in the SAME card avoids consuming
+  // its existing 2000-character diagnostic allowance or truncating recovery copy.
+  return diagnostic && diagnostic !== info.text.trim() && diagnostic !== explanation
+    ? { technicalDetails: diagnostic, explanation } : { technicalDetails: explanation };
+}
+
+/** Single-owner recovery retains the established typed-provider disclosure style.
+ * Counted retry recovery is still generic; this is local presentation, not wire metadata. */
+export function terminalFailurePresentation(info: Pick<AssistantErrorInfo, "text" | "body" | "raw" | "attempts" | "maxAttempts" | "attempt">): {
+  title: string; subtitle: string; technicalDetails: string; explanation?: string; expand: boolean;
+} {
+  const failedAfter = info.attempts || info.maxAttempts || info.attempt;
+  const providerDiagnostic = !failedAfter && assistantErrorPresentation(info.raw).kind === "provider-diagnostic";
+  const details = providerDiagnostic ? { technicalDetails: info.body } : terminalFailureDetails(info);
+  return {
+    title: providerDiagnostic ? "assistant error" : "response failed",
+    subtitle: failedAfter ? `${info.text} · failed after ${failedAfter} attempts` : info.text,
+    ...details,
+    expand: !providerDiagnostic,
+  };
+}
 
 export function createRealtime(options: {
   state: AppState;
@@ -482,14 +514,15 @@ export function createRealtime(options: {
 
   function addTerminalFailureCard(info: AssistantErrorInfo) {
     terminalFailureCard?.remove();
-    const failedAfter = info.attempts || info.maxAttempts || info.attempt;
-    const subtitle = failedAfter ? `${info.text} · failed after ${failedAfter} attempts` : info.text;
-    const body = [
-      failedAfter ? "The model request failed after pi exhausted automatic retries." : "The model request failed.",
-      "Retry the failed model request from the last good context without adding a new user message, or switch models if this provider remains rate-limited or overloaded.",
-    ].join("\n");
-    terminalFailureCard = tools.addRuntimeErrorCard({ title: "response failed", subtitle, technicalDetails: body });
-    expandRuntimeErrorCard(terminalFailureCard);
+    const presentation = terminalFailurePresentation(info);
+    terminalFailureCard = tools.addRuntimeErrorCard({ title: presentation.title, subtitle: presentation.subtitle, technicalDetails: presentation.technicalDetails });
+    if (presentation.explanation) {
+      const explanation = document.createElement("pre");
+      explanation.className = "toolCardBody";
+      explanation.textContent = presentation.explanation;
+      terminalFailureCard.append(explanation);
+    }
+    if (presentation.expand) expandRuntimeErrorCard(terminalFailureCard);
     const actions = document.createElement("div");
     actions.className = "runtimeErrorActions";
     if (activeSessionState(state)?.capabilities?.retry !== false) appendTerminalFailureAction(actions, "Retry", "Retry the failed model request without adding a user message", (button) => resumeFromTerminalCard(button, "Retrying…"));
@@ -698,8 +731,14 @@ export function createRealtime(options: {
           break;
         }
         sessionState.patchRuntime(state.currentSessionId, { isCompacting: false, isRetrying: false }, { kind: "end" });
-        const extraClass = event.errorMessage && !event.aborted ? "compaction error" : "compaction";
-        setCompactionMessage(compactionEndText(event), extraClass);
+        if (!event.result || event.aborted || event.errorMessage) {
+          const extraClass = event.errorMessage && !event.aborted ? "compaction error" : "compaction";
+          setCompactionMessage(compactionEndText(event), extraClass);
+        } else {
+          // The completed historical card belongs to authoritative transcript
+          // application, not a live caption before that application can commit.
+          messages.scrollToBottom();
+        }
         compactionMessage = null;
         if (event.result) {
           if (!isReplay) refreshMessages()

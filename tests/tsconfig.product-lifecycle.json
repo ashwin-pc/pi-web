@@ -7,6 +7,7 @@
     "e2e/system-info-lifecycle.spec.ts",
     "e2e/settings-system-info-visibility.spec.ts",
     "composer-attachment-previews.test.ts",
+    "composer-command-admission.test.ts",
     "e2e/attachment-preview-readiness.spec.ts"
   ],
   "exclude": []

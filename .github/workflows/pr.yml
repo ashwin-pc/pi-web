@@ -91,6 +91,70 @@ jobs:
           npm run build
           npm run test:package
 
+  sdk-api-linux:
+    name: SDK API smoke (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: SDK fixture policy and API tests (no browser or external model)
+        shell: bash
+        run: |
+          # Read-only facts about the already-running CI Node; no path or environment dump.
+          node -e 'const fs = require("node:fs"); const s = fs.lstatSync(fs.realpathSync(process.execPath)); console.log(JSON.stringify({ node: process.version, permissionOctal: (s.mode & 0o7777).toString(8).padStart(4, "0"), sizeBytes: s.size }));'
+          # A harmless .agents ancestor must not require a TMPDIR workaround.
+          # mkdir without -p for the leaf ensures a fresh, exclusively owned root.
+          mkdir -p "$RUNNER_TEMP/.agents"
+          mkdir -m 700 "$RUNNER_TEMP/.agents/sdk-smoke"
+          export TMPDIR="$RUNNER_TEMP/.agents/sdk-smoke"
+          npm run test:unit -- tests/scripted-provider-resource-policy.test.ts tests/fixture-diagnostics.test.ts tests/supervisor-readiness-diagnostics.test.ts tests/session-scripted-provider-http.test.ts tests/session-scripted-provider-bindings.test.ts tests/session-sdk-attachment-bindings.test.ts tests/session-sdk-api-event-approved-bindings.test.ts
+          # Raw fixture captures are deliberately not uploaded as CI artifacts.
+
+  sdk-website-linux:
+    name: SDK website (Linux)
+    needs: sdk-api-linux
+    # Playwright 1.59.1 supports Ubuntu 24.04, not ubuntu-latest's 26.04.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install normal Chromium dependencies
+        run: npx playwright install --with-deps chromium
+
+      - name: Build native Linux application assets
+        run: npm run build
+
+      - name: Compare SDK browser bindings on Linux
+        shell: bash
+        run: |
+          # Do not let missing-baseline behavior create replacement expectations.
+          # Parent must first review and commit all six native Linux captures.
+          test -f tests/e2e/sdk-website-story-bindings.spec.ts-snapshots/linux/website-work-desktop.png
+          test -f tests/e2e/sdk-website-story-bindings.spec.ts-snapshots/linux/website-work-mobile.png
+          test -f tests/e2e/sdk-website-story-bindings.spec.ts-snapshots/linux/website-extension-desktop.png
+          test -f tests/e2e/sdk-website-story-bindings.spec.ts-snapshots/linux/website-extension-mobile.png
+          test -f tests/e2e/sdk-website-story-bindings.spec.ts-snapshots/linux/core-everyday-desktop.png
+          test -f tests/e2e/sdk-website-story-bindings.spec.ts-snapshots/linux/core-everyday-mobile.png
+          npx playwright test tests/e2e/sdk-website-story-bindings.spec.ts tests/e2e/sdk-compact-tool-bindings.spec.ts tests/e2e/sdk-controlled-reveal-bindings.spec.ts --project=mobile --project=tablet --project=desktop
+
   test:
     runs-on: macos-latest
 

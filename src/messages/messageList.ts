@@ -40,7 +40,8 @@ export type TranscriptTerminalFailure = {
   text: string;
   body: string;
   raw: string;
-  attempts: number;
+  /** Known visible retry-group count; absent for a lone projected failure. */
+  attempts?: number;
 };
 
 export type TranscriptIncomplete = {
@@ -250,7 +251,7 @@ function trailingToolResultLooksIncomplete(messages: any[]) {
   return true;
 }
 
-function transcriptRuntimeState(messages: any[], isStreaming?: boolean): TranscriptRuntimeState {
+export function transcriptRuntimeState(messages: any[], isStreaming?: boolean): TranscriptRuntimeState {
   if (isStreaming || messages.length === 0) return {};
   const last = messages[messages.length - 1];
   if (trailingToolResultLooksIncomplete(messages)) {
@@ -287,7 +288,34 @@ function transcriptRuntimeState(messages: any[], isStreaming?: boolean): Transcr
       },
     };
   }
+  // Projection may retain only the final failed assistant. Offer recovery without
+  // inferring omitted attempts or claiming that automatic retries were exhausted.
+  const raw = last?.raw?.errorMessage !== undefined ? last.raw.errorMessage : last?.errorMessage;
+  if (last?.role === "assistant" && isAssistantMessage(last) && assistantStopReason(last) === "error" && (raw === undefined || typeof raw === "string")) {
+    // The SDK error reason is optional and may legitimately be an empty string.
+    const reason = raw?.trim() || "";
+    const text = normalizeAssistantError(reason) || "Assistant error";
+    return { terminalFailure: { text, body: distinctAssistantErrorBody(reason, text), raw: reason } };
+  }
   return {};
+}
+
+export type TerminalFailurePresentationOwner = "transcript" | "external";
+
+/** One settled-pass owner for the SAME final assistant's raw error card.
+ * External ownership is an explicit component contract, never inferred from an
+ * observer callback. All other rows and the counted-group path stay unchanged.
+ */
+export function externalOwnsFinalAssistantError(
+  messages: readonly MessageDto[], index: number, runtimeState: TranscriptRuntimeState,
+  owner: TerminalFailurePresentationOwner = "transcript",
+  consumer?: (state: TranscriptRuntimeState) => void,
+): boolean {
+  const last = messages[index];
+  return owner === "external" && typeof consumer === "function"
+    && index === messages.length - 1 && last?.role === "assistant" && Boolean(last.isError)
+    && Boolean(runtimeState.terminalFailure) && runtimeState.terminalFailure?.attempts === undefined
+    && !runtimeState.incomplete;
 }
 
 export function createMessageList(options: {
@@ -304,6 +332,9 @@ export function createMessageList(options: {
   onMessageAction?: (context: MessageActionContext) => void | Promise<void>;
   apiHeaders?: ApiHeaders;
   quoteReplies?: QuoteRepliesController;
+  /** Evaluated in the settled render pass. Opt in only while a real recovery
+   * renderer can present; observers alone retain raw fallback. Not persisted. */
+  terminalFailurePresentationOwner?: () => TerminalFailurePresentationOwner;
 }): MessageList {
   const { messagesEl, markdown, onMessageAction, openSession, openCitation, getSessionId = () => "", citationHref, openPanel, apiHeaders, quoteReplies } = options;
   let streamingAssistant: HTMLDivElement | null = null;
@@ -1598,6 +1629,8 @@ export function createMessageList(options: {
           while (added) { if (added instanceof HTMLElement) orderedNodes.push(added); added = added.nextElementSibling; }
           continue;
         }
+
+        if (externalOwnsFinalAssistantError(allMessages, index, runtimeState, options.terminalFailurePresentationOwner?.(), onTranscriptRuntimeState)) continue;
 
         let previousLast = messagesEl.lastElementChild;
         let partIndex = 0;
