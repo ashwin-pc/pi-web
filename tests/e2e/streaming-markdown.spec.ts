@@ -1,6 +1,4 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mkdir, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
 import { streamingMarkdownFixtureBlocks } from "../../server/mock.js";
 
 type Variant = "plain" | "batched";
@@ -275,48 +273,4 @@ test("message_end flushes an unterminated batch and separates the next assistant
   await expect(second.locator("h2")).toHaveText("Second round");
   await expect(page.getByText("Synthetic boundary error", { exact: false })).toBeVisible();
   await expect.poll(() => page.evaluate(() => (globalThis as typeof globalThis & { __sawErrorBoundaryPrefix?: boolean }).__sawErrorBoundaryPrefix)).toBe(true);
-});
-
-test("diagnostic alternating A/B browser benchmark", async ({ page, browserName }) => {
-  test.skip(process.env.PI_WEB_STREAMING_MARKDOWN_BENCHMARK !== "1", "manual diagnostic benchmark");
-  test.skip(browserName !== "chromium", "Chromium metrics benchmark");
-  await page.addInitScript(() => {
-    globalThis.__PI_WEB_STREAMING_MARKDOWN_TEST_OPTIONS__ = { streamingMarkdown: !location.search.includes("streamBaseline=1"), streamingBatchMs: 75 };
-    const NativeWebSocket = globalThis.WebSocket;
-    globalThis.WebSocket = class extends NativeWebSocket {
-      constructor(...args: any[]) {
-        super(...args as [string | URL, (string | string[])?]);
-        this.addEventListener("message", (event) => {
-          try {
-            const raw = String(event.data);
-            JSON.parse(raw);
-            if (raw.includes('"message_update"') && raw.includes('"text_delta"')) globalThis.__streamFirstDeltaAt ??= performance.now();
-          } catch { /* non-JSON frame */ }
-        });
-      }
-    } as typeof WebSocket;
-  });
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("Performance.enable");
-  const trials: Array<Record<string, unknown>> = [];
-  const repeats = Math.max(2, Number(process.env.PI_WEB_STREAMING_MARKDOWN_REPEATS || 6));
-  for (let index = 0; index < repeats * 2; index += 1) {
-    const variant: Variant = index % 2 === 0 ? "plain" : "batched";
-    const profile: Profile = Math.floor(index / 2) % 2 === 0 ? "paced" : "bursty";
-    const stress = profile === "bursty";
-    await page.request.post("/api/mock/reset");
-    await page.goto(variant === "plain" ? "/?streamBaseline=1" : "/?streamBaseline=0");
-    const before = await cdp.send("Performance.getMetrics");
-    const metrics = await runStream(page, profile, stress ? "large stress" : "");
-    const after = await cdp.send("Performance.getMetrics");
-    const values = (response: typeof before) => Object.fromEntries(response.metrics.map(({ name, value }) => [name, value]));
-    const a = values(after); const b = values(before);
-    const costs = Object.fromEntries(["TaskDuration", "ScriptDuration", "LayoutDuration", "RecalcStyleDuration"].map((name) => [name, (a[name] || 0) - (b[name] || 0)]));
-    trials.push({ index, variant, profile, stress, ...metrics, browserCostsSeconds: costs });
-    await assertFinalConversation(page);
-  }
-  const outputDir = resolve(".pi/web/artifacts/streaming-markdown");
-  await mkdir(outputDir, { recursive: true });
-  await writeFile(resolve(outputDir, "raw-results.json"), JSON.stringify({ generatedAt: new Date().toISOString(), repeats, trials }, null, 2));
-  expect(trials).toHaveLength(repeats * 2);
 });
