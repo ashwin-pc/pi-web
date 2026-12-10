@@ -30,7 +30,9 @@ async function configureVariant(page: Page, variant: "plain" | "batched") {
 test("base-9aa1982f49b5 streaming-markdown:219-253 live prefixes stay sanitized and resolve late references before settlement", async ({ sdkApp: app, page }) => {
   // Original downstream delivery hold, not a provider/SDK producer gate.
   let release = () => {};
-  await page.routeWebSocket("**/ws", (socket) => {
+  let interceptions = 0;
+  await page.routeWebSocket("**/ws?*", (socket) => {
+    interceptions++;
     const server = socket.connectToServer();
     const buffered: (string | Buffer)[] = [];
     let held = false;
@@ -53,6 +55,7 @@ test("base-9aa1982f49b5 streaming-markdown:219-253 live prefixes stay sanitized 
   await page.goto(target.href);
   await page.locator("#prompt").fill("streaming markdown benchmark paced interaction pause");
   await page.locator("#primaryButton").click();
+  expect(interceptions).toBeGreaterThan(0);
   const live = page.locator(".message.assistant .body.markdownBody:not([data-markdown-rendered])").first();
   await expect(live.locator("table")).toBeVisible({ timeout: 15_000 });
   await expect(live.locator("code.language-ts")).toContainText("accumulate");
