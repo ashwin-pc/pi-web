@@ -367,6 +367,10 @@ const markdown = createMarkdownRenderer(
   markdownTestOptions,
 );
 messages = createMessageList({
+  terminalFailurePresentationOwner: () => {
+    const runtime = sessionRuntime(state);
+    return realtime && !runtime.isStreaming && !runtime.isRetrying ? "external" : "transcript";
+  },
   messagesEl: elements.messagesEl,
   markdown,
   apiHeaders: api.headers,
@@ -601,6 +605,9 @@ const sessionState: SessionStateController = {
 async function refreshMessages() {
   if (state.mainView.kind === "overview") return;
   const runtime = sessionRuntime(state);
+  // Capture a REAL consumer. Before realtime exists, keep the raw fallback;
+  // an optional-chain/no-op observer must not claim presentation ownership.
+  const recovery = realtime;
   await messages.refreshMessages({
     sessionId: state.currentSessionId,
     headers: api.headers,

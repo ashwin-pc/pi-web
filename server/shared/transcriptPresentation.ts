@@ -47,7 +47,7 @@ export function retryErrorGroupBody(group: Array<{ text: string; body: string }>
   return bodies.length ? bodies.join("\n\n") : texts.length > 1 ? `Earlier transient errors: ${texts.slice(0, -1).join(", ")}` : "";
 }
 export type TranscriptIncomplete = { reason: "toolResult" | "aborted"; text: string; body: string };
-export type TranscriptRuntimeState = { terminalFailure?: { text: string; body: string; raw: string; attempts: number }; incomplete?: TranscriptIncomplete; uncertain?: "retry" | "toolResult" };
+export type TranscriptRuntimeState = { terminalFailure?: { text: string; body: string; raw: string; attempts?: number }; incomplete?: TranscriptIncomplete; uncertain?: "retry" | "toolResult" };
 export type TranscriptRuntimeContext = { streaming: boolean; retrying: boolean; settled: boolean; aborted?: boolean; sourceComplete?: boolean };
 /** Evaluate against the complete loaded source window, never a transport-clipped tail. */
 export function transcriptRuntimeState(messages: readonly unknown[], context: TranscriptRuntimeContext | boolean = false): TranscriptRuntimeState {
@@ -75,6 +75,13 @@ export function transcriptRuntimeState(messages: readonly unknown[], context: Tr
   const group = messages.slice(start).map(retryableAssistantErrorInfo).filter(Boolean) as Array<{ text: string; body: string; raw: string }>;
   if (group.length >= 2 && start === 0 && runtime.sourceComplete === false) return { uncertain: "retry" };
   if (group.length >= 2) { const error = group.at(-1)!; return { terminalFailure: { text: error.text, body: retryErrorGroupBody(group) || error.body, raw: error.raw, attempts: group.length } }; }
+  // A lone projected terminal error carries no evidence of omitted attempts.
+  const raw = last.raw?.errorMessage !== undefined ? last.raw.errorMessage : last.errorMessage;
+  if (last.role === "assistant" && isAssistantMessage(last) && assistantStopReason(last) === "error" && (raw === undefined || typeof raw === "string")) {
+    const reason = raw?.trim() || "";
+    const text = normalizeAssistantError(reason) || "Assistant error";
+    return { terminalFailure: { text, body: distinctAssistantErrorBody(reason, text), raw: reason } };
+  }
   return {};
 }
 
