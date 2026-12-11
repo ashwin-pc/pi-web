@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { MessageDto } from "../server/session/dto.js";
 import { normalizeErrorPresentation } from "../src/errors/errorPresentation.js";
 import { errorRowPresentation } from "../src/tools/toolCards.js";
 import { externalOwnsFinalAssistantError, transcriptRuntimeState, type TerminalFailurePresentationOwner } from "../src/messages/messageList.js";
@@ -201,7 +202,7 @@ describe("generic recovery diagnostic retention", () => {
 // Browser density, actual DOM height/disclosure, and SDK provenance remain separate gates.
 describe("single-owner typed provider card selection", () => {
   const raw = 'Codex error: {"type":"error","error":{"type":"quota_policy","message":"Provider diagnostic"},"status_code":429}';
-  const message = { role: "assistant", entryId: "provider-error", isError: true, raw: { role: "assistant", stopReason: "error", errorMessage: raw } };
+  const message = { role: "assistant", entryId: "provider-error", isError: true, raw: { role: "assistant", stopReason: "error", errorMessage: raw } } satisfies MessageDto;
 
   it("retains one external owner with provider header/body and no forced expansion", () => {
     const state = transcriptRuntimeState([message]);
@@ -242,7 +243,7 @@ describe("single-owner typed provider card selection", () => {
     const state = transcriptRuntimeState([aborted]);
     expect(state.incomplete).toBeDefined();
     expect(externalOwnsFinalAssistantError([aborted], 0, state, "external", () => undefined)).toBe(false);
-    const messages = [message, { role: "user", text: "next" }];
+    const messages = [message, { role: "user", text: "next" }] satisfies readonly MessageDto[];
     expect(externalOwnsFinalAssistantError(messages, 0, transcriptRuntimeState(messages), "external", () => undefined)).toBe(false);
     expect(message.raw.errorMessage).toBe(raw);
     expect(message.entryId).toBe("provider-error");
