@@ -134,10 +134,9 @@ export function createSessionOverview(actions: OverviewActions) {
     const recents = button("Recents", () => select(actions.openRecents));
     const closeButton = button("Close session overview", close);
     for (const [control, icon] of [[recents, "rotate-ccw"], [closeButton, "x"]] as const) {
-      const label = document.createElement("span"); label.textContent = control.textContent;
       control.title = control.getAttribute("aria-label")!;
       control.className = "sessionOverviewHeaderAction";
-      control.replaceChildren(label, iconElement(icon));
+      control.replaceChildren(iconElement(icon));
     }
     header.append(title, summary, recents, closeButton); drawer.append(header);
   }

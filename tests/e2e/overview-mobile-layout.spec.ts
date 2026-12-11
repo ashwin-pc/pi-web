@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
 import { seedOverviewHistory } from "./helpers/overviewHistory.js";
 
-for (const width of [390, 1280]) test(`overview Options discloses only secondary controls ${width}`, async ({ page }, info) => {
+for (const width of [320, 390, 768, 1280]) test(`overview Options discloses only secondary controls ${width}`, async ({ page }, info) => {
   test.skip(info.project.name !== "desktop", "Explicit phone and desktop cases");
   await page.setViewportSize({ width, height: 844 });
   await page.request.post("/api/mock/reset");
@@ -18,38 +18,31 @@ for (const width of [390, 1280]) test(`overview Options discloses only secondary
   await expect(search).toBeVisible();
   await expect(drawer.getByRole("tab", { name: "Pinned", exact: true })).toBeVisible();
   await expect(page.locator("#statusBar > #sessionButton")).toBeVisible();
-  if (width === 390) {
-    await expect(options).toHaveAttribute("aria-expanded", "false");
-    await expect(options).toHaveAttribute("title", "Options");
-    await expect(options.locator("svg")).toBeVisible();
-    const bounds = (await options.boundingBox())!;
-    expect(bounds.width).toBeGreaterThanOrEqual(44); expect(bounds.height).toBeGreaterThanOrEqual(44);
-    await expect(secondary).toBeHidden();
-    await expect(create).toBeHidden();
-    for (const name of ["Recents", "Close session overview"]) {
-      const control = drawer.getByRole("button", { name, exact: true });
-      await expect(control).toHaveAttribute("title", name);
-      await expect(control.locator("svg")).toBeVisible();
-      await expect(control.locator("span")).toBeHidden();
-      const target = (await control.boundingBox())!;
-      expect(target.width).toBeGreaterThanOrEqual(44); expect(target.height).toBeGreaterThanOrEqual(44);
-    }
-    await page.screenshot({ path: ".pi/web/artifacts/overview-toolbar-icons-390.png" });
-    await options.focus(); await options.press("Enter");
-    await expect(options).toHaveAttribute("aria-expanded", "true");
-    await expect(secondary).toBeVisible(); await expect(create).toBeVisible();
-    await expect(drawer.getByRole("slider", { name: "Preview size" })).toBeVisible();
-    await page.screenshot({ path: ".pi/web/artifacts/overview-options-only-open-390.png" });
-    await options.press("Enter");
-    await expect(options).toHaveAttribute("aria-expanded", "false");
-    await expect(secondary).toBeHidden(); await expect(create).toBeHidden();
-    await expect(search).toBeVisible(); await search.fill("mock");
-    await expect(drawer.locator(".sessionLaneDrawerCard")).toBeVisible();
-  } else {
-    await expect(options).toBeHidden();
-    for (const control of await drawer.locator(".sessionOverviewHeaderAction").all()) {
-      await expect(control.locator("span")).toBeVisible(); await expect(control.locator("svg")).toBeHidden();
-    }
-    await expect(secondary).toBeVisible(); await expect(create).toBeVisible();
+  for (const name of ["Recents", "Close session overview"]) {
+    const control = drawer.getByRole("button", { name, exact: true });
+    await expect(control).toHaveAttribute("title", name);
+    await expect(control.locator("svg")).toBeVisible();
+    await expect(control.locator("span")).toHaveCount(0);
+    await expect(control).toHaveText("");
   }
+  await expect(options).toHaveAttribute("aria-expanded", "false");
+  await expect(options).toHaveAttribute("title", "Options");
+  await expect(options.locator("svg")).toBeVisible();
+  await expect(secondary).toBeHidden();
+  await expect(create).toBeHidden();
+  for (const control of [options, ...await drawer.locator(".sessionOverviewHeaderAction").all()]) {
+    const bounds = (await control.boundingBox())!;
+    expect({ width: bounds.width, height: bounds.height }).toEqual({ width: 32, height: 32 });
+  }
+  await page.screenshot({ path: `.pi/web/artifacts/overview-toolbar-icons-${width}.png` });
+  await options.focus(); await options.press("Enter");
+  await expect(options).toHaveAttribute("aria-expanded", "true");
+  await expect(secondary).toBeVisible(); await expect(create).toBeVisible();
+  await expect(drawer.getByRole("slider", { name: "Preview size" })).toBeVisible();
+  await page.screenshot({ path: `.pi/web/artifacts/overview-options-only-open-${width}.png` });
+  await options.press("Enter");
+  await expect(options).toHaveAttribute("aria-expanded", "false");
+  await expect(secondary).toBeHidden(); await expect(create).toBeHidden();
+  await expect(search).toBeVisible(); await search.fill("mock");
+  await expect(drawer.locator(".sessionLaneDrawerCard")).toBeVisible();
 });
