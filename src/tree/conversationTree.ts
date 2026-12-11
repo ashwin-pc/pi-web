@@ -737,6 +737,7 @@ export function createConversationTree(options: {
     setLoading(true);
     setStatus(navigateOptions.summarize ? "Summarizing branch and navigating…" : "Navigating…");
     try {
+      const request = sessionState.captureSnapshotRequest(state.currentSessionId);
       const res = await fetch("/api/session/tree/navigate", {
         method: "POST",
         headers: api.headers(),
@@ -753,7 +754,10 @@ export function createConversationTree(options: {
         setStatus("Navigation cancelled.");
         return;
       }
-      if (data.state) sessionState.applySnapshot(data.state);
+      if (data.state && !sessionState.applySnapshot(data.state, { request })) {
+        setStatus("Navigation cancelled.");
+        return;
+      }
       composer.setPromptText(typeof data.editorText === "string" ? data.editorText : "");
       await refreshMessages();
       await refreshTree();

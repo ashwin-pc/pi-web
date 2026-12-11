@@ -7,7 +7,7 @@ import { blurActiveEditableOnMobile } from "../app/focus.js";
 import type { RightPanelHandle, RightPanelManager } from "../layout/rightPanel.js";
 import { panelOverlayModeQuery, sessionDrawerAutoCloseQuery } from "../layout/responsive.js";
 import type { AppState, MainView, SessionInfo, SessionLaneEntry, SessionLaneId, SessionMarkerColorId, SessionUiState } from "../app/types.js";
-import { sessionRuntime, type SessionStateController } from "../app/sessionState.js";
+import { sessionRuntime, type SessionSnapshotRequest, type SessionStateController } from "../app/sessionState.js";
 import { defaultSessionUiState, normalizeSessionUiState, orderedSessionMarkerColors, persistCollapsedSessionFolders, persistExpandedWorkerBranches, sessionFolderPreviewLimit, sessionMarkerColors, sessionUiStateFromResponse, sessionUiMutationWarning, sessionUiUnavailableWarning, writeActiveSessionIdToUrl, writeOverviewToHistory, readSessionCitationFromUrl, writeSessionCitationToUrl } from "../app/types.js";
 import { SessionUiCoordinator, type UiIntent } from "./sessionUiSync.js";
 import { activeWorkersFrom, runningChildIdsOf, sessionIndicatorKind, waitingInfoFrom, type ActiveWorker, type WaitingInfo } from "./lineage.js";
@@ -58,7 +58,7 @@ export type SessionsController = {
   navigationGeneration: () => number;
   waitingInfoFor: (sessionId: string) => WaitingInfo | undefined;
   activeWorkersFor: (sessionId: string) => ActiveWorker[];
-  openSessionTab: (sessionId: string, cwd: string, historyMode?: "push" | "none") => Promise<"opened" | "missing" | "failed">;
+  openSessionTab: (sessionId: string, cwd: string, historyMode?: "push" | "none") => Promise<"opened" | "missing" | "failed" | "cancelled">;
   openSessionById: (sessionId: string, historyMode?: "push" | "none") => Promise<void>;
 };
 
@@ -468,6 +468,7 @@ export function createSessions(options: {
     const generation = ++sessionOpenGeneration;
     pendingOpen = undefined;
     const ownsNavigation = () => generation === sessionOpenGeneration && state.mainView === originView && state.currentSessionId === sessionId;
+    const request = sessionState.captureSnapshotRequest();
     try {
       const res = await fetch("/api/session/cwd", {
         method: "POST",
@@ -479,10 +480,11 @@ export function createSessions(options: {
       if (!res.ok || data.ok === false) throw new Error(data.error || "Working directory could not be changed.");
       const nextState = data.state && typeof data.state === "object" ? data.state : data;
       if (typeof nextState.sessionId !== "string" || !nextState.sessionId.trim()) throw new Error("Unable to open the selected working directory.");
+      const view = sessionState.applySnapshot(nextState, { activate: true, request });
+      if (!view) return;
+      sessionId = nextState.sessionId;
       rememberSessionCwd(cwd);
       writeActiveSessionIdToUrl(nextState.sessionId);
-      sessionId = nextState.sessionId;
-      sessionState.applySnapshot(nextState, { activate: true });
       if (nextState.thinkingLevels) updateThinkingOptions(nextState.thinkingLevels);
       const warning = sessionUiMutationWarning(data);
       if (warning) options.onUiStateUnavailable?.(warning);
@@ -558,6 +560,7 @@ export function createSessions(options: {
           ...emptySessionCandidates(state, targetCwd, options.hasSessionDraft),
         ];
         for (const candidate of Array.from(new Map(candidates.map((item) => [item.id, item])).values())) {
+          const request = sessionState.captureSnapshotRequest(candidate.id);
           const res = await fetch(`/api/state?sessionId=${encodeURIComponent(candidate.id)}&includeSessionUiState=false`, { headers });
           if (!ownsNavigation()) { await res.arrayBuffer(); return; }
           if (res.status === 404) {
@@ -567,7 +570,7 @@ export function createSessions(options: {
           if (!res.ok) throw new Error(await res.text());
           const data = await res.json();
           if (!ownsNavigation()) return;
-          sessionState.applySnapshot(data);
+          sessionState.applySnapshot(data, { request });
           reusable = reusableEmptySession(state, targetCwd, options.hasSessionDraft);
           if (reusable) break;
         }
@@ -580,13 +583,14 @@ export function createSessions(options: {
       const openedId = reusable.id;
       const result = await openSessionTab(openedId, targetCwd, "push", { navigation: generation });
       if (!ownsNavigation()) return;
-      if (result === "failed") return; // Never create a duplicate after a network/server failure.
+      if (result === "failed" || result === "cancelled") return; // Never create a duplicate after a network/server failure.
       reusable = reusableEmptySession(state, targetCwd, options.hasSessionDraft);
       if (result === "opened" && reusable?.id === openedId) break;
     }
     if (!reusable) {
       if (!ownsNavigation()) return;
       pendingOpen = undefined;
+      const request = sessionState.captureSnapshotRequest();
       const res = await fetch("/api/sessions/new", {
         method: "POST",
         headers: api.headers(),
@@ -600,6 +604,8 @@ export function createSessions(options: {
       const data = await res.json();
       if (generation !== sessionOpenGeneration) return;
       if (typeof data.sessionId !== "string" || !data.sessionId.trim()) throw new Error("Unable to open new session");
+      const view = sessionState.applySnapshot(data, { activate: true, request });
+      if (!view) return;
       const closeRecentsOverlay = !elements.sessionDrawer.hidden && shouldCloseDrawerAfterSessionSwitch();
       writeActiveSessionIdToUrl(data.sessionId, "push", closeRecentsOverlay);
       rememberSessionCwd(cwd || data.cwd || state.currentCwd);
@@ -608,7 +614,6 @@ export function createSessions(options: {
       if (closeRecentsOverlay) setSessionDrawerOpen(false);
       clearMessages();
       markTranscriptLoading();
-      sessionState.applySnapshot(data, { activate: true });
       const warning = sessionUiMutationWarning(data);
       if (warning) options.onUiStateUnavailable?.(warning);
       if (pinNewSessions && data.sessionId) {
@@ -677,13 +682,18 @@ export function createSessions(options: {
       const params = new URLSearchParams();
       for (const cwd of readKnownSessionCwds()) params.append("cwd", cwd);
       const url = params.toString() ? `/api/sessions?${params}` : "/api/sessions";
+      const request = sessionState.captureSnapshotRequest();
       const res = await fetchSessionList(url, api.headers());
       if (!res.ok) throw new Error(await res.text());
       const data = await res.json();
       const warning = sessionUiUnavailableWarning(data);
       if (warning) { uiSync.markUnavailable(); options.onUiStateUnavailable?.(warning); }
-      cachedSessions = (data.sessions || []).map((item: SessionInfo) => ({ ...item, isCurrent: item.id === state.currentSessionId }));
-      for (const session of cachedSessions) sessionState.mergeSessionInfo(session);
+      cachedSessions = (data.sessions || []).flatMap((item: SessionInfo) => {
+        const view = sessionState.mergeSessionInfo(item, request);
+        // No stale raw-runtime fallback in drawer/pin/delete/unread consumers.
+        // Obsolete known lifetimes must not be reinserted into either cache.
+        return view ? [{ ...item, runtime: view.runtime, isCurrent: item.id === state.currentSessionId }] : [];
+      });
       let laneCwdsChanged = false;
       state.lanes = state.lanes.map((entry) => {
         const live = cachedSessions.find((session) => session.id === entry.sessionId);
@@ -706,16 +716,17 @@ export function createSessions(options: {
     return sessionRefreshPromise;
   }
 
-  async function applyOpenedSession(openRes: Response, ownsOpen: () => boolean) {
-    if (!ownsOpen()) return false;
+  async function applyOpenedSession(openRes: Response, ownsOpen: () => boolean, request: SessionSnapshotRequest): Promise<"applied" | "failed" | "obsolete"> {
+    if (!ownsOpen()) return "failed";
     const data = await openRes.json();
-    if (!ownsOpen()) return false;
+    if (!ownsOpen()) return "failed";
     const responseSessionId = typeof data.sessionId === "string" ? data.sessionId : "";
-    sessionState.applySnapshot(data, { activate: Boolean(responseSessionId && responseSessionId === state.currentSessionId) });
-    if (responseSessionId && responseSessionId !== state.currentSessionId) return false;
+    const view = sessionState.applySnapshot(data, { activate: Boolean(responseSessionId && responseSessionId === state.currentSessionId), request });
+    if (!view) return "obsolete";
+    if (responseSessionId && responseSessionId !== state.currentSessionId) return "failed";
     if (data.thinkingLevels) updateThinkingOptions(data.thinkingLevels);
     const hydrated = await options.hydrateConversation(ownsOpen);
-    return hydrated && ownsOpen() && (!responseSessionId || responseSessionId === state.currentSessionId);
+    return hydrated && ownsOpen() && (!responseSessionId || responseSessionId === state.currentSessionId) ? "applied" : "failed";
   }
 
   function markCachedCurrentSession(sessionId: string, cwd: string) {
@@ -1380,7 +1391,8 @@ export function createSessions(options: {
 
   function pinSession(item: SessionInfo) {
     if (isPinned(item.id)) return;
-    sessionState.mergeSessionInfo(item);
+    // Cached list rows were already canonically merged when received. Pinning
+    // is a preference change, not authority to replay that row's old runtime.
     moveToLane(item.id, "pinned", { cwd: item.cwd || state.currentCwd });
     document.body.classList.toggle("hasPinnedSessions", state.pinnedSessions.length > 0 || Boolean(state.currentSessionId));
     renderSessionList(cachedSessions);
@@ -1449,7 +1461,7 @@ export function createSessions(options: {
     renderSessionBar();
   }
 
-  async function openSessionTab(sessionId: string, cwd: string, historyMode: "push" | "none" = "push", openOptions: { navigation?: number; onMissing?: () => void } = {}): Promise<"opened" | "missing" | "failed"> {
+  async function openSessionTab(sessionId: string, cwd: string, historyMode: "push" | "none" = "push", openOptions: { navigation?: number; onMissing?: () => void } = {}): Promise<"opened" | "missing" | "failed" | "cancelled"> {
     const openGeneration = openOptions.navigation ?? ++sessionOpenGeneration;
     if (openGeneration !== sessionOpenGeneration) return "failed";
     if (pendingOpen && pendingOpen.targetId !== state.currentSessionId) pendingOpen = undefined;
@@ -1480,6 +1492,7 @@ export function createSessions(options: {
     renderSessionList(cachedSessions);
     renderSessionBar();
     try {
+      const request = sessionState.captureSnapshotRequest(sessionId);
       const openRes = await fetch("/api/sessions/open", {
         method: "POST",
         headers: api.headers(),
@@ -1490,11 +1503,16 @@ export function createSessions(options: {
         throw new Error(await openRes.text());
       }
       if (!ownsOpen()) { await openRes.arrayBuffer(); return "failed"; }
-      const applied = await applyOpenedSession(openRes, ownsOpen);
-      // A successful open is also an auth gate for the existing UI-state coordinator.
+      const applied = await applyOpenedSession(openRes, ownsOpen, request);
+      // Keep the main branch's auth bootstrap and navigation/history owner.
       await startUiStateAfterAuth();
       if (!ownsOpen()) return "failed";
-      if (!applied) throw new Error("Unable to load session");
+      if (applied === "obsolete") {
+        pendingOpen = undefined;
+        finishTranscriptLoading();
+        return "cancelled";
+      }
+      if (applied !== "applied") throw new Error("Unable to load session");
       rememberSessionCwd(cwd);
       markCachedCurrentSession(sessionId, cwd);
       if (targetLane) { focusedSessionByLane[targetLane] = sessionId; saveLaneFocus(); }
