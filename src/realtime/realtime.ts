@@ -28,7 +28,7 @@ export function shouldRefreshSessionsForPiEvent(event: PiEvent | undefined) {
 
 export type RealtimeController = {
   connect: () => void;
-  handlePiEvent: (event: PiEvent) => void;
+  handlePiEvent: (event: PiEvent, isReplay?: boolean) => void;
   applyTranscriptRuntimeState: (transcriptState: TranscriptRuntimeState) => void;
 };
 
