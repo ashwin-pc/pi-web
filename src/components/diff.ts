@@ -164,15 +164,6 @@ function appendPatchRows(table: HTMLTableElement, lines: string[]) {
   }
 }
 
-function numberedDiffLine(raw: string | undefined) {
-  const match = raw?.match(/^([ +\-])(\s*\d+|\s+)\s(.*)$/);
-  if (!match) return undefined;
-  const digits = match[2].trim();
-  const line = digits ? Number(digits) : undefined;
-  return { kind: match[1], text: match[3], number: Number.isFinite(line) ? line : undefined };
-}
-
-// Complete SDK numbered streams include every change; only unchanged gaps may be omitted.
 export function renderNumberedDiff(diff: string, options: { stacked?: boolean } = {}) {
   const container = document.createElement("div");
   container.className = "diffContainer";
@@ -180,34 +171,19 @@ export function renderNumberedDiff(diff: string, options: { stacked?: boolean } 
   const table = document.createElement("table");
   table.className = "diffTable";
   const lines = diff.split("\n");
-  let lineDelta = 0;
-  for (let i = 0; i < lines.length;) {
-    const line = numberedDiffLine(lines[i]);
-    if (!line) { i++; continue; }
-    if (line.kind === "-") {
-      const deletions = [line]; i++;
-      let next = numberedDiffLine(lines[i]);
-      while (next?.kind === "-") { deletions.push(next); i++; next = numberedDiffLine(lines[i]); }
-      const additions: typeof deletions = [];
-      while (next?.kind === "+") { additions.push(next); i++; next = numberedDiffLine(lines[i]); }
-      lineDelta += additions.length - deletions.length;
-      // Pair by order inside this single consecutive -run/+run only; never cross context or a hunk boundary.
-      for (let index = 0; index < Math.max(deletions.length, additions.length); index++) {
-        const oldLine = deletions[index]; const newLine = additions[index];
-        if (oldLine && newLine) table.append(makePatchRow("changed", oldLine.text, newLine.text, oldLine.number, newLine.number));
-        else if (oldLine) table.append(makePatchRow("del", oldLine.text, "", oldLine.number, undefined));
-        else if (newLine) table.append(makePatchRow("add", "", newLine.text, undefined, newLine.number));
-      }
-    } else {
-      if (line.kind === "+") {
-        lineDelta++;
-        table.append(makePatchRow("add", "", line.text, undefined, line.number));
-      } else {
-        const newNumber = line.number === undefined ? undefined : line.number + lineDelta;
-        table.append(makePatchRow("same", line.text, line.text, line.number, newNumber));
-      }
+  for (let i = 0; i < lines.length; i++) {
+    const match = lines[i].match(/^([ +\-])(\s*\d+|\s+)\s(.*)$/);
+    if (!match) continue;
+    const line = Number(match[2].trim());
+    const number = Number.isFinite(line) ? line : undefined;
+    const next = lines[i + 1]?.match(/^\+(\s*\d+|\s+)\s(.*)$/);
+    if (match[1] === "-" && next) {
+      const nextLine = Number(next[1].trim());
+      table.append(makePatchRow("changed", match[3], next[2], number, Number.isFinite(nextLine) ? nextLine : undefined));
       i++;
-    }
+    } else if (match[1] === "+") table.append(makePatchRow("add", "", match[3], undefined, number));
+    else if (match[1] === "-") table.append(makePatchRow("del", match[3], "", number, undefined));
+    else table.append(makePatchRow("same", match[3], match[3], number, number));
   }
   container.append(table);
   return container;

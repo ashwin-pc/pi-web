@@ -177,7 +177,7 @@ export function createMessageList(options: {
   let mutationSerial = 0;
   // Connected artifact owners are retained, never detached/reparented: moving an
   // iframe resets its browsing context even when its element identity survives.
-  let artifactOwners = createArtifactOwnerRegistry();
+  let artifactOwners = createArtifactOwnerRegistry(messagesEl);
   let applyingRefresh = false;
   let bulkRendering = false;
   let thinkingSerial = 0;
@@ -1036,7 +1036,7 @@ export function createMessageList(options: {
     for (const child of Array.from(messagesEl.children)) {
       if (!retained.has(child as HTMLElement)) child.remove();
     }
-    if (invalidate) artifactOwners = createArtifactOwnerRegistry();
+    if (invalidate) artifactOwners = createArtifactOwnerRegistry(messagesEl);
     thinkingSerial = 0;
     currentAssistantResponseKey = "";
     streamingAssistant = null;

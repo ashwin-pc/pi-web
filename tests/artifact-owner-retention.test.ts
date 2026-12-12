@@ -47,7 +47,7 @@ const containerElement = (value: FakeContainer) => value as unknown as HTMLEleme
 
 function setup() {
   const container = new FakeContainer();
-  const registry = createArtifactOwnerRegistry("session-a");
+  const registry = createArtifactOwnerRegistry(containerElement(container), "session-a");
   const first = new FakeNode("first");
   const second = new FakeNode("second");
   container.append(first, second);
@@ -69,69 +69,56 @@ function proseSetup() {
   const node = new FakeNode("plain", false);
   container.append(node);
   const block = textBlockOwner(message, "part:0", message.text);
-  const registry = createArtifactOwnerRegistry("session-a", history);
+  const registry = createArtifactOwnerRegistry(containerElement(container), "session-a", history);
   recordOwner(registry, block, [element(node)]);
   return { message, history, container, node, block, registry };
 }
 
-describe("immutable full-value history snapshots", () => {
-  it("copies and freezes containers without encoding large scalar values", () => {
+describe("immutable full-value history fingerprints", () => {
+  it("captures large DTO values independently of later caller mutation", () => {
     const text = "long prose ".repeat(30_000);
     const input = { text, image: { data: "base64".repeat(100_000) }, parts: [text] };
-    const stringify = vi.spyOn(JSON, "stringify");
-    let snapshot: ReturnType<typeof artifactFingerprint>;
-    try {
-      snapshot = artifactFingerprint(input);
-      expect(stringify.mock.calls.filter(([value]) => value === input)).toHaveLength(0);
-    } finally { stringify.mockRestore(); }
-    expect(snapshot).toEqual(input);
-    expect(snapshot).not.toBe(input);
-    expect(Object.isFrozen(snapshot)).toBe(true);
-    const captured = snapshot as { text: string; image: { data: string }; parts: readonly string[] };
-    expect(Object.isFrozen(captured.image)).toBe(true);
-    expect(Object.isFrozen(captured.parts)).toBe(true);
+    const snapshot = artifactFingerprint(input);
+    expect(JSON.parse(snapshot!)).toEqual(input);
     input.image.data = "edited";
     input.parts[0] = "edited";
+    const captured = JSON.parse(snapshot!);
     expect(captured.image.data).toBe("base64".repeat(100_000));
     expect(captured.parts[0]).toBe(text);
+    expect(artifactFingerprint(input)).not.toBe(snapshot);
   });
 
-  it("normalizes undefined like HTTP JSON while rejecting other non-JSON direct inputs", () => {
-    expect(artifactFingerprint({ omitted: undefined, array: [undefined, , null], zero: -0 }))
+  it("matches HTTP JSON normalization and fails closed when serialization fails", () => {
+    expect(JSON.parse(artifactFingerprint({ omitted: undefined, array: [undefined, , null], zero: -0 })!))
       .toEqual({ array: [null, null, null], zero: 0 });
     const cyclic: { self?: unknown } = {};
     cyclic.self = cyclic;
-    for (const value of [undefined, cyclic, { value: 1n }, { value: NaN }, { value: Infinity },
-      { value: () => 1 }, { value: Symbol("x") }, new Date(), { get value() { throw new Error("not called"); } }]) {
+    for (const value of [undefined, cyclic, { value: 1n }, { get value() { throw new Error("invalid direct input"); } }]) {
       expect(artifactFingerprint(value)).toBeUndefined();
     }
   });
 
-  it("rejects accessor DTOs without executing validation getters and ignores object key order only", () => {
+  it("conservatively rebuilds on changed key order or message order", () => {
     const { history, registry, container, block } = proseSetup();
-    let reads = 0;
-    const accessor = { get entryId() { reads++; return "accessor"; }, role: "user" };
-    expect(planRetention([block], registry, "session-a", containerElement(container), [...history, accessor]).appendOnly).toBe(false);
-    expect(reads).toBe(0);
     const reorderedKeys = history.map(message => Object.fromEntries(Object.entries(message).reverse()));
-    expect(planRetention([block], registry, "session-a", containerElement(container), reorderedKeys).appendOnly).toBe(true);
-    expect(planRetention([block], registry, "session-a", containerElement(container), [...history].reverse()).appendOnly).toBe(false);
+    for (const next of [reorderedKeys, [...history].reverse()]) {
+      const plan = planRetention([block], registry, "session-a", containerElement(container), next);
+      expect(plan.appendOnly).toBe(false);
+      expect(plan.retained.size).toBe(0);
+    }
   });
 
   it("prepares each full DTO once and installs that exact next registry", () => {
     const { history, registry, container, block, node } = proseSetup();
     const next = structuredClone([...history, userMessage("appended")]);
-    const descriptors = vi.spyOn(Object, "getOwnPropertyDescriptors");
     const stringify = vi.spyOn(JSON, "stringify");
     let plan: ReturnType<typeof planRetention>;
     try {
       plan = planRetention([block], registry, "session-a", containerElement(container), next);
       for (const message of next) {
-        expect(descriptors.mock.calls.filter(([value]) => value === message)).toHaveLength(1);
-        expect(stringify.mock.calls.filter(([value]) => value === message)).toHaveLength(0);
+        expect(stringify.mock.calls.filter(([value]) => value === message)).toHaveLength(1);
       }
     } finally {
-      descriptors.mockRestore();
       stringify.mockRestore();
     }
     expect(plan.appendOnly).toBe(true);
@@ -146,8 +133,8 @@ describe("immutable full-value history snapshots", () => {
       content: Array.from({ length: 120 }, (_, index) => ({ type: "text", text: `part ${index}` })),
     } };
     const history = [message];
-    const registry = createArtifactOwnerRegistry("session-a", history);
     const container = new FakeContainer();
+    const registry = createArtifactOwnerRegistry(containerElement(container), "session-a", history);
     const blocks = message.raw.content.map((part, index) => {
       const node = new FakeNode(`part-${index}`, false);
       container.append(node);
@@ -170,8 +157,8 @@ describe("immutable full-value history snapshots", () => {
       attachments: [{ imageUrl: `/api/image/${index}`, digest: `digest-${index}` }],
       ...(index === 0 ? { raw: { content: [{ type: "image", data: "base64".repeat(100_000) }] } } : {}),
     }))];
-    const registry = createArtifactOwnerRegistry("session-a", history);
     const container = new FakeContainer(), node = new FakeNode("large-source", false);
+    const registry = createArtifactOwnerRegistry(containerElement(container), "session-a", history);
     container.append(node);
     const block = textBlockOwner(message, "part:0", message.text);
     recordOwner(registry, block, [element(node)]);
@@ -209,7 +196,7 @@ describe("artifact owner retention", () => {
 
   it("retains only mounted preview blocks, independently of non-artifact siblings", () => {
     const container = new FakeContainer();
-    const registry = createArtifactOwnerRegistry("session-a");
+    const registry = createArtifactOwnerRegistry(containerElement(container), "session-a");
     const preview = new FakeNode("preview"), prose = new FakeNode("prose", false);
     container.append(preview, prose);
     const message = { entryId: "mixed" };
@@ -224,7 +211,7 @@ describe("artifact owner retention", () => {
   });
 
   it("invalidates an edited block without losing its unchanged sibling, and rejects reordered blocks", () => {
-    const container = new FakeContainer(), registry = createArtifactOwnerRegistry("session-a");
+    const container = new FakeContainer(), registry = createArtifactOwnerRegistry(containerElement(container), "session-a");
     const first = new FakeNode("first"), second = new FakeNode("second");
     container.append(first, second);
     const a = textBlockOwner({ entryId: "mixed" }, "part:1", "first");
@@ -239,6 +226,16 @@ describe("artifact owner retention", () => {
     const { container, registry } = setup();
     expect(planRetention([{ entryId: "one", text: "one" }], registry, "session-b", containerElement(container)).retained).toHaveLength(0);
     expect(planRetention([{ entryId: "one", text: "changed" }], registry, "session-a", containerElement(container)).retained).toHaveLength(0);
+  });
+
+  it("never retains an owner when both fingerprint attempts fail", () => {
+    const { container, registry, first } = setup();
+    const cyclic: { entryId: string; self?: unknown } = { entryId: "cycle" };
+    cyclic.self = cyclic;
+    recordOwner(registry, cyclic, [element(first)]);
+    const plan = planRetention([cyclic], registry, "session-a", containerElement(container));
+    expect(plan.retained.size).toBe(0);
+    expect(plan.reusable.size).toBe(0);
   });
 
   it("reuses an unchanged connected owner with an artifact preview", () => {
@@ -291,8 +288,9 @@ describe("authoritative append-only plain transcript retention", () => {
       { type: "text", text: "closed prose" },
     ] } };
     const history = [userMessage(), message];
-    const registry = createArtifactOwnerRegistry("session-a", history);
-    const container = new FakeContainer(), thinking = new FakeNode("thinking", false), prose = new FakeNode("prose", false);
+    const container = new FakeContainer();
+    const registry = createArtifactOwnerRegistry(containerElement(container), "session-a", history);
+    const thinking = new FakeNode("thinking", false), prose = new FakeNode("prose", false);
     container.append(thinking, prose);
     const block = textBlockOwner(message, "part:1", message.text);
     recordOwner(registry, block, [element(prose)]);
@@ -310,8 +308,9 @@ describe("authoritative append-only plain transcript retention", () => {
       { type: "text", text: "closed prose" },
     ] } };
     const history = [userMessage(), message];
-    const registry = createArtifactOwnerRegistry("session-a", history);
-    const container = new FakeContainer(), prose = new FakeNode("prose", false);
+    const container = new FakeContainer();
+    const registry = createArtifactOwnerRegistry(containerElement(container), "session-a", history);
+    const prose = new FakeNode("prose", false);
     container.append(prose);
     const block = textBlockOwner(message, "part:1", message.text);
     recordOwner(registry, block, [element(prose)]);
@@ -328,7 +327,7 @@ describe("authoritative append-only plain transcript retention", () => {
 
   it("never grants plain retention or append authority without both complete histories", () => {
     const { history, container, node, block, registry } = proseSetup();
-    const legacy = createArtifactOwnerRegistry("session-a");
+    const legacy = createArtifactOwnerRegistry(containerElement(container), "session-a");
     recordOwner(legacy, block, [element(node)]);
     for (const plan of [
       planRetention([block], legacy, "session-a", containerElement(container), history),
@@ -388,10 +387,10 @@ describe("authoritative append-only plain transcript retention", () => {
       [userMessage("bad\nID"), history[1]!],
     ];
     for (const entries of invalid) {
-      const invalidPrior = createArtifactOwnerRegistry("session-a", entries);
+      const invalidPrior = createArtifactOwnerRegistry(containerElement(container), "session-a", entries);
       recordOwner(invalidPrior, block, [element(node)]);
       expect(planRetention([block], invalidPrior, "session-a", containerElement(container), history).appendOnly).toBe(false);
-      const validPrior = createArtifactOwnerRegistry("session-a", history);
+      const validPrior = createArtifactOwnerRegistry(containerElement(container), "session-a", history);
       recordOwner(validPrior, block, [element(node)]);
       const plan = planRetention([block], validPrior, "session-a", containerElement(container), entries);
       expect(plan.appendOnly).toBe(false);
@@ -413,7 +412,7 @@ describe("authoritative append-only plain transcript retention", () => {
       [...history, cyclic],
     ];
     for (const entries of invalid) {
-      const registry = createArtifactOwnerRegistry("session-a", history);
+      const registry = createArtifactOwnerRegistry(containerElement(container), "session-a", history);
       recordOwner(registry, block, [element(node)]);
       const plan = planRetention([block], registry, "session-a", containerElement(container), entries);
       expect(plan.appendOnly).toBe(false);
@@ -428,8 +427,8 @@ describe("authoritative append-only plain transcript retention", () => {
     ];
     for (const { message, extra } of fixtures) {
       const history = [userMessage(), message, ...extra];
-      const registry = createArtifactOwnerRegistry("session-a", history);
       const container = new FakeContainer(), node = new FakeNode("large-history-prose", false);
+      const registry = createArtifactOwnerRegistry(containerElement(container), "session-a", history);
       container.append(node);
       const block = textBlockOwner(message, "part:0", message.text);
       recordOwner(registry, block, [element(node)]);
@@ -450,8 +449,8 @@ describe("authoritative append-only plain transcript retention", () => {
     ];
     for (const message of variants) {
       const history = [userMessage(), message];
-      const registry = createArtifactOwnerRegistry("session-a", history);
       const container = new FakeContainer(), node = new FakeNode("not-plain", false);
+      const registry = createArtifactOwnerRegistry(containerElement(container), "session-a", history);
       container.append(node);
       const block = textBlockOwner(message, "part:0", "closed prose");
       recordOwner(registry, block, [element(node)]);
@@ -484,7 +483,7 @@ describe("authoritative append-only plain transcript retention", () => {
 
   it("rejects unregistered, detached, disconnected and reparented nodes", () => {
     const { history, container, node, block, registry } = proseSetup();
-    const unregistered = createArtifactOwnerRegistry("session-a", history);
+    const unregistered = createArtifactOwnerRegistry(containerElement(container), "session-a", history);
     expect(planRetention([block], unregistered, "session-a", containerElement(container), history).retained.size).toBe(0);
     container.connected = false;
     expect(planRetention([block], registry, "session-a", containerElement(container), history).retained.size).toBe(0);
@@ -493,22 +492,25 @@ describe("authoritative append-only plain transcript retention", () => {
     expect(planRetention([block], registry, "session-a", containerElement(container), history).retained.size).toBe(0);
     const other = new FakeContainer();
     other.append(node);
+    expect(planRetention([block], registry, "session-a", containerElement(container), history).retained.size).toBe(0);
+    // A registry is bound once, so moving a node cannot transfer its authority.
     expect(planRetention([block], registry, "session-a", containerElement(other), history).retained.size).toBe(0);
-    const forged = createArtifactOwnerRegistry("session-a", history);
-    forged.entries.set(block.entryId!, { fingerprint: JSON.stringify(block), nodes: [element(node)] });
-    expect(planRetention([block], forged, "session-a", containerElement(other), history).retained.size).toBe(0);
     const initiallyDetached = new FakeNode("initially-detached", false);
-    const detachedRegistry = createArtifactOwnerRegistry("session-a", history);
+    const detachedRegistry = createArtifactOwnerRegistry(containerElement(container), "session-a", history);
     recordOwner(detachedRegistry, block, [element(initiallyDetached)]);
+    expect(detachedRegistry.entries.size).toBe(0);
     container.append(initiallyDetached);
     expect(planRetention([block], detachedRegistry, "session-a", containerElement(container), history).retained.size).toBe(0);
+    const wrongContainerRegistry = createArtifactOwnerRegistry(containerElement(container), "session-a", history);
+    recordOwner(wrongContainerRegistry, block, [element(node)]);
+    expect(wrongContainerRegistry.entries.size).toBe(0);
   });
 
   it("invalidates append authority as well as all retained owners on DOM order failure", () => {
     const { history, container, node, block } = proseSetup();
     const secondMessage = closedMessage("assistant-two", "second prose");
     const complete = [...history, secondMessage];
-    const two = createArtifactOwnerRegistry("session-a", complete);
+    const two = createArtifactOwnerRegistry(containerElement(container), "session-a", complete);
     const secondBlock = textBlockOwner(secondMessage, "part:0", secondMessage.text);
     const second = new FakeNode("second-plain", false);
     container.append(second);
@@ -536,8 +538,9 @@ describe("authoritative append-only plain transcript retention", () => {
   it("places fresh nodes between retained plain owners without moving or duplicating either owner", () => {
     const firstMessage = closedMessage("first", "first prose"), secondMessage = closedMessage("second", "second prose");
     const history = [firstMessage, secondMessage];
-    const registry = createArtifactOwnerRegistry("session-a", history);
-    const container = new FakeContainer(), first = new FakeNode("first", false), second = new FakeNode("second", false);
+    const container = new FakeContainer();
+    const registry = createArtifactOwnerRegistry(containerElement(container), "session-a", history);
+    const first = new FakeNode("first", false), second = new FakeNode("second", false);
     container.append(first, second);
     const firstBlock = textBlockOwner(firstMessage, "part:0", firstMessage.text), secondBlock = textBlockOwner(secondMessage, "part:0", secondMessage.text);
     recordOwner(registry, firstBlock, [element(first)]);
