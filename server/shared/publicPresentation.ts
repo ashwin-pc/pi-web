@@ -51,6 +51,6 @@ export function publicPresentation(plan: MessagePresentation, visible: (text: st
   if (plan.kind === "custom" && plan.report) {
     const data = plan.report;
     const refs = boundedRefs(data.refs, visible);
-    return { kind: "custom", error: data.error, report: { customType: publicMetadataText(data.customType, 96, visible), text: fallback ?? visible(data.text).slice(-1024), label: publicMetadataText(data.label, 80, visible), preview: fallback ?? publicMetadataText(data.preview, 320, visible), tone: data.tone, refs, error: data.error } };
+    return { kind: "custom", error: data.error, report: { customType: publicMetadataText(data.customType, 96, visible), text: fallback ?? visible(data.text).slice(-1024), label: publicMetadataText(data.label, 80, visible), ...(data.layout === "brief" ? { layout: "brief" as const } : {}), ...(data.badge ? { badge: publicMetadataText(data.badge, 32, visible) } : {}), preview: fallback ?? publicMetadataText(data.preview, 320, visible), tone: data.tone, refs, error: data.error } };
   }
 }

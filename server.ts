@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
 import { getAgentDir, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { createMockHarness } from "./server/mock.js";
+import { parsePromptPresentation } from "./server/session/promptPresentation.js";
+import { createPromptPresentationStore } from "./server/session/promptPresentationStore.js";
 import { resolveBundledExtensionPaths, resolveGlobalPiWebExtensionPaths } from "./server/extensions.js";
 import { handleArtifactDerivedRoute, mintArtifactDerivedSelection } from "./server/extensions/artifactDerivedRoute.js";
 import { ArtifactDerivations } from "./server/extensions/artifactDerived.js";
@@ -334,6 +336,7 @@ function envMs(name: string, fallback: number) {
 
 const modelRuntime = await ModelRuntime.create();
 const sessionUiStateStore = createSessionUiStateStore(resolveWebHomePath("pi-web-session-ui-state.json", join(agentDir, "pi-web-session-ui-state.json"), process.env.PI_WEB_SESSION_UI_STATE_FILE));
+const promptPresentationStore = createPromptPresentationStore(`${sessionUiStateStore.file}.prompt-presentations`);
 const pushNotifications = createPushNotificationService(
   resolveWebHomePath("pi-web-push.json", join(agentDir, "pi-web-push.json"), process.env.PI_WEB_PUSH_FILE),
   process.env.PI_WEB_VAPID_SUBJECT || "https://github.com/ashwin-pc/pi-web",
@@ -529,6 +532,7 @@ const mockSessionFactory = mockMode ? {
 
 sessionService = new LocalSessionService({
   extensionHttp,
+  promptPresentations: promptPresentationStore,
   invalidateArtifactPreview: (sessionId, key) => artifactBridges.releaseSession(sessionId, key),
   modelRuntime,
   sessionFactory: mockSessionFactory,
@@ -1457,7 +1461,11 @@ const server = createServer(withAccessLog(async (req, res, url) => {
       }
 
       if (method === "POST" && url.pathname === "/api/prompt") {
-        const body = await readBody(req) as { sessionId?: unknown; clientMessageId?: unknown; message?: unknown; mode?: unknown; attachments?: unknown; images?: unknown; waitFor?: unknown };
+        const body = await readBody(req) as { sessionId?: unknown; clientMessageId?: unknown; message?: unknown; mode?: unknown; attachments?: unknown; images?: unknown; waitFor?: unknown; presentation?: unknown };
+        const sender = extensionHttp.senderSessionId(req);
+        if (body.presentation !== undefined && !sender) return sendJson(res, 403, { ok: false, error: "Prompt presentation requires an authenticated extension client" });
+        const presentation = body.presentation === undefined ? undefined : parsePromptPresentation(body.presentation);
+        if (body.presentation !== undefined && !presentation) throw new SessionServiceError("Invalid prompt presentation");
         if (body.waitFor !== undefined && body.waitFor !== "admission") throw new SessionServiceError("waitFor must be admission");
         const message = String(body.message || "").trim();
         const target = await sessionService.require(resolveSessionId(body.sessionId));
@@ -1477,6 +1485,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
           attachments,
           clientMessageId,
           sourceClientId,
+          ...(presentation && sender ? { presentation: { ...presentation, sourceSessionId: sender } } : {}),
           ...(body.waitFor === "admission" ? { waitFor: "admission" as const } : {}),
         });
         return sendJson(res, result.admission === "confirmed" ? 200 : 202, { ok: true, ...result });

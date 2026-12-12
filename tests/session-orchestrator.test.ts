@@ -317,8 +317,34 @@ describe("issue 190 quick fixes", () => {
 
   it("asks for four short labelled outcome lines before report details", async () => {
     await spawn(makeCtx(), { name: "labels", task: "work" });
-    const prompt = calls.find((call) => call.path === "/api/prompt")?.body.message;
+    const request = calls.find((call) => call.path === "/api/prompt")?.body;
+    const prompt = request.message;
     expect(prompt).toMatch(/Lead your final report.*Outcome:.*Changed:.*Verified:.*Blocked:/);
+    expect(prompt).toContain("[pi-web orchestrated worker]");
+    expect(prompt).toContain("TASK: work");
+    expect(request.presentation).toEqual({ label: "Assigned task", body: "work" });
+    expect(prompt).toMatch(/^\[pi-web-dispatch:[a-f0-9-]{36}\]\n\n/);
+    expect(request.waitFor).toBe("admission");
+  });
+
+  it.each(["actual task\n", "  actual task \t "])("normalizes only spawn presentation's trailing whitespace for %j", async task => {
+    await spawn(makeCtx(), { name: "whitespace", task });
+    const request = calls.find(call => call.path === "/api/prompt")?.body;
+    expect(request.presentation).toEqual({ label: "Assigned task", body: task.trimEnd() });
+    expect(request.message.endsWith(`TASK: ${task}`)).toBe(true);
+    expect(request.message).toMatch(/^\[pi-web-dispatch:[a-f0-9-]{36}\]\n\n\[pi-web orchestrated worker\]/);
+    expect(request.message.trim()).toContain(request.presentation.body);
+    expect(request.waitFor).toBe("admission");
+  });
+
+  it("omits optional presentation for long tasks without changing dispatch or admission", async () => {
+    const task = "x".repeat(100_001) + " \n";
+    await spawn(makeCtx(), { name: "long assignment", task });
+    const request = calls.find(call => call.path === "/api/prompt")?.body;
+    expect(request.presentation).toBeUndefined();
+    expect(request.message).toContain(`[pi-web orchestrated worker]`);
+    expect(request.message.endsWith(`TASK: ${task}`)).toBe(true);
+    expect(request.waitFor).toBe("admission");
   });
 
   it("does not mistake old assistant prose followed by tool activity for a finished report", () => {
@@ -1221,7 +1247,7 @@ describe("issue 190 durable delivery", () => {
     expect(calls).toEqual([]);
   });
 
-  it.each(["plain text", "/src/foo.ts fails, fix it", "/unknown literal task", "/skill:unknown literal task", "/help explain this", "  /template literal text", "/my-ext-command\targs", "/skill:foo\targs", "/my-ext-command foo", "/template args", "/template\targs", "/skill:foo"])("dispatches literal %j after extension prefix with exact payload", async (message) => {
+  it.each(["plain text", "/src/foo.ts fails, fix it", "/unknown literal task", "/skill:unknown literal task", "/help explain this", "  /template literal text", "/my-ext-command\targs", "/skill:foo\targs", "/my-ext-command foo", "/template args", "/template\targs", "/skill:foo", "literal task\n", "  literal task \t "])("dispatches literal %j after extension prefix with exact payload", async (message) => {
     const ctx = makeCtx(); await spawn(ctx, { name: "existing", task: "old task" });
     calls.length = 0;
     await tools.get("sessions_prompt").execute("literal", { id: "worker-1", message, interrupt: true });
@@ -1230,9 +1256,25 @@ describe("issue 190 durable delivery", () => {
     ]);
     const body = calls[1].body;
     expect(body).toMatchObject({ sessionId: "worker-1", mode: "steer", waitFor: "admission" });
+    expect(body.presentation).toEqual({ label: "Session prompt", body: message.trimEnd() });
+    expect(body.message.trim()).toContain(body.presentation.body);
     expect(body).not.toHaveProperty("dispatchId");
     expect(body.message).toBe(`[pi-web-dispatch:${journal().watches[0].dispatchId}]\n\n${message}`);
     expect(workerMessages.get("worker-1")![0].text).toBe(body.message);
+    expect(journal().watches[0].admissionPending).toBe(false);
+  });
+
+  it.each([100_000, 100_001])("keeps non-first prompt payload and admission unchanged at %s characters", async length => {
+    await spawn(makeCtx(), { name: "existing", task: "old task" });
+    calls.length = 0;
+    const message = "x".repeat(length);
+    await tools.get("sessions_prompt").execute("follow-up", { id: "worker-1", message });
+    expect(calls.map(({ method, path }) => `${method} ${path}`)).toEqual(["POST /api/prompt"]);
+    const body = calls[0].body;
+    expect(body).toMatchObject({ sessionId: "worker-1", mode: "steer", waitFor: "admission" });
+    expect(body.message).toBe(`[pi-web-dispatch:${journal().watches[0].dispatchId}]\n\n${message}`);
+    if (length <= 100_000) expect(body.presentation).toEqual({ label: "Session prompt", body: message });
+    else expect(body).not.toHaveProperty("presentation");
     expect(journal().watches[0].admissionPending).toBe(false);
   });
 

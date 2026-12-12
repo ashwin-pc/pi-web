@@ -846,6 +846,7 @@ composer = createComposer({
   elements,
   api,
   addMessage: messages.addMessage,
+  appendUserMessage: messages.appendUserMessage,
   addToolHistoryCard: tools.addToolHistoryCard,
   sessionState,
   updateThinkingOptions: (levels) => modelSettings.updateThinkingOptions(levels),

@@ -4,11 +4,13 @@ import type { ApiHeaders } from "../app/api.js";
 import { iconElement, type IconName } from "../app/icons.js";
 import { sessionCitationFromHref, type AttachedImage, type Role, type SessionCitation } from "../app/types.js";
 import type { MessageDto } from "../../server/session/dto.js";
+import type { PromptPresentation } from "../../server/session/promptPresentation.js";
+import { promptMessageReportData } from "../../server/shared/customMessageReports.js";
 import { attachImageActions } from "../components/imageActions.js";
 import type { MarkdownRenderer } from "../markdown/render.js";
 import { createActivitySummaries, liveThinkingPreview, setActivityCardMetadata } from "./activitySummary.js";
 import { isCompactDensity, isMinimalDensity } from "../app/appearance.js";
-import { customMessageReportData, renderCustomMessageReport, type CustomMessageReportInput } from "./customMessageReports.js";
+import { customMessageReportData, renderCustomMessageReport, type CustomMessageReportData, type CustomMessageReportInput } from "./customMessageReports.js";
 import { cleanThinkingText, imageFileName, imagesFromRawContent, messageText, shouldCollapseMessage, stripImagePathNote } from "./content.js";
 import { playToolCardEntry, playToolCardStateTransition } from "./entryAnimation.js";
 import { fetchSameOriginAttachmentImage } from "./attachmentImageFetch.js";
@@ -50,6 +52,7 @@ import type { TranscriptRuntimeState } from "../../server/shared/transcriptPrese
 
 export type MessageList = {
   addMessage: (role: Role, text: string, extraClass?: string, images?: AttachedImage[], metadata?: MessageMetadata) => HTMLDivElement;
+  appendUserMessage: (text: string, images?: AttachedImage[], presentation?: PromptPresentation, metadata?: MessageMetadata) => HTMLDivElement;
   startStreamingText: (contentIndex?: number | string) => void;
   appendStreamingDelta: (delta: string, contentIndex?: number | string) => void;
   endStreamingText: (content?: string, contentIndex?: number | string) => void;
@@ -842,13 +845,14 @@ export function createMessageList(options: {
     return text.charAt(0).toUpperCase() + text.slice(1);
   }
 
-  function addCustomMessageCard(message: CustomMessageReportInput & { entryId?: string }) {
+  function addCustomMessageCard(message: CustomMessageReportInput & { entryId?: string }, preparedReport?: CustomMessageReportData) {
     invalidatePendingRefreshes();
     const text = String(message.text || "").trim();
     const raw = message.raw && typeof message.raw === "object" ? message.raw as Record<string, unknown> : {};
     const customType = message.customType || (typeof raw.customType === "string" ? raw.customType : "");
     const details = message.details ?? raw.details;
-    const sessionRefs = sessionRefsFromDetails(details);
+    const sessionRefs = preparedReport?.refs ?? sessionRefsFromDetails(details);
+    const reportData = preparedReport ?? customMessageReportData(message);
     // Nothing to show: upstream drops text-less custom messages, so do not
     // leave an empty bordered strip in the conversation.
     if (!text && sessionRefs.length === 0) return undefined;
@@ -863,10 +867,10 @@ export function createMessageList(options: {
       if (existing) return existing;
     }
 
-    if (isMinimalDensity() || customMessageReportData(message)?.badge) {
+    if (isMinimalDensity() || reportData?.badge || reportData?.layout === "brief") {
       const key = message.entryId || `${customType}:${text}`;
       const report = renderCustomMessageReport(message, {
-        markdown, openSession, getSessionName: options.getSessionName, entryId: key, expanded: customReportExpansion.get(key),
+        markdown, data: reportData, openSession, getSessionName: options.getSessionName, entryId: key, expanded: customReportExpansion.get(key),
         onExpandedChange: (id, expanded) => {
           if (id) customReportExpansion.set(id, expanded);
           while (customReportExpansion.size > 500) customReportExpansion.delete(customReportExpansion.keys().next().value!);
@@ -1260,6 +1264,11 @@ export function createMessageList(options: {
         renderAssistantMessageParts(message, { addToolHistoryCard, addPendingToolCard, addRuntimeErrorCard, completedToolResults, renderedToolResultIds, isStreaming, renderText });
         return;
       case "user": {
+        if (presentation.kind === "custom" && presentation.report) {
+          appendUserMessage(message.text || "", message.attachments || imagesFromRawContent(rawContent(message)), message.presentation,
+            { entryId: message.entryId, parentEntryId: message.parentEntryId, timestamp: message.timestamp });
+          return;
+        }
         if (presentation.kind !== "prose") return;
         const text = presentation.text;
         const attachments = message.attachments || imagesFromRawContent(rawContent(message));
@@ -1288,6 +1297,17 @@ export function createMessageList(options: {
       default:
         assertNeverMessage(message);
     }
+  }
+
+  /** The host wire descriptor is separate from SDK message properties. */
+  function appendUserMessage(text: string, images: AttachedImage[] = [], presentation?: PromptPresentation, metadata: MessageMetadata = {}) {
+    const report = promptMessageReportData({ role: "user", text, presentation });
+    if (!report || images.length) return addMessage("user", text, "", images, metadata);
+    currentAssistantResponseKey = "";
+    const card = addCustomMessageCard({ text, entryId: metadata.entryId, customType: "prompt-presentation" }, report)!;
+    const body = card.querySelector<HTMLElement>(".customMessageReportBody")!;
+    appendMessageActions(card, "user", body, text, metadata);
+    return card;
   }
 
   function appendCommittedMessage(message: MessageDto, options: {
@@ -1428,6 +1448,7 @@ export function createMessageList(options: {
   return {
     addMessage,
     appendCommittedMessage,
+    appendUserMessage,
     startStreamingText,
     appendStreamingDelta,
     endStreamingText,
