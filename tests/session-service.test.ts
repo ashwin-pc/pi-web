@@ -160,7 +160,7 @@ function fixtureSession(cwd: string, id = "current", path = join(cwd, `${id}.jso
     extensionRunner: { getRegisteredCommands: () => [] }, promptTemplates: [], resourceLoader: { getSkills: () => ({ skills: [] }) },
     bindExtensions: async (options) => { extensionOptions = options; },
     getActiveToolNames: () => ["read"], getAllTools: () => [{ name: "read", description: "Read files", sourceInfo: { source: "built-in" } }],
-    getAvailableThinkingLevels: () => ["off", "medium"], getSessionName: () => session.sessionName, getContextUsage: () => ({ tokens: 1, contextWindow: 1000, percent: 0.1 }),
+    getAvailableThinkingLevels: () => ["off", "medium"], getSessionName: () => session.sessionName, getSessionStats: () => ({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }, cost: 0 }), getContextUsage: () => ({ tokens: 1, contextWindow: 1000, percent: 0.1 }),
     setSessionName: (name) => { session.sessionName = name || undefined; },
     setModel: vi.fn(async () => undefined), setThinkingLevel: vi.fn(), abort: async () => undefined,
     navigateTree: async () => ({ cancelled: false, editorText: "draft" }),

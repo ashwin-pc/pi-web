@@ -49,6 +49,11 @@ const plainExtensionTheme = {
   getColorMode: () => "truecolor",
   getThinkingBorderColor: () => (text: string) => text,
   getBashModeBorderColor: () => (text: string) => text,
+  // pi 1.x theme members. The browser renders plain text, so styling is a
+  // no-op and every token resolves to one neutral color.
+  style: (text: string) => text,
+  appearance: "dark",
+  colors: new Proxy({}, { get: (_tokens, token) => typeof token === "string" ? { kind: "rgb", r: 128, g: 128, b: 128 } : undefined }),
 };
 
 type PendingInteractionRequest = {

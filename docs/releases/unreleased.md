@@ -3,3 +3,17 @@
 ## Upgrade actions
 
 - If you open pi-web through a hostname, set `PI_WEB_AUTH_ORIGIN` to the exact public origin, including a nonstandard port; HTTPS is strongly recommended. Automatic matching-Host trust is limited to canonical `localhost` and IP-literal addresses. Rejected browser mutations and WebSocket upgrades return a remediation message and log the required setting once. pi-web supports one exact public origin because browser sessions and WebAuthn credentials share one relying-party origin.
+- pi-web now bundles Pi 1.8.0 (previously 0.87.1). Saved sessions, settings and extensions keep working; check these if they apply to you:
+  - **Azure OpenAI:** Pi renamed the `azure-openai-responses` provider to `azure`. Rename that key in Pi's `auth.json` (or sign in again), `models.json` and `settings.json`. Then pick the default model again in pi-web's settings.
+  - **Custom models:** Pi validates `models.json` more strictly, for example `contextWindow` and `maxTokens` must be positive numbers, and ignores the whole file when it is invalid. pi-web prints the reason in the server log and counts it in the session's resource diagnostics.
+  - **Extensions:** `before_agent_start` also fires for runs started by an extension's custom message; read `event.prompt` only when `event.messageType === "user"`. `StringEnum()` is now typed as a plain schema: wrap it as `Type.Unsafe<...>(StringEnum(...))` when a TypeScript build relies on its inferred type. Extensions that are only loaded, not compiled, need no change. Component `render()` returns a read-only array. See Pi's changelog for the removed `showCacheMissNotices` and install-telemetry settings.
+  - **Removed models:** Pi's catalog dropped models their providers retired. A session saved with one of them opens with another model; the server log names the replacement.
+
+## Changed behavior
+
+- Stop pressed while a prompt is still being prepared (credential check, pre-run compaction, extension start hooks) now leaves that prompt in the transcript as a stopped turn. Pi 1.x treats the run as started from that point, so pi-web stops it through Pi before the first provider request instead of discarding the prompt with an error.
+- The session counts as busy from the moment a run starts preparing. A message sent during that time is queued into the run instead of failing with "Agent is already processing".
+- Pi's prompt-cache warming between runs (`"cacheWarming": "idle"`, Pi's new default) stays off in pi-web unless you set it in Pi's global `settings.json`. pi-web keeps many finished sessions open, such as every tab and every worker, and each of them would go on paying for refreshes. Warming during a run is unchanged.
+- The tokens and cost shown for a session are now the figures Pi reports for it, and pi-web no longer adds them up itself. The total includes what Pi records outside assistant messages: compaction and branch summaries, cache refreshes, and usage reported by tools and extensions. A session that was compacted can show a slightly higher cost than before; it never shows a lower one.
+- The model sees Pi 1.8.0's shorter built-in system prompt, and `find` path patterns are now relative to the search directory: `src/*.ts` no longer matches `pkg/src/a.ts`; use `**/src/*.ts`.
+- Pi's built-in MCP, codemode, tool search and llama.cpp extensions belong to the `pi` command line and are not loaded into pi-web sessions.

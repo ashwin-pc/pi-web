@@ -404,15 +404,16 @@ describe("runtime completion ownership and disk receipts", () => {
     if (firstFlushFailure) {
       await mkdir(path);
       expect(() => manager.appendMessage(assistant)).toThrow();
-      expect(manager.getEntries().some(entry => entry.type === "message" && entry.message.role === "assistant")).toBe(true);
+      // The SDK drops an entry it could not write, so memory never runs ahead of the file.
+      expect(manager.getEntries().some(entry => entry.type === "message" && entry.message.role === "assistant")).toBe(false);
       await expect(outbox.deliver(raw, input)).rejects.toBeDefined();
     } else {
       manager.appendMessage(assistant);
       expect((await outbox.deliver(raw, input)).state).toBe("saved");
-      // Once flushed, failed appends also leave entries in SDK memory.
+      // Once flushed, a failed append is dropped from SDK memory as well.
       const second = { ...input, deliveryId: "second" }; await rm(path); await mkdir(path);
       expect(() => manager.appendCustomMessageEntry(input.message.customType, input.message.content, true, { ...input.message.details, deliveryId: second.deliveryId })).toThrow();
-      expect(manager.getEntries().some((entry: any) => entry.details?.deliveryId === second.deliveryId)).toBe(true);
+      expect(manager.getEntries().some((entry: any) => entry.details?.deliveryId === second.deliveryId)).toBe(false);
       await expect(outbox.deliver(raw, second)).rejects.toBeDefined();
     }
   });

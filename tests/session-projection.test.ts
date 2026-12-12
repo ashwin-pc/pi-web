@@ -47,6 +47,7 @@ function fixtureSession(): PiWebSession {
     getAvailableThinkingLevels: () => ["low", "medium", "high"],
     getSessionName: () => "Projection fixture",
     getContextUsage: () => ({ tokens: 5, contextWindow: 1000, percent: 0.5 }),
+    getSessionStats: () => ({ tokens: { input: 20, output: 30, cacheRead: 400, cacheWrite: 50, total: 500 }, cost: 1.25 }),
     async setModel() {},
     setThinkingLevel() {},
     async prompt() {},
@@ -201,6 +202,14 @@ describe("pure session projections", () => {
     ];
     expect(sessionStats(session)).toMatchObject({ totalMessages: 4, conversationMessages: 2 });
     expect(projectSessionState(session, "/tmp").stats).toMatchObject({ conversationMessages: 2 });
+  });
+
+  it("reports the harness's spend and never derives its own", () => {
+    const session = fixtureSession();
+    // The fixture's one assistant message carries 5 tokens and $0.01; the harness says otherwise and wins.
+    expect(sessionStats(session)).toMatchObject({ tokens: { input: 20, output: 30, cacheRead: 400, cacheWrite: 50, total: 500 }, cost: 1.25, assistantMessages: 1 });
+    session.getSessionStats = () => ({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }, cost: 0 });
+    expect(sessionStats(session)).toMatchObject({ tokens: { total: 0 }, cost: 0 });
   });
 
   it("returns wire-stable state, stats, tree, and command DTOs", () => {

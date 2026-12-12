@@ -22,8 +22,8 @@ async function fixture(timeout?: number, createRaw?: (cwd: string) => Promise<Pi
     model, thinkingLevel: "off", systemPrompt: "", messages: [], agent: { state: { messages: [] } },
     sessionManager: { getCwd: () => cwd, buildSessionContext: () => ({ messages: [] }), getBranch: () => [], getSessionName: () => "Parent" },
     modelRuntime: { getAvailableSnapshot: () => [model], getModel: () => model },
-    getAvailableThinkingLevels: () => ["off"], setModel: vi.fn(async () => {}), setThinkingLevel: () => {}, setSessionName: vi.fn(),
-    prompt: vi.fn(async (_text, options) => { options?.preflightResult?.(true); }),
+    getAvailableThinkingLevels: () => ["off"], getSessionStats: () => ({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }, cost: 0 }), setModel: vi.fn(async () => {}), setThinkingLevel: () => {}, setSessionName: vi.fn(),
+    prompt: vi.fn(async (_text, options) => { options?.preflightResult?.("started"); }),
     abort: vi.fn(async () => {}), subscribe: (callback: (event: unknown) => void) => { listener = callback; return () => { listener = undefined; }; },
     navigateTree: vi.fn(async () => ({ cancelled: false })),
   } as unknown as PiWebSession;
@@ -46,7 +46,7 @@ describe("generic prompt admission and settled interruption", () => {
     const { raw, service } = await fixture();
     let admit!: () => void; let finish!: () => void;
     raw.prompt = vi.fn((_text, options) => new Promise<void>(resolve => {
-      admit = () => options?.preflightResult?.(true); finish = resolve;
+      admit = () => options?.preflightResult?.("started"); finish = resolve;
     }));
     let settled = false;
     const request = service.prompt(raw.sessionId, prompt).then(result => { settled = true; return result; });
@@ -62,7 +62,7 @@ describe("generic prompt admission and settled interruption", () => {
 
   it.each(["compaction in progress", "no model available"])("propagates preflight rejection: %s", async error => {
     const { raw, service } = await fixture();
-    raw.prompt = vi.fn(async (_text, options) => { options?.preflightResult?.(false); throw new Error(error); });
+    raw.prompt = vi.fn(async () => { throw new Error(error); });
     await expect(service.prompt(raw.sessionId, prompt)).rejects.toThrow(error);
     expect(service.hasActiveWorkForPath(raw.sessionFile)).toBe(false);
   });
@@ -73,21 +73,24 @@ describe("generic prompt admission and settled interruption", () => {
     await expect(service.prompt(raw.sessionId, prompt)).resolves.toEqual({ sessionId: "parent", admission: "unknown" });
   });
 
-  it("keeps late callback epoch cancellation after returning an unknown receipt", async () => {
+  it("stops a run the SDK starts late, after Stop and an unknown receipt", async () => {
     const { raw, service } = await fixture();
     let late!: () => void;
-    raw.prompt = vi.fn(async (_text, options) => { late = () => options?.preflightResult?.(true); });
+    raw.prompt = vi.fn(async (_text, options) => { late = () => options?.preflightResult?.("started"); });
     await expect(service.prompt(raw.sessionId, prompt)).resolves.toEqual({ sessionId: "parent", admission: "unknown" });
     await service.abort(raw.sessionId, "idle");
-    expect(late).toThrow("canceled before admission");
-    raw.prompt = vi.fn(async (_text, options) => { options?.preflightResult?.(true); });
+    const stops = vi.mocked(raw.abort).mock.calls.length;
+    // The SDK reports a start outside its cleanup: throwing would leave it busy for good.
+    expect(late).not.toThrow();
+    expect(raw.abort).toHaveBeenCalledTimes(stops + 1);
+    raw.prompt = vi.fn(async (_text, options) => { options?.preflightResult?.("started"); });
     await expect(service.prompt(raw.sessionId, prompt)).resolves.toEqual({ sessionId: "parent", admission: "confirmed" });
   });
 
-  it("returns unknown for an SDK error without definitive callback evidence", async () => {
+  it("rejects with an SDK error that precedes any reported disposition", async () => {
     const { raw, service } = await fixture();
-    raw.prompt = vi.fn(async () => { throw new Error("SDK outcome uncertain"); });
-    await expect(service.prompt(raw.sessionId, prompt)).resolves.toEqual({ sessionId: "parent", admission: "unknown" });
+    raw.prompt = vi.fn(async () => { throw new Error("SDK rejected the prompt"); });
+    await expect(service.prompt(raw.sessionId, prompt)).rejects.toThrow("SDK rejected the prompt");
   });
 
   it("still reports nonqueued SDK errors and removes their optimistic correlation", async () => {
@@ -95,9 +98,9 @@ describe("generic prompt admission and settled interruption", () => {
     const events: unknown[] = [];
     service.subscribe(event => events.push(event));
     raw.prompt = vi.fn(async () => { throw new Error("real SDK failure"); });
-    await expect(service.prompt(raw.sessionId, { ...prompt, clientMessageId: "failed-cid", sourceClientId: "browser-source" })).resolves.toMatchObject({ admission: "unknown" });
+    await expect(service.prompt(raw.sessionId, { ...prompt, clientMessageId: "failed-cid", sourceClientId: "browser-source" })).rejects.toThrow("real SDK failure");
     await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ type: "error", clientMessageId: "failed-cid", error: "real SDK failure" })));
-    raw.prompt = vi.fn(async (_text, options) => { options?.preflightResult?.(true); });
+    raw.prompt = vi.fn(async (_text, options) => { options?.preflightResult?.("started"); });
     await service.prompt(raw.sessionId, { ...prompt, clientMessageId: "next-cid", sourceClientId: "browser-source" });
     emit({ type: "message_end", message: { role: "user", content: [{ type: "text", text: "next prompt" }] } });
     expect(events).toContainEqual(expect.objectContaining({ type: "agent", clientMessageId: "next-cid" }));
@@ -109,9 +112,9 @@ describe("generic prompt admission and settled interruption", () => {
     let admit!: () => void;
     const run = vi.fn();
     raw.prompt = vi.fn((_text, options) => new Promise<void>((resolve, reject) => {
-      admit = () => { try { options?.preflightResult?.(true); run(); resolve(); } catch (error) { reject(error); } };
+      admit = () => { try { options?.preflightResult?.("started"); run(); resolve(); } catch (error) { reject(error); } };
     }));
-    const rejected = expect(service.prompt(raw.sessionId, prompt)).rejects.toMatchObject({ status: 409 });
+    const admitted = expect(service.prompt(raw.sessionId, prompt)).resolves.toMatchObject({ admission: "confirmed" });
     await vi.waitFor(() => expect(raw.prompt).toHaveBeenCalledOnce());
     await service.abort(raw.sessionId);
     expect(service.hasActiveWorkForPath(raw.sessionFile)).toBe(false);
@@ -126,8 +129,11 @@ describe("generic prompt admission and settled interruption", () => {
     const stopped = service.abort(raw.sessionId, "idle").then(result => { idle = true; return result; });
     await new Promise(resolve => setTimeout(resolve, 10));
     expect(idle).toBe(false); // raw idle is not pending-host-call settlement
-    admit(); await rejected;
-    expect(run).not.toHaveBeenCalled();
+    const stops = vi.mocked(raw.abort).mock.calls.length;
+    admit(); await admitted;
+    // The SDK owns the run by now, so it is stopped through the SDK, not by throwing.
+    expect(raw.abort).toHaveBeenCalledTimes(stops + 1);
+    expect(raw.abort.mock.invocationCallOrder.at(-1)).toBeLessThan(run.mock.invocationCallOrder[0]);
     expect(await stopped).toEqual({ sessionId: "parent", idle: true, pendingMessageCount: null });
   });
 
@@ -138,7 +144,7 @@ describe("generic prompt admission and settled interruption", () => {
     raw.prompt = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
     await service.prompt(raw.sessionId, { ...prompt, waitFor: undefined });
     await expect(service.abort(raw.sessionId, "idle")).rejects.toMatchObject({ status: 503 });
-    raw.prompt = vi.fn(async (_text, options) => { options?.preflightResult?.(true); });
+    raw.prompt = vi.fn(async (_text, options) => { options?.preflightResult?.("started"); });
     await expect(service.prompt(raw.sessionId, prompt)).resolves.toMatchObject({ admission: "confirmed" });
     expect(raw.clearQueue).not.toHaveBeenCalled();
     finish();
@@ -152,7 +158,7 @@ describe("generic prompt admission and settled interruption", () => {
     raw.clearQueue = vi.fn();
     let admit!: () => void;
     raw.prompt = vi.fn((_text, options) => new Promise<void>((resolve, reject) => {
-      admit = () => { try { options?.preflightResult?.(true); resolve(); } catch (error) { reject(error); } };
+      admit = () => { try { options?.preflightResult?.("queued"); resolve(); } catch (error) { reject(error); } };
     }));
     const receipt = service.prompt(raw.sessionId, prompt);
     await vi.waitFor(() => expect(raw.prompt).toHaveBeenCalledOnce());
@@ -171,7 +177,7 @@ describe("generic prompt admission and settled interruption", () => {
     await expect(service.retry(raw.sessionId)).resolves.toEqual({ sessionId: "parent" });
     await vi.waitFor(() => expect(raw.retryFromFailure).toHaveBeenCalledOnce());
     raw.prompt = vi.fn(async (_text, options) => {
-      options?.preflightResult?.(true);
+      options?.preflightResult?.("started");
       expect(userQueue.shift()).toBe("human steer"); raw.pendingMessageCount = 0;
     });
     await expect(service.prompt(raw.sessionId, { ...prompt, waitFor: undefined })).resolves.toEqual({ sessionId: "parent" });
@@ -195,7 +201,7 @@ describe("generic prompt admission and settled interruption", () => {
     const { raw, service } = await fixture();
     let finish!: () => void; let first = true;
     raw.prompt = vi.fn((_text, options) => {
-      options?.preflightResult?.(true);
+      options?.preflightResult?.("started");
       if (!first) return Promise.resolve();
       first = false;
       return new Promise<void>(resolve => { finish = resolve; });
@@ -235,12 +241,15 @@ describe("generic prompt admission and settled interruption", () => {
     finish(); await shell;
   });
 
-  it("cancels a real SDK prompt delayed in public auth preflight after Stop", async () => {
+  it("stops a real SDK prompt delayed in public auth preflight after Stop, before any provider request", async () => {
     let release!: () => void;
     let entered!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
     const checking = new Promise<void>(resolve => { entered = resolve; });
-    const providerRun = vi.fn(() => { throw new Error("must not start provider"); });
+    const providerRun = vi.fn((_model: unknown, _context: unknown, options?: { signal?: AbortSignal }) => {
+      if (!options?.signal?.aborted) throw new Error("must not start provider");
+      throw new Error("stopped before the request");
+    });
     const { raw, service } = await fixture(undefined, async cwd => {
       const resourceLoader = new DefaultResourceLoader({ cwd, agentDir: cwd, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true });
       await resourceLoader.reload();
@@ -255,16 +264,22 @@ describe("generic prompt admission and settled interruption", () => {
       session.agent.streamFunction = providerRun;
       return session as unknown as PiWebSession;
     });
-    const rejected = expect(service.prompt(raw.sessionId, prompt)).rejects.toMatchObject({ status: 409 });
+    const admitted = expect(service.prompt(raw.sessionId, prompt)).resolves.toMatchObject({ admission: "confirmed" });
     await checking;
     expect(raw.isIdle).toBe(true);
     const stopped = service.abort(raw.sessionId, "idle");
     await new Promise(resolve => setTimeout(resolve, 10));
     release();
-    await rejected;
+    await admitted;
     expect(await stopped).toMatchObject({ idle: true });
-    expect(providerRun).not.toHaveBeenCalled();
-    expect(raw.sessionManager.getBranch?.().some((entry: any) => entry.message?.role === "user")).toBe(false);
+    // The SDK starts the run it has already accepted and ends it at once:
+    // the provider only ever sees an aborted signal, and the session is free.
+    expect(raw.isIdle).toBe(true);
+    expect(providerRun.mock.calls.every(([, , options]) => options?.signal?.aborted)).toBe(true);
+    const messages = (raw.sessionManager.getBranch?.() ?? []).map((entry: any) => entry.message).filter(Boolean);
+    expect(messages.filter((message: any) => message.role === "user")).toHaveLength(1);
+    expect(messages.at(-1)).toMatchObject({ role: "assistant", stopReason: "aborted" });
+    await expect(service.prompt(raw.sessionId, { ...prompt, waitFor: undefined })).resolves.toEqual({ sessionId: "parent" });
   });
 
   it.each(["prompt", "retry"])("preserves a real SDK steer queued after Stop for a later %s without a false client error", async next => {

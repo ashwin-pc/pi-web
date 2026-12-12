@@ -3,6 +3,8 @@ export interface PromptOperation {
   finish(): void;
 }
 export type PromptAdmission = "confirmed" | "unknown";
+/** How the SDK dispatched a prompt it accepted. It reports nothing for a prompt it rejects. */
+export type PromptDisposition = "handled" | "queued" | "started";
 type Failure = (message: string, status: number) => Error;
 
 /** Own host invocations across asynchronous SDK preflight. Never clear queues
@@ -33,22 +35,28 @@ export class PromptLifecycle {
   }
   /** Admission is separate from invocation ownership: SDK settled-event deferral
    * returns early, but its callback must still check the captured epoch later. */
-  track({ waitForAdmission }: { waitForAdmission: boolean }) {
+  track({ waitForAdmission, cancelStarted }: { waitForAdmission: boolean; cancelStarted(): void }) {
     const epoch = this.epoch;
     let accept!: (admission: PromptAdmission) => void;
     let reject!: (error: unknown) => void;
     const admission = waitForAdmission ? new Promise<PromptAdmission>((resolve, fail) => { accept = resolve; reject = fail; }) : undefined;
     let definitiveRejection = false;
     let queuedCancellation = false;
+    let reported = false;
     let finished = false;
     return {
       admission,
       get queuedCancellation() { return queuedCancellation; },
-      preflightResult: (success: boolean, queued: boolean) => {
-        if (!success) {
-          // SDK may unwind a throwing true callback with false. Queue mutation
-          // has already happened; that false cannot prove non-admission.
-          if (!queuedCancellation) definitiveRejection = true;
+      preflightResult: (disposition: PromptDisposition, queued: boolean) => {
+        reported = true;
+        if (disposition === "started" && epoch !== this.epoch) {
+          // The SDK has already marked the run active and reports the start
+          // outside its cleanup, so throwing here would leave the session busy
+          // for good. Ask it to stop instead: it then ends the run when the run
+          // begins, before the first provider request. The prompt is in the
+          // transcript by then, so it was admitted.
+          cancelStarted();
+          if (admission) accept("confirmed");
           return;
         }
         try { this.admitted(epoch, queued); }
@@ -64,7 +72,9 @@ export class PromptLifecycle {
         if (finished) return;
         finished = true;
         if (!admission) return;
-        if (definitiveRejection) reject(error ?? this.failure("Prompt rejected before admission", 409));
+        // The SDK reports a disposition for every prompt it accepts, so an
+        // error that arrives before any report is a rejection.
+        if (definitiveRejection || (error !== undefined && !reported)) reject(error ?? this.failure("Prompt rejected before admission", 409));
         else accept("unknown");
       },
     };

@@ -257,15 +257,20 @@ function touch(entry: NotepadEntry) {
 
 // --- Tool ---
 
+// pi 1.x types StringEnum() as a plain schema, which TypeBox infers as
+// `unknown`. Type.Unsafe restores the literal-union parameter type; the JSON
+// Schema is unchanged.
+const stringEnum = <const T extends readonly string[]>(values: T) => Type.Unsafe<T[number]>(StringEnum(values));
+
 const toolParameters = Type.Object({
-  action: StringEnum(["add", "list", "done", "drop", "edit", "pin", "unpin"] as const),
+  action: stringEnum(["add", "list", "done", "drop", "edit", "pin", "unpin"] as const),
   id: Type.Optional(Type.String({ description: "Entry id (from list), required for done/drop/edit/pin/unpin" })),
   text: Type.Optional(Type.String({ maxLength: MAX_TEXT_CHARS, description: "Entry text (required for add, optional for edit)" })),
-  kind: Type.Optional(StringEnum(["task", "note", "decision"] as const)),
+  kind: Type.Optional(stringEnum(["task", "note", "decision"] as const)),
   tags: Type.Optional(Type.Array(Type.String({ maxLength: MAX_TAG_CHARS }))),
   due: Type.Optional(Type.String({ description: 'Optional due date, "YYYY-MM-DD"' })),
   query: Type.Optional(Type.String({ description: "For list: case-insensitive text/tag filter" })),
-  status: Type.Optional(StringEnum(["open", "done", "dropped", "all"] as const)),
+  status: Type.Optional(stringEnum(["open", "done", "dropped", "all"] as const)),
 });
 
 function formatEntryLine(entry: NotepadEntry) {

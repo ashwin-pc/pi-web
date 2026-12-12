@@ -333,6 +333,8 @@ function envMs(name: string, fallback: number) {
 }
 
 const modelRuntime = await ModelRuntime.create();
+// pi drops every custom model when models.json is invalid; say why instead of only listing fewer models.
+if (modelRuntime.getError()) console.warn(`[models] ${modelRuntime.getError()}`);
 const sessionUiStateStore = createSessionUiStateStore(resolveWebHomePath("pi-web-session-ui-state.json", join(agentDir, "pi-web-session-ui-state.json"), process.env.PI_WEB_SESSION_UI_STATE_FILE));
 const pushNotifications = createPushNotificationService(
   resolveWebHomePath("pi-web-push.json", join(agentDir, "pi-web-push.json"), process.env.PI_WEB_PUSH_FILE),

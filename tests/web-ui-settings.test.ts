@@ -410,3 +410,16 @@ describe("extension settings registry — failure corner cases", () => {
     expect(onChange).toHaveBeenCalled();
   });
 });
+
+describe("extension UI theme", () => {
+  it("answers the pi 1.x theme members extensions may call", async () => {
+    const { bridge } = await makeBridge();
+    const bindExtensions = vi.fn();
+    await bridge.bind({ bindExtensions });
+    const { theme } = bindExtensions.mock.calls[0][0].uiContext;
+    expect(theme.fg("accent", "text")).toBe("text");
+    expect(theme.style("text", { fg: "accent", bold: true })).toBe("text");
+    expect(theme.appearance).toBe("dark");
+    expect(theme.colors.accent).toEqual({ kind: "rgb", r: 128, g: 128, b: 128 });
+  });
+});
