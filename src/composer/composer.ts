@@ -7,6 +7,7 @@ import { iconElement, setIcon } from "../app/icons.js";
 import { focusIfKeyboardFriendly, shouldAvoidProgrammaticKeyboardFocus } from "../app/focus.js";
 import { recordDebugEvent } from "../app/debugDiagnostics.js";
 import { openImagePreview } from "../components/imageActions.js";
+import { createAttachmentPreviews } from "./attachmentPreviews.js";
 import { bindCompactInactiveAction } from "./compactInteractions.js";
 import type { QuoteRepliesController, QuoteReplySubmission } from "../quotes/quoteReplies.js";
 import type { SessionDraftStore } from "../drafts/sessionDraftStore.js";
@@ -66,6 +67,15 @@ export function createComposer(options: {
   const optimisticUserMessages = new Set<string>();
   let ownedSessionId = "";
   let promptRevision = 0;
+  const attachmentPreviews = createAttachmentPreviews({
+    images: () => state.attachedImages,
+    load: async (image) => {
+      const response = await fetch(image.contentUrl, { headers: api.headers() });
+      if (!response.ok) throw new Error("Attachment preview unavailable");
+      return URL.createObjectURL(await response.blob());
+    },
+    open: (preview) => openImagePreview(preview, preview),
+  });
   const composerCapture = createComposerCapture({
     container: elements.composerExtensionInputs,
     prompt: elements.promptEl,
@@ -428,6 +438,7 @@ export function createComposer(options: {
 
   function switchSession(sessionId: string) {
     if (!sessionId || sessionId === ownedSessionId) return;
+    attachmentPreviews.reset();
     composerCapture.cancel();
     promptRevision += 1;
     if (ownedSessionId) {
@@ -451,6 +462,7 @@ export function createComposer(options: {
   }
 
   function renderAttachments() {
+    attachmentPreviews.reconcile();
     persistAttachmentDraft();
     elements.attachmentsEl.textContent = "";
     elements.attachmentsEl.hidden = state.attachedImages.length === 0 && contextAttachments.length === 0;
@@ -494,32 +506,10 @@ export function createComposer(options: {
       const chip = document.createElement("div");
       chip.className = "attachmentChip";
 
-      const preview = document.createElement("img");
-      if (image.mediaType.startsWith("image/")) {
-        void fetch(image.contentUrl, { headers: api.headers() })
-          .then((response) => {
-            if (!response.ok) throw new Error("Attachment preview unavailable");
-            return response.blob();
-          })
-          .then((blob) => {
-            const objectUrl = URL.createObjectURL(blob);
-            preview.src = objectUrl;
-          })
-          .catch(() => { preview.hidden = true; });
-      } else preview.hidden = true;
+      const preview = image.mediaType.startsWith("image/")
+        ? attachmentPreviews.image(image) : document.createElement("img");
+      if (!image.mediaType.startsWith("image/")) preview.hidden = true;
       preview.alt = image.name;
-      if (image.mediaType.startsWith("image/")) {
-        preview.tabIndex = 0;
-        preview.setAttribute("role", "button");
-        preview.setAttribute("aria-label", `Preview ${image.name}`);
-        preview.addEventListener("click", () => openImagePreview(preview, preview));
-        preview.addEventListener("keydown", (event) => {
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            openImagePreview(preview, preview);
-          }
-        });
-      }
 
       const name = document.createElement("span");
       name.textContent = image.name;
