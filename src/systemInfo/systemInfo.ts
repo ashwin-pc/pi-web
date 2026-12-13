@@ -2,6 +2,7 @@ import type { ApiClient } from "../app/api.js";
 import { iconElement, setIcon } from "../app/icons.js";
 import type { RightPanelHandle, RightPanelManager } from "../layout/rightPanel.js";
 import type { SystemInfoSnapshot } from "./types.js";
+import { createSystemInfoLifecycle, createSystemInfoResponseOwner, type IsCurrent } from "./lifecycle.js";
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -75,6 +76,7 @@ async function copyText(value: string) {
 export type SystemInfoController = {
   init: () => void;
   refresh: () => Promise<void>;
+  setActive: (active: boolean) => Promise<void> | undefined;
   setExtensionContributions: (value: unknown, sessionId: string) => void;
 };
 
@@ -168,9 +170,8 @@ export function createSystemInfo(options: {
     return fields;
   }
 
-  async function invokeExtensionSection(entry: { key: string; title: string; label: string }, bodyEl: HTMLElement, section: HTMLElement, event?: { action?: string; payload?: unknown; fields?: Record<string, string | string[]> }) {
-    const sessionId = extensionSessionId;
-    if (!sessionId) return;
+  async function invokeExtensionSection(sessionId: string, isCurrent: IsCurrent, entry: { key: string; title: string; label: string }, bodyEl: HTMLElement, section: HTMLElement, event?: { action?: string; payload?: unknown; fields?: Record<string, string | string[]> }) {
+    if (!sessionId || !isCurrent()) return;
     bodyEl.setAttribute("aria-busy", "true");
     try {
       const response = await fetch("/api/web-contributions/invoke", {
@@ -179,19 +180,20 @@ export function createSystemInfo(options: {
         body: JSON.stringify({ sessionId, slot: "system-info", key: entry.key, event }),
       });
       const data = await response.json().catch(() => ({})) as { ok?: boolean; error?: string; title?: string; html?: string };
+      if (!isCurrent()) return;
       if (!response.ok || !data.ok) throw new Error(data.error || response.statusText || "System-info contribution failed");
       if (typeof data.html !== "string") throw new Error("System-info contribution returned no content");
       if (data.title?.trim()) section.firstElementChild?.replaceWith(el("h3", undefined, data.title.trim()));
       bodyEl.innerHTML = data.html;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      bodyEl.replaceChildren(el("div", "systemInfoError", message));
+      if (isCurrent()) bodyEl.replaceChildren(el("div", "systemInfoError", message));
     } finally {
-      bodyEl.removeAttribute("aria-busy");
+      if (isCurrent()) bodyEl.removeAttribute("aria-busy");
     }
   }
 
-  function wireExtensionSection(entry: { key: string; title: string; label: string }, bodyEl: HTMLElement, section: HTMLElement) {
+  function wireExtensionSection(sessionId: string, isGenerationCurrent: IsCurrent, beginResponse: () => IsCurrent, entry: { key: string; title: string; label: string }, bodyEl: HTMLElement, section: HTMLElement) {
     bodyEl.addEventListener("click", (event) => {
       const target = event.target instanceof Element
         ? event.target.closest<HTMLElement>("[data-web-action]")
@@ -200,7 +202,8 @@ export function createSystemInfo(options: {
       if ((target instanceof HTMLButtonElement || target instanceof HTMLInputElement)
         && target.type === "submit" && target.form) return;
       event.preventDefault();
-      void invokeExtensionSection(entry, bodyEl, section, {
+      if (!isGenerationCurrent()) return;
+      void invokeExtensionSection(sessionId, beginResponse(), entry, bodyEl, section, {
         action: target.dataset.webAction || "",
         payload: parsePayload(target.dataset.webPayload),
         fields: formFields(target.closest("form")),
@@ -210,7 +213,8 @@ export function createSystemInfo(options: {
       if (!(event.target instanceof HTMLFormElement)) return;
       event.preventDefault();
       const submitter = event.submitter instanceof HTMLElement ? event.submitter : undefined;
-      void invokeExtensionSection(entry, bodyEl, section, {
+      if (!isGenerationCurrent()) return;
+      void invokeExtensionSection(sessionId, beginResponse(), entry, bodyEl, section, {
         action: submitter?.dataset.webAction || event.target.dataset.webAction || "",
         payload: parsePayload(submitter?.dataset.webPayload || event.target.dataset.webPayload),
         fields: formFields(event.target),
@@ -218,19 +222,19 @@ export function createSystemInfo(options: {
     });
   }
 
-  async function renderExtensionContributions() {
-    const sessionId = extensionSessionId;
-    const entries = extensionEntries;
+  async function renderExtensionContributions(sessionId: string, entries: typeof extensionEntries, isCurrent: IsCurrent) {
     if (!sessionId || entries.length === 0) return;
     for (const entry of entries) {
+      if (!isCurrent()) return;
       const section = el("section", "systemInfoSection");
       section.append(el("h3", undefined, entry.title));
       const bodyEl = el("div", "systemInfoExtensionBody");
       bodyEl.textContent = "Loading…";
       section.append(bodyEl);
       content.append(section);
-      wireExtensionSection(entry, bodyEl, section);
-      await invokeExtensionSection(entry, bodyEl, section);
+      const beginResponse = createSystemInfoResponseOwner(isCurrent);
+      wireExtensionSection(sessionId, isCurrent, beginResponse, entry, bodyEl, section);
+      await invokeExtensionSection(sessionId, beginResponse(), entry, bodyEl, section);
     }
   }
 
@@ -247,7 +251,7 @@ export function createSystemInfo(options: {
     return section;
   }
 
-  function render(info: SystemInfoSnapshot) {
+  function render(info: SystemInfoSnapshot, isCurrent: IsCurrent) {
     const overview = el("section", "systemInfoOverview");
     const mark = el("span", "systemInfoMark");
     mark.append(iconElement("info"));
@@ -263,10 +267,11 @@ export function createSystemInfo(options: {
     const copyButton = el("button", undefined, "Copy system report");
     copyButton.type = "button";
     copyButton.addEventListener("click", () => {
+      if (!isCurrent()) return;
       void copyText(reportText(info)).then(() => {
-        status.textContent = "System report copied";
+        if (isCurrent()) status.textContent = "System report copied";
       }).catch((error) => {
-        status.textContent = error instanceof Error ? error.message : String(error);
+        if (isCurrent()) status.textContent = error instanceof Error ? error.message : String(error);
       });
     });
     actions.append(copyButton);
@@ -299,32 +304,38 @@ export function createSystemInfo(options: {
       : `Updated ${new Date(info.capturedAt).toLocaleString()}`;
   }
 
-  async function refresh() {
+  const lifecycle = createSystemInfoLifecycle(async isCurrent => {
+    const sessionId = extensionSessionId;
+    const entries = extensionEntries;
     status.textContent = "Loading system information…";
     refreshButton.disabled = true;
     try {
       const response = await fetch("/api/system-info", { headers: api.headers() });
       const data = await response.json().catch(() => ({}));
+      if (!isCurrent()) return;
       if (!response.ok || data.ok === false || !data.system) throw new Error(data.error || `Unable to read system information (${response.status})`);
-      render(data.system as SystemInfoSnapshot);
-      await renderExtensionContributions();
+      render(data.system as SystemInfoSnapshot, isCurrent);
+      await renderExtensionContributions(sessionId, entries, isCurrent);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      if (!isCurrent()) return;
       content.replaceChildren(el("div", "systemInfoError", message));
       status.textContent = "System information unavailable";
       onError(message);
+      return false;
     } finally {
-      refreshButton.disabled = false;
+      if (isCurrent()) refreshButton.disabled = false;
     }
+  });
+
+  function refresh() {
+    return lifecycle.refresh();
   }
 
   function init() {
     refreshButton.addEventListener("click", () => void refresh());
-    if (inlineContainer) {
-      trigger.addEventListener("click", () => void refresh());
-      void refresh();
-      return;
-    }
+    // Inline visibility belongs exclusively to Settings, not this always-mounted aside.
+    if (inlineContainer) return;
     panelHandle = rightPanels?.register({
       id: "system-info",
       side: "right",
@@ -335,7 +346,8 @@ export function createSystemInfo(options: {
       width: "640px",
       minWidth: 420,
       maxWidth: 760,
-      onBeforeOpen: () => { void refresh(); },
+      onOpen: () => { void lifecycle.setActive(true); },
+      onClose: () => { lifecycle.setActive(false); },
       focusOnOpen: heading,
       focusOnClose,
     });
@@ -343,10 +355,11 @@ export function createSystemInfo(options: {
       trigger.addEventListener("click", () => {
         backdrop.hidden = false;
         panel.hidden = false;
-        void refresh();
+        void lifecycle.setActive(true);
         heading.focus({ preventScroll: true });
       });
       closeButton.addEventListener("click", () => {
+        lifecycle.setActive(false);
         panel.hidden = true;
         backdrop.hidden = true;
         focusOnClose.focus();
@@ -358,11 +371,13 @@ export function createSystemInfo(options: {
   function setExtensionContributions(value: unknown, sessionId: string) {
     extensionEntries = normalizeExtensionInfo(value);
     extensionSessionId = sessionId;
+    void lifecycle.update(JSON.stringify([sessionId, extensionEntries]));
   }
 
   return {
     init,
     refresh,
+    setActive: lifecycle.setActive,
     setExtensionContributions,
   };
 }

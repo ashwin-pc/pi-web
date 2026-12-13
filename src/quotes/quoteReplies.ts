@@ -3,7 +3,8 @@ import { iconElement, isIconName } from "../app/icons.js";
 import type { ComposerCaptureDescriptor } from "../composer/composerCapture.js";
 import { createQuoteReplyCapture } from "./quoteReplyCapture.js";
 import { createQuoteReplyPositioning } from "./quoteReplyPositioning.js";
-import { readQuoteSelection, selectableBlockSelector, type PendingSelection } from "./quoteSelection.js";
+import { readQuoteSelection, type PendingSelection } from "./quoteSelection.js";
+import { releaseRetainedMarks, restoreMark } from "./quoteMarkRestoration.js";
 import type { AttachedImage, QuoteReplyAttachment } from "../app/types.js";
 import type { SessionDraftStore, StoredQuoteDraft } from "../drafts/sessionDraftStore.js";
 
@@ -35,53 +36,11 @@ export type QuoteRepliesController = {
   prepareSubmission: (overallInstruction: string) => QuoteReplySubmission | undefined;
   commitSubmission: (submission: QuoteReplySubmission) => void;
   checkpoint: () => { restore: () => void };
-  clear: () => void;
+  clear: (retained?: ReadonlySet<HTMLElement>) => void;
+  retainTranscriptSources: (sessionId: string, retained: ReadonlySet<HTMLElement>) => void;
   restoreSubmittedReferences: (body?: HTMLElement) => void;
   renderSubmittedMessage: (body: HTMLElement, message: string, attachments: AttachedImage[]) => boolean;
 };
-
-function textRange(root: HTMLElement, startOffset: number, endOffset: number) {
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  let offset = 0;
-  let start: { node: Text; offset: number } | undefined;
-  let end: { node: Text; offset: number } | undefined;
-  while (walker.nextNode()) {
-    const node = walker.currentNode as Text;
-    if (node.parentElement?.closest("[data-quote-reply-ui]")) continue;
-    const nextOffset = offset + node.data.length;
-    if (!start && startOffset >= offset && startOffset < nextOffset) start = { node, offset: startOffset - offset };
-    if (endOffset >= offset && endOffset <= nextOffset) {
-      end = { node, offset: endOffset - offset };
-      break;
-    }
-    offset = nextOffset;
-  }
-  if (!start || !end) return undefined;
-  const range = document.createRange();
-  range.setStart(start.node, start.offset);
-  range.setEnd(end.node, end.offset);
-  return range;
-}
-
-function quoteRange(root: HTMLElement, startOffset: number, endOffset: number, quote: string) {
-  const matches = (range: Range) => !range.collapsed && range.toString().replace(/\s+/g, " ").trim() === quote.replace(/\s+/g, " ").trim();
-  const anchored = textRange(root, startOffset, endOffset);
-  if (anchored && matches(anchored)) return anchored;
-  // Lazy diagram/artifact rendering can change the preceding generated text.
-  // Recover only an unambiguous excerpt, never guess among repeated matches.
-  const candidates: Range[] = [];
-  for (const block of root.querySelectorAll<HTMLElement>(selectableBlockSelector)) {
-    if (!block.getClientRects().length || block.closest("[data-quote-reply-ui]")) continue;
-    const text = block.textContent || "";
-    let index = text.indexOf(quote);
-    while (index >= 0) {
-      const range = textRange(block, index, index + quote.length);
-      if (range && matches(range) && !candidates.some((candidate) => candidate.compareBoundaryPoints(Range.START_TO_START, range) === 0 && candidate.compareBoundaryPoints(Range.END_TO_END, range) === 0)) candidates.push(range);
-      index = text.indexOf(quote, index + 1);
-    }
-  }
-  return candidates.length === 1 ? candidates[0] : undefined;
-}
 
 export function createQuoteReplies(options: {
   messagesEl: HTMLElement;
@@ -409,24 +368,18 @@ export function createQuoteReplies(options: {
     const source = attachment.source;
     if (!source || !attachment.quote || !attachment.question || !attachment.id) return;
     if (body.closest<HTMLElement>(".message.assistant")?.dataset.entryId !== source.messageId) return;
-    if (body.querySelector(`[data-quote-attachment-id="${CSS.escape(attachment.id)}"]`)) return;
-    const range = quoteRange(body, source.startOffset, source.endOffset, attachment.quote);
-    if (!range || range.collapsed || range.toString().replace(/\s+/g, " ").trim() !== attachment.quote.replace(/\s+/g, " ").trim()) return;
-
+    if (references.some(reference => reference.submitted && reference.sourceMessageId === source.messageId
+      && reference.mark.dataset.quoteAttachmentId === attachment.id && reference.mark.isConnected && body.contains(reference.mark))) return;
+    const mark = restoreMark(body, attachment.id, source.startOffset, source.endOffset, attachment.quote);
+    if (!mark) return;
     const number = attachment.label?.match(/\d+/)?.[0] || "•";
-    const mark = document.createElement("mark");
-    mark.className = "quoteReplyMark";
-    mark.dataset.quoteAttachmentId = attachment.id;
-    try {
-      mark.append(range.extractContents());
-      range.insertNode(mark);
-    } catch {
-      return;
-    }
 
-    const existing = references.find((reference) => reference.submitted && reference.sourceMessageId === source.messageId && reference.mark.dataset.quoteAttachmentId === attachment.id);
+    const existing = references.find((reference) => reference.sourceMessageId === source.messageId && reference.mark.dataset.quoteAttachmentId === attachment.id);
     if (existing) {
       existing.mark = mark;
+      // This renderer also handles optimistic user cards before fetch resolves.
+      // Only commitSubmission may promote an existing draft; rendering its
+      // attachment is not an acknowledgement and must not hide its summary.
       positioning.schedule();
       return;
     }
@@ -467,20 +420,11 @@ export function createQuoteReplies(options: {
   function restoreDraftReference(draft: StoredDraft, body: HTMLElement) {
     if (!draft.sourceMessageId || body.closest<HTMLElement>(".message.assistant")?.dataset.entryId !== draft.sourceMessageId) return;
     const attachmentId = `quote-reply-${draft.id}`;
-    if (body.querySelector(`[data-quote-attachment-id="${CSS.escape(attachmentId)}"]`)) return;
-    const range = quoteRange(body, draft.startOffset, draft.endOffset, draft.quote);
-    if (!range || range.collapsed || range.toString().replace(/\s+/g, " ").trim() !== draft.quote.replace(/\s+/g, " ").trim()) return;
-
-    const mark = document.createElement("mark");
-    mark.className = "quoteReplyMark";
+    if (references.some(reference => reference.id === draft.id && reference.sourceMessageId === draft.sourceMessageId
+      && reference.mark.isConnected && body.contains(reference.mark))) return;
+    const mark = restoreMark(body, attachmentId, draft.startOffset, draft.endOffset, draft.quote);
+    if (!mark) return;
     mark.dataset.quoteReference = String(draft.id);
-    mark.dataset.quoteAttachmentId = attachmentId;
-    try {
-      mark.append(range.extractContents());
-      range.insertNode(mark);
-    } catch {
-      return;
-    }
     const existing = references.find((reference) => reference.id === draft.id && reference.sourceMessageId === draft.sourceMessageId);
     if (existing) {
       existing.mark = mark;
@@ -670,6 +614,32 @@ export function createQuoteReplies(options: {
     }
   });
 
+  function clearTranscript(retained?: ReadonlySet<HTMLElement>) {
+    // Finish a same-session action before its draft is flushed and DOM removed.
+    // The captured session check rejects this action during a session switch.
+    pendingTransitionUpdate?.();
+    transcriptGeneration += 1;
+    transition?.skipTransition();
+    // Transcript teardown only clears rendered UI. Draft deletion is reserved
+    // for explicit submission/removal paths.
+    drafts.flush();
+    // Artifact owners may survive a non-append rebuild. Their old marks must not
+    // block restoration after references/pins are torn down. Never reparent a
+    // live artifact to unwrap a surrounding annotation: leave only an inert,
+    // unhighlighted presentation wrapper in that exceptional case.
+    releaseRetainedMarks(retained);
+    for (const capture of captures.values()) capture.destroy();
+    captures.clear();
+    references.forEach(positioning.remove);
+    references = [];
+    persistedReplies.clear();
+    pending = undefined;
+    nextId = 1;
+    toolbar.hidden = true;
+    summaryPopover.hidden = true;
+    updateSummary();
+  }
+
   return {
     setCaptureContributions(contributions) {
       captureContributions = contributions;
@@ -754,25 +724,35 @@ export function createQuoteReplies(options: {
         updateSummary();
       } };
     },
-    clear() {
-      // Finish a same-session action before its draft is flushed and DOM removed.
-      // The captured session check rejects this action during a session switch.
+    clear: clearTranscript,
+    retainTranscriptSources(sessionId, retained) {
+      if (!sessionId || sessionId !== getSessionId()) { clearTranscript(retained); return; }
+      // The caller has proved an append-only authoritative history. Apply any
+      // already-requested same-session edit before deciding which sources survive;
+      // unlike teardown, do not reset its generation, transition, focus or IDs.
       pendingTransitionUpdate?.();
-      transcriptGeneration += 1;
-      transition?.skipTransition();
-      // Transcript teardown only clears rendered UI. Draft deletion is reserved
-      // for explicit submission/removal paths.
       drafts.flush();
-      for (const capture of captures.values()) capture.destroy();
-      captures.clear();
-      references.forEach(positioning.remove);
-      references = [];
-      persistedReplies.clear();
-      pending = undefined;
-      nextId = 1;
-      toolbar.hidden = true;
-      summaryPopover.hidden = true;
-      updateSummary();
+      const retainedSources = new Map<string, HTMLElement[]>();
+      for (const card of retained) {
+        if (card.parentElement !== messagesEl || !card.matches(".message.assistant") || !card.dataset.entryId) continue;
+        const bodies = retainedSources.get(card.dataset.entryId) || [];
+        const body = card.querySelector<HTMLElement>(":scope > .body");
+        if (body) bodies.push(body);
+        retainedSources.set(card.dataset.entryId, bodies);
+      }
+      const owns = (sourceId: string | undefined, node: Node) => Boolean(sourceId && node.isConnected
+        && retainedSources.get(sourceId)?.some(body => body.contains(node)));
+      const previous = references;
+      references = references.filter(reference => {
+        if (owns(reference.sourceMessageId, reference.mark)) return true;
+        captures.get(reference)?.destroy();
+        captures.delete(reference);
+        positioning.remove(reference); return false;
+      });
+      for (const sourceId of persistedReplies.keys()) if (!retainedSources.has(sourceId)) persistedReplies.delete(sourceId);
+      if (pending && (!owns(pending.sourceMessageId, pending.range.startContainer) || !owns(pending.sourceMessageId, pending.range.endContainer))) hideToolbar();
+      if (references.length !== previous.length) updateSummary();
+      else positioning.schedule();
     },
     restoreSubmittedReferences,
     renderSubmittedMessage(body, message, attachments) {
