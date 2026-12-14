@@ -16,3 +16,19 @@ export function captureConversationNavigation(state: Pick<AppState, "currentSess
 }
 
 export type ConversationNavigationScope = ReturnType<typeof captureConversationNavigation>;
+
+/** Generic reads cannot erase a newer owned outcome or resurrect an older one. */
+export function createConversationStatus(capture: () => ConversationNavigationScope) {
+  let retained: { scope: ConversationNavigationScope; message: string } | undefined;
+  return {
+    beginAction() { retained = undefined; },
+    update(message: string, isError = false): { message: string; isError: boolean } {
+      if (retained && !retained.scope.owns()) retained = undefined;
+      if (isError) {
+        const scope = capture();
+        if (scope.owns()) retained = { scope, message };
+      }
+      return retained ? { message: retained.message, isError: true } : { message, isError };
+    },
+  };
+}

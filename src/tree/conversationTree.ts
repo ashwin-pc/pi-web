@@ -1,5 +1,5 @@
 import type { ApiClient } from "../app/api.js";
-import { captureConversationNavigation, unappliedServerNavigation, type ConversationNavigationScope } from "../app/conversationNavigation.js";
+import { captureConversationNavigation, createConversationStatus, unappliedServerNavigation } from "../app/conversationNavigation.js";
 import { blurActiveEditableOnMobile, focusIfKeyboardFriendly } from "../app/focus.js";
 import type { AppElements } from "../app/elements.js";
 import type { AppState } from "../app/types.js";
@@ -346,7 +346,7 @@ export function createConversationTree(options: {
   let selectedId = "";
   let loading = false;
   let treeReadSerial = 0;
-  let unappliedNavigation: ConversationNavigationScope | undefined;
+  const statusPolicy = createConversationStatus(() => captureConversationNavigation(state, options.navigationGeneration));
   let panelHandle: RightPanelHandle | undefined;
 
   const backdrop = document.createElement("div");
@@ -458,12 +458,9 @@ export function createConversationTree(options: {
   document.body.append(backdrop, panel);
 
   function setStatus(message: string, isError = false) {
-    if (unappliedNavigation && !unappliedNavigation.owns()) unappliedNavigation = undefined;
-    // A state broadcast may refresh the tree after its POST was rejected by
-    // the client. Updating tree data must not erase that owned mutation outcome.
-    const retainOutcome = !isError && Boolean(unappliedNavigation);
-    status.textContent = retainOutcome ? unappliedServerNavigation : message;
-    status.classList.toggle("error", isError || retainOutcome);
+    const visible = statusPolicy.update(message, isError);
+    status.textContent = visible.message;
+    status.classList.toggle("error", visible.isError);
   }
 
   function isOpen() {
@@ -753,7 +750,7 @@ export function createConversationTree(options: {
     if (!node || loading || node.isCurrentLeaf) return;
     const scope = captureConversationNavigation(state, options.navigationGeneration);
     if (!scope.owns()) return;
-    unappliedNavigation = undefined;
+    statusPolicy.beginAction();
     setLoading(true);
     setStatus(navigateOptions.summarize ? "Summarizing branch and navigating…" : "Navigating…");
     try {
@@ -776,7 +773,6 @@ export function createConversationTree(options: {
         return;
       }
       if (data.state && !sessionState.applySnapshot(data.state, { request })) {
-        unappliedNavigation = scope;
         if (scope.owns()) setStatus(unappliedServerNavigation, true);
         return;
       }
