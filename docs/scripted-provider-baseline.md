@@ -21,7 +21,7 @@ npm run test:unit -- tests/session-scripted-provider-http.test.ts tests/session-
 npm test
 ```
 
-Canonical typecheck checks the application and `tests/tsconfig.sdk-baseline.json`. The full runner keeps typecheck and build parallel, then unit, package-startup, the viewport/auth queue and finally isolated E2E. Its npm tasks use the caller-selected absolute npm CLI through the current Node with `shell:false`; direct runner invocation without `npm_execpath` retains ordinary platform npm lookup. This adds no global installation directory to PATH and does not independently authenticate a caller-selected CLI.
+Canonical `npm run typecheck` checks the application unchanged. The separate `npm run typecheck:sdk` checks `tests/tsconfig.sdk-baseline.json`; CI checks and the full runner require both. The full runner keeps both typechecks and build parallel, then unit, package-startup, the viewport/auth queue and finally isolated E2E. CI device groups remain parallel with checks, and the final aggregate requires both. Its npm tasks use the caller-selected absolute npm CLI through the current Node with `shell:false`; direct runner invocation without `npm_execpath` retains ordinary platform npm lookup. This adds no global installation directory to PATH and does not independently authenticate a caller-selected CLI.
 
 ## Transport and admission
 

@@ -78,6 +78,7 @@ const packedStartupTask = { name: "package-startup", ...npmTask("test:package"),
 
 const preflightTasks = [
   { name: "typecheck", ...npmTask("typecheck"), kind: "static" },
+  { name: "typecheck-sdk", ...npmTask("typecheck:sdk"), kind: "static" },
   { name: "unit", command: bin("vitest"), args: ["run"], env: { PI_WEB_UNIT_WORKERS: process.env.PI_WEB_UNIT_WORKERS || "1" }, kind: "unit" },
   // Match the production server even when the caller is a development shell.
   // NODE_ENV=development would otherwise compile out SW activation reloads.
