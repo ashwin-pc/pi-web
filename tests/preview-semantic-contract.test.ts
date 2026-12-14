@@ -11,7 +11,7 @@ import { assistantPreview, projectMessage } from "../server/shared/responsePrevi
 import { applyPreviewEvent } from "../server/shared/previewFold.js";
 import { messagePresentation, presentationMessage, terminalFailureOwnsFinalAssistantError, transcriptRuntimeState } from "../server/shared/transcriptPresentation.js";
 import { publicPresentation } from "../server/shared/publicPresentation.js";
-import { publicFailureInfo } from "../server/shared/publicFailure.js";
+import { publicTerminalFailurePresentation } from "../server/shared/publicFailure.js";
 import { retryPresentation, retryFailureInfo, terminalFailurePresentation, incompleteResponsePresentation } from "../server/shared/runtimePresentation.js";
 const context = { streaming: false, retrying: false, settled: true };
 const failure = { role: "assistant", content: "", errorMessage: "429 Rate limited", stopReason: "error" };
@@ -28,7 +28,7 @@ describe("bounded preview semantic contract", () => {
     const preview = assistantPreview([raw]); expect(preview.status).toBe("ready");
     const runtime = transcriptRuntimeState([raw], context);
     if (runtime.terminalFailure) {
-      expect(preview.runtimeStatus).toEqual(terminalFailurePresentation(publicFailureInfo(runtime.terminalFailure)));
+      expect(preview.runtimeStatus).toEqual(publicTerminalFailurePresentation(runtime.terminalFailure));
       if (preview.status === "ready") expect(preview.messages?.filter(message => message.presentation?.kind === "runtime-error")).toHaveLength(0);
     } else if (preview.status === "ready") expect(preview.messages?.[0].presentation).toEqual(expected);
   });
@@ -43,16 +43,18 @@ describe("bounded preview semantic contract", () => {
     expect(projectMessage(raw)?.presentation?.kind).toBe("runtime-error");
     const preview = assistantPreview([raw]);
     expect(preview).toMatchObject({ status: "ready", messages: [] });
-    expect(preview.runtimeStatus).toEqual(terminalFailurePresentation(publicFailureInfo(runtime.terminalFailure!)));
+    expect(preview.runtimeStatus).toEqual(publicTerminalFailurePresentation(runtime.terminalFailure!));
+    expect(preview.runtimeStatus?.title).toBe(terminalFailurePresentation(runtime.terminalFailure!).title);
+    expect(preview.runtimeStatus).not.toHaveProperty("expand"); expect(preview.runtimeStatus).not.toHaveProperty("explanation");
     for (const secret of secrets) expect(JSON.stringify(preview)).not.toContain(secret);
   });
   it("normalizes an absent error flag but preserves explicitly non-error prose", () => {
     const raw = { role: "assistant", content: [{ type: "text", text: "Visible final prose" }], stopReason: "error", errorMessage: "429 Rate limited" };
     const normalized = presentationMessage(raw); const normalizedRuntime = transcriptRuntimeState([normalized], context);
-    expect(normalized.isError).toBe(true);
+    expect(normalized).toMatchObject({ role: "assistant", isError: true });
     expect(terminalFailureOwnsFinalAssistantError([normalized], 0, normalizedRuntime)).toBe(true);
     const explicit = presentationMessage({ ...raw, isError: false }); const explicitRuntime = transcriptRuntimeState([explicit], context);
-    expect(explicit.isError).toBe(false); expect(explicitRuntime.terminalFailure).toBeDefined();
+    expect(explicit).toMatchObject({ role: "assistant", isError: false }); expect(explicitRuntime.terminalFailure).toBeDefined();
     expect(terminalFailureOwnsFinalAssistantError([explicit], 0, explicitRuntime)).toBe(false);
     const preview = assistantPreview([explicit]);
     expect(preview.runtimeStatus).toBeDefined();
@@ -101,7 +103,7 @@ describe("bounded preview semantic contract", () => {
     const input = [{ role: "user", content: "Start" }, ...Array.from({ length: 12 }, () => failure)];
     const expected = transcriptRuntimeState(input, context); const preview = assistantPreview(input);
     expect(expected.terminalFailure?.attempts).toBe(12);
-    expect(preview.runtimeStatus).toEqual(terminalFailurePresentation(expected.terminalFailure!));
+    expect(preview.runtimeStatus).toEqual(publicTerminalFailurePresentation(expected.terminalFailure!));
     if (preview.status === "ready") expect(preview.messages?.filter(message => message.presentation?.kind === "runtime-error")).toHaveLength(0);
     const recovered = assistantPreview([...input, { role: "assistant", content: "Recovered" }]);
     expect(recovered.runtimeStatus).toBeUndefined(); if (recovered.status === "ready") expect(recovered.messages?.filter(message => message.presentation?.kind === "runtime-error")).toHaveLength(1);

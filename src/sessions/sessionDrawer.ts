@@ -58,7 +58,7 @@ export type SessionsController = {
   navigationGeneration: () => number;
   waitingInfoFor: (sessionId: string) => WaitingInfo | undefined;
   activeWorkersFor: (sessionId: string) => ActiveWorker[];
-  openSessionTab: (sessionId: string, cwd: string, historyMode?: "push" | "none") => Promise<"opened" | "missing" | "failed" | "cancelled">;
+  openSessionTab: (sessionId: string, cwd: string, historyMode?: "push" | "none") => Promise<"opened" | "missing" | "failed">;
   openSessionById: (sessionId: string, historyMode?: "push" | "none") => Promise<void>;
 };
 
@@ -583,7 +583,7 @@ export function createSessions(options: {
       const openedId = reusable.id;
       const result = await openSessionTab(openedId, targetCwd, "push", { navigation: generation });
       if (!ownsNavigation()) return;
-      if (result === "failed" || result === "cancelled") return; // Never create a duplicate after a network/server failure.
+      if (result === "failed") return; // Never create a duplicate after a network/server failure.
       reusable = reusableEmptySession(state, targetCwd, options.hasSessionDraft);
       if (result === "opened" && reusable?.id === openedId) break;
     }
@@ -1461,7 +1461,7 @@ export function createSessions(options: {
     renderSessionBar();
   }
 
-  async function openSessionTab(sessionId: string, cwd: string, historyMode: "push" | "none" = "push", openOptions: { navigation?: number; onMissing?: () => void } = {}): Promise<"opened" | "missing" | "failed" | "cancelled"> {
+  async function openSessionTab(sessionId: string, cwd: string, historyMode: "push" | "none" = "push", openOptions: { navigation?: number; onMissing?: () => void } = {}): Promise<"opened" | "missing" | "failed"> {
     const openGeneration = openOptions.navigation ?? ++sessionOpenGeneration;
     if (openGeneration !== sessionOpenGeneration) return "failed";
     if (pendingOpen && pendingOpen.targetId !== state.currentSessionId) pendingOpen = undefined;
@@ -1504,15 +1504,13 @@ export function createSessions(options: {
       }
       if (!ownsOpen()) { await openRes.arrayBuffer(); return "failed"; }
       const applied = await applyOpenedSession(openRes, ownsOpen, request);
+      if (!ownsOpen()) return "failed";
+      // An owned rejection is a failed open, not a silently successful blank tab.
+      // Keep pendingOpen until catch can recover this transaction's origin.
+      if (applied !== "applied") throw new Error("Unable to load session");
       // Keep the main branch's auth bootstrap and navigation/history owner.
       await startUiStateAfterAuth();
       if (!ownsOpen()) return "failed";
-      if (applied === "obsolete") {
-        pendingOpen = undefined;
-        finishTranscriptLoading();
-        return "cancelled";
-      }
-      if (applied !== "applied") throw new Error("Unable to load session");
       rememberSessionCwd(cwd);
       markCachedCurrentSession(sessionId, cwd);
       if (targetLane) { focusedSessionByLane[targetLane] = sessionId; saveLaneFocus(); }
@@ -1522,8 +1520,12 @@ export function createSessions(options: {
       return "opened";
     } catch (error) {
       if (!ownsOpen()) return "failed";
+      const failedMainView = state.mainView;
+      const ownsRecovery = (foregroundId: string, mainView: MainView) => openGeneration === sessionOpenGeneration
+        && state.currentSessionId === foregroundId && state.mainView === mainView;
       focusedLane = transaction.lane;
-      pendingOpen = undefined;
+      // Preserve the ready origin while rollback awaits: a newer open can
+      // inherit it instead of treating this failed/loading target as ready.
       if (transaction.mainView.kind === "overview") {
         showOverview(transaction.mainView.returnSessionId, "replace");
         overview.showError(missing ? "Session is no longer available. Choose another session or retry." : String(error));
@@ -1534,8 +1536,9 @@ export function createSessions(options: {
             const response = await fetch(`/api/state?sessionId=${encodeURIComponent(transaction.sessionId)}`, { headers: api.headers() });
             await response.arrayBuffer();
           } catch { /* Offline rollback stays local. */ }
-          if (openGeneration !== sessionOpenGeneration) return "failed";
+          if (!ownsOpen() || !ownsRecovery(sessionId, failedMainView)) return "failed";
         }
+        pendingOpen = undefined;
         // Repair only this current merged entry. Adjacent origin duplicates may
         // remain; avoiding async success rewrites preserves newer panel history.
         if (transaction.citation?.entryId && transaction.citation.sessionId === transaction.sessionId) writeSessionCitationToUrl(transaction.citation, "replace");
@@ -1547,10 +1550,11 @@ export function createSessions(options: {
           // explicit origin under the current generation, not a default SDK.
           clearMessages();
           markTranscriptLoading();
+          const recoveryMainView = state.mainView;
           try { await refreshState(); } catch (recoveryError) {
-            if (openGeneration === sessionOpenGeneration) addMessage("system", String(recoveryError), "error");
+            if (ownsRecovery(transaction.sessionId, recoveryMainView)) addMessage("system", String(recoveryError), "error");
           }
-          if (openGeneration !== sessionOpenGeneration) return "failed";
+          if (!ownsRecovery(transaction.sessionId, recoveryMainView)) return "failed";
         }
         finishTranscriptLoading();
         if (!missing) addMessage("system", error instanceof Error ? error.message : String(error), "error");

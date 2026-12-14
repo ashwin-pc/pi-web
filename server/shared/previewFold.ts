@@ -92,6 +92,10 @@ function createFold(previous: ResponsePreview | undefined): PreviewFold {
   };
   return fold;
 }
+// This accumulator contains public projections, not complete terminal source.
+// The production ResponsePreviews consumer invalidates on agent_settled and
+// reseeds through ResponsePreviewReader; never classify terminal failures by
+// reparsing redacted display text here.
 function onAgentLifecycle(fold: PreviewFold, event: PreviewEvent) {
   if (event.type === "agent_start") {
     fold.streaming = true; fold.runtimeStatus = undefined; fold.retryOverlay = false;

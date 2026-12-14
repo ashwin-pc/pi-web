@@ -1,4 +1,4 @@
-import { normalizeAssistantError } from "./transcriptContent.js";
+import { assistantErrorPresentation, normalizeAssistantError } from "./transcriptContent.js";
 import type { RuntimePresentation } from "./publicPresentation.js";
 export type AssistantFailureInfo = { text: string; body?: string; raw?: string; attempt?: number; maxAttempts?: number; attempts?: number; delayMs?: number };
 export const retryAttemptText = (attempt?: number, maxAttempts?: number) => !attempt ? "" : maxAttempts ? `attempt ${attempt}/${maxAttempts}` : `attempt ${attempt}`;
@@ -15,9 +15,30 @@ export function retryPresentation(info: AssistantFailureInfo, phase: "start" | "
   const retry = `retrying${attempt ? ` (${attempt})` : ""}${delay ? ` in ${delay}` : ""}…`;
   return { title: `retrying ${target}`, subtitle: `${info.text} · ${retry}`, technicalDetails: `pi is retrying ${target} automatically.${attempt ? `\n${attempt}` : ""}${delay ? `\nBackoff: ${delay}` : ""}`, status: "running" };
 }
-export function terminalFailurePresentation(info: AssistantFailureInfo): RuntimePresentation {
-  const attempts = info.attempts || info.maxAttempts || info.attempt;
-  return { title: "response failed", subtitle: attempts ? `${info.text} · failed after ${attempts} attempts` : info.text, technicalDetails: [attempts ? "The model request failed after pi exhausted automatic retries." : "The model request failed.", "Retry the failed model request from the last good context without adding a new user message, or switch models if this provider remains rate-limited or overloaded."].join("\n"), status: "error" };
+/** Trusted UI details. Public previews must use the explicit publicFailure boundary. */
+export function terminalFailureDetails(info: AssistantFailureInfo): { technicalDetails: string; explanation?: string } {
+  const failedAfter = info.attempts || info.maxAttempts || info.attempt;
+  const explanation = [
+    failedAfter ? "The model request failed after pi exhausted automatic retries." : "The model request failed.",
+    "Retry the failed model request from the last good context without adding a new user message, or switch models if this provider remains rate-limited or overloaded.",
+  ].join("\n");
+  const diagnostic = !failedAfter ? (info.body ?? "").trim() : "";
+  return diagnostic && diagnostic !== info.text.trim() && diagnostic !== explanation
+    ? { technicalDetails: diagnostic, explanation } : { technicalDetails: explanation };
+}
+/** One classification/copy source for trusted cards and explicitly redacted public previews. */
+export function terminalFailurePresentation(info: AssistantFailureInfo): {
+  title: string; subtitle: string; technicalDetails: string; explanation?: string; expand: boolean;
+} {
+  const failedAfter = info.attempts || info.maxAttempts || info.attempt;
+  const providerDiagnostic = !failedAfter && assistantErrorPresentation(info.raw).kind === "provider-diagnostic";
+  const details = providerDiagnostic ? { technicalDetails: info.body ?? "" } : terminalFailureDetails(info);
+  return {
+    title: providerDiagnostic ? "assistant error" : "response failed",
+    subtitle: failedAfter ? `${info.text} · failed after ${failedAfter} attempts` : info.text,
+    ...details,
+    expand: !providerDiagnostic,
+  };
 }
 export function incompleteResponsePresentation(info: { text: string; body: string }): RuntimePresentation {
   return { title: "response incomplete", subtitle: info.text, technicalDetails: [info.body, "Continue from the current context without adding a new user message, or switch models if this provider remains unreliable."].filter(Boolean).join("\n"), status: "error" };

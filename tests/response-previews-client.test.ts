@@ -11,6 +11,28 @@ const delta = (seq: number, sessionId: string, text: string, index = 0) => ({ se
 const flush = async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); };
 afterEach(() => vi.useRealTimers());
 
+it.each(["continuation", "new turn", "retry"])("reconciles a cold terminal seed at the next %s boundary", async mode => {
+  vi.useFakeTimers();
+  const failure = { entryId: "error-entry", role: "assistant", isError: true, raw: { role: "assistant", content: [], stopReason: "error", errorMessage: "429 Rate limited" } };
+  const cold = assistantPreview([failure]);
+  expect(cold.runtimeStatus).toBeDefined();
+  const next = gate<PreviewSeeds>();
+  const load = vi.fn().mockResolvedValueOnce(seed({ a: cold })).mockReturnValueOnce(next.promise);
+  const store = new ResponsePreviews(vi.fn(), load); store.hello(0); store.visible(["a"]); await flush();
+  store.wire({ seq: 1, sessionId: "a", type: "agent_event", event: { type: "agent_start" } });
+  const user = { role: "user", content: "A new response" };
+  let cut = 1;
+  if (mode === "new turn") store.wire({ seq: ++cut, sessionId: "a", type: "agent_event", event: { type: "message_start", message: user } });
+  if (mode === "retry") store.wire({ seq: ++cut, sessionId: "a", type: "agent_event", event: { type: "auto_retry_start", errorMessage: "429 Rate limited", attempt: 1 } });
+  await vi.advanceTimersByTimeAsync(100);
+  expect(load).toHaveBeenCalledTimes(2); expect(load.mock.calls[1][0]).toEqual(["a"]);
+  const authoritative = assistantPreview(mode === "new turn" ? [failure, user] : [failure], false, { streaming: true, retrying: mode === "retry", settled: false });
+  next.resolve(seed({ a: authoritative }, cut)); await flush();
+  expect(store.values.get("a")).toEqual(authoritative);
+  if (mode === "continuation") expect(authoritative.status === "ready" && authoritative.messages?.some(row => row.presentation?.kind === "runtime-error")).toBe(true);
+  store.close(); expect(vi.getTimerCount()).toBe(0);
+});
+
 it("waits for current hello and replays only beyond each ID's individual atomic seed cut", async () => {
   const held = gate<PreviewSeeds>(); const load = vi.fn(() => held.promise); const store = new ResponsePreviews(vi.fn(), load);
   store.visible(["a", "b"]); expect(load).not.toHaveBeenCalled(); store.connection(); store.hello(0);
@@ -46,6 +68,34 @@ it("anonymous message_end never durably appends; stable commits dedupe without t
   store.wire(commit(2, "first")); store.wire(commit(3, "first")); store.wire(commit(4, "second"));
   const value = store.values.get("a"); expect(value?.status === "ready" && value.messages?.map(message => message.id)).toEqual(["first:0", "second:0"]);
   await vi.advanceTimersByTimeAsync(200); expect(load).toHaveBeenCalledOnce(); store.close();
+});
+it.each([
+  { name: "generic", reason: "429 Rate limited", secrets: [] },
+  { name: "typed", reason: 'Codex error: {"type":"error","error":{"type":"usage_limit_reached","message":"The usage limit has been reached"},"status_code":429}', secrets: [] },
+  { name: "opaque", reason: JSON.stringify({ signature: "PRIVATE_SIGNATURE", technical: { token: "PRIVATE_TOKEN" } }), secrets: ["PRIVATE_SIGNATURE", "PRIVATE_TOKEN"] },
+])("reconciles a live $name failure to the same single owner as a cold preview", async ({ reason, secrets }) => {
+  // Declared frontend wire/read collaborators only; not SDK lifecycle provenance.
+  vi.useFakeTimers(); const terminal = gate<PreviewSeeds>();
+  const initial = assistantPreview([], false, { streaming: true, retrying: false, settled: false });
+  const message = { entryId: "error-entry", role: "assistant", isError: true, text: reason, raw: { role: "assistant", content: [], stopReason: "error", errorMessage: reason } };
+  const authoritative = { ...assistantPreview([message]), completedKeys: ["error-entry:0"] };
+  const load = vi.fn().mockResolvedValueOnce(seed({ a: initial, b: active("retained") })).mockReturnValueOnce(terminal.promise);
+  const store = new ResponsePreviews(vi.fn(), load); store.hello(0); store.visible(["a", "b"]); await flush();
+  store.wire({ seq: 1, type: "agent_event", sessionId: "a", event: { type: "message_start", message: { role: "assistant" } } });
+  store.wire({ seq: 2, type: "agent_event", sessionId: "a", event: { type: "message_end", message } });
+  store.wire({ seq: 3, type: "committed_message", sessionId: "a", message });
+  for (const secret of secrets) expect(JSON.stringify(store.values.get("a"))).not.toContain(secret);
+  store.wire({ seq: 4, type: "agent_event", sessionId: "a", event: { type: "agent_settled" } });
+  expect(store.values.get("a")?.uncertain).toBe(true);
+  await vi.advanceTimersByTimeAsync(100); // Existing, fixed reconciliation scheduler—not a new request loop.
+  expect(load).toHaveBeenCalledTimes(2); expect(load.mock.calls[1][0]).toEqual(["a"]);
+  terminal.resolve(seed({ a: authoritative }, 4)); await flush();
+  expect(store.values.get("a")).toEqual(authoritative);
+  expect(authoritative.runtimeStatus).toBeDefined();
+  if (authoritative.status === "ready") expect(authoritative.messages?.filter(row => row.presentation?.kind === "runtime-error")).toHaveLength(0);
+  expect(store.values.get("b")).toMatchObject({ text: "retained" });
+  for (const secret of secrets) expect(JSON.stringify(store.values.get("a"))).not.toContain(secret);
+  store.close(); expect(vi.getTimerCount()).toBe(0);
 });
 it("execution progress survives a deferred canonical assistant commit", async () => {
   vi.useFakeTimers(); const load = vi.fn(async () => seed({ a: { status: "empty" } }));

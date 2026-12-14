@@ -48,78 +48,93 @@ export type SessionStateController = {
   remove: (sessionId: string) => void;
 };
 
-// Ephemeral authority only: no AppState/view/DTO properties or wire/storage fields.
-type ViewAuthority = { localRevision: bigint; lastHttpOrder: bigint };
-type Bookkeeping = { nextHttpOrder: bigint; views: WeakMap<SessionViewState, ViewAuthority> };
+// Ephemeral per-session authority; canonical copies preserve lifetime, while
+// unexpected replacements invalidate captures. Independent AppStates stay isolated.
+type ViewAuthority = { view: SessionViewState | undefined; lifetime: number; localRevision: number; lastHttpOrder: number };
+type Bookkeeping = { nextHttpOrder: number; nextLifetime: number; sessions: Map<string, ViewAuthority> };
 const bookkeeping = new WeakMap<AppState, Bookkeeping>();
-const requestCapture = Symbol("session snapshot request");
 export type SessionSnapshotRequest = {
-  readonly [requestCapture]: {
-    readonly state: AppState;
-    readonly owner?: string;
-    readonly order: bigint;
-    readonly known: ReadonlyMap<string, { authority: ViewAuthority; revision: bigint }>;
-  };
+  readonly state: AppState;
+  readonly owner?: string;
+  readonly order: number;
+  readonly known: ReadonlyMap<string, { lifetime: number; revision: number }>;
 };
+
+function nextAuthorityCounter(value: number): number {
+  if (!Number.isSafeInteger(value) || value < 0 || value >= Number.MAX_SAFE_INTEGER) {
+    throw new RangeError("Session snapshot authority counter exhausted");
+  }
+  return value + 1;
+}
 
 function authorityState(state: AppState): Bookkeeping {
   let value = bookkeeping.get(state);
-  if (!value) { value = { nextHttpOrder: 0n, views: new WeakMap() }; bookkeeping.set(state, value); }
+  if (!value) { value = { nextHttpOrder: 0, nextLifetime: 0, sessions: new Map() }; bookkeeping.set(state, value); }
   return value;
 }
 
-function viewAuthority(state: AppState, view: SessionViewState): ViewAuthority {
-  const { views } = authorityState(state);
-  let value = views.get(view);
-  if (!value) { value = { localRevision: 0n, lastHttpOrder: 0n }; views.set(view, value); }
+function viewAuthority(state: AppState, sessionId: string): ViewAuthority {
+  const registry = authorityState(state);
+  let value = registry.sessions.get(sessionId);
+  const view = state.sessionsById[sessionId];
+  if (!value || value.view !== view) {
+    registry.nextLifetime = nextAuthorityCounter(registry.nextLifetime);
+    value = { view, lifetime: registry.nextLifetime, localRevision: 0, lastHttpOrder: 0 };
+    registry.sessions.set(sessionId, value);
+  }
   return value;
 }
 
-function commitView(state: AppState, sessionId: string, next: SessionViewState, authority?: ViewAuthority) {
-  const previous = state.sessionsById[sessionId];
-  authorityState(state).views.set(next, authority || viewAuthority(state, previous || next));
+function commitView(state: AppState, sessionId: string, next: SessionViewState) {
+  // Validate the previous reference before carrying authority to a canonical copy.
+  if (bookkeeping.get(state)?.sessions.has(sessionId)) viewAuthority(state, sessionId).view = next;
   state.sessionsById[sessionId] = next;
 }
 
 /** Capture once BEFORE the HTTP request, never while interpreting its result. */
 export function captureSessionSnapshotRequest(state: AppState, sessionId?: string): SessionSnapshotRequest {
   const owner = optionalString(sessionId);
-  const known = new Map<string, { authority: ViewAuthority; revision: bigint }>();
+  const known = new Map<string, { lifetime: number; revision: number }>();
   const views = owner ? [state.sessionsById[owner]] : Object.values(state.sessionsById);
   for (const view of views) {
     if (!view) continue;
-    const authority = viewAuthority(state, view);
-    known.set(view.id, { authority, revision: authority.localRevision });
+    const authority = viewAuthority(state, view.id);
+    known.set(view.id, { lifetime: authority.lifetime, revision: authority.localRevision });
   }
-  return { [requestCapture]: { state, owner, order: ++authorityState(state).nextHttpOrder, known } };
+  const registry = authorityState(state);
+  registry.nextHttpOrder = nextAuthorityCounter(registry.nextHttpOrder);
+  const request = { state, owner, order: registry.nextHttpOrder, known };
+  // Request tickets are internal call arguments, never serialized state/DTO data.
+  for (const key of ["state", "owner", "order", "known"] as const) Object.defineProperty(request, key, { enumerable: false });
+  return request;
 }
 
 /** The captured request argument, not the currently active owner at receipt. */
 export function snapshotRequestOwner(request?: SessionSnapshotRequest): string | undefined {
-  return request?.[requestCapture]?.owner;
+  return request?.owner;
 }
 
-type SnapshotTarget = { sessionId: string; authority: ViewAuthority; eligible: boolean; order?: bigint };
+type SnapshotTarget = { sessionId: string; authority: ViewAuthority; eligible: boolean; order?: number };
 function snapshotTarget(state: AppState, suppliedId: string | undefined, fallback: string, request?: SessionSnapshotRequest): SnapshotTarget | undefined {
-  const capture = request?.[requestCapture];
-  // Invalid/foreign tickets fail closed, never becoming local authority.
-  if (request !== undefined && (!capture || capture.state !== state)) return undefined;
+  const capture = request;
+  if (capture !== undefined && (!capture || capture.state !== state)) return undefined;
   if (capture?.owner && suppliedId && suppliedId !== capture.owner) return undefined;
   const sessionId = suppliedId || (capture ? capture.owner : fallback);
   if (!sessionId) return undefined;
   const current = state.sessionsById[sessionId];
   const known = capture?.known.get(sessionId);
-  const authority = current ? viewAuthority(state, current) : { localRevision: 0n, lastHttpOrder: 0n };
+  if (known && !current) return undefined;
+  const authority = viewAuthority(state, sessionId);
   // Refuse the ENTIRE obsolete known lifetime, including metadata resurrection.
-  if (known && (!current || known.authority !== authority)) return undefined;
+  if (known && known.lifetime !== authority.lifetime) return undefined;
   return {
     sessionId, authority, order: capture?.order,
-    eligible: !capture || (authority.localRevision === (known?.revision ?? 0n) && capture.order >= authority.lastHttpOrder),
+    eligible: !capture || (authority.localRevision === (known?.revision ?? 0) && capture.order >= authority.lastHttpOrder),
   };
 }
 
 function appliedFacet(target: SnapshotTarget) {
-  if (target.order === undefined) target.authority.localRevision++;
+  if (target.order === undefined) target.authority.localRevision = nextAuthorityCounter(target.authority.localRevision);
   else target.authority.lastHttpOrder = target.order;
 }
 
@@ -259,7 +274,7 @@ export function reduceSessionSnapshot(state: AppState, value: unknown, fallbackS
   }
   if (completeSnapshot) next.snapshotLoaded = true;
 
-  commitView(state, sessionId, next, target.authority);
+  commitView(state, sessionId, next);
   return next;
 }
 
@@ -272,7 +287,7 @@ export function mergeSessionInfo(state: AppState, session: SessionInfo, request?
     next.runtime = normalizeSessionRuntime(session.runtime);
     appliedFacet(target);
   }
-  commitView(state, session.id, next, target.authority);
+  commitView(state, session.id, next);
   return next;
 }
 
@@ -280,9 +295,9 @@ export function patchSessionRuntime(state: AppState, sessionId: string, patch: S
   const previous = sessionRuntime(state, sessionId);
   const next = mergeSessionRuntime(previous, patch);
   const session = state.sessionsById[sessionId] || { id: sessionId };
-  const authority = viewAuthority(state, session);
-  authority.localRevision++;
-  commitView(state, sessionId, { ...session, runtime: next }, authority);
+  const authority = viewAuthority(state, sessionId);
+  authority.localRevision = nextAuthorityCounter(authority.localRevision);
+  commitView(state, sessionId, { ...session, runtime: next });
   return { sessionId, previous, next, isActive: sessionId === state.currentSessionId };
 }
 
@@ -290,9 +305,9 @@ export function replaceSessionRuntime(state: AppState, sessionId: string, runtim
   const previous = sessionRuntime(state, sessionId);
   const next = normalizeSessionRuntime(runtime);
   const session = state.sessionsById[sessionId] || { id: sessionId };
-  const authority = viewAuthority(state, session);
-  authority.localRevision++;
-  commitView(state, sessionId, { ...session, runtime: next }, authority);
+  const authority = viewAuthority(state, sessionId);
+  authority.localRevision = nextAuthorityCounter(authority.localRevision);
+  commitView(state, sessionId, { ...session, runtime: next });
   return { sessionId, previous, next, isActive: sessionId === state.currentSessionId };
 }
 
@@ -303,4 +318,5 @@ export function setSessionStats(state: AppState, sessionId: string, stats?: Sess
 
 export function removeSessionState(state: AppState, sessionId: string) {
   delete state.sessionsById[sessionId];
+  bookkeeping.get(state)?.sessions.delete(sessionId);
 }

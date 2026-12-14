@@ -88,6 +88,29 @@ test.describe("message actions", () => {
     await expect(page.locator(".message.assistant", { hasText: "Mock response" })).toBeVisible();
   });
 
+  for (const action of ["Edit", "Rerun"] as const) {
+    test(`${action} reports committed navigation without using a rejected DTO`, async ({ page }) => {
+      // Synthetic frontend route fault; not SDK lifecycle/transport evidence.
+      await page.goto("/?sessionId=mock-current");
+      await expect(page.locator("#messages")).toContainText("Can you add image attachments?");
+      await page.locator("#prompt").fill("Keep the current draft");
+      const before = await (await page.request.get("/api/session/tree?sessionId=mock-current")).json();
+      let committedLeaf: unknown; let promptPosts = 0;
+      page.on("request", request => { if (new URL(request.url()).pathname === "/api/prompt" && request.method() === "POST") promptPosts++; });
+      await page.route("**/api/session/tree/navigate", async route => {
+        const response = await route.fetch(); const body: Record<string, unknown> = await response.json();
+        const after = await (await page.request.get("/api/session/tree?sessionId=mock-current")).json(); committedLeaf = after.leafId;
+        const state = body.state;
+        await route.fulfill({ response, json: { ...body, state: { ...(state && typeof state === "object" ? state : {}), sessionId: "unexpected-session" } } });
+      });
+      const user = page.locator(".message.user", { hasText: "Can you add image attachments?" }).first();
+      await clickMessageAction(page, user, action === "Edit" ? "Edit message from here" : "Rerun message from here", action);
+      await expect(page.locator(".message.system", { hasText: "Server navigation completed, but its result could not be applied" })).toBeVisible();
+      expect(committedLeaf).not.toBeUndefined(); expect(committedLeaf).not.toEqual(before.leafId);
+      await expect(page.locator("#prompt")).toHaveValue("Keep the current draft"); expect(promptPosts).toBe(0);
+    });
+  }
+
   test("continues from an assistant message by moving the active tree position", async ({ page }) => {
     await page.goto("/");
 

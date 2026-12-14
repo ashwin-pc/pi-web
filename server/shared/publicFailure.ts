@@ -1,5 +1,6 @@
 import { assistantErrorStatusCode, normalizeAssistantError } from "./transcriptContent.js";
-import type { AssistantFailureInfo } from "./runtimePresentation.js";
+import { terminalFailurePresentation, type AssistantFailureInfo } from "./runtimePresentation.js";
+import type { RuntimePresentation } from "./publicPresentation.js";
 
 export const omittedAssistantFailure = "Assistant error (details omitted)";
 const record = (value: unknown): Record<string, unknown> | undefined => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -42,5 +43,18 @@ export function publicFailureInfo(info: AssistantFailureInfo): AssistantFailureI
     ...(info.maxAttempts !== undefined ? { maxAttempts: info.maxAttempts } : {}),
     ...(info.attempts !== undefined ? { attempts: info.attempts } : {}),
     ...(info.delayMs !== undefined ? { delayMs: info.delayMs } : {}),
+  };
+}
+
+/** Classify the original reason, but serialize only safe text and generated recovery copy.
+ * Raw diagnostics and trusted-card disclosure fields never cross this public boundary.
+ */
+export function publicTerminalFailurePresentation(info: AssistantFailureInfo): RuntimePresentation {
+  const safe = publicFailureInfo(info);
+  const card = terminalFailurePresentation({ ...safe, raw: info.raw, body: "" });
+  return {
+    title: card.title, subtitle: card.subtitle,
+    ...(card.technicalDetails ? { technicalDetails: card.technicalDetails } : {}),
+    status: "error",
   };
 }

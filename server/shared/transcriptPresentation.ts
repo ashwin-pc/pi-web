@@ -55,10 +55,12 @@ export type TranscriptRuntimeContext = { streaming: boolean; retrying: boolean; 
  */
 export function terminalFailureOwnsFinalAssistantError(messages: readonly MessageDto[], index: number, runtimeState: TranscriptRuntimeState): boolean {
   const last = messages[index];
-  return last?.role === "assistant" && Boolean(last.isError)
-    && Boolean(runtimeState.terminalFailure) && runtimeState.terminalFailure?.attempts === undefined
-    && !runtimeState.incomplete
-    && messages.slice(index + 1).every(message => !visibleTranscriptMessage(message));
+  if (last?.role !== "assistant" || !last.isError || !runtimeState.terminalFailure
+    || runtimeState.terminalFailure.attempts !== undefined || runtimeState.incomplete) return false;
+  for (let later = index + 1; later < messages.length; later++) {
+    if (visibleTranscriptMessage(messages[later])) return false;
+  }
+  return true;
 }
 /** Evaluate against the complete loaded source window, never a transport-clipped tail. */
 export function transcriptRuntimeState(messages: readonly unknown[], context: TranscriptRuntimeContext | boolean = false): TranscriptRuntimeState {

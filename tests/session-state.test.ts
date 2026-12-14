@@ -253,6 +253,16 @@ describe("HTTP snapshot runtime and pending-queue freshness", () => {
     expect(sessionRuntime(state).isCompacting).toBe(false);
   });
 
+  it("invalidates captures after unexpected direct replacement, including a later canonical copy", () => {
+    for (const canonicalCopy of [false, true]) {
+      const state = stateWithActive(); reduceSessionSnapshot(state, snapshot("session-a", false, 20));
+      const request = captureSessionSnapshotRequest(state, "session-a");
+      state.sessionsById["session-a"] = { id: "session-a" };
+      if (canonicalCopy) setSessionStats(state, "session-a", { cost: 3 });
+      expect(apply(state, snapshot("session-a", true, 30), request)).toBeUndefined();
+      expect(JSON.stringify(request)).toBe("{}"); expect(Object.getOwnPropertySymbols(request)).toHaveLength(0);
+    }
+  });
   it("rejects the entire obsolete known lifetime after removal or same-ID recreation, including list rows", () => {
     for (const recreate of [false, true]) {
       const state = stateWithActive();

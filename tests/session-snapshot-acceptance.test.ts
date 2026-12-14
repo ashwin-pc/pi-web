@@ -14,7 +14,7 @@ import {
 } from "../src/app/sessionState.js";
 import type { AppElements } from "../src/app/elements.js";
 import type { ApiClient } from "../src/app/api.js";
-import { createAppState, type AppState } from "../src/app/types.js";
+import { createAppState, writeActiveSessionIdToUrl, type AppState } from "../src/app/types.js";
 
 // Rootless FRONTEND component/dependency inputs, not SDK events/history/proof.
 function componentState(): AppState {
@@ -97,21 +97,25 @@ class SessionElement {
   scrollIntoView() {}
   getBoundingClientRect() { return { x: 0, y: 0, left: 0, top: 0, right: 100, bottom: 20, width: 100, height: 20 }; }
 }
-function sessionUi(state: AppState, pending: ReturnType<typeof deferredResponse>) {
+function sessionUi(state: AppState, pending: ReturnType<typeof deferredResponse>, initialUrl = "http://frontend.invalid/?sessionId=owner-a") {
   const inspector = { attach: vi.fn(), openAt: vi.fn(), close: vi.fn() } satisfies ReturnType<typeof sessionInspector.buildSessionInspector>;
   const buildInspector = vi.spyOn(sessionInspector, "buildSessionInspector").mockReturnValue(inspector);
   const events: string[] = [];
-  const fetch = vi.fn(() => pending.promise);
-  const pushState = vi.fn(() => { events.push("url"); });
-  const replaceState = vi.fn(() => { events.push("url"); });
+  const fetch = vi.fn<typeof globalThis.fetch>(() => pending.promise);
+  const location = new URL(initialUrl); let historyState: unknown = {};
+  const navigate = (value: unknown, url: string | URL | null | undefined) => {
+    historyState = value; if (url !== undefined && url !== null) location.href = new URL(String(url), location).href;
+    events.push("url");
+  };
+  const pushState = vi.fn((value: unknown, _unused: string, url?: string | URL | null) => { navigate(value, url); });
+  const replaceState = vi.fn((value: unknown, _unused: string, url?: string | URL | null) => { navigate(value, url); });
   const setItem = vi.fn(() => { events.push("remember"); });
-  const location = new URL("http://frontend.invalid/?sessionId=owner-a");
   const matchMedia = vi.fn((query: string) => ({
     matches: false, media: query, onchange: null,
     addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn(() => true),
   } satisfies MediaQueryList));
   vi.stubGlobal("fetch", fetch);
-  const history = { state: {}, pushState, replaceState };
+  const history = { get state() { return historyState; }, pushState, replaceState };
   const storage = { getItem: () => null, setItem };
   const requestFrame = vi.fn(() => 0);
   vi.stubGlobal("window", { location, history, localStorage: storage, matchMedia, requestAnimationFrame: requestFrame, addEventListener: vi.fn(), removeEventListener: vi.fn() });
@@ -138,6 +142,7 @@ function sessionUi(state: AppState, pending: ReturnType<typeof deferredResponse>
   const clearMessages = vi.fn(); const refreshState = vi.fn(async () => undefined);
   const refreshModels = vi.fn(async () => undefined); const refreshMessages = vi.fn(async () => undefined);
   const updateThinkingOptions = vi.fn(); const addMessage = vi.fn();
+  const restoreTranscript = vi.fn(); const checkpointTranscript = vi.fn(() => ({ restore: restoreTranscript }));
   const canonical = controller(state);
   const applySnapshot = vi.fn<SessionStateController["applySnapshot"]>((value, options) => {
     const view = canonical.applySnapshot(value, options); events.push(view ? "snapshot:accepted" : "snapshot:rejected"); return view;
@@ -147,7 +152,7 @@ function sessionUi(state: AppState, pending: ReturnType<typeof deferredResponse>
   const options = {
     state, sessionState: { ...canonical, applySnapshot }, api, elements: nodes as unknown as AppElements,
     clearMessages, refreshState, refreshModels, refreshMessages, updateThinkingOptions, addMessage,
-    hydrateConversation, presentOverview, checkpointTranscript: () => ({ restore: vi.fn() }), hasSessionDraft: () => true,
+    hydrateConversation, presentOverview, checkpointTranscript, hasSessionDraft: () => true,
   } satisfies Parameters<typeof createSessions>[0];
   const sessions = createSessions(options);
   sessions.init(); // registers actual emptyCwdButton and New handlers, not a private test facade
@@ -156,7 +161,7 @@ function sessionUi(state: AppState, pending: ReturnType<typeof deferredResponse>
   events.length = 0;
   return {
     sessions, nodes, events, fetch, applySnapshot, pushState, replaceState, setItem, clearMessages, refreshState, refreshModels, refreshMessages,
-    updateThinkingOptions, addMessage, buildInspector, inspector, hydrateConversation, presentOverview, path: nodes.emptyCwdPathEl,
+    updateThinkingOptions, addMessage, buildInspector, inspector, hydrateConversation, presentOverview, checkpointTranscript, restoreTranscript, location, path: nodes.emptyCwdPathEl,
     selectCwd(cwd: string) {
       const opened = nodes.emptyCwdButton.click(); // actual click listeners run synchronously, as browser dispatch does
       if (!picker) throw new Error("Public Cwd button did not open folder picker");
@@ -262,7 +267,70 @@ describe("whole-view HTTP rejection at existing public component boundaries", ()
 // Supplemental SOURCE contracts, explicitly NOT executed DOM/navigation paths.
 // main boots the complete app on import; no new test-only app facade/export is
 // introduced just to claim dynamic rerun/cwd/open coverage.
-describe("supplemental acceptance-propagation wiring contracts", () => {
+describe("owned foreground open recovery at the public session entry point", () => {
+  it.each(["mismatched response", "recreated target"])("restores a ready origin after an owned %s", async kind => {
+    const state = componentState(); state.initialSyncComplete = true;
+    reduceSessionSnapshot(state, { sessionId: "owner-b", sessionName: "original target", cwd: "/target" });
+    const pending = deferredResponse(); const ui = sessionUi(state, pending); ui.sessions.finishTranscriptLoading();
+    ui.fetch.mockImplementation(input => String(input) === "/api/sessions/open"
+      ? pending.promise : Promise.resolve(Response.json({ sessionId: "owner-a" })));
+    const opening = ui.sessions.openSessionById("owner-b");
+    const optimistic = { id: state.currentSessionId, url: ui.location.href };
+    if (kind === "recreated target") {
+      removeSessionState(state, "owner-b");
+      reduceSessionSnapshot(state, { sessionId: "owner-b", sessionName: "replacement target", cwd: "/replacement" });
+    }
+    pending.resolve(Response.json({ sessionId: kind === "mismatched response" ? "unexpected-owner" : "owner-b", sessionName: "stale target", cwd: "/wrong" }));
+    await opening; // Actual public handler, including owned rollback, has returned.
+    expect(optimistic.id).toBe("owner-b"); expect(optimistic.url).toContain("sessionId=owner-b");
+    expect(state.currentSessionId).toBe("owner-a"); expect(ui.location.href).toContain("sessionId=owner-a");
+    expect(ui.checkpointTranscript).toHaveBeenCalledOnce(); expect(ui.restoreTranscript).toHaveBeenCalledOnce();
+    expect(ui.addMessage).toHaveBeenCalledWith("system", "Unable to load session", "error");
+    expect(ui.hydrateConversation).not.toHaveBeenCalled();
+    expect(ui.fetch.mock.calls.filter(([input]) => String(input).includes("session-ui-state/read"))).toHaveLength(0);
+    if (kind === "recreated target") expect(state.sessionsById["owner-b"].name).toBe("replacement target");
+  });
+  it("never restores the old origin over a newer canonical foreground selection", async () => {
+    const state = componentState(); state.initialSyncComplete = true;
+    const pending = deferredResponse(); const ui = sessionUi(state, pending);
+    ui.fetch.mockImplementation(input => String(input) === "/api/sessions/open"
+      ? pending.promise : Promise.resolve(Response.json({ sessionId: "owner-a" })));
+    const opening = ui.sessions.openSessionById("owner-b");
+    reduceSessionSnapshot(state, { sessionId: "owner-c", sessionName: "new foreground", cwd: "/chosen" });
+    selectSession(state, "owner-c"); writeActiveSessionIdToUrl("owner-c", "push");
+    pending.resolve(Response.json({ sessionId: "owner-b", sessionName: "old target" })); await opening;
+    expect(state.currentSessionId).toBe("owner-c"); expect(ui.location.href).toContain("sessionId=owner-c");
+    expect(ui.restoreTranscript).not.toHaveBeenCalled(); expect(ui.addMessage).not.toHaveBeenCalled();
+    expect(ui.applySnapshot).not.toHaveBeenCalled();
+  });
+  it("retains the ready origin when a newer open starts during rollback", async () => {
+    const state = componentState(); state.initialSyncComplete = true;
+    const first = deferredResponse(), second = deferredResponse(), rollback = deferredResponse();
+    const ui = sessionUi(state, first); ui.sessions.finishTranscriptLoading();
+    let observedRollback!: () => void; const rollbackStarted = new Promise<void>(resolve => { observedRollback = resolve; });
+    let reads = 0;
+    ui.fetch.mockImplementation((input, init) => {
+      if (String(input) === "/api/sessions/open") {
+        const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+        return body.sessionId === "owner-b" ? first.promise : second.promise;
+      }
+      if (++reads === 1) { observedRollback(); return rollback.promise; }
+      return Promise.resolve(Response.json({ sessionId: "owner-a" }));
+    });
+    const firstOpen = ui.sessions.openSessionById("owner-b");
+    first.resolve(Response.json({ sessionId: "unexpected-first" })); await rollbackStarted;
+    const secondOpen = ui.sessions.openSessionById("owner-c");
+    rollback.resolve(Response.json({ sessionId: "owner-a" })); await firstOpen;
+    expect(state.currentSessionId).toBe("owner-c"); expect(ui.restoreTranscript).not.toHaveBeenCalled();
+    second.resolve(Response.json({ sessionId: "unexpected-second" })); await secondOpen;
+    expect(state.currentSessionId).toBe("owner-a"); expect(ui.location.href).toContain("sessionId=owner-a");
+    expect(ui.checkpointTranscript).toHaveBeenCalledOnce(); expect(ui.restoreTranscript).toHaveBeenCalledOnce();
+    expect(ui.addMessage).toHaveBeenCalledTimes(1);
+    expect(ui.addMessage).toHaveBeenCalledWith("system", "Unable to load session", "error");
+  });
+});
+
+describe("supplemental acceptance-propagation wiring contracts",  () => {
   const source = (path: string) => readFile(new URL(`../src/${path}`, import.meta.url), "utf8");
   it("gates model POST response effects inside try, retaining finally cleanup", async () => {
     const text = await source("models/modelSettings.ts");
@@ -293,31 +361,32 @@ describe("supplemental acceptance-propagation wiring contracts", () => {
     expect(loading).toContain("updateEmptyCwdChooser();");
     expect(text).toContain('if (!view) return "obsolete";');
     const open = text.slice(text.indexOf("  async function openSessionTab("), text.indexOf("  async function openSessionById("));
-    const cancel = open.slice(open.indexOf('if (applied === "obsolete")'), open.indexOf('if (applied !== "applied")'));
-    expect(cancel).toContain('return "cancelled";');
-    expect(cancel).toContain("pendingOpen = undefined;");
-    expect(cancel).not.toContain("checkpoint.restore");
-    expect(cancel).not.toContain("writeActiveSessionIdToUrl");
-    expect(open).toContain('if (applied !== "applied") throw new Error("Unable to load session");');
+    const reject = open.indexOf('if (applied !== "applied") throw new Error("Unable to load session");');
+    expect(reject).toBeGreaterThan(-1);
+    expect(reject).toBeLessThan(open.indexOf("await startUiStateAfterAuth();"));
+    const beforeReject = open.slice(open.indexOf("const applied = await applyOpenedSession"), reject);
+    expect(beforeReject).not.toContain("pendingOpen = undefined;");
+    expect(beforeReject).not.toContain("finishTranscriptLoading();");
+    expect(open).not.toContain('return "cancelled";');
     expect(open).toContain("transaction.checkpoint.restore();"); // actual failures retain rollback
     expect(open).toContain("} finally {");
-    expect(text).toContain('if (result === "failed" || result === "cancelled") return;');
+    expect(text).toContain('if (result === "failed") return;');
   });
   it("propagates rejected message navigation through caller before edit/rerun", async () => {
     const text = await source("main.ts");
     const navigate = text.slice(text.indexOf("async function navigateMessageActionTarget("), text.indexOf("async function handleMessageAction("));
-    expect(navigate).toContain("if (data.state && !sessionState.applySnapshot(data.state, { request })) return undefined;");
+    expect(navigate).toContain('if (data.state && !sessionState.applySnapshot(data.state, { request })) {\n    if (scope.owns()) messages.addMessage("system", unappliedServerNavigation, "error");\n    return undefined;');
     expect(navigate.indexOf("return undefined;")).toBeLessThan(navigate.indexOf("await refreshMessages();"));
     const handle = text.slice(text.indexOf("async function handleMessageAction("), text.indexOf("const quoteReplies ="));
-    expect(handle).toContain("if (!data || data.cancelled) return;");
-    expect(handle.indexOf("if (!data || data.cancelled) return;")).toBeLessThan(handle.indexOf("composer.setPromptText("));
-    expect(handle.indexOf("if (!data || data.cancelled) return;")).toBeLessThan(handle.indexOf("await submitPromptFromMessageAction("));
+    expect(handle).toContain("if (!scope.owns() || !data || data.cancelled) return;");
+    expect(handle.indexOf("if (!scope.owns() || !data || data.cancelled) return;")).toBeLessThan(handle.indexOf("composer.setPromptText("));
+    expect(handle.indexOf("if (!scope.owns() || !data || data.cancelled) return;")).toBeLessThan(handle.indexOf("await submitPromptFromMessageAction("));
   });
   it("gates nested command/tree state, not state-less commands or finally cleanup", async () => {
     const command = await source("composer/composer.ts");
     expect(command).toContain("if (data.state && !sessionState.applySnapshot(data.state, { activate: resetsSession, request })) return;\n    if (resetsSession) beginTranscriptLoading?.();");
     const tree = await source("tree/conversationTree.ts");
-    expect(tree).toContain('if (data.state && !sessionState.applySnapshot(data.state, { request })) {\n        setStatus("Navigation cancelled.");\n        return;\n      }\n      composer.setPromptText');
+    expect(tree).toContain('if (data.state && !sessionState.applySnapshot(data.state, { request })) {\n        if (scope.owns()) setStatus(unappliedServerNavigation, true);\n        return;\n      }\n      if (!scope.owns()) return;\n      composer.setPromptText');
     expect(tree).toContain("} finally {");
   });
 });

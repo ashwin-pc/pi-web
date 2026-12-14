@@ -7,6 +7,7 @@ import "./styles/appLayout.css";
 import "./styles/debugDiagnostics.css";
 import "highlight.js/styles/github-dark.css";
 import { createApiClient } from "./app/api.js";
+import { captureConversationNavigation, unappliedServerNavigation, type ConversationNavigationScope } from "./app/conversationNavigation.js";
 import { getAppElements, initAppHeightSync } from "./app/elements.js";
 import { initSwAutoReload } from "./app/sw-update.js";
 import { initDebugDiagnostics } from "./app/debugDiagnostics.js";
@@ -306,34 +307,42 @@ async function submitPromptFromMessageAction(message: string) {
   }
 }
 
-async function navigateMessageActionTarget(context: MessageActionContext) {
+async function navigateMessageActionTarget(context: MessageActionContext, scope: ConversationNavigationScope) {
+  if (!scope.owns()) return undefined;
   const runtime = sessionRuntime(state);
   if (runtime.isStreaming || runtime.isRetrying) throw new Error("Wait for the current response to finish first.");
   if (runtime.isCompacting) throw new Error("Wait for compaction to finish first.");
 
-  const request = sessionState.captureSnapshotRequest(state.currentSessionId);
+  const request = sessionState.captureSnapshotRequest(scope.sessionId);
   const res = await fetch("/api/session/tree/navigate", {
     method: "POST",
     headers: api.headers(),
     body: JSON.stringify({
-      sessionId: state.currentSessionId,
+      sessionId: scope.sessionId,
       targetId: context.role === "user" && context.parentEntryId ? context.parentEntryId : context.entryId,
     }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data.ok === false) throw new Error(data.error || await res.text());
+  if (!scope.owns()) return undefined;
   if (data.cancelled) return data;
 
-  if (data.state && !sessionState.applySnapshot(data.state, { request })) return undefined;
+  if (data.state && !sessionState.applySnapshot(data.state, { request })) {
+    if (scope.owns()) messages.addMessage("system", unappliedServerNavigation, "error");
+    return undefined;
+  }
+  if (!scope.owns()) return undefined;
   await refreshMessages();
+  if (!scope.owns()) return undefined;
   if (conversationTree?.isOpen()) await conversationTree.refreshTree().catch(() => undefined);
-  return data;
+  return scope.owns() ? data : undefined;
 }
 
 async function handleMessageAction(context: MessageActionContext) {
+  const scope = captureConversationNavigation(state, () => sessions.navigationGeneration());
   try {
-    const data = await navigateMessageActionTarget(context);
-    if (!data || data.cancelled) return;
+    const data = await navigateMessageActionTarget(context, scope);
+    if (!scope.owns() || !data || data.cancelled) return;
 
     if (context.action === "edit") {
       composer.setPromptText(typeof data.editorText === "string" ? data.editorText : context.text);
@@ -345,7 +354,7 @@ async function handleMessageAction(context: MessageActionContext) {
       await submitPromptFromMessageAction(typeof data.editorText === "string" ? data.editorText : context.text);
     }
   } catch (error) {
-    showSystemError(error);
+    if (scope.owns()) showSystemError(error);
   }
 }
 
@@ -882,6 +891,7 @@ conversationTree = createConversationTree({
   rightPanels,
   composer,
   sessionState,
+  navigationGeneration: () => sessions.navigationGeneration(),
   refreshMessages,
   addMessage: messages.addMessage,
 });
