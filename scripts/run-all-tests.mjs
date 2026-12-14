@@ -8,12 +8,25 @@ import { join } from "node:path";
 const isWin = process.platform === "win32";
 const bin = (name) => `node_modules/.bin/${name}${isWin ? ".cmd" : ""}`;
 
-const e2eOnly = process.argv.includes("--e2e-only");
-const skipBuild = process.argv.includes("--skip-build");
+const args = process.argv.slice(2);
+for (const arg of args) {
+  if (!["--e2e-only", "--skip-build"].includes(arg) && !/^--e2e-group=(mobile|tablet|desktop)$/.test(arg)) {
+    throw new Error(`Unknown argument: ${arg}`);
+  }
+}
+const groups = args.filter(arg => arg.startsWith("--e2e-group="));
+if (groups.length > 1) throw new Error("Specify --e2e-group only once");
+const e2eGroup = groups[0]?.split("=")[1];
+const e2eOnly = args.includes("--e2e-only");
+const skipBuild = args.includes("--skip-build");
+if (e2eGroup && !e2eOnly) throw new Error("--e2e-group requires --e2e-only");
 // One long-lived process per viewport avoids repeated browser/server startup and
 // retry-trace contention. CI can still opt into shards when it has more capacity.
-const e2eShards = Math.max(1, Number(process.env.PI_WEB_E2E_SHARDS || 1));
-const e2eConcurrency = Math.max(1, Number(process.env.PI_WEB_E2E_CONCURRENCY || 4));
+const e2eShards = Number(process.env.PI_WEB_E2E_SHARDS || 1);
+const e2eConcurrency = Number(process.env.PI_WEB_E2E_CONCURRENCY || 4);
+if (!Number.isInteger(e2eShards) || e2eShards < 1 || !Number.isInteger(e2eConcurrency) || e2eConcurrency < 1) {
+  throw new Error("E2E shards and concurrency must be positive integers");
+}
 // Independent worktrees can run the whole matrix without sharing server ports.
 const portOffset = Number(process.env.PI_WEB_E2E_PORT_OFFSET || 0);
 if (!Number.isInteger(portOffset) || portOffset < 0 || Math.max(11_076 + portOffset, 10_776 + portOffset + (e2eShards - 1) * 10) > 65_535) {
@@ -27,13 +40,16 @@ const e2eProjects = [
   { name: "auth", basePort: 10_776 },
 ];
 
-const e2eTasks = e2eProjects.flatMap((project) =>
+// CI groups partition this canonical plan; desktop also owns the auth and
+// isolated fixtures. Default local runs still execute the entire plan.
+const selectedProjects = e2eProjects.filter(project => !e2eGroup || project.name === e2eGroup || (e2eGroup === "desktop" && project.name === "auth"));
+const e2eTasks = selectedProjects.flatMap((project) =>
   Array.from({ length: project.name === "auth" ? 1 : e2eShards }, (_, index) => {
     const shard = index + 1;
     return {
       name: project.name === "auth" || e2eShards === 1 ? `e2e:${project.name}` : `e2e:${project.name}:${shard}/${e2eShards}`,
       command: bin("playwright"),
-      args: ["test", `--project=${project.name}`, ...(project.name === "auth" ? [] : [`--shard=${shard}/${e2eShards}`])],
+      args: ["test", "--reporter=list,html", `--project=${project.name}`, ...(project.name === "auth" ? [] : [`--shard=${shard}/${e2eShards}`])],
       env: { PLAYWRIGHT_PORT: String(project.basePort + portOffset + index * 10), PI_WEB_E2E_AUTH: project.name === "auth" ? "1" : "0", PI_WEB_E2E_ISOLATED: "0" },
       kind: "e2e",
     };
@@ -43,7 +59,7 @@ const e2eTasks = e2eProjects.flatMap((project) =>
 // These regressions spawn additional servers themselves. Do not compete with
 // the matrix's two (or more) browser/server pairs for startup CPU and memory.
 const isolatedE2eTask = {
-  name: "e2e:isolated", command: bin("playwright"), args: ["test", "--project=isolated"],
+  name: "e2e:isolated", command: bin("playwright"), args: ["test", "--reporter=list,html", "--project=isolated"],
   env: { PLAYWRIGHT_PORT: String(11_076 + portOffset), PI_WEB_E2E_ISOLATED: "1", PI_WEB_E2E_AUTH: "0" }, kind: "e2e",
 };
 
@@ -104,7 +120,12 @@ function taskEnv(task) {
   return {
     ...testEnv,
     ...task.env,
-    ...(task.kind === "e2e" ? { PWTEST_CACHE_DIR: join(playwrightCacheRoot, String(nextCacheId++)) } : {}),
+    ...(task.kind === "e2e" ? {
+      PWTEST_CACHE_DIR: join(playwrightCacheRoot, String(nextCacheId++)),
+      // Each process owns its HTML report, including every failed retry.
+      PLAYWRIGHT_HTML_OUTPUT_DIR: join("playwright-report", task.name.replaceAll(/[^a-z0-9-]/gi, "-")),
+      PLAYWRIGHT_HTML_OPEN: "never",
+    } : {}),
   };
 }
 
@@ -143,7 +164,9 @@ async function runPhase(tasks, colorOffset = 0) {
       resolve();
     };
     child.on("error", (error) => finish({ code: 1, error }));
-    child.on("exit", (code, signal) => finish({ code: code ?? (signal ? 1 : 0), signal }));
+    // Wait for drained stdout/stderr, not just exit: the last failure report
+    // can still be in the pipes when the process exits.
+    child.on("close", (code, signal) => finish({ code: code ?? (signal ? 1 : 0), signal }));
   })));
   return !results.slice(phaseResultStart).some((result) => result.code !== 0);
 }
@@ -163,8 +186,12 @@ async function runE2eTasks() {
     }
   });
   await Promise.all(workers);
+  // Preserve local failure semantics: finish in-flight shards, but do not
+  // launch conditional auth/isolated work after a required shard has failed.
   if (failed) return false;
-  return runPhase([isolatedE2eTask], preflightTasks.length);
+  return !e2eGroup || e2eGroup === "desktop"
+    ? runPhase([isolatedE2eTask], preflightTasks.length)
+    : true;
 
 }
 
