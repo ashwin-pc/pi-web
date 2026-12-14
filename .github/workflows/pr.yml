@@ -94,6 +94,7 @@ jobs:
   checks:
     name: Typecheck, unit, build and package
     runs-on: macos-latest
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v6
@@ -118,54 +119,58 @@ jobs:
       - name: Verify packed server startup and assets
         run: npm run test:package
 
-  # Explicit needs give the stable required check one conclusion per device.
-  # Independent jobs never cancel siblings on failure (no matrix fail-fast).
-  e2e-mobile:
-    uses: ./.github/workflows/e2e.yml
-    with:
-      group: mobile
-
-  e2e-tablet:
-    uses: ./.github/workflows/e2e.yml
-    with:
-      group: tablet
-
-  e2e-desktop:
-    uses: ./.github/workflows/e2e.yml
-    with:
-      group: desktop
-
-  test:
-    if: always()
-    needs: [checks, e2e-mobile, e2e-tablet, e2e-desktop]
-    runs-on: ubuntu-latest
+  e2e:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [mobile, tablet, desktop]
     steps:
       - uses: actions/checkout@v6
 
-      - name: Require every check and device group
-        env:
-          CHECKS: ${{ needs.checks.result }}
-          MOBILE: ${{ needs.e2e-mobile.result }}
-          TABLET: ${{ needs.e2e-tablet.result }}
-          DESKTOP: ${{ needs.e2e-desktop.result }}
-        run: >-
-          node scripts/check-ci-results.mjs
-          "checks=$CHECKS" "e2e-mobile=$MOBILE"
-          "e2e-tablet=$TABLET" "e2e-desktop=$DESKTOP"
-
-      # Retain the old artifact interface as well as the independent reports.
-      # Per-group subdirectories avoid both HTML and screenshot collisions.
-      - name: Collect all Playwright evidence
-        if: always()
-        uses: actions/download-artifact@v8
+      - uses: actions/setup-node@v6
         with:
-          pattern: playwright-report-*
-          path: playwright-evidence
+          node-version: 24
+          package-manager-cache: false
 
-      - name: Upload combined Playwright evidence
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright browsers
+        run: npx playwright install chromium
+
+      - name: Build
+        run: npm run build
+
+      - name: Complete device group
+        env:
+          E2E_GROUP: ${{ matrix.group }}
+          PI_WEB_E2E_SHARDS: 2
+          PI_WEB_E2E_CONCURRENCY: 2
+          PLAYWRIGHT_FORCE_TTY: "0"
+        run: node scripts/run-all-tests.mjs --e2e-only --skip-build "--e2e-group=$E2E_GROUP"
+
+      - name: Upload Playwright evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-report
-          path: playwright-evidence/
+          name: playwright-report-${{ matrix.group }}
+          path: |
+            playwright-report/
+            test-results/
           retention-days: 7
+
+  test:
+    if: always()
+    needs: [checks, e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require checks and every E2E matrix leg
+        env:
+          CHECKS: ${{ needs.checks.result }}
+          E2E: ${{ needs.e2e.result }}
+        run: |
+          test "$CHECKS" = success
+          test "$E2E" = success

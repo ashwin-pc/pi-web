@@ -1,21 +1,19 @@
 import { execFile, spawn } from "node:child_process";
+import { watch } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 
 const run = promisify(execFile);
 const runner = fileURLToPath(new URL("../scripts/run-all-tests.mjs", import.meta.url));
-const aggregate = fileURLToPath(new URL("../scripts/check-ci-results.mjs", import.meta.url));
-const root = fileURLToPath(new URL("../", import.meta.url));
-
-async function fixture() {
+async function fixture(sourceOverride?: string) {
   const cwd = await mkdtemp(join(tmpdir(), "pi-web-feedback-"));
   const bin = join(cwd, "node_modules", ".bin");
   await mkdir(bin, { recursive: true });
-  const source = `const fs = require("node:fs");
+  const source = sourceOverride ?? `const fs = require("node:fs");
 const args = process.argv.slice(2);
 const record = event => fs.appendFileSync("tasks.jsonl", JSON.stringify({event, args, report: process.env.PLAYWRIGHT_HTML_OUTPUT_DIR}) + "\\n");
 record("start");
@@ -102,33 +100,60 @@ it("rejects unknown, ambiguous or unsafe selectors before spawning work", async 
   } finally { await rm(f.cwd, { recursive: true, force: true }); }
 });
 
-it("keeps the required aggregate fail-closed for every missing, failed or cancelled group", async () => {
-  const names = ["checks", "e2e-mobile", "e2e-tablet", "e2e-desktop"];
-  const good = names.map(name => `${name}=success`);
-  await run(process.execPath, [aggregate, ...good]);
-  for (let index = 0; index < names.length; index++) {
-    for (const result of ["failure", "cancelled", "skipped", "", "unexpected"]) {
-      const args = [...good]; args[index] = `${names[index]}=${result}`;
-      await expect(run(process.execPath, [aggregate, ...args])).rejects.toMatchObject({ code: 1 });
+// Filesystem events provide an explicit release/exit handshake for the owned
+// fixture descendant; no guessed PIDs, sleeps, or production test hooks.
+function waitForFile(path: string) {
+  return new Promise<void>((resolve, reject) => {
+    const watcher = watch(dirname(path), () => { void check(); });
+    const deadline = setTimeout(() => finish(new Error(`Fixture did not write ${path}`)), 5_000);
+    function finish(error?: unknown) {
+      clearTimeout(deadline);
+      watcher.close();
+      if (error) reject(error); else resolve();
     }
-    await expect(run(process.execPath, [aggregate, ...good.filter((_, i) => i !== index)])).rejects.toMatchObject({ code: 1 });
-  }
-  await expect(run(process.execPath, [aggregate, ...good, good[0]])).rejects.toMatchObject({ code: 1 });
-});
+    async function check() {
+      try { await readFile(path); finish(); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") finish(error); }
+    }
+    watcher.on("error", finish);
+    void check();
+  });
+}
 
-it("wires every device and fast gate to the stable test check without changing other gates", async () => {
-  const workflow = await readFile(join(root, ".github/workflows/pr.yml"), "utf8");
-  expect(workflow).toContain("needs: [checks, e2e-mobile, e2e-tablet, e2e-desktop]");
-  expect(workflow).toContain("  test:\n    if: always()");
-  for (const group of ["mobile", "tablet", "desktop"]) {
-    expect(workflow).toContain(`  e2e-${group}:\n    uses: ./.github/workflows/e2e.yml\n    with:\n      group: ${group}`);
-    expect(workflow).toContain(`needs.e2e-${group}.result`);
+it.each([0, 7])("bounds inherited-open pipes and preserves primary exit %i without false success", async (exitCode) => {
+  const descendant = `const fs = require("node:fs");
+const watcher = fs.watch(".", () => {
+  if (fs.existsSync("release")) { watcher.close(); process.exit(0); }
+});
+process.on("exit", () => fs.writeFileSync("descendant-exited", "yes"));
+process.send("ready");`;
+  const f = await fixture(`const { spawn } = require("node:child_process");
+const child = spawn(process.execPath, ["-e", ${JSON.stringify(descendant)}], { stdio: ["ignore", 1, 2, "ipc"] });
+child.once("message", () => {
+  process.stdout.write("last diagnostic without newline", () => process.exit(${exitCode}));
+});`);
+  try {
+    const result = await f.invoke(["--e2e-group=mobile"], { PI_WEB_E2E_SHARDS: "1" }).catch(error => error);
+    expect(result).toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining("Child output did not close within 3000ms after exit"),
+      stdout: expect.stringContaining(`failed (exit ${exitCode || 1})`),
+    });
+    expect(result.stdout).toContain("last diagnostic without newline\n");
+  } finally {
+    const exited = waitForFile(join(f.cwd, "descendant-exited"));
+    await writeFile(join(f.cwd, "release"), "release owned fixture");
+    try { await exited; } finally { await rm(f.cwd, { recursive: true, force: true }); }
   }
-  for (const gate of ["website:", "dictation-portability:", "npm run typecheck", "npm run test:unit", "npm run test:package"]) expect(workflow).toContain(gate);
-  const e2e = await readFile(join(root, ".github/workflows/e2e.yml"), "utf8");
-  expect(e2e).toContain("PI_WEB_E2E_SHARDS: 2");
-  expect(e2e).toContain("PI_WEB_E2E_CONCURRENCY: 2");
-  expect(e2e).toContain("PLAYWRIGHT_FORCE_TTY: \"0\"");
-  expect(e2e).toContain("--e2e-group=$E2E_GROUP");
-  expect(e2e).toContain("name: playwright-report-${{ inputs.group }}");
+}, 15_000);
+
+it("drains normal trailing diagnostics without waiting for the grace timeout", async () => {
+  const f = await fixture(`process.stdout.write("trailing failure diagnostic", () => process.exit(7));`);
+  try {
+    await expect(f.invoke(["--e2e-group=mobile"], { PI_WEB_E2E_SHARDS: "1" })).rejects.toMatchObject({
+      code: 1,
+      stdout: expect.stringContaining("trailing failure diagnostic\n"),
+      stderr: "",
+    });
+  } finally { await rm(f.cwd, { recursive: true, force: true }); }
 });

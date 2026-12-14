@@ -110,6 +110,7 @@ function prefixLines(stream, taskName, color) {
   };
   stream.on("end", flush);
   stream.on("close", flush);
+  return flush;
 }
 
 // Playwright's compilation cache writes are not atomic. Never share a cache
@@ -151,12 +152,16 @@ async function runPhase(tasks, colorOffset = 0) {
       shell: isWin,
     });
     children.set(task.name, child);
-    prefixLines(child.stdout, task.name, color);
-    prefixLines(child.stderr, task.name, color);
+    const flushStdout = prefixLines(child.stdout, task.name, color);
+    const flushStderr = prefixLines(child.stderr, task.name, color);
     let settled = false;
+    let drainTimer;
     const finish = (result) => {
       if (settled) return;
       settled = true;
+      clearTimeout(drainTimer);
+      flushStdout();
+      flushStderr();
       child.stdout.destroy();
       child.stderr.destroy();
       results.push({ name: task.name, durationMs: Date.now() - taskStarted, ...result });
@@ -164,8 +169,18 @@ async function runPhase(tasks, colorOffset = 0) {
       resolve();
     };
     child.on("error", (error) => finish({ code: 1, error }));
-    // Wait for drained stdout/stderr, not just exit: the last failure report
-    // can still be in the pipes when the process exits.
+    // Drain trailing diagnostics after exit, but do not wait forever if a
+    // descendant inherited the pipes. Only close our read ends on timeout;
+    // preserve the primary failure/signal and never turn an incomplete drain
+    // into success. This is a process-output bound, not a test timeout.
+    child.on("exit", (code, signal) => {
+      if (settled) return;
+      drainTimer = setTimeout(() => {
+        const error = new Error("Child output did not close within 3000ms after exit");
+        console.error(`[${task.name}] ${error.message}`);
+        finish({ code: code || 1, signal, error });
+      }, 3000);
+    });
     child.on("close", (code, signal) => finish({ code: code ?? (signal ? 1 : 0), signal }));
   })));
   return !results.slice(phaseResultStart).some((result) => result.code !== 0);
@@ -217,7 +232,7 @@ const failed = results.filter((result) => result.code !== 0);
 
 console.log(`\nTest tasks finished in ${elapsed}s`);
 for (const result of results.sort((a, b) => a.name.localeCompare(b.name))) {
-  const status = result.code === 0 ? "passed" : `failed${result.signal ? ` (${result.signal})` : ""}`;
+  const status = result.code === 0 ? "passed" : `failed (${result.signal || `exit ${result.code}`})`;
   console.log(`- ${result.name}: ${status} (${(result.durationMs / 1000).toFixed(1)}s)`);
 }
 
