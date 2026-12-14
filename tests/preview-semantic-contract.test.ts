@@ -46,6 +46,27 @@ describe("bounded preview semantic contract", () => {
     expect(preview.runtimeStatus).toEqual(terminalFailurePresentation(publicFailureInfo(runtime.terminalFailure!)));
     for (const secret of secrets) expect(JSON.stringify(preview)).not.toContain(secret);
   });
+  it("normalizes an absent error flag but preserves explicitly non-error prose", () => {
+    const raw = { role: "assistant", content: [{ type: "text", text: "Visible final prose" }], stopReason: "error", errorMessage: "429 Rate limited" };
+    const normalized = presentationMessage(raw); const normalizedRuntime = transcriptRuntimeState([normalized], context);
+    expect(normalized.isError).toBe(true);
+    expect(terminalFailureOwnsFinalAssistantError([normalized], 0, normalizedRuntime)).toBe(true);
+    const explicit = presentationMessage({ ...raw, isError: false }); const explicitRuntime = transcriptRuntimeState([explicit], context);
+    expect(explicit.isError).toBe(false); expect(explicitRuntime.terminalFailure).toBeDefined();
+    expect(terminalFailureOwnsFinalAssistantError([explicit], 0, explicitRuntime)).toBe(false);
+    const preview = assistantPreview([explicit]);
+    expect(preview.runtimeStatus).toBeDefined();
+    if (preview.status === "ready") expect(preview.messages?.some(message => message.text.includes("Visible final prose"))).toBe(true);
+  });
+  it("keeps one recovery owner when hidden bookkeeping follows a lone error", () => {
+    const hidden = { role: "custom", display: false, content: "PRIVATE_BOOKKEEPING" };
+    const messages = [failure, hidden].map(presentationMessage); const runtime = transcriptRuntimeState(messages, context);
+    expect(terminalFailureOwnsFinalAssistantError(messages, 0, runtime)).toBe(true);
+    expect(terminalFailureOwnsFinalAssistantError(messages, 1, runtime)).toBe(false);
+    const preview = assistantPreview([failure, hidden]);
+    expect(preview).toMatchObject({ status: "ready", messages: [] }); expect(preview.runtimeStatus).toBeDefined();
+    expect(JSON.stringify(preview)).not.toContain("PRIVATE_BOOKKEEPING");
+  });
   it("retains historical and unsettled inline errors rather than claiming their ownership", () => {
     const messages = [presentationMessage(failure)];
     for (const runtime of [{ ...context, streaming: true }, { ...context, settled: false }]) {

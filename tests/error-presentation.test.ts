@@ -121,6 +121,16 @@ describe("single generic terminal-error presentation ownership", () => {
     expect(messages[0]).toHaveProperty("entryId", "earlier");
   });
 
+  it("owns the final visible error through hidden bookkeeping without reindexing history", () => {
+    const hidden = { role: "custom", display: false, entryId: "hidden", text: "bookkeeping" };
+    const messages = [{ ...failure, entryId: "earlier" }, { role: "user", text: "next" }, failure, hidden];
+    expect(owned(messages, 0, "external", observer)).toBe(false);
+    expect(owned(messages, 1, "external", observer)).toBe(false);
+    expect(owned(messages, 2, "external", observer)).toBe(true);
+    expect(owned(messages, 3, "external", observer)).toBe(false);
+    expect(owned([failure, { role: "user", text: "visible continuation" }, hidden], 0, "external", observer)).toBe(false);
+    expect(messages.map(message => "entryId" in message ? message.entryId : undefined)).toEqual(["earlier", undefined, "last", "hidden"]);
+  });
   it("keeps ordinary prose/thinking/tool presentations and nonterminal errors", () => {
     for (const next of [
       { role: "assistant", isError: false, raw: { stopReason: "stop", content: [{ type: "text", text: "success" }] } },
