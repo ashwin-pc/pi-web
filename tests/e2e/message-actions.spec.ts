@@ -104,9 +104,11 @@ test.describe("message actions", () => {
         await route.fulfill({ response, json: { ...body, state: { ...(state && typeof state === "object" ? state : {}), sessionId: "unexpected-session" } } });
       });
       const user = page.locator(".message.user", { hasText: "Can you add image attachments?" }).first();
+      const returned = page.waitForResponse("**/api/session/tree/navigate");
       await clickMessageAction(page, user, action === "Edit" ? "Edit message from here" : "Rerun message from here", action);
-      await expect(page.locator(".message.system", { hasText: "Server navigation completed, but its result could not be applied" })).toBeVisible();
+      await (await returned).finished();
       expect(committedLeaf).not.toBeUndefined(); expect(committedLeaf).not.toEqual(before.leafId);
+      await expect(page.locator(".message.system", { hasText: "Server navigation completed, but its result could not be applied" })).toBeVisible();
       await expect(page.locator("#prompt")).toHaveValue("Keep the current draft"); expect(promptPosts).toBe(0);
     });
   }

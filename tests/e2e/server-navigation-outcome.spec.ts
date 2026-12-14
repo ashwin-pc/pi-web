@@ -21,9 +21,13 @@ test("reports a committed server leaf when its response cannot be applied", asyn
   await openLauncherAction(page, "Conversation tree");
   const panel = page.locator(".conversationTreePanel");
   await panel.getByRole("treeitem", { name: /Actually, make the attachment picker mobile-first/i }).click();
+  const returned = page.waitForResponse("**/api/session/tree/navigate");
   await panel.getByRole("button", { name: "Edit from here" }).click();
-  await expect(panel.getByText(unappliedServerNavigation, { exact: true })).toBeVisible();
+  await (await returned).finished();
+  // The route's independent server read happened before delivering the bad DTO.
+  // Establish that mutation receipt even if the subsequent UI assertion fails.
   expect(committedLeaf).not.toBeUndefined(); expect(committedLeaf).not.toEqual(before.leafId);
+  await expect(panel.getByText(unappliedServerNavigation, { exact: true })).toBeVisible();
   await expect(page.locator("#prompt")).toHaveValue("Do not overwrite this draft");
   await expect(page.locator("#messages .message.system", { hasText: "Loaded an earlier prompt" })).toHaveCount(0);
 });
