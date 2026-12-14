@@ -794,7 +794,12 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
         }
         const intent = watched.get(sessionId)!;
         try {
-          const receipt = await api("POST", "/api/prompt", { sessionId, message: trackedText(prompt, dispatchId), waitFor: "admission" });
+          const receipt = await api("POST", "/api/prompt", {
+            sessionId, message: trackedText(prompt, dispatchId), waitFor: "admission",
+            ...(params.task.length <= 100_000 ? {
+              presentation: { label: "Assigned task", body: params.task.trimEnd() },
+            } : {}),
+          });
           if (!admissionConfirmed(receipt)) return admissionWarning(sessionId);
         } catch (error) {
           console.error(`[session-orchestrator] failed to dispatch worker ${sessionId}: ${error instanceof Error ? error.message : error}`);
@@ -1130,7 +1135,10 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
           watch(params.id, old?.name || shortId(params.id), old?.categoryName, dispatchId, true);
           const intent = watched.get(params.id)!;
           try {
-            const receipt = await api("POST", "/api/prompt", { sessionId: params.id, message: trackedText(params.message, dispatchId), mode: "steer", waitFor: "admission" });
+            const receipt = await api("POST", "/api/prompt", {
+              sessionId: params.id, message: trackedText(params.message, dispatchId), mode: "steer", waitFor: "admission",
+              ...(params.message.length <= 100_000 ? { presentation: { label: "Session prompt", body: params.message.trimEnd() } } : {}),
+            });
             if (!admissionConfirmed(receipt)) return admissionWarning(params.id);
           } catch (error) {
             if (admissionRejected(error) && isActive(expectedGeneration) && watched.get(params.id)?.watchId === intent.watchId) {

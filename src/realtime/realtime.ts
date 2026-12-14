@@ -640,7 +640,9 @@ export function createRealtime(options: {
         const deliveredMessage = messageFromEvent(event.message);
         const deliveredRole = String(deliveredMessage?.role || deliveredMessage?.raw?.role || "");
         if (deliveredRole === "user") {
-          composer.handleUserMessage(messageText(deliveredMessage), envelope?.clientMessageId, envelope?.sourceClientId, deliveredMessage.attachments || []);
+          const content = deliveredMessage.raw?.content ?? deliveredMessage.content;
+          const textOnly = typeof content === "string" || Array.isArray(content) && content.every(part => part?.type === "text");
+          composer.handleUserMessage(messageText(deliveredMessage), envelope?.clientMessageId, envelope?.sourceClientId, deliveredMessage.attachments || [], textOnly ? event.presentation : undefined);
         } else if (deliveredRole === "assistant") {
           // message_end separates assistant rounds and is also the fallback
           // flush when a provider omits text_end before a tool or error.

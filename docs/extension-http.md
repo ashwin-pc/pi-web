@@ -133,6 +133,84 @@ submission also does not prove non-admission. Confirmation does not mean the
 prompt was consumed, saved, or completed; streaming prompts may be queued.
 Core neither adds task markers nor parses commands for the caller.
 
+### Optional prompt presentation
+
+An authenticated extension client with `sessions.write` may add a browser-only
+brief to an ordinary prompt, including later prompts in an existing session.
+Browsers and ordinary API tokens cannot submit it (**403**). Sender identity is
+derived from the authenticated extension client, never JSON or editable session
+origin metadata.
+
+```ts
+presentation: {
+  label: "Assigned task", // nonempty, at most 80 characters
+  body: "Run the isolated tests and report the results", // literal prompt excerpt
+}
+```
+
+Only `label` and `body` are accepted. `body` must be nonblank, at most 100,000
+characters, and a literal substring of the actual submitted text **after attachment
+serialization**. An unrelated excerpt, caller-supplied preview, ID or source field
+is rejected with **400 before SDK dispatch**. The server derives the preview by
+collapsing whitespace in that excerpt and taking at most 320 characters. Callers
+should omit this optional field when its bounds would reject an otherwise valid
+prompt.
+
+The SDK receives the original user prompt, roles and content unchanged. Admission,
+queuing, dispatch markers, raw/reference/copy text and model context are unchanged.
+The complete original text remains available in the brief's literal Technical
+details disclosure. Prefix-looking ordinary text never opts itself into a brief.
+
+The public SDK does not expose an invocation ID. A small operation-scoped guard
+matches an exact, all-text user `message_end` observed during a single immediate
+host invocation. Overlapping host invocations, queued prompts, transformed or
+handled input, cancellation, and unsupported image/non-text content fall back to
+ordinary rendering; no timer or first-user policy is involved. These guarantees
+cover **host-observable operations**, not arbitrary trusted extension code that
+calls the SDK directly (for example, a handled-input hook emitting identical text).
+This is not an additional admission, consumption, or delivery guarantee.
+
+For a matching event the host immediately adds top-level `event.presentation`:
+`{ layout: "brief", label, body, preview, sourceSessionId }`. The SDK message is
+not mutated; an SDK-supplied `presentation` property is not trusted as host UI
+metadata. Presentation is faithful to the SDK text snapshot observed at this
+public event boundary, not a promise against another trusted listener mutating
+that message afterward. The host rechecks the actual persisted entry's hash before
+saving reload metadata.
+
+Reload metadata is server-only, keyed by session ID, actual SDK entry ID,
+prompt SHA-256 (UTF-16LE code units), UTF-16 excerpt offsets, label and authenticated
+source. It lives in `<configured-ui-state-file>.prompt-presentations/`, in one
+atomically replaced JSON file per session with a SHA-256 filename derived from the
+session ID. No request supplies a filesystem path. Each file retains **the newest
+256 records** in save order; saving an existing entry replaces its record and moves
+it to newest. Eviction only removes cosmetic formatting: older messages remain
+available as ordinary user bubbles with their complete SDK text and actions.
+
+These records are not part of shared UI state: saving does **not** initialize that
+state, bump its revision, rotate its five backups, or broadcast anything to tabs.
+Neither UI-state GET nor live UI-state events expose them, and browser PATCH/reset
+cannot modify the separate files. There are no age-based expiry or background
+cross-session scans. Successful native session deletion schedules best-effort
+removal of that session's cosmetic file; cleanup failure is logged without changing
+the native deletion receipt. Deletions performed outside pi-web may leave an
+orphaned cosmetic file.
+
+There are **no new SDK state entries or hidden tree nodes**: SDK IDs, parent links,
+file history and model context remain canonical. History and branch user DTOs
+receive the same optional `presentation` only when the entry ID and original
+content hash match.
+
+Host metadata persistence is best-effort and asynchronous. Slow/rejected storage
+never delays admission, SDK execution or live output. A live brief can therefore
+revert to the original ordinary bubble on reload if cosmetic metadata could not
+be saved, after retention eviction, or after rollback to a host that does not read
+the separate files. Missing, corrupt or unreadable cosmetic files also fall back
+to ordinary rendering. There is no migration of metadata from the unreleased
+shared-UI-state prototype; those previews fall back cosmetically. This never loses
+or rewrites the original prompt. Presentation does not prove that SDK history or
+host metadata was durably saved.
+
 ### Awaiting abort
 
 `POST /api/abort` remains **202** by default. With `waitFor: "idle"`, **200** returns

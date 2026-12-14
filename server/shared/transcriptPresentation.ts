@@ -2,7 +2,7 @@ import type { MessageDto } from "../session/dto.js";
 import { readContentPart, type ContentPart } from "./contentParts.js";
 type ToolCallSummary = Extract<ContentPart, { kind: "tool" }>;
 import { assistantErrorBody, isRetryableAssistantError, messageText, messageTextWithOrigin, normalizeAssistantError, textFromRawContent } from "./transcriptContent.js";
-import { customMessageReportData, type CustomMessageReportData } from "./customMessageReports.js";
+import { customMessageReportData, promptMessageReportData, type CustomMessageReportData } from "./customMessageReports.js";
 import { toolErrorPresentation } from "./errorPresentation.js";
 import { sessionRefsFromDetails, type SessionRef } from "./sessionRefs.js";
 
@@ -119,7 +119,10 @@ function classifyMessagePresentation(message: MessageDto): MessagePresentationNo
     case "assistant": return message.isError ? { kind: "runtime-error", title: "assistant error", subtitle: text, technicalDetails: distinctAssistantErrorBody(rawAssistantError(message) || text, text), rawReason: raw.errorMessage ?? source.errorMessage ?? text } : { kind: "assistant", parts: assistantParts(message) };
     case "toolResult": return { kind: "tool", name: message.toolName || raw.toolName || "tool", error: message.isError, refs: sessionRefsFromDetails(source.details ?? raw.details), ...(message.isError ? { errorPresentation: toolErrorPresentation(message) } : {}) };
     case "bashExecution": return { kind: "tool", name: "bash", error: Boolean(message.cancelled || typeof message.exitCode === "number" && message.exitCode !== 0), refs: [] };
-    case "user": return { kind: "prose", role: "user", text, extraClass: message.isError ? "error" : "" };
+    case "user": {
+      const report = promptMessageReportData(message);
+      return report ? { kind: "custom", report } : { kind: "prose", role: "user", text, extraClass: message.isError ? "error" : "" };
+    }
     case "compactionSummary": return { kind: "prose", role: "system", text, extraClass: "compaction" };
     case "branchSummary": return { kind: "prose", role: "system", text, extraClass: "" };
     default: return { kind: "prose", role: "system", text, extraClass: source.isError ? "error" : "" };

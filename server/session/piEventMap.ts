@@ -14,7 +14,7 @@ export type AgentEventDto =
   | { type: "turn_end"; message: MessageRefDto; toolResults: MessageRefDto[] }
   | { type: "message_start"; message: MessageRefDto }
   | { type: "message_update"; assistantMessageEvent: AssistantDeltaDto }
-  | { type: "message_end"; message: JsonValue; timestamp?: string; lastActivityAt?: string }
+  | { type: "message_end"; message: JsonValue; timestamp?: string; lastActivityAt?: string; presentation?: import("./promptPresentation.js").PromptPresentation }
   | { type: "tool_execution_start"; toolCallId: string; toolName: string; args: JsonValue; startedAt?: string }
   | { type: "tool_execution_update"; toolCallId: string; toolName: string; args: JsonValue; partialResult: JsonValue; startedAt?: string }
   | { type: "tool_execution_end"; toolCallId: string; toolName: string; result: JsonValue; isError: boolean; startedAt?: string }
@@ -80,9 +80,15 @@ export function mapPiEvent(event: AgentSessionEvent): PiEventMapResult {
     case "message_update": return { kind: "event", event: { type: "message_update", assistantMessageEvent: stripCumulativePartial(event.assistantMessageEvent) } };
     case "message_end": {
       const timed = event as typeof event & { timestamp?: string; lastActivityAt?: string };
+      let message = value(event.message);
+      // presentation belongs to the host event envelope, never SDK user input.
+      if (message && typeof message === "object" && !Array.isArray(message) && message.role === "user") {
+        const { presentation: _untrusted, ...original } = message;
+        message = original;
+      }
       return { kind: "event", event: {
         type: "message_end",
-        message: value(event.message),
+        message,
         ...(timed.timestamp ? { timestamp: timed.timestamp } : {}),
         ...(timed.lastActivityAt ? { lastActivityAt: timed.lastActivityAt } : {}),
       } };
