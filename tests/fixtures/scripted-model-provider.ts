@@ -1,7 +1,7 @@
 import { terminatePlan, terminateEchoResult, assertTerminateMessages, assertTerminateEntries } from "./scriptedProviderTerminate.js";
 import { assertQuietElapsedPlan, assertQuietContext } from "./scriptedProviderQuietElapsed.js";
 import { inspectCompactToolFile } from "./scriptedProviderCompactTool.js";
-import { nativeToolNewRegistry, isNativeToolScenario, nativeToolPlans, nativeToolNames, nativeToolCalls, nativeToolContent, nativeToolInput, nativeToolNeedsNew, nativeToolNewName, nativeToolDelay, assertNativeToolLoadout, assertNativeToolCall, assertNativeToolResult, assertNativeToolContext, inspectNativeToolFile, type NativeToolKind } from "./scriptedProviderNativeTools.js";
+import { nativeToolNewRegistry, isNativeToolScenario, nativeToolPlans, nativeToolNames, nativeToolCalls, nativeToolContent, nativeToolInput, nativeToolNeedsNew, nativeToolNewName, nativeToolDelay, nativeToolPacing, assertNativeToolLoadout, assertNativeToolCall, assertNativeToolResult, assertNativeToolContext, inspectNativeToolFile, type NativeToolKind } from "./scriptedProviderNativeTools.js";
 import { compactionPlans, isCompactionScenario, isSummaryCallback, summaryOutput, summaryInput, summaryReadIndexes, summaryReadPath, summaryReadCallId, summaryReadIndex, summaryReadMarker, assertSummaryReadCall, assertSummaryReadResult, assertSummarySeedOwner, inspectSummaryFiles, captureSummaryProof, matchesSummaryContext, assertSummaryRoutingHistory, assertSummaryAgentContext, fixtureEstimatedUsage, branchRetryFailure } from "./scriptedProviderCompaction.js";
 import { websiteStoryPlan, registerWebsiteStoryUi } from "./scriptedProviderWebsiteStory.js";
 import { websiteStoryBootstrap, websiteStoryStartups, websiteOutput, websiteNames, websiteCalls, websiteToolMarker, assertWebsiteTools, assertWebsiteCall, assertWebsiteResult, assertWebsiteContext, inspectWebsiteFiles } from "./scriptedProviderWebsiteStoryRuntime.js";
@@ -498,14 +498,14 @@ export function makeScriptedStream(control: ScriptedControl) {
         }
         if (isNativeToolScenario(binding.scenario)) {
           const kind = nativeToolPlans[binding.scenario].kind; const calls = nativeToolCalls(kind, request, sessionId);
-          const pacedRead = !["hero", "apiShowcase", "edit", "flat", "treeEdit", "diffReview"].includes(kind);
-          if (pacedRead && !calls.length) await markdownWait(80, control, options?.signal);
+          const pacing = nativeToolPacing(kind, calls.length > 0);
+          if (pacing.beforeContent) await markdownWait(pacing.beforeContent, control, options?.signal);
           for (const part of nativeToolContent(kind, request, sessionId)) {
             const contentIndex = output.content.length;
             if (part.type === "text" && typeof part.text === "string") {
               const block = { type: "text" as const, text: part.text }; output.content.push(block);
               stream.push({ type: "text_start", contentIndex, partial: output }); stream.push({ type: "text_delta", contentIndex, delta: block.text, partial: output }); stream.push({ type: "text_end", contentIndex, content: block.text, partial: output });
-              if (pacedRead) await markdownWait(80, control, options?.signal);
+              if (pacing.afterText) await markdownWait(pacing.afterText, control, options?.signal);
             } else if (part.type === "toolCall" && typeof part.id === "string" && typeof part.name === "string" && part.arguments && typeof part.arguments === "object") {
               const call: ToolCall = { type: "toolCall", id: part.id, name: part.name, arguments: {} }; output.content.push(call);
               stream.push({ type: "toolcall_start", contentIndex, partial: output }); call.arguments = part.arguments;

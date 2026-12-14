@@ -11,7 +11,7 @@ import * as nativeToolsPolicy from "./fixtures/scriptedProviderNativeTools.js";
 import * as websiteRuntimePolicy from "./fixtures/scriptedProviderWebsiteStoryRuntime.js";
 import * as githubRuntimePolicy from "./fixtures/scriptedProviderGithubReference.js";
 import { scriptedProviderPresentation, scriptedProviderMetadataConfig, scriptedModelsConfig, syntheticProviderMetadata, PROVIDER, MODEL, API, ScriptedControl, nativeInputRefusalMarkers, type Marker, type NativeInputRefusalMarker, plans, isClosedCommandScenario, inputForRequest, maximumRequests, requestOrdinalForScenario } from "./fixtures/scriptedProviderControl.js";
-import { nativeToolPlans, nativeToolPaths, nativeToolScenario, nativeToolInput, nativeToolCalls, nativeToolContent, nativeToolDelay, nativeToolNeedsNew, nativeToolFileModeAllowed, assertNativeToolCall, assertNativeToolLoadout, assertNativeToolContext, assertNativeToolResult, assertNativeNew, nativeReadText, nativeCssBefore, nativeCssAfter, type NativeNewPlan } from "./fixtures/scriptedProviderNativeTools.js";
+import { nativeToolPlans, nativeToolPaths, nativeToolScenario, nativeToolInput, nativeToolCalls, nativeToolContent, nativeToolDelay, nativeToolPacing, nativeToolNeedsNew, nativeToolFileModeAllowed, assertNativeToolCall, assertNativeToolLoadout, assertNativeToolContext, assertNativeToolResult, assertNativeNew, nativeReadText, nativeCssBefore, nativeCssAfter, type NativeNewPlan } from "./fixtures/scriptedProviderNativeTools.js";
 import type { SessionDefaultsStartup } from "./fixtures/scriptedProviderSessionDefaults.js";
 import { entryRole } from "../server/session/projection.js";
 
@@ -145,6 +145,26 @@ describe("native tools finite protocol policy (rootless)", () => {
     expect(nativeToolDelay("activity", nativeToolCalls("activity", 1, id)[0]!)).toBe(15_000);
     expect(nativeToolDelay("visualTool", nativeToolCalls("visualTool", 3, id)[0]!)).toBe(15_000);
     expect(nativeToolDelay("pending", nativeToolCalls("pending", 1, id)[0]!)).toBe(3000);
+  });
+  it("paces final callbacks once before text and retains tool-call text pacing", () => {
+    for (const kind of ["tool", "pending", "activity", "visualTool"] as const) {
+      const finalRequest = nativeToolPlans[nativeToolScenario(kind)].requests;
+      const finalCalls = nativeToolCalls(kind, finalRequest, id);
+      expect(finalCalls).toEqual([]);
+      expect(nativeToolContent(kind, finalRequest, id)).toHaveLength(1);
+      const final = nativeToolPacing(kind, finalCalls.length > 0);
+      expect(final).toEqual({ beforeContent: 80, afterText: 0 });
+      expect(final.beforeContent + final.afterText).toBe(80);
+      const toolCalls = nativeToolCalls(kind, 1, id);
+      expect(toolCalls).toHaveLength(1);
+      expect(nativeToolPacing(kind, toolCalls.length > 0)).toEqual({ beforeContent: 0, afterText: 80 });
+    }
+  });
+  it("keeps every unpaced native profile free of artificial transport waits", () => {
+    for (const kind of ["hero", "apiShowcase", "edit", "flat", "treeEdit", "diffReview"] as const) {
+      expect(nativeToolPacing(kind, false)).toEqual({ beforeContent: 0, afterText: 0 });
+      expect(nativeToolPacing(kind, true)).toEqual({ beforeContent: 0, afterText: 0 });
+    }
   });
   it("ROOTLESS API empty-read schema preserves bytes and still requires exact context/source/result linkage", () => {
     const calls = nativeToolCalls("apiShowcase", 1, id); const read = calls[0]!; const edit = calls[1]!;

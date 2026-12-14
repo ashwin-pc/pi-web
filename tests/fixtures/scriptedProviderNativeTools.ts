@@ -100,6 +100,11 @@ export function assertNativeToolCall(kind: NativeToolKind, sessionId: string, na
   const prepared = kind === "flat" ? { path: call.args.path, edits: [{ oldText: call.args.oldText, newText: call.args.newText }] } : call.args;
   if (JSON.stringify(args) !== JSON.stringify(call.args) && JSON.stringify(args) !== JSON.stringify(prepared)) throw new Error("Native exact raw/prepared args refused"); return call;
 }
+/** One 80ms phase per paced callback: before final text, or after tool-call introductory text. */
+export function nativeToolPacing(kind: NativeToolKind, hasCalls: boolean): { readonly beforeContent: 0 | 80; readonly afterText: 0 | 80 } {
+  const paced = !["hero", "apiShowcase", "edit", "flat", "treeEdit", "diffReview"].includes(kind);
+  return { beforeContent: paced && !hasCalls ? 80 : 0, afterText: paced && hasCalls ? 80 : 0 };
+}
 export function nativeToolDelay(kind: NativeToolKind, call: NativeCall): number { return kind === "apiShowcase" || kind === "hero" ? 0 : call.name === "edit" ? 80 : kind === "activity" || kind === "visualTool" && call.ordinal === 2 ? 15_000 : kind === "pending" ? 3000 : 150; }
 function object(value: unknown): value is Record<string, unknown> { return !!value && typeof value === "object" && !Array.isArray(value); }
 export function assertNativeToolResult(kind: NativeToolKind, call: NativeCall, value: unknown): void {
