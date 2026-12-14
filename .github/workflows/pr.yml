@@ -91,9 +91,41 @@ jobs:
           npm run build
           npm run test:package
 
-  test:
+  checks:
+    name: Typecheck, unit, build and package
     runs-on: macos-latest
+    timeout-minutes: 20
 
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm run test:unit
+
+      - name: Build
+        run: npm run build
+
+      - name: Verify packed server startup and assets
+        run: npm run test:package
+
+  e2e:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [mobile, tablet, desktop]
     steps:
       - uses: actions/checkout@v6
 
@@ -108,32 +140,37 @@ jobs:
       - name: Install Playwright browsers
         run: npx playwright install chromium
 
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Unit tests
-        run: npm run test:unit
-
       - name: Build
         run: npm run build
 
-      - name: Verify packed server startup and assets
-        run: npm run test:package
-
-      - name: Complete E2E matrix
+      - name: Complete device group
         env:
+          E2E_GROUP: ${{ matrix.group }}
           PI_WEB_E2E_SHARDS: 2
-          # Run two concurrent E2E servers/shards; realtime event tests wait
-          # for the server hello before publishing nondurable mock events.
           PI_WEB_E2E_CONCURRENCY: 2
-        run: node scripts/run-all-tests.mjs --e2e-only --skip-build
+          PLAYWRIGHT_FORCE_TTY: "0"
+        run: node scripts/run-all-tests.mjs --e2e-only --skip-build "--e2e-group=$E2E_GROUP"
 
-      - name: Upload Playwright report
+      - name: Upload Playwright evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.group }}
           path: |
             playwright-report/
             test-results/
           retention-days: 7
+
+  test:
+    if: always()
+    needs: [checks, e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require checks and every E2E matrix leg
+        env:
+          CHECKS: ${{ needs.checks.result }}
+          E2E: ${{ needs.e2e.result }}
+        run: |
+          test "$CHECKS" = success
+          test "$E2E" = success
