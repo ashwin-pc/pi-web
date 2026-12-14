@@ -49,6 +49,15 @@ export function retryErrorGroupBody(group: Array<{ text: string; body: string }>
 export type TranscriptIncomplete = { reason: "toolResult" | "aborted"; text: string; body: string };
 export type TranscriptRuntimeState = { terminalFailure?: { text: string; body: string; raw: string; attempts?: number }; incomplete?: TranscriptIncomplete; uncertain?: "retry" | "toolResult" };
 export type TranscriptRuntimeContext = { streaming: boolean; retrying: boolean; settled: boolean; aborted?: boolean; sourceComplete?: boolean };
+/** The terminal recovery presentation owns only its same final, ungrouped error row.
+ * Callers must supply an actual recovery consumer; standalone/nonterminal rows stay visible.
+ */
+export function terminalFailureOwnsFinalAssistantError(messages: readonly MessageDto[], index: number, runtimeState: TranscriptRuntimeState): boolean {
+  const last = messages[index];
+  return index === messages.length - 1 && last?.role === "assistant" && Boolean(last.isError)
+    && Boolean(runtimeState.terminalFailure) && runtimeState.terminalFailure?.attempts === undefined
+    && !runtimeState.incomplete;
+}
 /** Evaluate against the complete loaded source window, never a transport-clipped tail. */
 export function transcriptRuntimeState(messages: readonly unknown[], context: TranscriptRuntimeContext | boolean = false): TranscriptRuntimeState {
   messages = messages.filter(visibleTranscriptMessage);

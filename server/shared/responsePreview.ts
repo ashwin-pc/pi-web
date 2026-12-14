@@ -18,6 +18,7 @@ assistantParts,messagePresentation,presentationMessage,
 retryGroupErrorPresentation,
 retryGroupPresentation,
 retryableAssistantErrorInfo,
+terminalFailureOwnsFinalAssistantError,
 transcriptRuntimeState,
 visibleTranscriptMessage,
 type TranscriptRuntimeContext,
@@ -270,6 +271,8 @@ export function selectedAssistantPreview(selected: ReturnType<typeof selectPrevi
       }
       continue;
     }
+    // The public runtimeStatus below is the recovery consumer for this same final error.
+    if (terminalFailureOwnsFinalAssistantError(source, index, runtime)) continue;
     const message = projectMessage(source[index]); if (message) result.push(message);
   }
   let runtimeStatus: RuntimePresentation | undefined;

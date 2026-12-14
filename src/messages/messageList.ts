@@ -1,4 +1,4 @@
-import { assistantParts, messagePresentation, retryGroupPresentation, transcriptRuntimeState } from "../../server/shared/transcriptPresentation.js";
+import { assistantParts, messagePresentation, retryGroupPresentation, terminalFailureOwnsFinalAssistantError, transcriptRuntimeState } from "../../server/shared/transcriptPresentation.js";
 import { createMessagePresentation, createThinkingPresentation, renderThinkingBody } from "./presentation.js";
 import type { ApiHeaders } from "../app/api.js";
 import { iconElement, type IconName } from "../app/icons.js";
@@ -148,11 +148,8 @@ export function externalOwnsFinalAssistantError(
   owner: TerminalFailurePresentationOwner = "transcript",
   consumer?: (state: TranscriptRuntimeState) => void,
 ): boolean {
-  const last = messages[index];
   return owner === "external" && typeof consumer === "function"
-    && index === messages.length - 1 && last?.role === "assistant" && Boolean(last.isError)
-    && Boolean(runtimeState.terminalFailure) && runtimeState.terminalFailure?.attempts === undefined
-    && !runtimeState.incomplete;
+    && terminalFailureOwnsFinalAssistantError(messages, index, runtimeState);
 }
 
 export function createMessageList(options: {
