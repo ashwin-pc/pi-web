@@ -133,7 +133,7 @@ function sessionUi(state: AppState, pending: ReturnType<typeof deferredResponse>
   const pickerHandle = { close: vi.fn() } satisfies ReturnType<typeof folderPicker.openFolderPicker>;
   vi.spyOn(folderPicker, "openFolderPicker").mockImplementation(options => { picker = options; return pickerHandle; });
   const nodes = {
-    sessionDrawer: new SessionElement(), sessionBarEl: new SessionElement(), sessionButton: new SessionElement(), sessionBackdrop: new SessionElement(),
+    sessionDrawer: new SessionElement(), sessionListEl: new SessionElement(), sessionBarEl: new SessionElement(), sessionButton: new SessionElement(), sessionBackdrop: new SessionElement(),
     sessionNewButton: new SessionElement(), sessionCloseButton: new SessionElement(), sessionDrawerSettingsButton: new SessionElement(), sessionDrawerInfoButton: new SessionElement(),
     currentSessionBucketButton: new SessionElement(), newSessionHeaderButton: new SessionElement(), emptyCwdButton: new SessionElement(),
     emptyCwdChooserEl: new SessionElement(), emptyCwdPathEl: new SessionElement(), messagesEl: new SessionElement(),
@@ -318,15 +318,24 @@ describe("owned foreground open recovery at the public session entry point", () 
       return Promise.resolve(Response.json({ sessionId: "owner-a" }));
     });
     const firstOpen = ui.sessions.openSessionById("owner-b");
-    first.resolve(Response.json({ sessionId: "unexpected-first" })); await rollbackStarted;
-    const secondOpen = ui.sessions.openSessionById("owner-c");
-    rollback.resolve(Response.json({ sessionId: "owner-a" })); await firstOpen;
-    expect(state.currentSessionId).toBe("owner-c"); expect(ui.restoreTranscript).not.toHaveBeenCalled();
-    second.resolve(Response.json({ sessionId: "unexpected-second" })); await secondOpen;
-    expect(state.currentSessionId).toBe("owner-a"); expect(ui.location.href).toContain("sessionId=owner-a");
-    expect(ui.checkpointTranscript).toHaveBeenCalledOnce(); expect(ui.restoreTranscript).toHaveBeenCalledOnce();
-    expect(ui.addMessage).toHaveBeenCalledTimes(1);
-    expect(ui.addMessage).toHaveBeenCalledWith("system", "Unable to load session", "error");
+    let secondOpen: ReturnType<typeof ui.sessions.openSessionById> | undefined;
+    try {
+      first.resolve(Response.json({ sessionId: "unexpected-first" }));
+      await Promise.race([rollbackStarted, firstOpen.then(() => { throw new Error("Open returned before the required rollback read"); })]);
+      secondOpen = ui.sessions.openSessionById("owner-c");
+      rollback.resolve(Response.json({ sessionId: "owner-a" })); await firstOpen;
+      expect(state.currentSessionId).toBe("owner-c"); expect(ui.restoreTranscript).not.toHaveBeenCalled();
+      second.resolve(Response.json({ sessionId: "unexpected-second" })); await secondOpen;
+      expect(state.currentSessionId).toBe("owner-a"); expect(ui.location.href).toContain("sessionId=owner-a");
+      expect(ui.checkpointTranscript).toHaveBeenCalledOnce(); expect(ui.restoreTranscript).toHaveBeenCalledOnce();
+      expect(ui.addMessage).toHaveBeenCalledTimes(1);
+      expect(ui.addMessage).toHaveBeenCalledWith("system", "Unable to load session", "error");
+    } finally {
+      first.resolve(Response.json({ sessionId: "unexpected-first" }));
+      second.resolve(Response.json({ sessionId: "unexpected-second" }));
+      rollback.resolve(Response.json({ sessionId: "owner-a" }));
+      await Promise.allSettled(secondOpen ? [firstOpen, secondOpen] : [firstOpen]);
+    }
   });
 });
 
