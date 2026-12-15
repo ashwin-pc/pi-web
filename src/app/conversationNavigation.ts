@@ -17,17 +17,21 @@ export function captureConversationNavigation(state: Pick<AppState, "currentSess
 
 export type ConversationNavigationScope = ReturnType<typeof captureConversationNavigation>;
 
-/** Generic reads cannot erase a newer owned outcome or resurrect an older one. */
+/** Keep one owned navigation outcome visible across later successful tree reads.
+ * Ordinary read status is never retained: a read error replaces the outcome, and
+ * the next successful read replaces that error.
+ */
 export function createConversationStatus(capture: () => ConversationNavigationScope) {
   let retained: { scope: ConversationNavigationScope; message: string } | undefined;
   return {
     beginAction() { retained = undefined; },
+    retainOutcome(message: string): { message: string; isError: boolean } {
+      const scope = capture();
+      retained = scope.owns() ? { scope, message } : undefined;
+      return { message, isError: true };
+    },
     update(message: string, isError = false): { message: string; isError: boolean } {
-      if (retained && !retained.scope.owns()) retained = undefined;
-      if (isError) {
-        const scope = capture();
-        if (scope.owns()) retained = { scope, message };
-      }
+      if (isError || (retained && !retained.scope.owns())) retained = undefined;
       return retained ? { message: retained.message, isError: true } : { message, isError };
     },
   };

@@ -457,10 +457,18 @@ export function createConversationTree(options: {
   panel.append(header, controls, status, list, selection);
   document.body.append(backdrop, panel);
 
-  function setStatus(message: string, isError = false) {
-    const visible = statusPolicy.update(message, isError);
+  function showStatus(visible: { message: string; isError: boolean }) {
     status.textContent = visible.message;
     status.classList.toggle("error", visible.isError);
+  }
+
+  function setStatus(message: string, isError = false) {
+    showStatus(statusPolicy.update(message, isError));
+  }
+
+  /** A navigation outcome stays visible until the next action or a newer view. */
+  function setNavigationOutcome(message: string) {
+    showStatus(statusPolicy.retainOutcome(message));
   }
 
   function isOpen() {
@@ -716,7 +724,6 @@ export function createConversationTree(options: {
     if (!scope.owns()) return;
     const serial = ++treeReadSerial;
     const ownsRead = () => scope.owns() && serial === treeReadSerial && isOpen();
-    setLoading(true);
     setStatus("Loading tree…");
     try {
       const query = `?sessionId=${encodeURIComponent(scope.sessionId)}`;
@@ -740,8 +747,6 @@ export function createConversationTree(options: {
       treeData = null;
       setStatus(error instanceof Error ? error.message : String(error), true);
       renderTree();
-    } finally {
-      if (ownsRead()) setLoading(false);
     }
   }
 
@@ -773,7 +778,7 @@ export function createConversationTree(options: {
         return;
       }
       if (data.state && !sessionState.applySnapshot(data.state, { request })) {
-        if (scope.owns()) setStatus(unappliedServerNavigation, true);
+        if (scope.owns()) setNavigationOutcome(unappliedServerNavigation);
         return;
       }
       if (!scope.owns()) return;
@@ -788,7 +793,8 @@ export function createConversationTree(options: {
     } catch (error) {
       if (scope.owns()) setStatus(error instanceof Error ? error.message : String(error), true);
     } finally {
-      if (scope.owns()) setLoading(false);
+      // The busy flag belongs to the panel, not to the session that started the request.
+      setLoading(false);
     }
   }
 
