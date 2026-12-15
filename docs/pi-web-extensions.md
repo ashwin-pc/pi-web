@@ -65,6 +65,26 @@ Put that in `.pi/web/extensions/example.ts` or `~/.pi/web/extensions/example.ts`
 
 `PiWebExtensionAPI` mirrors pi's `ExtensionAPI`, but the handler context has `ctx.ui.web` for browser-only APIs.
 
+The same holds for tools. `pi.registerTool()` on `PiWebExtensionAPI` takes a `PiWebToolDefinition`: pi's `ToolDefinition` whose `execute()` receives a `PiWebExtensionToolContext`, which is pi's `ExtensionToolContext` with pi-web's `ui` (including `ctx.ui.web`). Leave `ctx` unannotated and `registerTool` infers it, or annotate it with that type. Annotating it as `PiWebExtensionContext` also compiles, but hides the members only a tool's context has.
+
+```ts
+import type { PiWebExtensionAPI, PiWebExtensionToolContext } from "@ashwin-pc/pi-web/extensions";
+import { Type } from "typebox";
+
+export default function (pi: PiWebExtensionAPI) {
+  pi.registerTool({
+    name: "show_note",
+    label: "Show note",
+    description: "Show a note in the footer",
+    parameters: Type.Object({ text: Type.String() }),
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx: PiWebExtensionToolContext) {
+      ctx.ui.web.setFooter("note", params.text);
+      return { content: [{ type: "text", text: "Shown." }], details: {} };
+    },
+  });
+}
+```
+
 ## pi-web extension locations
 
 pi-web-only extensions are loaded from:

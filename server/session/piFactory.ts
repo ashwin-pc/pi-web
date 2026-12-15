@@ -51,7 +51,13 @@ const execFileAsync = promisify(execFile);
  * cache refreshes for up to 30 minutes after every run. pi-web keeps many
  * sessions open, most of them finished, and does not show that spend, so idle
  * warming stays opt-in here: set `"cacheWarming": "idle"` in pi's global
- * settings.json to turn it on. */
+ * settings.json to turn it on.
+ *
+ * This relies on one SDK call site: `createAgentSession` (core/sdk.js) builds
+ * the CacheWarmer with `() => settingsManager.getCacheWarmingMode()`, so the
+ * warmer asks this replaced method each time it starts, settles or reports
+ * its status. tests/pi-cache-warming.test.ts fails if a later Pi reads the
+ * mode another way; check it on every Pi upgrade. */
 function keepIdleCacheWarmingOptIn(settings: SettingsManager) {
   const configured = settings.getCacheWarmingMode.bind(settings);
   settings.getCacheWarmingMode = () => settings.getGlobalSettings().cacheWarming === undefined ? "streaming" : configured();
