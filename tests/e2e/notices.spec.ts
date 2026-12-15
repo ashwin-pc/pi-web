@@ -123,3 +123,52 @@ test("dismissing a notice removes it in every browser and it does not come back"
   await expect(notices(page)).toHaveCount(3);
   await other.context().close();
 });
+
+test("a notice the server no longer has is removed by the next rebuild, even when none is left", async ({ page }) => {
+  await page.goto("/");
+  await send(page, "/mock-extension");
+  await expect(notices(page)).toHaveCount(2);
+  await settled(page);
+
+  // What an open tab sees after a server restart: the session's messages, and no notices.
+  await page.route("**/api/messages*", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), notices: [] } });
+  });
+  await send(page, "after the restart");
+  await expect(page.locator(".message.assistant").last()).toContainText("Mock response.");
+  await settled(page);
+  await expect(notices(page)).toHaveCount(0);
+});
+
+test("a notice that arrives while a rebuild is being fetched is kept", async ({ page, browser }) => {
+  await page.goto("/");
+  await send(page, "before the command");
+  await settled(page);
+  const other = await (await browser.newContext({ viewport: page.viewportSize() ?? undefined })).newPage();
+  await other.goto(page.url());
+  await expect(other.locator(".message.user").last()).toContainText("before the command");
+
+  // Hold the other browser's rebuilds. Each carries the notices the server had when it was asked.
+  let held = 0;
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  await other.route("**/api/messages*", async (route) => {
+    const response = await route.fetch();
+    const body = await response.text();
+    held += 1;
+    await gate;
+    await route.fulfill({ response, body });
+  });
+  await send(other, "a turn that ends in a rebuild");
+  await expect.poll(() => held).toBeGreaterThan(0);
+
+  await send(page, "/mock-extension warn");
+  await expect(notices(other)).toHaveCount(2);
+  release();
+  await expect(other.locator(".message.assistant").last()).toContainText("Mock response.");
+  await settled(other);
+  await other.waitForTimeout(500);
+  await expect(notices(other)).toHaveCount(2);
+  await other.context().close();
+});

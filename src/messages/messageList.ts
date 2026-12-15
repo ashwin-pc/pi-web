@@ -1050,17 +1050,23 @@ export function createMessageList(options: {
   }
 
   // Notices are kept by the server with the session. This is the browser's view of them for the
-  // session on screen: it lets a transcript rebuild keep a notice that arrived after the rebuild's
-  // snapshot was taken, and keeps a dismissed one from coming back out of an older snapshot.
+  // session on screen: it lets a transcript rebuild keep a notice that arrived while the rebuild's
+  // snapshot was being fetched, and keeps a dismissed one from coming back out of an older snapshot.
   let noticeSessionId = "";
   const knownNotices = new Map<string, SessionNotice>();
   const dismissedNotices = new Set<string>();
+  // When each notice arrived as a live event, on a counter that a refresh reads as it starts. The
+  // server's own order cannot tell a notice that arrived during the fetch from one the server no
+  // longer has: after a server restart the snapshot is empty and its numbering starts again.
+  let noticeClock = 0;
+  const noticeArrivals = new Map<string, number>();
 
   function noticesFor(sessionId: string) {
     if (sessionId === noticeSessionId) return;
     noticeSessionId = sessionId;
     knownNotices.clear();
     dismissedNotices.clear();
+    noticeArrivals.clear();
   }
 
   function dismissNotice(notice: SessionNotice, button: HTMLButtonElement) {
@@ -1106,6 +1112,7 @@ export function createMessageList(options: {
     noticesFor(sessionId);
     if (knownNotices.has(notice.id) || dismissedNotices.has(notice.id)) return;
     knownNotices.set(notice.id, notice);
+    noticeArrivals.set(notice.id, ++noticeClock);
     // Said now, so it goes at the end for now; a later rebuild puts it after the entry it names.
     messagesEl.append(noticeElement(notice));
     activity.schedule();
@@ -1116,16 +1123,24 @@ export function createMessageList(options: {
     if (sessionId !== noticeSessionId) return;
     dismissedNotices.add(noticeId);
     knownNotices.delete(noticeId);
+    noticeArrivals.delete(noticeId);
     messagesEl.querySelector(`[data-notice-id="${CSS.escape(noticeId)}"]`)?.remove();
   }
 
-  /** The notices to draw in a rebuild: the server's snapshot, plus any that arrived after it was taken. */
-  function reconcileNotices(sessionId: string, snapshot: SessionNotice[]) {
+  /**
+   * The notices to draw in a rebuild: the server's snapshot, plus any that arrived while it was being
+   * fetched. `startedAt` is the notice clock when the fetch began.
+   */
+  function reconcileNotices(sessionId: string, snapshot: SessionNotice[], startedAt: number) {
     noticesFor(sessionId);
     const listed = new Set(snapshot.map((notice) => notice.id));
-    const newest = snapshot.reduce((order, notice) => Math.max(order, notice.order), 0);
-    // Known here, older than the snapshot, and absent from it: it was dismissed in another browser.
-    for (const [id, notice] of knownNotices) if (!listed.has(id) && notice.order <= newest) knownNotices.delete(id);
+    // Known here before the fetch began and absent from the snapshot: the server no longer has it.
+    // It was dismissed in another browser, or the server restarted.
+    for (const id of [...knownNotices.keys()]) {
+      if (listed.has(id) || (noticeArrivals.get(id) ?? 0) > startedAt) continue;
+      knownNotices.delete(id);
+      noticeArrivals.delete(id);
+    }
     for (const notice of snapshot) if (!dismissedNotices.has(notice.id)) knownNotices.set(notice.id, notice);
     const newer = [...knownNotices.values()].filter((notice) => !listed.has(notice.id));
     return { placed: [...knownNotices.values()].filter((notice) => listed.has(notice.id)), newer: newer.sort((a, b) => a.order - b.order) };
@@ -1410,6 +1425,7 @@ export function createMessageList(options: {
   }) {
     const refreshId = ++refreshSerial;
     const mutationAtStart = mutationSerial;
+    const noticesAtStart = noticeClock;
     const query = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : "";
     const res = await fetch(`/api/messages${query}`, { headers: headers() });
     if (!res.ok) throw new Error(await res.text());
@@ -1438,7 +1454,7 @@ export function createMessageList(options: {
       for (const message of allMessages) {
         if (message.role === "toolResult" && message.toolCallId) completedToolResults.set(message.toolCallId, message);
       }
-      const notices = reconcileNotices(sessionId, parseNotices(data.notices));
+      const notices = reconcileNotices(sessionId, parseNotices(data.notices), noticesAtStart);
       const noticePlacement = placeNotices(notices.placed, allMessages);
       const drawNotices = (list: readonly SessionNotice[] | undefined) => {
         for (const notice of list ?? []) {
