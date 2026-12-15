@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { plans } from "./fixtures/scriptedProviderControl.js";
+import { fixtureDisabledBuiltinExtensions } from "./fixtures/scriptedProviderRuntime.js";
 import { record, rows, ScriptedProviderHostApp, withScriptedHost } from "./fixtures/scriptedProviderHostApp.js";
 
 async function messages(app: ScriptedProviderHostApp, id: string) { return rows((await app.messages(id)).messages); }
@@ -13,9 +14,8 @@ function finalizedAssistant(items: Record<string, unknown>[], expected: string, 
   expect(record(found.raw).stopReason).toBe(stopReason); return found;
 }
 
-// All ADDITIONAL tests. Existing Mock/domain/component/specialized SDK oracles remain unchanged.
-// Phase A: only targeted startup-contract execution is initially authorized; other cases remain UNRUN.
-// Explicit Option C contract: unchanged CLI, owned kernel listener and authenticated API; not the historical IPC proposal.
+// Additional real-SDK foundation coverage; existing mocked application tests remain enabled.
+// Each case uses the normal CLI, owned kernel listener and authenticated public API.
 describe("normal CLI public scripted-provider HTTP foundation", () => {
   it("startup contract: owned kernel listener and authenticated normal CLI", async () => {
     await withScriptedHost(async app => {
@@ -23,6 +23,16 @@ describe("normal CLI public scripted-provider HTTP foundation", () => {
       const origin = new URL(listener.origin); expect(origin.hostname).toBe("127.0.0.1"); expect(Number(origin.port)).toBeGreaterThan(0);
       const state = await app.get("/api/state"); expect(state.ok).toBe(true); expect(app.owned.has(String(state.sessionId))).toBe(true);
       expect(app.control.loadedSessions().map(item => item.sessionId)).toContain(String(state.sessionId)); expect(app.control.attempts()).toEqual([]);
+      // Observe the real SDK resource catalog, not just the authored settings list.
+      const context = await app.get(`/api/session/context?sessionId=${state.sessionId}`);
+      const extensionPaths = rows(record(context.resources).extensions).map(item => item.path);
+      expect(extensionPaths).toContain(app.extensionPath);
+      for (const excluded of fixtureDisabledBuiltinExtensions) expect(extensionPaths).not.toContain(excluded.slice(1));
+      const configured = rows(record(context.tools).configured).map(item => item.name);
+      expect(configured).toEqual(expect.arrayContaining(["read", "edit", "fixture_echo", "fixture_fail"]));
+      expect(configured).not.toContain("codemode"); expect(configured).not.toContain("tool_search");
+      const commands = await app.get(`/api/commands?sessionId=${state.sessionId}`);
+      expect(rows(commands.commands).map(item => item.name)).not.toContain("mcp");
     });
   }, 60_000);
 
