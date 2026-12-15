@@ -21,6 +21,8 @@ test("base-48a06f056be4 pi-web:2385-2398 composer-only preview disables stepping
     await page.locator("#prompt").fill(prompt);
     await page.locator("#promptForm").evaluate((form: HTMLFormElement) => form.requestSubmit());
   }
+  await expect(page.locator(".message.assistant").last()).toContainText("Here is a markdown artifact:");
+  await expect(page.locator("#stopButton")).toBeHidden();
   await page.locator("#imageInput").setInputFiles({ name: "composer.png", mimeType: "image/png", buffer: VALID_PNG });
   await page.locator("#prompt").focus();
   await page.locator(".attachmentChip img").click();
