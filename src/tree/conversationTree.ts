@@ -1,4 +1,5 @@
 import type { ApiClient } from "../app/api.js";
+import { captureConversationNavigation, createConversationStatus, unappliedServerNavigation } from "../app/conversationNavigation.js";
 import { blurActiveEditableOnMobile, focusIfKeyboardFriendly } from "../app/focus.js";
 import type { AppElements } from "../app/elements.js";
 import type { AppState } from "../app/types.js";
@@ -335,6 +336,7 @@ export function createConversationTree(options: {
   rightPanels?: RightPanelManager;
   composer: ComposerController;
   sessionState: SessionStateController;
+  navigationGeneration: () => number;
   refreshMessages: () => Promise<void>;
   addMessage: (role: "system", text: string, extraClass?: string) => void;
 }): ConversationTreeController {
@@ -343,6 +345,8 @@ export function createConversationTree(options: {
   let treeData: ConversationTreeResponse | null = null;
   let selectedId = "";
   let loading = false;
+  let treeReadSerial = 0;
+  const statusPolicy = createConversationStatus(() => captureConversationNavigation(state, options.navigationGeneration));
   let panelHandle: RightPanelHandle | undefined;
 
   const backdrop = document.createElement("div");
@@ -453,9 +457,18 @@ export function createConversationTree(options: {
   panel.append(header, controls, status, list, selection);
   document.body.append(backdrop, panel);
 
+  function showStatus(visible: { message: string; isError: boolean }) {
+    status.textContent = visible.message;
+    status.classList.toggle("error", visible.isError);
+  }
+
   function setStatus(message: string, isError = false) {
-    status.textContent = message;
-    status.classList.toggle("error", isError);
+    showStatus(statusPolicy.update(message, isError));
+  }
+
+  /** A navigation outcome stays visible until the next action or a newer view. */
+  function setNavigationOutcome(message: string) {
+    showStatus(statusPolicy.retainOutcome(message));
   }
 
   function isOpen() {
@@ -707,12 +720,17 @@ export function createConversationTree(options: {
 
   async function refreshTree() {
     if (!isOpen()) return;
+    const scope = captureConversationNavigation(state, options.navigationGeneration);
+    if (!scope.owns()) return;
+    const serial = ++treeReadSerial;
+    const ownsRead = () => scope.owns() && serial === treeReadSerial && isOpen();
     setStatus("Loading tree…");
     try {
-      const query = state.currentSessionId ? `?sessionId=${encodeURIComponent(state.currentSessionId)}` : "";
+      const query = `?sessionId=${encodeURIComponent(scope.sessionId)}`;
       const res = await fetch(`/api/session/tree${query}`, { headers: api.headers() });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.ok === false) throw new Error(data.error || await res.text());
+      if (!ownsRead()) return;
       const nextTree = data as ConversationTreeResponse;
       nextTree.nodes = treeFromFlatNodes(nextTree.nodes || []);
       treeData = nextTree;
@@ -725,6 +743,7 @@ export function createConversationTree(options: {
         : "This session has no tree entries yet.");
       renderTree();
     } catch (error) {
+      if (!ownsRead()) return;
       treeData = null;
       setStatus(error instanceof Error ? error.message : String(error), true);
       renderTree();
@@ -734,14 +753,18 @@ export function createConversationTree(options: {
   async function navigateSelected(navigateOptions: NavigateOptions = {}) {
     const node = selectedNode();
     if (!node || loading || node.isCurrentLeaf) return;
+    const scope = captureConversationNavigation(state, options.navigationGeneration);
+    if (!scope.owns()) return;
+    statusPolicy.beginAction();
     setLoading(true);
     setStatus(navigateOptions.summarize ? "Summarizing branch and navigating…" : "Navigating…");
     try {
+      const request = sessionState.captureSnapshotRequest(scope.sessionId);
       const res = await fetch("/api/session/tree/navigate", {
         method: "POST",
         headers: api.headers(),
         body: JSON.stringify({
-          sessionId: state.currentSessionId,
+          sessionId: scope.sessionId,
           targetId: node.id,
           summarize: Boolean(navigateOptions.summarize),
           customInstructions: navigateOptions.customInstructions || undefined,
@@ -749,20 +772,28 @@ export function createConversationTree(options: {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.ok === false) throw new Error(data.error || await res.text());
+      if (!scope.owns()) return;
       if (data.cancelled) {
         setStatus("Navigation cancelled.");
         return;
       }
-      if (data.state) sessionState.applySnapshot(data.state);
+      if (data.state && !sessionState.applySnapshot(data.state, { request })) {
+        if (scope.owns()) setNavigationOutcome(unappliedServerNavigation);
+        return;
+      }
+      if (!scope.owns()) return;
       composer.setPromptText(typeof data.editorText === "string" ? data.editorText : "");
       await refreshMessages();
+      if (!scope.owns()) return;
       await refreshTree();
+      if (!scope.owns()) return;
       if (typeof data.editorText === "string") addMessage("system", "Loaded an earlier prompt — edit and send to create a new branch.");
       else setStatus("Moved to the selected point.");
       if (isMobileViewport()) setOpen(false);
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : String(error), true);
+      if (scope.owns()) setStatus(error instanceof Error ? error.message : String(error), true);
     } finally {
+      // The busy flag belongs to the panel, not to the session that started the request.
       setLoading(false);
     }
   }

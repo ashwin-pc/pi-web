@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assistantErrorBody, assistantErrorStatusCode, cleanThinkingText, formatThinkingText, imagesFromRawContent, isRetryableAssistantError, messageText, normalizeAssistantError, textFromRawContent, thinkingFromRawContent, thinkingTextSegments } from "../src/messages/content.js";
+import { assistantErrorBody, assistantErrorPresentation, assistantErrorStatusCode, cleanThinkingText, formatThinkingText, imagesFromRawContent, isRetryableAssistantError, messageText, normalizeAssistantError, textFromRawContent, thinkingFromRawContent, thinkingTextSegments } from "../src/messages/content.js";
 
 describe("message content helpers", () => {
   it("maps lazy user transcript image references to authenticated attachment URLs", () => {
@@ -68,5 +68,63 @@ describe("message content helpers", () => {
     expect(assistantErrorStatusCode("Service unavailable: 503: {\"socket\":true}")).toBe("503");
     expect(isRetryableAssistantError("Throttling error: 429: {}")).toBe(true);
     expect(isRetryableAssistantError("usage_limit_reached")).toBe(false);
+  });
+});
+
+// Synthetic parser/presentation cases, not SDK/provider execution evidence.
+describe("typed provider diagnostic presentation boundary", () => {
+  const envelope = { type: "error", error: { type: "quota_policy", message: "Provider diagnostic" }, status_code: 429 };
+
+  it.each([400, 429, 503, 599])("recognizes complete typed envelopes without matching their message/type (%i)", status_code => {
+    const raw = JSON.stringify({ ...envelope, error: { type: "another_policy", message: "A different diagnostic" }, status_code });
+    for (const input of [raw, `Codex error: ${raw}`]) {
+      expect(assistantErrorPresentation(input)).toEqual({ kind: "provider-diagnostic", text: "Error: A different diagnostic", body: input });
+      expect(normalizeAssistantError(input)).toBe("Error: A different diagnostic");
+      expect(assistantErrorBody(input)).toBe(input);
+    }
+  });
+
+  it("does not classify untyped structured generic diagnostics as provider cards", () => {
+    const raw = '{"error":{"message":"provider unavailable","requestId":"r1"}}';
+    expect(assistantErrorPresentation(raw)).toEqual({ kind: "generic", text: "Error: provider unavailable", body: raw });
+  });
+
+  it.each([
+    { ...envelope, type: "other" },
+    { ...envelope, error: null },
+    { ...envelope, error: [] },
+    { ...envelope, error: { message: "Diagnostic without typed declaration" } },
+    { ...envelope, error: { type: "", message: "Diagnostic" } },
+    { ...envelope, error: { type: 7, message: "Diagnostic" } },
+    { ...envelope, error: { type: "policy", message: "" } },
+    { ...envelope, error: { type: "policy", message: null } },
+    { ...envelope, status_code: undefined },
+    { ...envelope, status_code: "429" },
+    { ...envelope, status_code: 429.5 },
+    { ...envelope, status_code: 399 },
+    { ...envelope, status_code: 600 },
+    null, [], [envelope], { unknown: true },
+  ])("keeps partial/wrong-type/unknown JSON generic (%j)", value => {
+    expect(assistantErrorPresentation(JSON.stringify(value)).kind).toBe("generic");
+  });
+
+  it("rejects malformed/trailing/nonfinite envelopes and bare prefixes as provider selectors", () => {
+    const raw = JSON.stringify(envelope);
+    for (const input of [raw.slice(0, -1), `${raw} trailing`, `Codex error: ${raw} trailing`, "Codex error: plain diagnostic",
+      '{"type":"error","error":{"type":"policy","message":"Diagnostic"},"status_code":1e999}']) {
+      expect(assistantErrorPresentation(input).kind).toBe("generic");
+    }
+  });
+
+  it("preserves empty fallback, HTTP normalization and existing text/body caps", () => {
+    for (const input of [undefined, null, "", "  "]) {
+      expect(assistantErrorPresentation(input, "fallback")).toEqual({ kind: "generic", text: "", body: "fallback" });
+      expect(normalizeAssistantError(input)).toBe("");
+      expect(assistantErrorBody(input, "fallback")).toBe("fallback");
+    }
+    expect(assistantErrorPresentation("Service unavailable: 503: {}"))
+      .toEqual({ kind: "generic", text: "Service unavailable (503)", body: "Service unavailable (503)" });
+    const long = "x".repeat(2100);
+    expect(assistantErrorPresentation(long)).toEqual({ kind: "generic", text: `${long.slice(0, 179)}…`, body: `${long.slice(0, 1999)}…` });
   });
 });

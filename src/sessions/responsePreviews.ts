@@ -149,6 +149,8 @@ export class ResponsePreviews {
       if (value) { this.values.set(id, value); this.refresh(); }
       member.needsCommit = true; this.scheduleReconcile(); return;
     }
+    // Terminal ownership requires complete source, not the lossy live display
+    // rows. The existing authoritative seed supplies the same projection as a cold read.
     if (["compaction_end", "agent_settled"].includes(event.type)) { this.invalidate(id); return; }
     if (event.type === "message_update") {
       const delta = event.assistantMessageEvent;
@@ -159,8 +161,14 @@ export class ResponsePreviews {
         if (!value?.active || !part) { this.invalidate(id, wire.seq); return; }
       }
     }
-    const value = applyPreviewEvent(this.values.get(id), event);
+    const previous = this.values.get(id);
+    const restartingStatus = event.type === "agent_start" && Boolean(previous?.runtimeStatus);
+    const value = applyPreviewEvent(previous, event);
     if (value) { this.values.set(id, value); this.refresh(); }
+    // A terminal seed can omit a row owned by its status. Once a run clears
+    // that owner, recover current-response history from the existing reader,
+    // not from redacted text. This adds one coalesced read only on such restarts.
+    if (restartingStatus) this.invalidate(id);
   }
 
   async hydrate() {

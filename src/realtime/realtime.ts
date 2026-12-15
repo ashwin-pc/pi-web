@@ -15,6 +15,8 @@ import type { StatusBar } from "../status/statusBar.js";
 import type { ToolCards } from "../tools/toolCards.js";
 import type { ConversationTreeController } from "../tree/conversationTree.js";
 import { assistantErrorBody, normalizeAssistantError } from "../messages/content.js";
+import { terminalFailurePresentation } from "../../server/shared/runtimePresentation.js";
+export { terminalFailureDetails, terminalFailurePresentation } from "../../server/shared/runtimePresentation.js";
 import { playCompletionAlerts } from "../app/completionAlerts.js";
 
 export function shouldRefreshSessionsForPiEvent(event: PiEvent | undefined) {
@@ -28,7 +30,7 @@ export function shouldRefreshSessionsForPiEvent(event: PiEvent | undefined) {
 
 export type RealtimeController = {
   connect: () => void;
-  handlePiEvent: (event: PiEvent) => void;
+  handlePiEvent: (event: PiEvent, isReplay?: boolean) => void;
   applyTranscriptRuntimeState: (transcriptState: TranscriptRuntimeState) => void;
 };
 
@@ -482,14 +484,15 @@ export function createRealtime(options: {
 
   function addTerminalFailureCard(info: AssistantErrorInfo) {
     terminalFailureCard?.remove();
-    const failedAfter = info.attempts || info.maxAttempts || info.attempt;
-    const subtitle = failedAfter ? `${info.text} · failed after ${failedAfter} attempts` : info.text;
-    const body = [
-      failedAfter ? "The model request failed after pi exhausted automatic retries." : "The model request failed.",
-      "Retry the failed model request from the last good context without adding a new user message, or switch models if this provider remains rate-limited or overloaded.",
-    ].join("\n");
-    terminalFailureCard = tools.addRuntimeErrorCard({ title: "response failed", subtitle, technicalDetails: body });
-    expandRuntimeErrorCard(terminalFailureCard);
+    const presentation = terminalFailurePresentation(info);
+    terminalFailureCard = tools.addRuntimeErrorCard({ title: presentation.title, subtitle: presentation.subtitle, technicalDetails: presentation.technicalDetails });
+    if (presentation.explanation) {
+      const explanation = document.createElement("pre");
+      explanation.className = "toolCardBody";
+      explanation.textContent = presentation.explanation;
+      terminalFailureCard.append(explanation);
+    }
+    if (presentation.expand) expandRuntimeErrorCard(terminalFailureCard);
     const actions = document.createElement("div");
     actions.className = "runtimeErrorActions";
     if (activeSessionState(state)?.capabilities?.retry !== false) appendTerminalFailureAction(actions, "Retry", "Retry the failed model request without adding a user message", (button) => resumeFromTerminalCard(button, "Retrying…"));
@@ -708,8 +711,14 @@ export function createRealtime(options: {
           break;
         }
         sessionState.patchRuntime(state.currentSessionId, { isCompacting: false, isRetrying: false }, { kind: "end" });
-        const extraClass = event.errorMessage && !event.aborted ? "compaction error" : "compaction";
-        setCompactionMessage(compactionEndText(event), extraClass);
+        if (!event.result || event.aborted || event.errorMessage) {
+          const extraClass = event.errorMessage && !event.aborted ? "compaction error" : "compaction";
+          setCompactionMessage(compactionEndText(event), extraClass);
+        } else {
+          // The completed historical card belongs to authoritative transcript
+          // application, not a live caption before that application can commit.
+          messages.scrollToBottom();
+        }
         compactionMessage = null;
         if (event.result) {
           if (!isReplay) {

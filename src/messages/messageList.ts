@@ -1,4 +1,4 @@
-import { assistantParts, messagePresentation, retryGroupPresentation, transcriptRuntimeState } from "../../server/shared/transcriptPresentation.js";
+import { assistantParts, messagePresentation, retryGroupPresentation, terminalFailureOwnsFinalAssistantError, transcriptRuntimeState } from "../../server/shared/transcriptPresentation.js";
 import { createMessagePresentation, createThinkingPresentation, renderThinkingBody } from "./presentation.js";
 import type { ApiHeaders } from "../app/api.js";
 import { iconElement, type IconName } from "../app/icons.js";
@@ -42,9 +42,11 @@ export type TranscriptTerminalFailure = {
   text: string;
   body: string;
   raw: string;
-  attempts: number;
+  /** Known visible retry-group count; absent for a lone projected failure. */
+  attempts?: number;
 };
 
+export { transcriptRuntimeState } from "../../server/shared/transcriptPresentation.js";
 export type { TranscriptIncomplete, TranscriptRuntimeState } from "../../server/shared/transcriptPresentation.js";
 import type { TranscriptRuntimeState } from "../../server/shared/transcriptPresentation.js";
 
@@ -135,6 +137,21 @@ function rawContent(message: any) {
   return message?.raw?.content ?? message?.content;
 }
 
+export type TerminalFailurePresentationOwner = "transcript" | "external";
+
+/** One settled-pass owner for the SAME final assistant's raw error card.
+ * External ownership is an explicit component contract, never inferred from an
+ * observer callback. All other rows and the counted-group path stay unchanged.
+ */
+export function externalOwnsFinalAssistantError(
+  messages: readonly MessageDto[], index: number, runtimeState: TranscriptRuntimeState,
+  owner: TerminalFailurePresentationOwner = "transcript",
+  consumer?: (state: TranscriptRuntimeState) => void,
+): boolean {
+  return owner === "external" && typeof consumer === "function"
+    && terminalFailureOwnsFinalAssistantError(messages, index, runtimeState);
+}
+
 export function createMessageList(options: {
   /** Switch to a referenced session in place instead of reloading the app. */
   openSession?: (sessionId: string) => void;
@@ -150,6 +167,9 @@ export function createMessageList(options: {
   onMessageAction?: (context: MessageActionContext) => void | Promise<void>;
   apiHeaders?: ApiHeaders;
   quoteReplies?: QuoteRepliesController;
+  /** Evaluated in the settled render pass. Opt in only while a real recovery
+   * renderer can present; observers alone retain raw fallback. Not persisted. */
+  terminalFailurePresentationOwner?: () => TerminalFailurePresentationOwner;
 }): MessageList {
   const { messagesEl, markdown, onMessageAction, openSession, openCitation, getSessionId = () => "", citationHref, openPanel, apiHeaders, quoteReplies } = options;
   let streamingAssistant: HTMLDivElement | null = null;
@@ -1364,6 +1384,8 @@ export function createMessageList(options: {
           while (added) { if (added instanceof HTMLElement) orderedNodes.push(added); added = added.nextElementSibling; }
           continue;
         }
+
+        if (externalOwnsFinalAssistantError(allMessages, index, runtimeState, options.terminalFailurePresentationOwner?.(), onTranscriptRuntimeState)) continue;
 
         let previousLast = messagesEl.lastElementChild;
         let partIndex = 0;

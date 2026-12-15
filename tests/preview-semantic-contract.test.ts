@@ -7,10 +7,11 @@ import { publicRuntimePresentation } from "../server/shared/publicPresentation.j
 const dirs: string[] = [];
 afterEach(async () => { await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true }))); });
 async function cold(messages: unknown[]) { const dir = await mkdtemp(join(tmpdir(), "semantic-context-")); dirs.push(dir); const file = join(dir, "session.jsonl"); await writeFile(file, messages.map((message, index) => JSON.stringify({ type: "message", id: `entry-${index}`, parentId: index ? `entry-${index - 1}` : null, message })).join("\n")); return savedResponsePreview(file); }
-import { assistantPreview } from "../server/shared/responsePreview.js";
+import { assistantPreview, projectMessage } from "../server/shared/responsePreview.js";
 import { applyPreviewEvent } from "../server/shared/previewFold.js";
-import { messagePresentation, presentationMessage, transcriptRuntimeState } from "../server/shared/transcriptPresentation.js";
+import { messagePresentation, presentationMessage, terminalFailureOwnsFinalAssistantError, transcriptRuntimeState } from "../server/shared/transcriptPresentation.js";
 import { publicPresentation } from "../server/shared/publicPresentation.js";
+import { publicTerminalFailurePresentation } from "../server/shared/publicFailure.js";
 import { retryPresentation, retryFailureInfo, terminalFailurePresentation, incompleteResponsePresentation } from "../server/shared/runtimePresentation.js";
 const context = { streaming: false, retrying: false, settled: true };
 const failure = { role: "assistant", content: "", errorMessage: "429 Rate limited", stopReason: "error" };
@@ -23,8 +24,73 @@ describe("bounded preview semantic contract", () => {
     { role: "compactionSummary", summary: "Compacted context", tokensBefore: 4200 }, failure,
   ])("retains canonical default presentation for $role", raw => {
     const expected = publicPresentation(messagePresentation(presentationMessage(raw)), text => text);
+    expect(projectMessage(raw)?.presentation).toEqual(expected); // Standalone/raw presentation remains intact.
     const preview = assistantPreview([raw]); expect(preview.status).toBe("ready");
-    if (preview.status === "ready") expect(preview.messages?.[0].presentation).toEqual(expected);
+    const runtime = transcriptRuntimeState([raw], context);
+    if (runtime.terminalFailure) {
+      expect(preview.runtimeStatus).toEqual(publicTerminalFailurePresentation(runtime.terminalFailure));
+      if (preview.status === "ready") expect(preview.messages?.filter(message => message.presentation?.kind === "runtime-error")).toHaveLength(0);
+    } else if (preview.status === "ready") expect(preview.messages?.[0].presentation).toEqual(expected);
+  });
+  it.each([
+    { label: "generic", errorMessage: "429 Rate limited", secrets: [] },
+    { label: "typed", errorMessage: 'Codex error: {"type":"error","error":{"type":"usage_limit_reached","message":"The usage limit has been reached"},"status_code":429}', secrets: [] },
+    { label: "opaque", errorMessage: JSON.stringify({ signature: "PRIVATE_SIGNATURE", technical: { token: "PRIVATE_TOKEN" } }), secrets: ["PRIVATE_SIGNATURE", "PRIVATE_TOKEN"] },
+  ])("gives the final $label failure exactly one canonical recovery owner", ({ errorMessage, secrets }) => {
+    const raw = { role: "assistant", isError: true, text: errorMessage, raw: { role: "assistant", stopReason: "error", errorMessage } };
+    const messages = [presentationMessage(raw)]; const runtime = transcriptRuntimeState(messages, context);
+    expect(terminalFailureOwnsFinalAssistantError(messages, 0, runtime)).toBe(true);
+    expect(projectMessage(raw)?.presentation?.kind).toBe("runtime-error");
+    const preview = assistantPreview([raw]);
+    expect(preview).toMatchObject({ status: "ready", messages: [] });
+    expect(preview.runtimeStatus).toEqual(publicTerminalFailurePresentation(runtime.terminalFailure!));
+    expect(preview.runtimeStatus?.title).toBe(terminalFailurePresentation(runtime.terminalFailure!).title);
+    expect(preview.runtimeStatus).not.toHaveProperty("expand"); expect(preview.runtimeStatus).not.toHaveProperty("explanation");
+    for (const secret of secrets) expect(JSON.stringify(preview)).not.toContain(secret);
+  });
+  it("normalizes an absent error flag but preserves explicitly non-error prose", () => {
+    const raw = { role: "assistant", content: [{ type: "text", text: "Visible final prose" }], stopReason: "error", errorMessage: "429 Rate limited" };
+    const normalized = presentationMessage(raw); const normalizedRuntime = transcriptRuntimeState([normalized], context);
+    expect(normalized).toMatchObject({ role: "assistant", isError: true });
+    expect(terminalFailureOwnsFinalAssistantError([normalized], 0, normalizedRuntime)).toBe(true);
+    const explicit = presentationMessage({ ...raw, isError: false }); const explicitRuntime = transcriptRuntimeState([explicit], context);
+    expect(explicit).toMatchObject({ role: "assistant", isError: false }); expect(explicitRuntime.terminalFailure).toBeDefined();
+    expect(terminalFailureOwnsFinalAssistantError([explicit], 0, explicitRuntime)).toBe(false);
+    const preview = assistantPreview([explicit]);
+    expect(preview.runtimeStatus).toBeDefined();
+    if (preview.status === "ready") expect(preview.messages?.some(message => message.text.includes("Visible final prose"))).toBe(true);
+  });
+  it("keeps one recovery owner when hidden bookkeeping follows a lone error", () => {
+    const hidden = { role: "custom", display: false, content: "PRIVATE_BOOKKEEPING" };
+    const messages = [failure, hidden].map(presentationMessage); const runtime = transcriptRuntimeState(messages, context);
+    expect(terminalFailureOwnsFinalAssistantError(messages, 0, runtime)).toBe(true);
+    expect(terminalFailureOwnsFinalAssistantError(messages, 1, runtime)).toBe(false);
+    const preview = assistantPreview([failure, hidden]);
+    expect(preview).toMatchObject({ status: "ready", messages: [] }); expect(preview.runtimeStatus).toBeDefined();
+    expect(JSON.stringify(preview)).not.toContain("PRIVATE_BOOKKEEPING");
+  });
+  it("retains historical and unsettled inline errors rather than claiming their ownership", () => {
+    const messages = [presentationMessage(failure)];
+    for (const runtime of [{ ...context, streaming: true }, { ...context, settled: false }]) {
+      expect(terminalFailureOwnsFinalAssistantError(messages, 0, transcriptRuntimeState(messages, runtime))).toBe(false);
+      const preview = assistantPreview([failure], false, runtime);
+      expect(preview.runtimeStatus).toBeUndefined();
+      if (preview.status === "ready") expect(preview.messages?.filter(message => message.presentation?.kind === "runtime-error")).toHaveLength(1);
+    }
+    const recovered = assistantPreview([failure, { role: "assistant", content: "Recovered", stopReason: "stop" }]);
+    expect(recovered.runtimeStatus).toBeUndefined();
+    if (recovered.status === "ready") expect(recovered.messages?.filter(message => message.presentation?.kind === "runtime-error")).toHaveLength(1);
+  });
+  it("leaves counted, incomplete, and uncertain recovery paths distinct", () => {
+    const counted = [presentationMessage(failure), presentationMessage(failure)]; const countedRuntime = transcriptRuntimeState(counted, context);
+    expect(countedRuntime.terminalFailure?.attempts).toBe(2);
+    expect(terminalFailureOwnsFinalAssistantError(counted, 1, countedRuntime)).toBe(false);
+    const aborted = presentationMessage({ ...failure, stopReason: "aborted" }); const abortedRuntime = transcriptRuntimeState([aborted], context);
+    expect(abortedRuntime.incomplete?.reason).toBe("aborted");
+    expect(terminalFailureOwnsFinalAssistantError([aborted], 0, abortedRuntime)).toBe(false);
+    const uncertain = assistantPreview([failure, failure], true, { ...context, sourceComplete: false });
+    expect(uncertain).toMatchObject({ uncertain: true }); expect(uncertain.runtimeStatus).toBeUndefined();
+    if (uncertain.status === "ready") expect(uncertain.messages?.filter(message => message.presentation?.kind === "runtime-error")).toHaveLength(1);
   });
   it("keeps hidden customs invisible, and bounds report text/labels/refs without leaking details, args, signatures or data URLs", () => {
     const raw = { role: "custom", customType: "orchestrator", content: "Visible ".repeat(2000), raw: { signature: "SECRET_SIGNATURE" }, details: { secret: "SECRET_DETAILS", arguments: { secret: "SECRET_ARGS" }, presentation: { kind: "expandable-report", label: "L".repeat(1000), preview: "data:image/png;base64,SECRET_MEDIA" }, workers: Array.from({ length: 40 }, (_, i) => ({ sessionId: `worker-${i}`, name: "Name".repeat(100), status: "error", private: "SECRET_REFS" })) } };
@@ -37,7 +103,7 @@ describe("bounded preview semantic contract", () => {
     const input = [{ role: "user", content: "Start" }, ...Array.from({ length: 12 }, () => failure)];
     const expected = transcriptRuntimeState(input, context); const preview = assistantPreview(input);
     expect(expected.terminalFailure?.attempts).toBe(12);
-    expect(preview.runtimeStatus).toEqual(terminalFailurePresentation(expected.terminalFailure!));
+    expect(preview.runtimeStatus).toEqual(publicTerminalFailurePresentation(expected.terminalFailure!));
     if (preview.status === "ready") expect(preview.messages?.filter(message => message.presentation?.kind === "runtime-error")).toHaveLength(0);
     const recovered = assistantPreview([...input, { role: "assistant", content: "Recovered" }]);
     expect(recovered.runtimeStatus).toBeUndefined(); if (recovered.status === "ready") expect(recovered.messages?.filter(message => message.presentation?.kind === "runtime-error")).toHaveLength(1);

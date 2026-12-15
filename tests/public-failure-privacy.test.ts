@@ -78,7 +78,8 @@ describe("public error allowlist across every duplicate text channel", () => {
     expect(publicFailureReason(raw)).toBe("Assistant error (details omitted)");
     const preview = assistantPreview([error(raw)]); const wire = JSON.stringify(preview);
     expect(wire).not.toMatch(privateMarkers); expect(wire).not.toMatch(/rawReason|publicSubtitle|publicTechnicalDetails/);
-    expect(preview).toMatchObject({ status: "ready", text: "Assistant error (details omitted)", messages: [{ text: "Assistant error (details omitted)", parts: [{ text: "Assistant error (details omitted)" }], presentation: { subtitle: "Assistant error (details omitted)" } }] });
+    // The lone final error is owned by the recovery status, not repeated as a transcript row.
+    expect(preview).toMatchObject({ status: "ready", text: "Assistant error (details omitted)", messages: [], runtimeStatus: { status: "error", subtitle: "Assistant error (details omitted)" } });
     let live = applyPreviewEvent(undefined, { type: "message_start", message: error(raw) });
     expect(JSON.stringify(live)).not.toMatch(privateMarkers);
     live = applyPreviewEvent(live, { type: "message_end", message: error(raw) }); expect(JSON.stringify(live)).not.toMatch(privateMarkers);

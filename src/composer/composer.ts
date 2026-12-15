@@ -554,7 +554,7 @@ export function createComposer(options: {
   }
 
   async function runSlashCommand(command: string) {
-    const name = command.trim().replace(/^\/+/, "").split(/\s+/, 1)[0]?.toLowerCase();
+    const name = slashCommandName(command);
     if (name === "new") {
       await options.startNewSession();
       return;
@@ -571,6 +571,7 @@ export function createComposer(options: {
       location.assign(challenge.url || "/api/auth/login");
       return;
     }
+    const request = sessionState.captureSnapshotRequest(name === "clear" ? undefined : state.currentSessionId);
     const res = await fetch("/api/command", {
       method: "POST",
       headers: api.headers(),
@@ -580,9 +581,9 @@ export function createComposer(options: {
     const data = text ? JSON.parse(text) : {};
     if (!res.ok || data.ok === false) throw new Error(data.error || text);
     const resetsSession = name === "clear";
+    if (data.state && !sessionState.applySnapshot(data.state, { activate: resetsSession, request })) return;
     if (resetsSession) beginTranscriptLoading?.();
     if (data.state) {
-      sessionState.applySnapshot(data.state, { activate: resetsSession });
       if (resetsSession && data.state.sessionId) writeActiveSessionIdToUrl(data.state.sessionId);
       if (data.state.thinkingLevels) updateThinkingOptions(data.state.thinkingLevels);
     }
@@ -591,7 +592,9 @@ export function createComposer(options: {
     await refreshModels();
     if (name === "reload" || name === "commands") await refreshSlashCommands(true).catch(() => undefined);
     if (resetsSession) await refreshMessages();
-    if (data.message && !resetsSession) addMessage("system", data.message);
+    // /compact returns admission, not history; SDK runtime and canonical history own its lifecycle.
+    // A late admission row could invalidate or append after the completed transcript refresh.
+    if (data.message && !resetsSession && name !== "compact") addMessage("system", data.message);
   }
 
   function init() {

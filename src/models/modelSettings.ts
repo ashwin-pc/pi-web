@@ -303,10 +303,12 @@ export function createModelSettings(options: {
     if (refreshCatalog) params.set("refresh", "1");
     if (force) params.set("force", "1");
     const query = params.size ? `?${params}` : "";
+    const request = sessionState.captureSnapshotRequest(sessionId);
     const res = await fetch(`/api/models${query}`, { headers: api.headers(), cache: refreshCatalog ? "no-store" : "default" });
     if (!res.ok) throw new Error(await res.text());
     const data = await res.json();
-    sessionState.applySnapshot({ sessionId, cwd: data.cwd || "", model: data.current, thinkingLevel: data.thinkingLevel });
+    const view = sessionState.applySnapshot({ sessionId, cwd: data.cwd || "", model: data.current, thinkingLevel: data.thinkingLevel }, { request });
+    if (!view) return;
     if (sessionId !== state.currentSessionId) return;
     populateModelSelect(data.models || [], state.currentModelKey);
     updateThinkingOptions(data.thinkingLevels || [state.currentThinkingLevel]);
@@ -323,6 +325,7 @@ export function createModelSettings(options: {
     elements.modelSettingsButton.disabled = true;
     picker?.render();
     try {
+      const request = sessionState.captureSnapshotRequest(state.currentSessionId);
       const res = await fetch("/api/model", {
         method: "POST",
         headers: api.headers(),
@@ -330,7 +333,8 @@ export function createModelSettings(options: {
       });
       if (!res.ok) throw new Error(await res.text());
       const data = await res.json();
-      sessionState.applySnapshot(data);
+      const view = sessionState.applySnapshot(data, { request });
+      if (!view) return;
       updateThinkingOptions(data.thinkingLevels || [data.thinkingLevel]);
       await refreshModels();
     } catch (error) {

@@ -7,6 +7,7 @@ import "./styles/appLayout.css";
 import "./styles/debugDiagnostics.css";
 import "highlight.js/styles/github-dark.css";
 import { createApiClient } from "./app/api.js";
+import { captureConversationNavigation, unappliedServerNavigation, type ConversationNavigationScope } from "./app/conversationNavigation.js";
 import { getAppElements, initAppHeightSync } from "./app/elements.js";
 import { initSwAutoReload } from "./app/sw-update.js";
 import { initDebugDiagnostics } from "./app/debugDiagnostics.js";
@@ -31,6 +32,8 @@ import {
 import {
   activeSessionState,
   activeSessionStats,
+  captureSessionSnapshotRequest,
+  snapshotRequestOwner,
   mergeSessionInfo,
   patchSessionRuntime,
   reduceSessionSnapshot,
@@ -304,33 +307,42 @@ async function submitPromptFromMessageAction(message: string) {
   }
 }
 
-async function navigateMessageActionTarget(context: MessageActionContext) {
+async function navigateMessageActionTarget(context: MessageActionContext, scope: ConversationNavigationScope) {
+  if (!scope.owns()) return undefined;
   const runtime = sessionRuntime(state);
   if (runtime.isStreaming || runtime.isRetrying) throw new Error("Wait for the current response to finish first.");
   if (runtime.isCompacting) throw new Error("Wait for compaction to finish first.");
 
+  const request = sessionState.captureSnapshotRequest(scope.sessionId);
   const res = await fetch("/api/session/tree/navigate", {
     method: "POST",
     headers: api.headers(),
     body: JSON.stringify({
-      sessionId: state.currentSessionId,
+      sessionId: scope.sessionId,
       targetId: context.role === "user" && context.parentEntryId ? context.parentEntryId : context.entryId,
     }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data.ok === false) throw new Error(data.error || await res.text());
+  if (!scope.owns()) return undefined;
   if (data.cancelled) return data;
 
-  if (data.state) sessionState.applySnapshot(data.state);
+  if (data.state && !sessionState.applySnapshot(data.state, { request })) {
+    if (scope.owns()) messages.addMessage("system", unappliedServerNavigation, "error");
+    return undefined;
+  }
+  if (!scope.owns()) return undefined;
   await refreshMessages();
+  if (!scope.owns()) return undefined;
   if (conversationTree?.isOpen()) await conversationTree.refreshTree().catch(() => undefined);
-  return data;
+  return scope.owns() ? data : undefined;
 }
 
 async function handleMessageAction(context: MessageActionContext) {
+  const scope = captureConversationNavigation(state, () => sessions.navigationGeneration());
   try {
-    const data = await navigateMessageActionTarget(context);
-    if (data?.cancelled) return;
+    const data = await navigateMessageActionTarget(context, scope);
+    if (!scope.owns() || !data || data.cancelled) return;
 
     if (context.action === "edit") {
       composer.setPromptText(typeof data.editorText === "string" ? data.editorText : context.text);
@@ -342,7 +354,7 @@ async function handleMessageAction(context: MessageActionContext) {
       await submitPromptFromMessageAction(typeof data.editorText === "string" ? data.editorText : context.text);
     }
   } catch (error) {
-    showSystemError(error);
+    if (scope.owns()) showSystemError(error);
   }
 }
 
@@ -364,6 +376,10 @@ const markdown = createMarkdownRenderer(
   markdownTestOptions,
 );
 messages = createMessageList({
+  terminalFailurePresentationOwner: () => {
+    const runtime = sessionRuntime(state);
+    return realtime && !runtime.isStreaming && !runtime.isRetrying ? "external" : "transcript";
+  },
   messagesEl: elements.messagesEl,
   markdown,
   apiHeaders: api.headers,
@@ -528,9 +544,9 @@ function runtimePresentationChanged(
 
 function applySessionSnapshot(value: unknown, options: ApplySessionSnapshotOptions = {}) {
   const data = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-  const requestedId = typeof data?.sessionId === "string" && data.sessionId.trim() ? data.sessionId : state.currentSessionId;
+  const requestedId = typeof data?.sessionId === "string" && data.sessionId.trim() ? data.sessionId : snapshotRequestOwner(options.request) || state.currentSessionId;
   const previous = requestedId ? sessionRuntime(state, requestedId) : undefined;
-  const view = reduceSessionSnapshot(state, value);
+  const view = reduceSessionSnapshot(state, value, state.currentSessionId, options.request);
   if (!view) return undefined;
 
   const activatesSession = state.mainView.kind === "conversation" && Boolean(options.activate || !state.currentSessionId);
@@ -575,8 +591,9 @@ function applyRuntimeTransition(transition: SessionRuntimeTransition, activity: 
 
 const sessionState: SessionStateController = {
   activate: activateSession,
+  captureSnapshotRequest: (sessionId) => captureSessionSnapshotRequest(state, sessionId),
   applySnapshot: applySessionSnapshot,
-  mergeSessionInfo: (session) => mergeSessionInfo(state, session),
+  mergeSessionInfo: (session, request) => mergeSessionInfo(state, session, request),
   patchRuntime: (sessionId, patch, activity = { kind: "sync" }) => {
     const id = sessionId || state.currentSessionId;
     return id ? applyRuntimeTransition(patchSessionRuntime(state, id, patch), activity) : emptyRuntimeTransition("");
@@ -597,6 +614,9 @@ const sessionState: SessionStateController = {
 async function refreshMessages() {
   if (state.mainView.kind === "overview") return;
   const runtime = sessionRuntime(state);
+  // Capture a REAL consumer. Before realtime exists, keep the raw fallback;
+  // an optional-chain/no-op observer must not claim presentation ownership.
+  const recovery = realtime;
   await messages.refreshMessages({
     sessionId: state.currentSessionId,
     headers: api.headers,
@@ -606,7 +626,7 @@ async function refreshMessages() {
     clearActiveToolCards: tools.clearActiveToolCards,
     isStreaming: runtime.isStreaming || runtime.isRetrying,
     updateEmptyCwdChooser: () => sessions.finishTranscriptLoading(),
-    onTranscriptRuntimeState: (transcriptState) => realtime?.applyTranscriptRuntimeState(transcriptState),
+    onTranscriptRuntimeState: recovery ? (transcriptState) => recovery.applyTranscriptRuntimeState(transcriptState) : undefined,
   });
   revealPendingCitation();
 }
@@ -667,6 +687,7 @@ async function refreshState() {
   const requestedSessionId = state.currentSessionId;
   try {
     const query = requestedSessionId ? `?sessionId=${encodeURIComponent(requestedSessionId)}` : "";
+    const request = sessionState.captureSnapshotRequest(requestedSessionId);
     const res = await fetch(`/api/state${query}`, { headers: api.headers() });
     if (await redirectUnauthorized(res)) return;
     if (!res.ok) throw new Error(await res.text());
@@ -674,7 +695,8 @@ async function refreshState() {
     const preferencesWarning = sessionUiUnavailableWarning(data);
     if (preferencesWarning) handleSessionUiStateWarning(preferencesWarning);
     if (!ownsNavigation() || state.mainView.kind !== "conversation" || (requestedSessionId && requestedSessionId !== state.currentSessionId)) return;
-    sessionState.applySnapshot(data, { activate: true });
+    const view = sessionState.applySnapshot(data, { activate: true, request });
+    if (!view) return;
     // The first authorized /api/state is the auth gate for UI-state bootstrap.
     // Do not turn a pre-login 401 into a permanent preferences-store failure.
     const uiStateReady = sessions.startUiStateAfterAuth();
@@ -869,6 +891,7 @@ conversationTree = createConversationTree({
   rightPanels,
   composer,
   sessionState,
+  navigationGeneration: () => sessions.navigationGeneration(),
   refreshMessages,
   addMessage: messages.addMessage,
 });

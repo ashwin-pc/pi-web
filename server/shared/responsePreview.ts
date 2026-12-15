@@ -2,7 +2,7 @@ import { readContentPart } from "./contentParts.js";
 import { toolOutputText } from "./errorPresentation.js";
 import { planMinimalActivity } from "./minimalActivity.js";
 import { selectPreviewSource } from "./previewSource.js";
-import { publicFailureInfo,publicFailureReason } from "./publicFailure.js";
+import { publicFailureInfo,publicFailureReason,publicTerminalFailurePresentation } from "./publicFailure.js";
 import {
 publicMetadataId,
 publicMetadataText,
@@ -11,13 +11,14 @@ publicToolId,
 publicToolMetadata,
 redactEmbeddedMedia,type PublicPresentation,type RuntimePresentation,
 } from "./publicPresentation.js";
-import { incompleteResponsePresentation,retryPresentation,terminalFailurePresentation } from "./runtimePresentation.js";
+import { incompleteResponsePresentation,retryPresentation } from "./runtimePresentation.js";
 import type { SessionRef } from "./sessionRefs.js";
 import {
 assistantParts,messagePresentation,presentationMessage,
 retryGroupErrorPresentation,
 retryGroupPresentation,
 retryableAssistantErrorInfo,
+terminalFailureOwnsFinalAssistantError,
 transcriptRuntimeState,
 visibleTranscriptMessage,
 type TranscriptRuntimeContext,
@@ -270,10 +271,12 @@ export function selectedAssistantPreview(selected: ReturnType<typeof selectPrevi
       }
       continue;
     }
+    // The public runtimeStatus below is the recovery consumer for this same final error.
+    if (terminalFailureOwnsFinalAssistantError(source, index, runtime)) continue;
     const message = projectMessage(source[index]); if (message) result.push(message);
   }
   let runtimeStatus: RuntimePresentation | undefined;
-  if (runtime.terminalFailure) runtimeStatus = terminalFailurePresentation(publicFailureInfo(runtime.terminalFailure));
+  if (runtime.terminalFailure) runtimeStatus = publicTerminalFailurePresentation(runtime.terminalFailure);
   else if (runtime.incomplete) runtimeStatus = incompleteResponsePresentation(runtime.incomplete);
   let retryOverlay = false;
   if (context.retrying) {
