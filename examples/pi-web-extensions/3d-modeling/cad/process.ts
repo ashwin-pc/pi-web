@@ -69,7 +69,8 @@ export const execLocal: PiWebExtensionAPI["exec"] = async (command, args, option
   const result = await runOwnedProcess(command, args, { ...options, retention: "tail" });
   if (result.reason) throw new Error(result.reason === "cancelled" ? "Execution cancelled." : "Execution timed out.");
   if (result.error) throw result.error;
-  return { stdout: result.stdout, stderr: result.stderr, code: result.code ?? 1, killed: false };
+  // The bounded tail is this adapter's contract; it never stops a command for its output size.
+  return { stdout: result.stdout, stderr: result.stderr, code: result.code ?? 1, killed: false, truncated: false };
 };
 
 export function redactValue(value: unknown): unknown {
