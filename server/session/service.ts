@@ -340,7 +340,6 @@ export class LocalSessionService implements SessionService {
       additionalExtensionPaths: (cwd, projectTrusted) => deps.additionalExtensionPaths(cwd, projectTrusted),
       sessionCwd: (manager) => this.sessionCwd({ sessionManager: manager }),
       rememberCwd: (cwd) => this.knownSessionCwds.add(resolve(cwd)),
-      readSession: (reference, tail) => this.readSession(reference, tail),
     });
     this.webUiBridge = createWebUiBridge({
       extensionHttp: deps.extensionHttp,

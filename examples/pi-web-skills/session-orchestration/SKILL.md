@@ -1,23 +1,25 @@
 ---
 name: session-orchestration
-description: Orchestrate pi-web worker sessions with the sessions_spawn / sessions_status / sessions_read / sessions_send / sessions_prompt / sessions_abort tools. Use when a task has noisy or parallelizable parts worth delegating to background worker sessions (exploration, running test suites, isolated implementation steps), or when the user asks you to delegate, parallelize, or spawn workers.
+description: Orchestrate pi-web worker sessions with the sessions tool (actions spawn, status, read, send, prompt, abort). Use when a task has noisy or parallelizable parts worth delegating to background worker sessions (exploration, running test suites, isolated implementation steps), or when the user asks you to delegate, parallelize, or spawn workers.
 ---
 
 # Session orchestration
 
-You have tools that give you the same powers a human has in the pi-web UI:
-spawn sessions, watch them, message them, interrupt them. Workers are ordinary
+You have one tool, `sessions`, that gives you the same powers a human has in
+the pi-web UI: spawn sessions, watch them, message them, interrupt them. Its
+`action` argument names the verb; the examples below write a call as
+`sessions { action: "spawn", … }`. Workers are ordinary
 pi-web sessions — fully visible in the sidebar (indented under this session), with
 complete transcripts the user can open, watch, and even type into.
 
 ## The core loop
 
-1. `sessions_spawn { name, task, category?, cwd? }` — returns immediately with a session id.
+1. `sessions { action: "spawn", name, task, category?, cwd? }` — returns immediately with a session id.
 2. Do other useful work that **does not overlap what you just delegated**, spawn more
    workers, or **end your turn**.
 3. When a worker goes idle, a `🔔 [orchestrator]` user message arrives with its
    final output. This starts a new turn for you if you were idle.
-4. Review, then either finish, `sessions_prompt` a follow-up, or spawn the next phase.
+4. Review, then either finish, send a follow-up with `action: "prompt"`, or spawn the next phase.
 
 Watches and immutable pending wakeup batches are persisted in the extension's
 journal (explicit `PI_WEB_ORCHESTRATOR_STATE_DIR`, otherwise
@@ -29,8 +31,8 @@ complete saved record in its own persistent SDK session file, across all branche
 Navigating the parent tree does not quarantine workers: wakeups go into whichever
 parent branch is active.
 
-Update pi-web and all three installed extension files (entry, delivery.ts,
-messages.ts) together; copied files need manual
+Update pi-web and all four installed extension files (entry, delivery.ts,
+messages.ts, read.ts) together; copied files need manual
 updates, while symlinks follow the source. Reload resources after installation or
 updates. Same-protocol process-global claims survive resource reloads.
 
@@ -41,7 +43,7 @@ second send. If an unconfirmed submission is genuinely stuck, recovery requires
 **fully stopping and restarting the pi-web process**; reload is not a replacement.
 A new process retries only after a complete saved read proves absence. Unreadable,
 malformed, partial, or uncertain files stay pending; in-memory parents cannot prove
-saved delivery. No automatic server restart occurs. `sessions_status` explains
+saved delivery. No automatic server restart occurs. The `status` action explains
 pending confirmations. Claims, including acknowledged IDs, are retained for the
 process lifetime; at 100,000 claims new sends fail closed until full process
 restart. Existing watches and payloads remain journaled.
@@ -50,7 +52,7 @@ Empty resolved journals are removed. For deleted parents, maintenance is explici
 with pi-web stopped, confirm the parent really was deleted and remove only its
 orphan journal. Never delete pending journals by age, temporary 404, or read error.
 
-**Never poll for completion.** Do not call `sessions_status` in a loop and do
+**Never poll for completion.** Do not call the `status` action in a loop and do
 not sleep in bash while waiting. Wakeups are pushed to you. Ending your turn
 while workers run is correct and costs nothing; you will be woken.
 
@@ -95,7 +97,7 @@ Workers know NOTHING about your conversation. In `task`, include:
   `cwd`, or make edits disjoint by construction.
 
 Choose the worker's model by **category**, deliberately. Categories are
-user-authored (name + "when to use" prose) and listed in the `sessions_spawn`
+user-authored (name + "when to use" prose) and listed in the `sessions`
 tool description — pick by the sub-task's nature: a cheap/fast category for
 scouting and mechanical chores; a stronger category for real implementation.
 The prose in each category is the routing guidance — follow it. Omit `category`
@@ -104,7 +106,7 @@ the session's default model. Never guess model ids; pass a category **name**.
 
 ## Steering and reviewing
 
-- `sessions_send { id, kind, message }` — literal, attributed peer text. Only
+- `sessions { action: "send", id, kind, message }` — literal, attributed peer text. Only
   `task` creates a completion watch; `question`, `answer`, `handoff` and `notice`
   do not. Notices never start a turn. Actionable sends wake idle recipients and
   follow human steering when busy; use existing steering/interrupt for urgent
@@ -114,15 +116,15 @@ the session's default model. Never guess model ids; pass a category **name**.
   **delivered**; definite non-submission to a disappeared target produces
   **failed**. Both stop background tracking. Transient compaction can retry, but
   uncertain SDK attempts must not be resent without the existing recovery proof.
-- `sessions_status` — inspect explicit session IDs or tracked workers. Pass
+- `sessions { action: "status", ids? }` — inspect explicit session IDs or tracked workers. Pass
   `messageIds:[id]` for queued, delivered or failed receipts from the sender's
   current branch. These do not prove reading or task completion. There is no queued
   replacement or automatic peer discovery. Fine occasionally, not in a loop.
-- `sessions_read { id, tail }` — core transcript reader, available without the
-  orchestrator. `id` accepts a session ID or a copied session/message link.
+- `sessions { action: "read", id, tail? }` — read-only transcript reader. `id`
+  accepts a session ID or a copied session/message link.
   Use it to review evidence; keep tails small rather than importing a worker's
   whole process into your context.
-- `sessions_prompt { id, message, interrupt? }` — follow up, or with
+- `sessions { action: "prompt", id, message, interrupt? }` — follow up, or with
   `interrupt: true` stop a worker that is going down the wrong path and
   redirect it. Also works to re-engage a worker that already went idle. Send
   literal instructions: **all** `/commands`, `/templates`, `/skill:...`, unknown
@@ -142,17 +144,17 @@ the session's default model. Never guess model ids; pass a category **name**.
   SDK user queue count. Queued, missing, or unknown counts mean **no new task was
   sent and the previous watch is retained**. An ordinary user prompt can consume
   queued input; do not restart the server for this condition.
-- `sessions_abort { id }` — stop a worker you no longer need.
+- `sessions { action: "abort", id }` — stop a worker you no longer need.
 
 Trust evidence, not claims: a worker saying "done" is not done. Check its
-diff/test output (from the wakeup or `sessions_read`), or verify cheaply
+diff/test output (from the wakeup or the `read` action), or verify cheaply
 yourself.
 
 ## Etiquette and limits
 
-- Depth cap: workers must not spawn sub-workers (`sessions_spawn` refuses).
-- At most 4 workers spawned by `sessions_spawn` may be running/tracked at once;
-  sessions merely watched after `sessions_prompt` do not consume spawn slots.
+- Depth cap: workers must not spawn sub-workers (the `spawn` action refuses).
+- At most 4 spawned workers may be running/tracked at once; sessions merely
+  watched after a `prompt` do not consume spawn slots.
   Prefer 2–3 focused workers over a swarm.
 - The user sees every worker in the sidebar and may type into one directly —
   that's fine and expected. Their instructions to a worker take precedence.
@@ -164,15 +166,15 @@ yourself.
 ## Concrete example
 
 ```
-sessions_spawn { name: "scout: session storage", category: "Fast",
+sessions { action: "spawn", name: "scout: session storage", category: "Fast",
   task: "In <repo>, find where session files are written and rotated.
          Report file:line for each write path plus a 5-line summary.
          Read-only: do not modify anything." }
-sessions_spawn { name: "tests: baseline", category: "Fast",
+sessions { action: "spawn", name: "tests: baseline", category: "Fast",
   task: "Run `npm test` in <repo>. Report pass/fail counts and the full
          failure output for any failing test, nothing else." }
 -- end turn; wakeups arrive; then --
-sessions_spawn { name: "implement: rotation fix", category: "Smart",
+sessions { action: "spawn", name: "implement: rotation fix", category: "Smart",
   task: "<self-contained spec built from scout findings>.
          Run typecheck + affected tests; report the diff and test output." }
 ```

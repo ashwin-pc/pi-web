@@ -8,6 +8,10 @@
   - **Custom models:** Pi validates `models.json` more strictly, for example `contextWindow` and `maxTokens` must be positive numbers, and ignores the whole file when it is invalid. pi-web prints the reason in the server log and counts it in the session's resource diagnostics.
   - **Extensions:** `before_agent_start` also fires for runs started by an extension's custom message; read `event.prompt` only when `event.messageType === "user"`. `StringEnum()` is now typed as a plain schema: wrap it as `Type.Unsafe<...>(StringEnum(...))` when a TypeScript build relies on its inferred type. Extensions that are only loaded, not compiled, need no change. Component `render()` returns a read-only array. See Pi's changelog for the removed `showCacheMissNotices` and install-telemetry settings.
   - **Removed models:** Pi's catalog dropped models their providers retired. A session saved with one of them opens with another model; the server log names the replacement.
+- **Session orchestration is one tool now.** If you installed the `session-orchestrator` example extension by copying it, copy it again together with this pi-web: the entry file, `delivery.ts`, `messages.ts`, the new `read.ts`, and the companion skill. A symlinked install follows the source.
+  - The extension registers one tool, `sessions`, with an `action` argument (`spawn`, `status`, `read`, `send`, `prompt`, `abort`). It replaces `sessions_spawn`, `sessions_status`, `sessions_send`, `sessions_prompt` and `sessions_abort`. The arguments of each action are unchanged.
+  - Reading another session moved into that tool as the `read` action. pi-web itself no longer declares `sessions_read`, so an instance without the extension has no tool for reading a session link. An older copy of the extension keeps working on this pi-web but has no reader.
+  - Prompts, skills and notes that name the old tools need the new form, for example `sessions { action: "read", id, tail }`. Old transcripts keep showing the old tool names.
 
 ## Changed behavior
 

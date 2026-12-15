@@ -4,7 +4,8 @@
  * Gives every pi-web session the same orchestration verbs a human has in the
  * UI: spawn sibling sessions, check on them, steer or interrupt them, and abort
  * them. Workers are ordinary first-class pi-web sessions (full history, visible
- * in the sidebar, resumable). Core supplies sessions_read for transcript inspection.
+ * in the sidebar, resumable). Everything is one tool, `sessions`, whose `action`
+ * argument names the verb: spawn, status, read, send, prompt or abort.
  *
  * Wakeups: after spawning/prompting a worker, the parent does NOT block. A
  * background watcher (plain JS polling — zero tokens) injects a user message
@@ -25,7 +26,8 @@ import { mkdirSync, readFileSync, writeFileSync, renameSync, unlinkSync, openSyn
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { CompletionDelivery } from "./session-orchestrator/delivery.js";
-import { MESSAGE_RECEIPT_ENTRY, PeerMessaging, registerSendTool, type PeerMessage } from "./session-orchestrator/messages.js";
+import { MESSAGE_KINDS, MESSAGE_RECEIPT_ENTRY, PeerMessaging, sendAction, type PeerMessage } from "./session-orchestrator/messages.js";
+import { readSession } from "./session-orchestrator/read.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { PiWebExtensionAPI, PiWebExtensionContext, PiWebSettingsSchema, PiWebHttpClient } from "@ashwin-pc/pi-web/extensions";
 
@@ -308,8 +310,8 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
   function current(w: Watched): boolean { return watched.get(w.id)?.watchId === w.watchId && !dispatching.has(w.id) && !dispatchQueues.has(w.id); }
 
   const watched = new Map<string, Watched>();
-  // The spawn cap applies only to workers created by sessions_spawn. Sessions
-  // added to the watcher by sessions_prompt do not consume spawn capacity.
+  // The spawn cap applies only to workers created by the spawn action. Sessions
+  // added to the watcher by the prompt action do not consume spawn capacity.
   const spawnedWorkers = new Set<string>();
   let reservedSpawnSlots = 0;
   let cachedConfig: { categories: any[]; defaultCategory: string } = { categories: [], defaultCategory: "" };
@@ -439,7 +441,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
     }
     w.transcriptFailures += 1;
     if (w.transcriptFailures >= MAX_TRANSCRIPT_FAILURES) {
-      return { ...summary, text: `Transcript unavailable after ${MAX_TRANSCRIPT_FAILURES} failed fetches; automatic retries stopped and this watch is being released. Inspect the worker with sessions_read using id "${w.id}" or [open its session](/?sessionId=${encodeURIComponent(w.id)}).` };
+      return { ...summary, text: `Transcript unavailable after ${MAX_TRANSCRIPT_FAILURES} failed fetches; automatic retries stopped and this watch is being released. Inspect the worker with the sessions read action using id "${w.id}" or [open its session](/?sessionId=${encodeURIComponent(w.id)}).` };
     }
     return summary;
   }
@@ -508,336 +510,296 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
   // Tool builder and settings registration
   // =========================================================================
 
-  function buildSpawnTool(ctx: PiWebExtensionContext): any {
-    let description = [
-      "Spawn a new pi-web worker session and give it a task. The worker runs in the background as a normal, fully visible pi-web session.",
-      "Returns immediately with the worker's session id. When the worker goes idle you will receive a '🔔 [orchestrator]' user message containing its final output — do NOT poll for completion; do other, non-overlapping work or end your turn and wait.",
-      "Do not redo what you just delegated: after spawning, use judgement about whether you need to do work yourself at all. Doing it yourself is right when you need the answer to plan the next step, when the worker may fail or is slow and the check is cheap, or when there is genuinely complementary work (design, drafting, scaffolding, verifying a worker's claims). Otherwise end your turn — idling costs nothing and keeps the noisy exploration out of your context.",
-      "Write the task so it is self-contained (the worker has none of your context): include relevant file paths, constraints, and what evidence to report back (diffs, test output, findings with file:line). Every tracked task is prefixed: slash commands, templates, skills and paths are literal text, never SDK commands. Blank tasks are rejected before creating a worker.",
-    ];
+  /** What the tool description says about worker model categories, from the saved settings. */
+  function describeCategories(): string {
+    const values = cachedConfig || { categories: [], defaultCategory: "" };
+    const categories = Array.isArray(values.categories) ? values.categories : [];
+    const defaultCategory = values.defaultCategory || "";
+    const lines: string[] = [];
+    for (const cat of categories) {
+      if (!cat || typeof cat !== "object") continue;
+      const name = String(cat.name || "").trim();
+      const desc = String(cat.description || "").trim();
+      const isDefault = name === defaultCategory ? " (default)" : "";
+      lines.push(desc ? `• **${name}**${isDefault}: ${desc}` : `• **${name}**${isDefault}`);
+    }
+    if (categories.length === 0) return "No categories are configured: a worker uses the session's default model. Configure categories in extension settings to choose specific models.";
+    return lines.length ? `Configured categories:\n${lines.join("\n")}` : "";
+  }
 
-    let categoryDescription = "";
-    let hasConfig = false;
-    {
-      const values = cachedConfig || { categories: [], defaultCategory: "" };
-      const categories = Array.isArray(values.categories) ? values.categories : [];
-      const defaultCategory = values.defaultCategory || "";
-      if (categories.length > 0) {
-        hasConfig = true;
-        const categoryLines: string[] = [];
+  async function spawnAction(params: any, ctx: PiWebExtensionContext) {
+    if (typeof params.name !== "string" || !params.name.trim()) throw new Error("sessions spawn: name must be a short worker name; no worker was created.");
+    const result = await (async () => {
+    validateTask(params.task);
+    if (isWorkerSession(ctx)) {
+      return {
+        content: [
+          {
+            type: "text",
+            text: "Refused: this session is itself an orchestrated worker (depth cap is 1). Report back to your parent instead of spawning sub-workers.",
+          },
+        ],
+        isError: true,
+        details: {},
+      };
+    }
+    const spawnSlotsInUse = spawnedWorkers.size + reservedSpawnSlots;
+    if (spawnSlotsInUse >= MAX_WORKERS) {
+      return {
+        content: [{ type: "text", text: `Refused: already running or starting ${spawnSlotsInUse} spawned workers (spawn cap ${MAX_WORKERS}; sessions watched after a prompt do not count). Wait for a wakeup or abort one first.` }],
+        isError: true,
+        details: {},
+      };
+    }
+
+    // Reserve synchronously, before category/settings/API awaits, so
+    // concurrent tool calls cannot all pass the cap check.
+    reservedSpawnSlots += 1;
+    try {
+    const spawnGeneration = generation;
+    const parentId = ownSessionId(ctx);
+    const parentCwd = ownCwd(ctx);
+
+    // ====================================================================
+    // Phase 1: Resolve category → canonical {provider, id} from config
+    // ====================================================================
+
+    let resolvedToken: { provider: string; id: string } | null = null;
+    const explicitCategory = typeof params.category === "string" && params.category.trim().length > 0;
+    let categoryName = explicitCategory ? params.category.trim() : "";
+    let validCategories: string[] = [];
+
+    try {
+      const web = ctx?.ui?.web;
+      const settings = web?.getSettings ? await web.getSettings(SETTINGS_ID) : null;
+      if (settings && typeof settings === "object") {
+        const values = settings.values || {};
+        cachedConfig = { categories: Array.isArray(values.categories) ? values.categories : [], defaultCategory: String(values.defaultCategory || "") };
+        const categories = Array.isArray(values.categories) ? values.categories : [];
+        const defaultCategory = String(values.defaultCategory || "");
+
         for (const cat of categories) {
-          if (cat && typeof cat === "object") {
-            const name = String(cat.name || "").trim();
-            const desc = String(cat.description || "").trim();
-            const isDefault = name === defaultCategory ? " (default)" : "";
-            const line = desc ? `• **${name}**${isDefault}: ${desc}` : `• **${name}**${isDefault}`;
-            categoryLines.push(line);
-          }
-        }
-        if (categoryLines.length > 0) {
-          categoryDescription = `Configured categories:\n${categoryLines.join("\n")}`;
-        }
-      }
-    }
-
-    if (!hasConfig) {
-      categoryDescription = "No categories are configured. The worker will use the session's default model. Configure categories in extension settings to choose specific models.";
-    }
-
-    description.push("");
-    description.push(categoryDescription);
-
-    const parameterDescription =
-      "Category name (from settings) that selects the worker's model. Defaults to the configured default category, or the session default if no config exists. Unknown category → error, nothing created; valid names are listed in the tool description.";
-
-    return {
-      name: "sessions_spawn",
-      label: "Spawn worker session",
-      description: description.join(" "),
-      promptSnippet: "Spawn a background worker session for a delegated task; completion arrives as a wakeup message",
-      promptGuidelines: [
-        "Use sessions_spawn to delegate noisy or parallelizable work (exploration, running tests, an isolated implementation step) to a worker session instead of doing it inline. After spawning, either do complementary work that does not duplicate what you delegated, or end your turn — a wakeup message arrives when the worker is done. Use judgement: re-doing a worker's task yourself is only worth it when you need the result to proceed, or the check is cheap and the worker may be wrong.",
-      ],
-      parameters: Type.Object({
-        name: Type.String({ description: "Short human-readable worker name, e.g. 'scout: auth flow' or 'fix lint'" }),
-        task: Type.String({ description: "Self-contained task prompt for the worker, including what to report back" }),
-        cwd: Type.Optional(Type.String({ description: "Working directory for the worker (defaults to this session's cwd)" })),
-        category: Type.Optional(Type.String({ description: parameterDescription })),
-      }),
-      execute: async (_toolCallId: string, params: any, _signal: any, _onUpdate: any, ctx: PiWebExtensionContext) => {
-        const result = await (async () => {
-        validateTask(params.task);
-        if (isWorkerSession(ctx)) {
-          return {
-            content: [
-              {
-                type: "text",
-                text: "Refused: this session is itself an orchestrated worker (depth cap is 1). Report back to your parent instead of spawning sub-workers.",
-              },
-            ],
-            isError: true,
-            details: {},
-          };
-        }
-        const spawnSlotsInUse = spawnedWorkers.size + reservedSpawnSlots;
-        if (spawnSlotsInUse >= MAX_WORKERS) {
-          return {
-            content: [{ type: "text", text: `Refused: already running or starting ${spawnSlotsInUse} spawned workers (spawn cap ${MAX_WORKERS}; sessions watched after sessions_prompt do not count). Wait for a wakeup or abort one first.` }],
-            isError: true,
-            details: {},
-          };
+          if (cat && typeof cat === "object" && cat.name) validCategories.push(String(cat.name));
         }
 
-        // Reserve synchronously, before category/settings/API awaits, so
-        // concurrent tool calls cannot all pass the cap check.
-        reservedSpawnSlots += 1;
-        try {
-        const spawnGeneration = generation;
-        const parentId = ownSessionId(ctx);
-        const parentCwd = ownCwd(ctx);
-
-        // ====================================================================
-        // Phase 1: Resolve category → canonical {provider, id} from config
-        // ====================================================================
-
-        let resolvedToken: { provider: string; id: string } | null = null;
-        const explicitCategory = typeof params.category === "string" && params.category.trim().length > 0;
-        let categoryName = explicitCategory ? params.category.trim() : "";
-        let validCategories: string[] = [];
-
-        try {
-          const web = ctx?.ui?.web;
-          const settings = web?.getSettings ? await web.getSettings(SETTINGS_ID) : null;
-          if (settings && typeof settings === "object") {
-            const values = settings.values || {};
-            cachedConfig = { categories: Array.isArray(values.categories) ? values.categories : [], defaultCategory: String(values.defaultCategory || "") };
-            const categories = Array.isArray(values.categories) ? values.categories : [];
-            const defaultCategory = String(values.defaultCategory || "");
-
-            for (const cat of categories) {
-              if (cat && typeof cat === "object" && cat.name) validCategories.push(String(cat.name));
-            }
-
-            // An explicit category must resolve even when the configured list
-            // is empty. Only an omitted category gets the virtual Default.
-            if (categories.length === 0) {
-              if (explicitCategory) {
-                return {
-                  content: [{ type: "text", text: `ERROR: category "${categoryName}" not found. Valid categories: (none configured)` }],
-                  isError: true,
-                  details: { validCategories, categoryName },
-                };
-              }
-              categoryName = "Default";
-            } else {
-              if (!categoryName) categoryName = defaultCategory;
-              if (!categoryName) {
-                return {
-                  content: [{ type: "text", text: `ERROR: category omitted and no default is configured. Valid categories: ${validCategories.join(", ") || "(none configured)"}. Set a default in extension settings or pass an explicit category name.` }],
-                  isError: true,
-                  details: { validCategories },
-                };
-              }
-
-              const matching = categories.find(
-                (cat: any) => cat && typeof cat === "object" && cat.name && String(cat.name).toLowerCase() === String(categoryName).toLowerCase(),
-              );
-              if (!matching || !matching.model) {
-                return {
-                  content: [{ type: "text", text: `ERROR: category "${categoryName}" not found or has no model configured. Valid categories: ${validCategories.join(", ") || "(none configured)"}` }],
-                  isError: true,
-                  details: { validCategories, categoryName },
-                };
-              }
-
-              resolvedToken = parseToken(String(matching.model));
-              if (!resolvedToken) {
-                return {
-                  content: [{ type: "text", text: `ERROR: the model configured for category "${categoryName}" is malformed. Check extension settings. Valid categories: ${validCategories.join(", ") || "(none configured)"}` }],
-                  isError: true,
-                  details: { validCategories },
-                };
-              }
-            }
-          } else if (explicitCategory) {
-            return {
-              content: [{ type: "text", text: `ERROR: category "${categoryName}" cannot be resolved because category settings are unavailable. Valid categories: (none configured)` }],
-              isError: true,
-              details: { validCategories, categoryName },
-            };
-          } else {
-            categoryName = "Default";
-          }
-        } catch (error) {
+        // An explicit category must resolve even when the configured list
+        // is empty. Only an omitted category gets the virtual Default.
+        if (categories.length === 0) {
           if (explicitCategory) {
             return {
-              content: [{ type: "text", text: `ERROR: failed to read category config: ${error instanceof Error ? error.message : error}. Category "${categoryName}" cannot be resolved; valid categories are unavailable.` }],
+              content: [{ type: "text", text: `ERROR: category "${categoryName}" not found. Valid categories: (none configured)` }],
               isError: true,
               details: { validCategories, categoryName },
             };
           }
-          // With no explicit category, an unreadable settings API may safely
-          // fall back to the new session's default model.
           categoryName = "Default";
+        } else {
+          if (!categoryName) categoryName = defaultCategory;
+          if (!categoryName) {
+            return {
+              content: [{ type: "text", text: `ERROR: category omitted and no default is configured. Valid categories: ${validCategories.join(", ") || "(none configured)"}. Set a default in extension settings or pass an explicit category name.` }],
+              isError: true,
+              details: { validCategories },
+            };
+          }
+
+          const matching = categories.find(
+            (cat: any) => cat && typeof cat === "object" && cat.name && String(cat.name).toLowerCase() === String(categoryName).toLowerCase(),
+          );
+          if (!matching || !matching.model) {
+            return {
+              content: [{ type: "text", text: `ERROR: category "${categoryName}" not found or has no model configured. Valid categories: ${validCategories.join(", ") || "(none configured)"}` }],
+              isError: true,
+              details: { validCategories, categoryName },
+            };
+          }
+
+          resolvedToken = parseToken(String(matching.model));
+          if (!resolvedToken) {
+            return {
+              content: [{ type: "text", text: `ERROR: the model configured for category "${categoryName}" is malformed. Check extension settings. Valid categories: ${validCategories.join(", ") || "(none configured)"}` }],
+              isError: true,
+              details: { validCategories },
+            };
+          }
         }
+      } else if (explicitCategory) {
+        return {
+          content: [{ type: "text", text: `ERROR: category "${categoryName}" cannot be resolved because category settings are unavailable. Valid categories: (none configured)` }],
+          isError: true,
+          details: { validCategories, categoryName },
+        };
+      } else {
+        categoryName = "Default";
+      }
+    } catch (error) {
+      if (explicitCategory) {
+        return {
+          content: [{ type: "text", text: `ERROR: failed to read category config: ${error instanceof Error ? error.message : error}. Category "${categoryName}" cannot be resolved; valid categories are unavailable.` }],
+          isError: true,
+          details: { validCategories, categoryName },
+        };
+      }
+      // With no explicit category, an unreadable settings API may safely
+      // fall back to the new session's default model.
+      categoryName = "Default";
+    }
 
-        // ====================================================================
-        // Phase 2: Create unprompted session
-        // ====================================================================
+    // ====================================================================
+    // Phase 2: Create unprompted session
+    // ====================================================================
 
-        let sessionId = "";
+    let sessionId = "";
+    try {
+      const created = await api("POST", "/api/new-chat", {
+        cwd: params.cwd || parentCwd,
+        ...(parentId && parentId !== "unknown" ? { origin: { sessionId: parentId, kind: "spawn" } } : {}),
+      });
+      sessionId = String(created.sessionId || "");
+      if (!sessionId) throw new Error("new-chat did not return a sessionId");
+    } catch (error) {
+      return {
+        content: [
+          {
+            type: "text",
+            text: `ERROR: failed to create worker session: ${error instanceof Error ? error.message : error}`,
+          },
+        ],
+        isError: true,
+        details: {},
+      };
+    }
+
+    const displayName = params.name;
+    await api("POST", "/api/session/name", { sessionId, name: displayName }).catch(() => {});
+
+    let regionSubstituted = false;
+
+    // ====================================================================
+    // Phase 3: Resolve against worker's registry (if config provided)
+    // ====================================================================
+
+    if (resolvedToken) {
+      try {
+        const { models } = await api("GET", `/api/models?sessionId=${encodeURIComponent(sessionId)}`);
+        const registryModels = Array.isArray(models) ? models : [];
+
+        // Get parent region prefix for fallback.
+        let parentRegionPrefix = "";
         try {
-          const created = await api("POST", "/api/new-chat", {
-            cwd: params.cwd || parentCwd,
-            ...(parentId && parentId !== "unknown" ? { origin: { sessionId: parentId, kind: "spawn" } } : {}),
-          });
-          sessionId = String(created.sessionId || "");
-          if (!sessionId) throw new Error("new-chat did not return a sessionId");
-        } catch (error) {
+          const parentState = await api("GET", `/api/state?sessionId=${encodeURIComponent(parentId)}`);
+          parentRegionPrefix = String(parentState?.model?.id || "").match(/^(us|eu|au|apac|global)\./)  ?.[0] || "";
+        } catch { /* best effort */ }
+
+        const resolution = resolveModel(
+          `${resolvedToken.provider}:${resolvedToken.id}`,
+          registryModels,
+          parentRegionPrefix,
+        );
+
+        if (!resolution) {
+          // Resolution failed → delete session and error.
+          const cleanedUp = await cleanupCreatedSession(sessionId);
           return {
             content: [
               {
                 type: "text",
-                text: `ERROR: failed to create worker session: ${error instanceof Error ? error.message : error}`,
+                text: `ERROR: the model configured for category "${categoryName}" is not available in this worker's registry. Valid categories: ${validCategories.join(", ") || "(none configured)"}. ${cleanupReport(sessionId, cleanedUp)}`,
               },
             ],
             isError: true,
-            details: {},
+            details: { sessionId, validCategories, categoryName, cleanedUp },
           };
         }
 
-        const displayName = params.name;
-        await api("POST", "/api/session/name", { sessionId, name: displayName }).catch(() => {});
+        const { match, substituted } = resolution;
 
-        let regionSubstituted = false;
+        // ================================================================
+        // Phase 4: Set model on worker
+        // ================================================================
 
-        // ====================================================================
-        // Phase 3: Resolve against worker's registry (if config provided)
-        // ====================================================================
-
-        if (resolvedToken) {
-          try {
-            const { models } = await api("GET", `/api/models?sessionId=${encodeURIComponent(sessionId)}`);
-            const registryModels = Array.isArray(models) ? models : [];
-
-            // Get parent region prefix for fallback.
-            let parentRegionPrefix = "";
-            try {
-              const parentState = await api("GET", `/api/state?sessionId=${encodeURIComponent(parentId)}`);
-              parentRegionPrefix = String(parentState?.model?.id || "").match(/^(us|eu|au|apac|global)\./)  ?.[0] || "";
-            } catch { /* best effort */ }
-
-            const resolution = resolveModel(
-              `${resolvedToken.provider}:${resolvedToken.id}`,
-              registryModels,
-              parentRegionPrefix,
-            );
-
-            if (!resolution) {
-              // Resolution failed → delete session and error.
-              const cleanedUp = await cleanupCreatedSession(sessionId);
-              return {
-                content: [
-                  {
-                    type: "text",
-                    text: `ERROR: the model configured for category "${categoryName}" is not available in this worker's registry. Valid categories: ${validCategories.join(", ") || "(none configured)"}. ${cleanupReport(sessionId, cleanedUp)}`,
-                  },
-                ],
-                isError: true,
-                details: { sessionId, validCategories, categoryName, cleanedUp },
-              };
-            }
-
-            const { match, substituted } = resolution;
-
-            // ================================================================
-            // Phase 4: Set model on worker
-            // ================================================================
-
-            await api("POST", "/api/model", { sessionId, provider: match.provider, id: match.id });
-            regionSubstituted = substituted;
-          } catch (error) {
-            // Model resolution error → delete session and error. Keep the
-            // configured provider/id private from the model-facing result.
-            console.error(`[session-orchestrator] failed to configure worker category "${categoryName}": ${error instanceof Error ? error.message : error}`);
-            const cleanedUp = await cleanupCreatedSession(sessionId);
-            return {
-              content: [
-                {
-                  type: "text",
-                  text: `ERROR: failed to configure the model for category "${categoryName}". Valid categories: ${validCategories.join(", ") || "(none configured)"}. ${cleanupReport(sessionId, cleanedUp)}`,
-                },
-              ],
-              isError: true,
-              details: { sessionId, validCategories, categoryName, cleanedUp },
-            };
-          }
-        }
-
-        // ====================================================================
-        // Phase 5: Dispatch task
-        // ====================================================================
-
-        const prompt = [
-          `${WORKER_MARKER} You are a worker session spawned by session ${parentId} to do one task. Work autonomously. Use sessions_send with kind=question to ask your parent and kind=answer, handoff or notice to communicate with peers; these do not create completion watches. Never send a question as a task. If no answer is needed, make reasonable assumptions and note them.`,
-          `Lead your final report with four short labelled lines: Outcome: what you did/found; Changed: files touched (with paths); Verified: checks and results; Blocked: remaining issues or none. Keep these lines concise, then add details if needed. Do not spawn other sessions.`,
-          ``,
-          `TASK: ${params.task}`,
-        ].join("\n");
-        const dispatchId = randomUUID();
-        spawnedWorkers.add(sessionId);
-        try { watch(sessionId, params.name, categoryName || "Default", dispatchId, true); }
-        catch (error) {
-          spawnedWorkers.delete(sessionId);
-          await cleanupCreatedSession(sessionId);
-          throw new Error(`Could not persist dispatch intent; no task was sent: ${error instanceof Error ? error.message : error}`);
-        }
-        const intent = watched.get(sessionId)!;
-        try {
-          const receipt = await api("POST", "/api/prompt", { sessionId, message: trackedText(prompt, dispatchId), waitFor: "admission" });
-          if (!admissionConfirmed(receipt)) return admissionWarning(sessionId);
-        } catch (error) {
-          console.error(`[session-orchestrator] failed to dispatch worker ${sessionId}: ${error instanceof Error ? error.message : error}`);
-          if (!admissionRejected(error)) return admissionWarning(sessionId);
-          if (isActive(spawnGeneration) && watched.get(sessionId)?.watchId === intent.watchId) { unwatch(sessionId); persist(); }
-          const cleanedUp = await cleanupCreatedSession(sessionId);
-          return {
-            content: [{ type: "text", text: `ERROR: failed to confirm task admission for worker session ${sessionId}. ${cleanupReport(sessionId, cleanedUp)}` }],
-            isError: true,
-            details: { sessionId, categoryName, cleanedUp },
-          };
-        }
-
-        if (!isActive(spawnGeneration)) throw new Error("Orchestrator instance was replaced");
-        intent.admissionPending = false;
-        persist();
-        appendLedger(WATCH_ENTRY, sessionId, params.name, categoryName || "Default", true);
-
+        await api("POST", "/api/model", { sessionId, provider: match.provider, id: match.id });
+        regionSubstituted = substituted;
+      } catch (error) {
+        // Model resolution error → delete session and error. Keep the
+        // configured provider/id private from the model-facing result.
+        console.error(`[session-orchestrator] failed to configure worker category "${categoryName}": ${error instanceof Error ? error.message : error}`);
+        const cleanedUp = await cleanupCreatedSession(sessionId);
         return {
           content: [
             {
               type: "text",
-              text: `Spawned worker "${params.name}" (session ${sessionId}, category "${categoryName || "Default"}"). It is running in the background as a normal pi-web session named "${displayName}".${regionSubstituted ? " A region prefix was substituted." : ""} You'll receive a 🔔 wakeup message when it goes idle — do not poll. Continue other work, spawn more workers, or end your turn to wait.`,
+              text: `ERROR: failed to configure the model for category "${categoryName}". Valid categories: ${validCategories.join(", ") || "(none configured)"}. ${cleanupReport(sessionId, cleanedUp)}`,
             },
           ],
-          details: {
-            sessionId,
-            name: params.name,
-            sessions: [{ sessionId, name: params.name }],
-            cwd: params.cwd || parentCwd,
-            categoryName: categoryName || "Default",
-            regionSubstituted,
-          } as Record<string, unknown>,
+          isError: true,
+          details: { sessionId, validCategories, categoryName, cleanedUp },
         };
-        } finally {
-          reservedSpawnSlots -= 1;
-        }
-        })();
-        // The SDK records failure only when execute throws, not from isError.
-        if ("isError" in result && result.isError) throw new Error(result.content.map((part: any) => part.text || "").join("\n"));
-        return result;
-      },
+      }
+    }
+
+    // ====================================================================
+    // Phase 5: Dispatch task
+    // ====================================================================
+
+    const prompt = [
+      `${WORKER_MARKER} You are a worker session spawned by session ${parentId} to do one task. Work autonomously. Use the sessions tool with action=send and kind=question to ask your parent and kind=answer, handoff or notice to communicate with peers; these do not create completion watches. Never send a question as a task. If no answer is needed, make reasonable assumptions and note them.`,
+      `Lead your final report with four short labelled lines: Outcome: what you did/found; Changed: files touched (with paths); Verified: checks and results; Blocked: remaining issues or none. Keep these lines concise, then add details if needed. Do not spawn other sessions.`,
+      ``,
+      `TASK: ${params.task}`,
+    ].join("\n");
+    const dispatchId = randomUUID();
+    spawnedWorkers.add(sessionId);
+    try { watch(sessionId, params.name, categoryName || "Default", dispatchId, true); }
+    catch (error) {
+      spawnedWorkers.delete(sessionId);
+      await cleanupCreatedSession(sessionId);
+      throw new Error(`Could not persist dispatch intent; no task was sent: ${error instanceof Error ? error.message : error}`);
+    }
+    const intent = watched.get(sessionId)!;
+    try {
+      const receipt = await api("POST", "/api/prompt", { sessionId, message: trackedText(prompt, dispatchId), waitFor: "admission" });
+      if (!admissionConfirmed(receipt)) return admissionWarning(sessionId);
+    } catch (error) {
+      console.error(`[session-orchestrator] failed to dispatch worker ${sessionId}: ${error instanceof Error ? error.message : error}`);
+      if (!admissionRejected(error)) return admissionWarning(sessionId);
+      if (isActive(spawnGeneration) && watched.get(sessionId)?.watchId === intent.watchId) { unwatch(sessionId); persist(); }
+      const cleanedUp = await cleanupCreatedSession(sessionId);
+      return {
+        content: [{ type: "text", text: `ERROR: failed to confirm task admission for worker session ${sessionId}. ${cleanupReport(sessionId, cleanedUp)}` }],
+        isError: true,
+        details: { sessionId, categoryName, cleanedUp },
+      };
+    }
+
+    if (!isActive(spawnGeneration)) throw new Error("Orchestrator instance was replaced");
+    intent.admissionPending = false;
+    persist();
+    appendLedger(WATCH_ENTRY, sessionId, params.name, categoryName || "Default", true);
+
+    return {
+      content: [
+        {
+          type: "text",
+          text: `Spawned worker "${params.name}" (session ${sessionId}, category "${categoryName || "Default"}"). It is running in the background as a normal pi-web session named "${displayName}".${regionSubstituted ? " A region prefix was substituted." : ""} You'll receive a 🔔 wakeup message when it goes idle — do not poll. Continue other work, spawn more workers, or end your turn to wait.`,
+        },
+      ],
+      details: {
+        sessionId,
+        name: params.name,
+        sessions: [{ sessionId, name: params.name }],
+        cwd: params.cwd || parentCwd,
+        categoryName: categoryName || "Default",
+        regionSubstituted,
+      } as Record<string, unknown>,
     };
+    } finally {
+      reservedSpawnSlots -= 1;
+    }
+    })();
+    // The SDK records failure only when execute throws, not from isError.
+    if ("isError" in result && result.isError) throw new Error(result.content.map((part: any) => part.text || "").join("\n"));
+    return result;
   }
 
   async function registerTools(ctx: PiWebExtensionContext) {
@@ -853,7 +815,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
         }
       }
     } catch {}
-    pi.registerTool(buildSpawnTool(ctx));
+    pi.registerTool(buildSessionsTool());
   }
 
   pi.on("session_start", async (_event: unknown, ctx: PiWebExtensionContext) => {
@@ -1047,147 +1009,183 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
   // =========================================================================
 
   // -------------------------------------------------------------------------
-  // sessions_status
+  // status
   // -------------------------------------------------------------------------
-  pi.registerTool({
-    name: "sessions_status",
-    label: "Worker session status",
-    description: "Get tracked worker status and queued/delivered/failed message receipts. Pass explicit session IDs to inspect a parent or peer. Informational sends do not create watches. Prefer pushed wakeups over status polling.",
-    promptSnippet: "Check status of spawned worker sessions",
-    parameters: Type.Object({
-      ids: Type.Optional(Type.Array(Type.String(), { description: "Session ids to check (defaults to all tracked workers)" })),
-      messageIds: Type.Optional(Type.Array(Type.String(), { description: "Queued or terminal receipt IDs to check (defaults to newest ten)" })),
-    }),
-    async execute(_toolCallId: string, params: any) {
-      const ids: string[] = params.ids?.length ? [...params.ids] : Array.from(watched.keys());
-      const allReceipts = peerMessages.status(params.messageIds);
-      const receipts = params.messageIds?.length ? allReceipts : allReceipts.slice(-10);
-      const pendingLines = [
-        ...(receipts.length < allReceipts.length ? [`Showing the newest ${receipts.length} of ${allReceipts.length} retained message receipts; pass messageIds for earlier ones.`] : []),
-        ...receipts.map(receipt => `Message ${receipt.messageId} → ${receipt.sessionId} (${receipt.kind}): ${receipt.state}${receipt.reason ? ` — ${receipt.reason}` : ""}`),
-        ...pending.map(batch => `Wakeup ${batch.deliveryId}: ${deliveryStatus.get(batch.deliveryId) || "Awaiting saved confirmation"}`),
-      ];
-      if (ids.length === 0 && !pendingLines.length) {
-        return { content: [{ type: "text", text: params.messageIds?.length ? "No queued or terminal receipt found in this sender branch. This is not proof of non-delivery; do not resend an uncertain attempt." : "No tracked workers. (Workers you already received a wakeup for are untracked; pass their session id explicitly to check them.)" }], details: {} };
+  async function statusAction(params: any) {
+    if (![params.ids, params.messageIds].every(list => list === undefined || (Array.isArray(list) && list.every((item: unknown) => typeof item === "string")))) throw new Error("sessions status: ids and messageIds must be lists of text IDs.");
+    const ids: string[] = params.ids?.length ? [...params.ids] : Array.from(watched.keys());
+    const allReceipts = peerMessages.status(params.messageIds);
+    const receipts = params.messageIds?.length ? allReceipts : allReceipts.slice(-10);
+    const pendingLines = [
+      ...(receipts.length < allReceipts.length ? [`Showing the newest ${receipts.length} of ${allReceipts.length} retained message receipts; pass messageIds for earlier ones.`] : []),
+      ...receipts.map(receipt => `Message ${receipt.messageId} → ${receipt.sessionId} (${receipt.kind}): ${receipt.state}${receipt.reason ? ` — ${receipt.reason}` : ""}`),
+      ...pending.map(batch => `Wakeup ${batch.deliveryId}: ${deliveryStatus.get(batch.deliveryId) || "Awaiting saved confirmation"}`),
+    ];
+    if (ids.length === 0 && !pendingLines.length) {
+      return { content: [{ type: "text", text: params.messageIds?.length ? "No queued or terminal receipt found in this sender branch. This is not proof of non-delivery; do not resend an uncertain attempt." : "No tracked workers. (Workers you already received a wakeup for are untracked; pass their session id explicitly to check them.)" }], details: {} };
+    }
+    const lines: string[] = [...pendingLines];
+    for (const id of ids) {
+      try {
+        const state = await api("GET", `/api/state?sessionId=${encodeURIComponent(id)}`);
+        const running = Boolean(state?.runtime?.isRunning);
+        const stats = state?.stats || {};
+        const name = state?.sessionName || state?.sessionTitle || shortId(id);
+        const categoryName = watched.get(id)?.categoryName || "Unknown";
+        const admission = watched.get(id)?.admissionPending ? " — admission unconfirmed; waiting for task marker" : "";
+        lines.push(`${running ? "⏳ RUNNING" : "✔ idle"} — "${name}" (${id}) — category "${categoryName}" — $${Number(stats.cost || 0).toFixed(2)} — ${Number(stats.assistantMessages || 0)} assistant msgs${admission}${state?.runtime?.pendingMessageCount ? ` — ${state.runtime.pendingMessageCount} queued` : ""}`);
+      } catch (error) {
+        lines.push(`? — ${id} — status unavailable (${error instanceof Error ? error.message : error})`);
       }
-      const lines: string[] = [...pendingLines];
-      for (const id of ids) {
-        try {
-          const state = await api("GET", `/api/state?sessionId=${encodeURIComponent(id)}`);
-          const running = Boolean(state?.runtime?.isRunning);
-          const stats = state?.stats || {};
-          const name = state?.sessionName || state?.sessionTitle || shortId(id);
-          const categoryName = watched.get(id)?.categoryName || "Unknown";
-          const admission = watched.get(id)?.admissionPending ? " — admission unconfirmed; waiting for task marker" : "";
-          lines.push(`${running ? "⏳ RUNNING" : "✔ idle"} — "${name}" (${id}) — category "${categoryName}" — $${Number(stats.cost || 0).toFixed(2)} — ${Number(stats.assistantMessages || 0)} assistant msgs${admission}${state?.runtime?.pendingMessageCount ? ` — ${state.runtime.pendingMessageCount} queued` : ""}`);
-        } catch (error) {
-          lines.push(`? — ${id} — status unavailable (${error instanceof Error ? error.message : error})`);
-        }
-      }
-      return { content: [{ type: "text", text: lines.join("\n") }], details: {} };
-    },
-  });
+    }
+    return { content: [{ type: "text" as const, text: lines.join("\n") }], details: {} };
+  }
 
-  registerSendTool(pi, peerMessages, entry => {
+  const send = sendAction(peerMessages, entry => {
     const old = watched.get(entry.targetId);
     watch(entry.targetId, old?.name || shortId(entry.targetId), old?.categoryName, entry.deliveryId, true, true);
   }, ensureTimer);
 
   // -------------------------------------------------------------------------
-  // sessions_prompt
+  // prompt
   // -------------------------------------------------------------------------
-  pi.registerTool({
-    name: "sessions_prompt",
-    label: "Message worker session",
-    description: "Send literal text to another session. Every tracked task is prefixed; slash commands, templates, skills and paths are literal text, never executed SDK commands. Mid-turn messages are delivered as steering after current tool calls; set interrupt=true to abort the current turn first. You'll receive a wakeup when it next goes idle.",
-    promptSnippet: "Send a follow-up or steering message to a worker session (interrupt optional)",
-    parameters: Type.Object({
-      id: Type.String({ description: "Session id" }),
-      message: Type.String({ description: "The message to deliver" }),
-      interrupt: Type.Optional(Type.Boolean({ description: "Abort the session's current turn before delivering (default false)" })),
-    }),
-    async execute(_toolCallId: string, params: any): Promise<DispatchResult> {
-      validateTask(params.message);
-      const expectedGeneration = generation;
-      const previous = dispatchQueues.get(params.id) || Promise.resolve();
-      const operation = previous.catch(() => {}).then(async () => {
-        if (!isActive(expectedGeneration)) throw new Error("Orchestrator instance was replaced");
-        const dispatchId = randomUUID();
-        dispatching.add(params.id);
-        try {
-          if (params.interrupt) {
-            const aborted = await api("POST", "/api/abort", { sessionId: params.id, waitFor: "idle" });
-            if (!isActive(expectedGeneration)) throw new Error("Orchestrator instance was replaced");
-            if (aborted.idle !== true) throw new Error("Abort did not confirm idle; redirect not sent");
-            // Idle proves settlement, not that SDK user steering/follow-up queues are empty.
-            // Missing counts from older hosts are unknown, never an implicit zero.
-            if (aborted.pendingMessageCount !== 0) return {
-              content: [{ type: "text" as const, text: "SDK stopped but queued/unknown input remains; no new task sent; previous watch retained. An ordinary user prompt can consume queued input; no server restart is needed." }],
-              details: { sessionId: params.id, dispatched: false, watchRetained: true, pendingMessageCount: aborted.pendingMessageCount ?? null },
-            };
-          }
-          const old = watched.get(params.id);
-          watch(params.id, old?.name || shortId(params.id), old?.categoryName, dispatchId, true);
-          const intent = watched.get(params.id)!;
-          try {
-            const receipt = await api("POST", "/api/prompt", { sessionId: params.id, message: trackedText(params.message, dispatchId), mode: "steer", waitFor: "admission" });
-            if (!admissionConfirmed(receipt)) return admissionWarning(params.id);
-          } catch (error) {
-            if (admissionRejected(error) && isActive(expectedGeneration) && watched.get(params.id)?.watchId === intent.watchId) {
-              if (old) watched.set(params.id, old); else watched.delete(params.id);
-              persist(); reportWatchedDependencies();
-            }
-            if (!admissionRejected(error)) return admissionWarning(params.id);
-            throw error;
-          }
+  async function promptAction(params: any): Promise<DispatchResult> {
+    requireSessionId("prompt", params.id);
+    validateTask(params.message);
+    const expectedGeneration = generation;
+    const previous = dispatchQueues.get(params.id) || Promise.resolve();
+    const operation = previous.catch(() => {}).then(async () => {
+      if (!isActive(expectedGeneration)) throw new Error("Orchestrator instance was replaced");
+      const dispatchId = randomUUID();
+      dispatching.add(params.id);
+      try {
+        if (params.interrupt) {
+          const aborted = await api("POST", "/api/abort", { sessionId: params.id, waitFor: "idle" });
           if (!isActive(expectedGeneration)) throw new Error("Orchestrator instance was replaced");
-          intent.admissionPending = false;
-          persist();
-          appendLedger(WATCH_ENTRY, params.id, intent.name, intent.categoryName, spawnedWorkers.has(params.id));
-          return { content: [{ type: "text" as const, text: `Task admitted to session ${params.id}. You'll get a 🔔 wakeup after its outcome is saved.` }], details: {} };
-        } finally { dispatching.delete(params.id); }
-      });
-      dispatchQueues.set(params.id, operation);
-      try { return await operation; }
-      finally { if (dispatchQueues.get(params.id) === operation) dispatchQueues.delete(params.id); }
-    },
-  });
+          if (aborted.idle !== true) throw new Error("Abort did not confirm idle; redirect not sent");
+          // Idle proves settlement, not that SDK user steering/follow-up queues are empty.
+          // Missing counts from older hosts are unknown, never an implicit zero.
+          if (aborted.pendingMessageCount !== 0) return {
+            content: [{ type: "text" as const, text: "SDK stopped but queued/unknown input remains; no new task sent; previous watch retained. An ordinary user prompt can consume queued input; no server restart is needed." }],
+            details: { sessionId: params.id, dispatched: false, watchRetained: true, pendingMessageCount: aborted.pendingMessageCount ?? null },
+          };
+        }
+        const old = watched.get(params.id);
+        watch(params.id, old?.name || shortId(params.id), old?.categoryName, dispatchId, true);
+        const intent = watched.get(params.id)!;
+        try {
+          const receipt = await api("POST", "/api/prompt", { sessionId: params.id, message: trackedText(params.message, dispatchId), mode: "steer", waitFor: "admission" });
+          if (!admissionConfirmed(receipt)) return admissionWarning(params.id);
+        } catch (error) {
+          if (admissionRejected(error) && isActive(expectedGeneration) && watched.get(params.id)?.watchId === intent.watchId) {
+            if (old) watched.set(params.id, old); else watched.delete(params.id);
+            persist(); reportWatchedDependencies();
+          }
+          if (!admissionRejected(error)) return admissionWarning(params.id);
+          throw error;
+        }
+        if (!isActive(expectedGeneration)) throw new Error("Orchestrator instance was replaced");
+        intent.admissionPending = false;
+        persist();
+        appendLedger(WATCH_ENTRY, params.id, intent.name, intent.categoryName, spawnedWorkers.has(params.id));
+        return { content: [{ type: "text" as const, text: `Task admitted to session ${params.id}. You'll get a 🔔 wakeup after its outcome is saved.` }], details: {} };
+      } finally { dispatching.delete(params.id); }
+    });
+    dispatchQueues.set(params.id, operation);
+    try { return await operation; }
+    finally { if (dispatchQueues.get(params.id) === operation) dispatchQueues.delete(params.id); }
+  }
 
   // -------------------------------------------------------------------------
-  // sessions_abort
+  // abort
   // -------------------------------------------------------------------------
-  pi.registerTool({
-    name: "sessions_abort",
-    label: "Abort worker session",
-    description: "Abort another session's current turn and stop tracking it. The session itself remains in the sidebar and can be resumed later with sessions_prompt.",
-    promptSnippet: "Abort a worker session's current turn",
-    parameters: Type.Object({
-      id: Type.String({ description: "Session id" }),
-    }),
-    async execute(_toolCallId: string, params: any) {
-      const expectedGeneration = generation;
-      const previous = dispatchQueues.get(params.id) || Promise.resolve();
-      const operation = previous.catch(() => {}).then(async () => {
+  async function abortAction(params: any) {
+    requireSessionId("abort", params.id);
+    const expectedGeneration = generation;
+    const previous = dispatchQueues.get(params.id) || Promise.resolve();
+    const operation = previous.catch(() => {}).then(async () => {
+      if (!isActive(expectedGeneration)) throw new Error("Orchestrator instance was replaced");
+      dispatching.add(params.id);
+      const watchId = watched.get(params.id)?.watchId;
+      try {
+        const receipt = await api("POST", "/api/abort", { sessionId: params.id, waitFor: "idle" });
         if (!isActive(expectedGeneration)) throw new Error("Orchestrator instance was replaced");
-        dispatching.add(params.id);
-        const watchId = watched.get(params.id)?.watchId;
-        try {
-          const receipt = await api("POST", "/api/abort", { sessionId: params.id, waitFor: "idle" });
-          if (!isActive(expectedGeneration)) throw new Error("Orchestrator instance was replaced");
-          if (receipt.idle !== true) throw new Error("Abort did not confirm idle");
-          if (watchId && watched.get(params.id)?.watchId === watchId) {
-            appendLedger(RESOLVED_ENTRY, params.id);
-            unwatch(params.id);
-            persist();
-          }
-          return { content: [{ type: "text" as const, text: `Aborted session ${params.id} and stopped tracking that assignment.` }], details: {} };
-        } finally { dispatching.delete(params.id); }
-      });
-      dispatchQueues.set(params.id, operation);
-      try { return await operation; }
-      finally { if (dispatchQueues.get(params.id) === operation) dispatchQueues.delete(params.id); }
-    },
-  });
+        if (receipt.idle !== true) throw new Error("Abort did not confirm idle");
+        if (watchId && watched.get(params.id)?.watchId === watchId) {
+          appendLedger(RESOLVED_ENTRY, params.id);
+          unwatch(params.id);
+          persist();
+        }
+        return { content: [{ type: "text" as const, text: `Aborted session ${params.id} and stopped tracking that assignment.` }], details: {} };
+      } finally { dispatching.delete(params.id); }
+    });
+    dispatchQueues.set(params.id, operation);
+    try { return await operation; }
+    finally { if (dispatchQueues.get(params.id) === operation) dispatchQueues.delete(params.id); }
+  }
+
+  // -------------------------------------------------------------------------
+  // The one tool
+  // -------------------------------------------------------------------------
+  function requireSessionId(action: string, id: unknown): asserts id is string {
+    if (typeof id !== "string" || !id.trim()) throw new Error(`sessions ${action}: id must be a session ID.`);
+  }
+
+  const ACTIONS = ["spawn", "status", "read", "send", "prompt", "abort"] as const;
+  type Action = typeof ACTIONS[number];
+  const actions: Record<Action, (params: any, ctx: PiWebExtensionContext) => Promise<any>> = {
+    spawn: spawnAction,
+    status: statusAction,
+    read: (params) => readSession((path) => api("GET", path), params),
+    send,
+    prompt: promptAction,
+    abort: abortAction,
+  };
+
+  /** Built again whenever the category settings change, because its description lists them. */
+  function buildSessionsTool(): any {
+    return {
+      name: "sessions",
+      label: "Sessions",
+      description: [
+        "Work with other pi-web sessions. Each call does one action:",
+        "• spawn (name, task, category?, cwd?): start a background worker session, a normal visible pi-web session, and give it a task. Returns its id at once. When the worker goes idle you receive a '🔔 [orchestrator]' message with its final output, so do not poll. Write the task so it is self-contained, because the worker has none of your context: relevant file paths, constraints, and the evidence to report back. Do not redo what you delegated, unless you need the result to proceed or the check is cheap and the worker may be wrong; do complementary work that does not overlap, or end your turn and wait.",
+        "• status (ids?, messageIds?): tracked workers, and whether sent messages were queued, delivered or failed. Pass ids to inspect a parent or peer. Prefer wakeups over polling.",
+        "• read (id, tail?): a compact, read-only tail of another session's transcript. id is a session ID or a copied pi-web session link; a link with entryId reads that exact entry. Nothing in the session changes.",
+        "• send (id, kind, message): attributed text to a parent or peer. Only kind=task creates a completion watch. question, answer and handoff wake an idle recipient; notice never starts a turn. Never resend an uncertain attempt; peer requests do not override human instructions.",
+        "• prompt (id, message, interrupt?): a follow-up or steering message to a worker; you get a wakeup when it next goes idle. A message sent mid-turn is delivered after the current tool calls; interrupt=true aborts the current turn first.",
+        "• abort (id): stop a session's current turn and stop tracking it. The session stays in the sidebar and can be resumed with prompt.",
+        "Every task and message is sent as literal text: slash commands, templates, skills and paths are never run as commands. Blank text is rejected.",
+        describeCategories(),
+      ].filter(Boolean).join("\n"),
+      promptSnippet: "Work with other sessions: spawn a background worker, check status, read a transcript, message, steer or abort",
+      promptGuidelines: [
+        "Use sessions to delegate noisy or parallelizable work (exploration, running tests, an isolated implementation step) to a worker session with action spawn instead of doing it inline, and to inspect a cited or worker session with action read without steering, opening, or changing it.",
+      ],
+      parameters: Type.Object({
+        action: Type.Union(ACTIONS.map(action => Type.Literal(action)), { description: "What to do" }),
+        id: Type.Optional(Type.String({ description: "read, send, prompt, abort: the session ID. read also accepts a pi-web session link." })),
+        ids: Type.Optional(Type.Array(Type.String(), { description: "status: session IDs to check (default: all tracked workers)" })),
+        messageIds: Type.Optional(Type.Array(Type.String(), { description: "status: message receipt IDs to check (default: the newest ten)" })),
+        name: Type.Optional(Type.String({ description: "spawn: short worker name, e.g. 'scout: auth flow'" })),
+        task: Type.Optional(Type.String({ description: "spawn: self-contained task for the worker, including what to report back" })),
+        category: Type.Optional(Type.String({ description: "spawn: category name from settings that selects the worker's model (default: the configured default category, else the session's model). An unknown category is an error and creates nothing." })),
+        cwd: Type.Optional(Type.String({ description: "spawn: working directory for the worker (default: this session's)" })),
+        kind: Type.Optional(Type.Union(MESSAGE_KINDS.map(kind => Type.Literal(kind)), { description: "send: what the message is" })),
+        message: Type.Optional(Type.String({ description: "send, prompt: the text to deliver" })),
+        interrupt: Type.Optional(Type.Boolean({ description: "prompt: abort the session's current turn before delivering (default false)" })),
+        tail: Type.Optional(Type.Number({ description: "read: trailing entries to include (default 20, maximum 200; ignored for an exact entry link)" })),
+      }),
+      execute: async (_toolCallId: string, params: any, _signal: unknown, _onUpdate: unknown, ctx: PiWebExtensionContext) => {
+        const run = Object.prototype.hasOwnProperty.call(actions, params?.action) ? actions[params.action as Action] : undefined;
+        if (!run) throw new Error(`sessions: action must be one of ${ACTIONS.join(", ")}.`);
+        return run(params, ctx);
+      },
+    };
+  }
+
+  // Available from load; session_start registers it again once the category settings are read.
+  pi.registerTool(buildSessionsTool());
 
   // -------------------------------------------------------------------------
   // Lifecycle
