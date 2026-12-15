@@ -43,7 +43,7 @@ import type {
 } from "./dto.js";
 import { PiSessionFactory, piSessionDirectory, type LocalSessionFactory, type LocalSessionInfo } from "./piFactory.js";
 export type { LocalSessionFactory, LocalSessionFactoryInput } from "./piFactory.js";
-import { branchMessages, sessionsReadTail, truncateSessionText, type SessionReadResult, type SessionReadText } from "./referenceTools.js";
+import { branchMessages, clampReadTail, truncateSessionText, type SessionReadResult, type SessionReadText } from "./sessionRead.js";
 import { agentMessage, type AgentMessageInput } from "./agentMessages.js";
 import {
   conversationTreeForSession,
@@ -234,7 +234,7 @@ function textReference(entry: unknown, compact: boolean): SessionReadText | unde
 }
 
 function boundReferenceText(entries: SessionReadText[], tail: number) {
-  const tailEntries = entries.slice(-sessionsReadTail(tail));
+  const tailEntries = entries.slice(-clampReadTail(tail));
   let remaining = MAX_SESSION_READ_TEXT;
   let truncated = entries.length > tailEntries.length;
   const selected: SessionReadText[] = [];

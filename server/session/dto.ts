@@ -262,7 +262,7 @@ export interface SessionService {
   notices(sessionId: string): Promise<import("./notices.js").SessionNoticeDto[]>;
   dismissNotice(sessionId: string, noticeId: string): Promise<{ sessionId: string; dismissed: boolean }>;
   /** Read bounded saved text without opening or mutating a session runtime. */
-  readSession(reference: import("../shared/sessionReference.js").SessionReference, tail: number): Promise<import("./referenceTools.js").SessionReadResult>;
+  readSession(reference: import("../shared/sessionReference.js").SessionReference, tail: number): Promise<import("./sessionRead.js").SessionReadResult>;
   commands(sessionId: string): Promise<SlashCommandDto[]>;
   models(sessionId: string): Promise<ModelsResultDto>;
   setModel(sessionId: string, provider: string, id: string, thinkingLevel?: string): Promise<BaseSessionStateDto>;

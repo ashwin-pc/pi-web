@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formatSessionRead, parseSessionTarget, readSession, readTail, sessionReferencePath } from "../examples/pi-web-extensions/session-orchestrator/read.js";
-import { parseSessionReference, sessionReferenceHref } from "../server/shared/sessionReference.js";
+import { maxReferenceTail, parseReferenceTail, parseSessionReference, sessionReferenceHref } from "../server/shared/sessionReference.js";
 
 function text(result: { content: Array<{ type: string; text?: string }> }) {
   return result.content.find((part) => part.type === "text")?.text || "";
@@ -66,6 +66,10 @@ describe("the sessions tool's read action", () => {
       const core = parseSessionReference(input) ?? (/^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/.test(input.trim()) ? { sessionId: input.trim() } : undefined);
       expect(parseSessionTarget(input), input).toEqual(core);
     }
+    // The tails the extension asks for are tails pi-web accepts.
+    for (const asked of [undefined, 0, 1, 7.9, 200, 999]) expect(parseReferenceTail(String(readTail(asked)))).toBe(readTail(asked));
+    expect(["0", "201", "1.5", "-1", "020", "", "many", undefined, null, 5].map(parseReferenceTail)).toEqual(Array(10).fill(undefined));
+    expect(["1", "20", "200"].map(parseReferenceTail)).toEqual([1, 20, maxReferenceTail]);
     expect(sessionReferencePath({ sessionId: "a:b", entryId: "c.d" }, 20)).toBe("/api/session/reference?sessionId=a%3Ab&entryId=c.d");
     expect(sessionReferenceHref({ sessionId: "a:b", entryId: "c.d" })).toBe("/?sessionId=a%3Ab&entryId=c.d");
   });

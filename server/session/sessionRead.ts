@@ -1,6 +1,6 @@
 import { entryMessage, simplifyMessage } from "./projection.js";
 import type { MessageDto } from "./dto.js";
-import type { SessionReference } from "../shared/sessionReference.js";
+import { maxReferenceTail, type SessionReference } from "../shared/sessionReference.js";
 
 /** Branch image indices cannot address compacted /api/messages images. Omit
  * structured image blocks wherever SDK/extension JSON nests them, not just in
@@ -34,13 +34,12 @@ export type SessionReadResult = {
   entries: SessionReadText[];
   truncated: boolean;
 };
-export type ReadSession = (reference: SessionReference, tail: number) => Promise<SessionReadResult>;
-
 export function truncateSessionText(value: string, limit: number) {
   return value.length <= limit ? { text: value, truncated: false } : { text: `${value.slice(0, Math.max(0, limit - 1))}…`, truncated: true };
 }
 
-export function sessionsReadTail(value: number | undefined) {
+/** Entries to read: 20 unless asked, never fewer than 1 or more than `maxReferenceTail`. */
+export function clampReadTail(value: number | undefined) {
   if (value === undefined || !Number.isFinite(value) || value === 0) return 20;
-  return Math.max(1, Math.min(200, Math.floor(value)));
+  return Math.max(1, Math.min(maxReferenceTail, Math.floor(value)));
 }
