@@ -32,6 +32,21 @@ export default function (pi: ExtensionAPI) {
 
 Put that in `.pi/extensions/example.ts` or `~/.pi/agent/extensions/example.ts`.
 
+### What `ctx.ui.notify()` does in pi-web
+
+In terminal pi a notification is a line that scrolls away. In pi-web it becomes a **notice**: a row in the transcript that stays until someone dismisses it.
+
+| | Behavior |
+| --- | --- |
+| Where it appears | After the last message the transcript shows at the moment `notify()` is called. Every browser that has the session open draws it in the same place, and it is still there after a reload. |
+| Levels | `"info"` (default), `"warning"` and `"error"` set the row's style. A web address in the text becomes a link. |
+| Removing it | Each notice has a dismiss control. Dismissing it removes it in every browser. An extension cannot remove a notice, and cannot mark one as temporary. |
+| Repeats | Saying the same text at the same level again, with no new message and no other notice in between, keeps the one notice that is already there. |
+| How long it lasts | Notices are kept in memory with the loaded session, the newest 100 per session, each up to 8,000 characters. They are not written to the session file: unloading the session or restarting the server drops them. |
+| Extension commands | When a person runs an extension's slash command, pi-web also keeps the command line as a row above the notices the command produces. |
+
+Because a notice stays, call `notify()` for things the person should read: the answer to a command, a problem, a link to follow. Do not call it for progress or for a message on every turn. The example above notifies on every `session_start`, which is fine for a demonstration; a real extension that did so would leave a row each time a session starts. For ongoing state, a pi-web extension can use the [Footer API](#footer-api) instead.
+
 ## pi-web extension
 
 A pi-web extension looks the same, but imports `PiWebExtensionAPI` and lives in a pi-web-only extension directory:
@@ -49,6 +64,26 @@ export default function (pi: PiWebExtensionAPI) {
 Put that in `.pi/web/extensions/example.ts` or `~/.pi/web/extensions/example.ts`.
 
 `PiWebExtensionAPI` mirrors pi's `ExtensionAPI`, but the handler context has `ctx.ui.web` for browser-only APIs.
+
+The same holds for tools. `pi.registerTool()` on `PiWebExtensionAPI` takes a `PiWebToolDefinition`: pi's `ToolDefinition` whose `execute()` receives a `PiWebExtensionToolContext`, which is pi's `ExtensionToolContext` with pi-web's `ui` (including `ctx.ui.web`). Leave `ctx` unannotated and `registerTool` infers it, or annotate it with that type. Annotating it as `PiWebExtensionContext` also compiles, but hides the members only a tool's context has.
+
+```ts
+import type { PiWebExtensionAPI, PiWebExtensionToolContext } from "@ashwin-pc/pi-web/extensions";
+import { Type } from "typebox";
+
+export default function (pi: PiWebExtensionAPI) {
+  pi.registerTool({
+    name: "show_note",
+    label: "Show note",
+    description: "Show a note in the footer",
+    parameters: Type.Object({ text: Type.String() }),
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx: PiWebExtensionToolContext) {
+      ctx.ui.web.setFooter("note", params.text);
+      return { content: [{ type: "text", text: "Shown." }], details: {} };
+    },
+  });
+}
+```
 
 ## pi-web extension locations
 

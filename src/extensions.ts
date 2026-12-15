@@ -9,6 +9,7 @@ import type {
   ExtensionAPI,
   ExtensionCommandContext,
   ExtensionContext,
+  ExtensionToolContext,
   ExtensionUIContext,
   InputEvent,
   InputEventResult,
@@ -23,6 +24,7 @@ import type {
   SessionTreeEvent,
   ToolCallEvent,
   ToolCallEventResult,
+  ToolDefinition,
   ToolResultEvent,
   TurnEndEvent,
   TurnStartEvent,
@@ -412,6 +414,21 @@ export interface PiWebExtensionCommandContext extends ExtensionCommandContext {
   ui: PiWebExtensionUIContext;
 }
 
+/** What a tool's `execute()` receives in pi-web: Pi's tool context with pi-web's UI. */
+export interface PiWebExtensionToolContext extends ExtensionToolContext {
+  ui: PiWebExtensionUIContext;
+}
+
+type PiWebToolSchema = ToolDefinition["parameters"];
+type PiWebToolExecuteArgs<Definition extends { execute(...args: any[]): unknown }> =
+  Parameters<Definition["execute"]> extends [...infer Rest, ExtensionToolContext] ? [...Rest, ctx: PiWebExtensionToolContext] : never;
+
+/** Pi's tool definition, with `execute()` typed for the context pi-web passes. */
+export type PiWebToolDefinition<TParams extends PiWebToolSchema = PiWebToolSchema, TDetails = unknown, TState = any> =
+  Omit<ToolDefinition<TParams, TDetails, TState>, "execute"> & {
+    execute(...args: PiWebToolExecuteArgs<ToolDefinition<TParams, TDetails, TState>>): ReturnType<ToolDefinition<TParams, TDetails, TState>["execute"]>;
+  };
+
 type PiWebExtensionHandler<E, R = undefined> = (event: E, ctx: PiWebExtensionContext) => Promise<R | void> | R | void;
 
 type ContextEventResult = { messages?: unknown[] };
@@ -459,7 +476,8 @@ type PiWebCommandOptions = Omit<RegisteredCommand, "name" | "sourceInfo" | "hand
   handler: (args: string, ctx: PiWebExtensionCommandContext) => Promise<void> | void;
 };
 
-export type PiWebExtensionAPI = Omit<ExtensionAPI, "on" | "registerCommand"> & {
+export type PiWebExtensionAPI = Omit<ExtensionAPI, "on" | "registerCommand" | "registerTool"> & {
   on<K extends keyof PiWebEventMap>(event: K, handler: PiWebExtensionHandler<PiWebEventMap[K][0], PiWebEventMap[K][1]>): void;
   registerCommand(name: string, options: PiWebCommandOptions): void;
+  registerTool<TParams extends PiWebToolSchema = PiWebToolSchema, TDetails = unknown, TState = any>(tool: PiWebToolDefinition<TParams, TDetails, TState>): void;
 };

@@ -210,6 +210,20 @@ function messageProjectionContext(targetSession: PiWebSession) {
   return { toolCallArgs, refs: messageEntryRefs(targetSession) };
 }
 
+/**
+ * The entry of the last message the transcript shows, without projecting the transcript.
+ * `undefined` when nothing is shown yet.
+ */
+export function lastTranscriptEntryId(targetSession: PiWebSession): string | undefined {
+  const refs = messageEntryRefs(targetSession);
+  const messages = targetSession.messages;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const entryId = refs[index]?.entryId;
+    if (entryId && isVisibleTranscriptMessage(messages[index])) return entryId;
+  }
+  return undefined;
+}
+
 export function projectMessages(targetSession: PiWebSession): MessageDto[] {
   const { toolCallArgs, refs } = messageProjectionContext(targetSession);
   return targetSession.messages.flatMap((message, index) => {
@@ -526,11 +540,6 @@ export function liveSessionTitle(targetSession: PiWebSession) {
 }
 
 export function sessionStats(targetSession: PiWebSession): SessionStatsDto {
-  let input = 0;
-  let output = 0;
-  let cacheRead = 0;
-  let cacheWrite = 0;
-  let cost = 0;
   let userMessages = 0;
   let assistantMessages = 0;
   let toolResults = 0;
@@ -544,19 +553,13 @@ export function sessionStats(targetSession: PiWebSession): SessionStatsDto {
     if (!message || typeof message !== "object") continue;
     if (message.role === "user") userMessages++;
     if (message.role === "toolResult") toolResults++;
-    if (message.role !== "assistant") continue;
-    assistantMessages++;
-    const usage = message.usage || {};
-    input += finiteNumber(usage.input);
-    output += finiteNumber(usage.output);
-    cacheRead += finiteNumber(usage.cacheRead);
-    cacheWrite += finiteNumber(usage.cacheWrite);
-    const usageCost = usage.cost || {};
-    const totalCost = finiteNumber(usageCost.total);
-    cost += totalCost || finiteNumber(usageCost.input) + finiteNumber(usageCost.output) + finiteNumber(usageCost.cacheRead) + finiteNumber(usageCost.cacheWrite);
+    if (message.role === "assistant") assistantMessages++;
   }
 
-  const contextUsage = targetSession.getContextUsage?.() || undefined;
+  // Spend is the harness's figure and only that. It also covers usage outside
+  // assistant messages (compaction, cache warming, tools, extensions) and
+  // branches left behind, none of which a sum over this branch would find.
+  const spent = targetSession.getSessionStats();
   return {
     userMessages,
     assistantMessages,
@@ -564,15 +567,9 @@ export function sessionStats(targetSession: PiWebSession): SessionStatsDto {
     totalMessages: entries.length,
     // messages excludes branch metadata such as model/thinking-level changes.
     conversationMessages: targetSession.messages.length,
-    tokens: {
-      input,
-      output,
-      cacheRead,
-      cacheWrite,
-      total: input + output + cacheRead + cacheWrite,
-    },
-    cost,
-    contextUsage,
+    tokens: { ...spent.tokens },
+    cost: spent.cost,
+    contextUsage: targetSession.getContextUsage?.() || undefined,
   };
 }
 

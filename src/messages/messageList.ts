@@ -17,6 +17,9 @@ import type { QuoteRepliesController } from "../quotes/quoteReplies.js";
 import type { PiWebPanelEvent } from "../extensions.js";
 import type { RuntimeErrorPresentation } from "../tools/toolCards.js";
 import { createArtifactOwnerRegistry, placeNodes, planRetention, recordOwner, textBlockOwner } from "./artifactOwnerRetention.js";
+import { copyTextToClipboard } from "../app/clipboard.js";
+import { parseNotices, placeNotices, type SessionNotice } from "./notices.js";
+import { createNoticeView } from "./noticeView.js";
 
 export type AddToolHistoryCard = (toolName: string, isError: boolean, result: unknown, args?: Record<string, unknown>) => void;
 export type AddPendingToolCard = (toolCallId: string | undefined, toolName: string, args: Record<string, unknown>, startedAt?: string | number | Date) => void;
@@ -73,6 +76,9 @@ export type MessageList = {
     updateEmptyCwdChooser?: () => void;
     onTranscriptRuntimeState?: (state: TranscriptRuntimeState) => void;
   }) => Promise<void>;
+  /** Show what an extension said outside the conversation. Safe to call again for the same notice. */
+  addNotice: (notice: SessionNotice, sessionId: string) => void;
+  removeNotice: (noticeId: string, sessionId: string) => void;
   resetStreamingAssistant: () => void;
   invalidateRefreshes: () => void;
   reconcileActivity: () => void;
@@ -549,33 +555,6 @@ export function createMessageList(options: {
     closeActionMenu();
   }, true);
   window.addEventListener("resize", closeActionMenu);
-
-  async function copyTextToClipboard(text: string) {
-    if (navigator.clipboard?.writeText) {
-      try {
-        await navigator.clipboard.writeText(text);
-        return;
-      } catch {
-        // Fall through to the textarea-based fallback.
-      }
-    }
-
-    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-    const textarea = document.createElement("textarea");
-    textarea.value = text;
-    textarea.setAttribute("readonly", "true");
-    textarea.style.position = "fixed";
-    textarea.style.left = "-9999px";
-    textarea.style.top = "0";
-    try {
-      document.body.append(textarea);
-      textarea.select();
-      if (!document.execCommand("copy")) throw new Error("Clipboard unavailable");
-    } finally {
-      textarea.remove();
-      if (previousFocus?.isConnected) try { previousFocus.focus({ preventScroll: true }); } catch { previousFocus.focus(); }
-    }
-  }
 
   function copyCitation(reference: SessionCitation) {
     if (!citationHref) return Promise.reject(new Error("Citation copying is unavailable"));
@@ -1065,6 +1044,14 @@ export function createMessageList(options: {
     setJumpButtonVisible(false);
   }
 
+  const noticeView = createNoticeView({
+    messagesEl,
+    headers: apiHeaders,
+    currentSessionId: getSessionId,
+    onAppended: () => { activity.schedule(); scrollToBottom(); },
+    onError: (message) => addMessage("system", message, "error"),
+  });
+
   function checkpoint() {
     invalidatePendingRefreshes();
     const nodes = Array.from(messagesEl.childNodes);
@@ -1344,6 +1331,7 @@ export function createMessageList(options: {
   }) {
     const refreshId = ++refreshSerial;
     const mutationAtStart = mutationSerial;
+    const noticesAtStart = noticeView.clock();
     const query = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : "";
     const res = await fetch(`/api/messages${query}`, { headers: headers() });
     if (!res.ok) throw new Error(await res.text());
@@ -1372,7 +1360,23 @@ export function createMessageList(options: {
       for (const message of allMessages) {
         if (message.role === "toolResult" && message.toolCallId) completedToolResults.set(message.toolCallId, message);
       }
+      const notices = noticeView.reconcile(sessionId, parseNotices(data.notices), noticesAtStart);
+      const noticePlacement = placeNotices(notices.placed, allMessages);
+      const drawNotices = (list: readonly SessionNotice[] | undefined) => {
+        for (const notice of list ?? []) {
+          const node = noticeView.element(notice);
+          messagesEl.append(node);
+          orderedNodes.push(node);
+        }
+      };
+      let noticesDrawnThrough = -1;
+      /** Draw the notices that follow every message up to and including `index`. */
+      const drawNoticesThrough = (index: number) => {
+        for (; noticesDrawnThrough < index; noticesDrawnThrough += 1) drawNotices(noticePlacement.afterIndex.get(noticesDrawnThrough + 1));
+      };
+      drawNotices(noticePlacement.top);
       for (let index = 0; index < allMessages.length; index += 1) {
+        drawNoticesThrough(index - 1);
         const message = allMessages[index];
         const retryGroup = retryGroupPresentation(allMessages, index);
         if (retryGroup) {
@@ -1424,6 +1428,9 @@ export function createMessageList(options: {
         });
         collectFreshNodes();
       }
+      drawNoticesThrough(allMessages.length - 1);
+      // Said after this snapshot was taken: still the newest thing on the page.
+      drawNotices(notices.newer);
       // Insert newly rendered nodes around connected owners; never move owners.
       placeNodes(messagesEl, orderedNodes, retained);
       activity.restore();
@@ -1464,6 +1471,8 @@ export function createMessageList(options: {
     endStreamFollow,
     endStreamingThinking,
     refreshMessages,
+    addNotice: noticeView.add,
+    removeNotice: noticeView.remove,
     checkpoint,
     resetStreamingAssistant,
     invalidateRefreshes: invalidateExternalRefreshes,

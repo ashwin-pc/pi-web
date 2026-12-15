@@ -4,7 +4,10 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createAgentSession, getAgentDir, SessionManager, SettingsManager, type ModelRuntime, type SessionStartEvent } from "@earendil-works/pi-coding-agent";
+import {
+  createAgentSession, createCodemodeExtension, createMcpExtension, createToolSearchExtension, getAgentDir, SessionManager, SettingsManager,
+  type InlineExtension, type ModelRuntime, type SessionStartEvent,
+} from "@earendil-works/pi-coding-agent";
 import type { PiWebSession, PiWebSessionInfo } from "../types.js";
 import { ResilientResourceLoader } from "../extensions/resilientLoader.js";
 import { WorkspaceExtensionTrust } from "../extensions/workspaceTrust.js";
@@ -44,6 +47,37 @@ function envMs(name: string, fallback: number) {
 }
 const execFileAsync = promisify(execFile);
 
+/** pi 1.5.1 changed the `cacheWarming` default from "streaming" to "idle": paid
+ * cache refreshes for up to 30 minutes after every run. pi-web keeps many
+ * sessions open, most of them finished, and does not show that spend, so idle
+ * warming stays opt-in here: set `"cacheWarming": "idle"` in pi's global
+ * settings.json to turn it on.
+ *
+ * This relies on one SDK call site: `createAgentSession` (core/sdk.js) builds
+ * the CacheWarmer with `() => settingsManager.getCacheWarmingMode()`, so the
+ * warmer asks this replaced method each time it starts, settles or reports
+ * its status. tests/pi-cache-warming.test.ts fails if a later Pi reads the
+ * mode another way; check it on every Pi upgrade. */
+function keepIdleCacheWarmingOptIn(settings: SettingsManager) {
+  const configured = settings.getCacheWarmingMode.bind(settings);
+  settings.getCacheWarmingMode = () => settings.getGlobalSettings().cacheWarming === undefined ? "streaming" : configured();
+}
+
+/** Pi's own MCP, tool search and codemode extensions, loaded the way the `pi`
+ * command loads them so one configuration serves both: `mcp.json` adds
+ * servers, `defaultTools` turns the two tools on, and `-builtin:<name>` in the
+ * `extensions` setting turns one off. A session without that configuration
+ * keeps its tools and system prompt; it only gains the `/mcp` command.
+ * Sign-in links reach the browser through the extension's own notice, so
+ * nothing is opened on the machine that runs the server. */
+function piBuiltInExtensions(): InlineExtension[] {
+  return [
+    { name: "codemode", factory: createCodemodeExtension(), replaceable: true, builtin: true },
+    { name: "tool-search", factory: createToolSearchExtension(), replaceable: true, builtin: true },
+    { name: "mcp", factory: createMcpExtension({ openUrl: () => {} }), replaceable: true, builtin: true },
+  ];
+}
+
 type ProductionFactoryOptions = {
   noSession: boolean;
   modelRuntime: ModelRuntime;
@@ -79,6 +113,7 @@ export class PiSessionFactory implements LocalSessionFactory<LocalSessionInfo> {
     await this.ensureStorage(resolvedCwd);
     const agentDir = getAgentDir();
     const settingsManager = SettingsManager.create(resolvedCwd, agentDir, { projectTrusted: false });
+    keepIdleCacheWarmingOptIn(settingsManager);
     const projectTrust = new WorkspaceExtensionTrust(agentDir);
     const contextPath = fileURLToPath(new URL("../../contexts/web-ui.md", import.meta.url));
     const appDir = dirname(dirname(contextPath));
@@ -101,6 +136,7 @@ export class PiSessionFactory implements LocalSessionFactory<LocalSessionInfo> {
         agentDir,
         settingsManager,
         additionalExtensionPaths: [],
+        extensionFactories: piBuiltInExtensions(),
         appendSystemPromptOverride: (base) => [...base, webUiContext].filter(Boolean),
       },
     });

@@ -124,7 +124,10 @@ of admission, consumption, or persistence.
 `POST /api/prompt` remains asynchronous (**202**) by default. With
 `waitFor: "admission"`, **200** returns
 `{ ok: true, sessionId, admission: "confirmed" }` only after the SDK
-reports `preflightResult(true)`. Definite preflight rejection fails the request.
+reports how it dispatched the prompt (`started`, `queued` or `handled`). A
+prompt that was stopped while it was being prepared is still `confirmed`: it
+stays in the transcript as a stopped turn. An SDK error before any dispatch
+report fails the request.
 When admission cannot be proven (including an SDK-deferred call returning without
 its callback), **202** returns `{ ok: true, sessionId, admission: "unknown" }`.
 This is a non-error, not proof of rejection: retain

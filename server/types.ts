@@ -45,6 +45,7 @@ export interface PiWebSession {
   modelRuntime: {
     getAvailableSnapshot(): readonly PiWebModel[];
     getModel(provider: string, id: string): PiWebModel | undefined;
+    getError?(): string | undefined;
   };
   extensionRunner?: {
     getRegisteredCommands?(): unknown[];
@@ -67,6 +68,8 @@ export interface PiWebSession {
   getAvailableThinkingLevels(): string[];
   getSessionName?(): string | undefined;
   getContextUsage?(): { tokens: number | null; contextWindow: number; percent: number | null } | undefined;
+  /** The harness's own account of what the session has spent. pi-web never derives one. */
+  getSessionStats(): { tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number }; cost: number };
   setSessionName?(name: string): void;
   setModel(model: unknown): Promise<void>;
   setThinkingLevel(level: string): void;
@@ -77,7 +80,7 @@ export interface PiWebSession {
   compact?(customInstructions?: string): Promise<unknown>;
   abortCompaction?(): void;
   executeBash?(command: string, onChunk?: (chunk: string) => void, options?: { excludeFromContext?: boolean; operations?: unknown }): Promise<{ output: string; exitCode: number | undefined; cancelled: boolean; truncated: boolean; fullOutputPath?: string }>;
-  prompt(message: string, options?: { images?: unknown[]; streamingBehavior?: string; preflightResult?: (success: boolean) => void }): Promise<void>;
+  prompt(message: string, options?: { images?: unknown[]; streamingBehavior?: string; preflightResult?: (disposition: "handled" | "queued" | "started") => void }): Promise<void>;
   sendCustomMessage?: AgentSession["sendCustomMessage"];
   retryFromFailure?(): Promise<void>;
   abort(): Promise<void>;

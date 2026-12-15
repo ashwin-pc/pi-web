@@ -265,7 +265,7 @@ async function spawn(ctx: any, params: Record<string, unknown>): Promise<any> {
   // sessions_spawn is (re)built from config on session_start, so activate first.
   if (!tools.has("sessions_spawn")) await activate(ctx);
   const tool = tools.get("sessions_spawn");
-  const wrapped = wrapRegisteredTool({ definition: tool } as any, { createContext: () => ctx } as any);
+  const wrapped = wrapRegisteredTool({ definition: tool } as any, { createToolContext: () => ctx } as any);
   // Model the agent's conversion of a thrown tool failure to a tool result.
   try {
     return await wrapped.execute("call-1", params as any, undefined);
@@ -310,7 +310,7 @@ describe("issue 190 quick fixes", () => {
   it("throws spawn refusals through the SDK wrapper rather than returning isError", async () => {
     const ctx = makeCtx({ worker: true });
     await activate(ctx);
-    const tool = wrapRegisteredTool({ definition: tools.get("sessions_spawn") } as any, { createContext: () => ctx } as any);
+    const tool = wrapRegisteredTool({ definition: tools.get("sessions_spawn") } as any, { createToolContext: () => ctx } as any);
     await expect(tool.execute("refusal", { name: "nested", task: "work" }, undefined)).rejects.toThrow(/depth cap/);
     expect(calls).toHaveLength(0);
   });

@@ -1,78 +1,86 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PromptLifecycle, withSettleTimeout } from "../../server/session/promptLifecycle.js";
 const failure = (message: string, status: number) => Object.assign(new Error(message), { status });
 
 describe("prompt admission tracking", () => {
-  it("confirms true preflight before SDK invocation settlement", async () => {
-    const lifecycle = new PromptLifecycle(failure);
-    const tracking = lifecycle.track({ waitForAdmission: true });
-    tracking.preflightResult(true, false);
+  const track = (lifecycle: PromptLifecycle, waitForAdmission = true) => {
+    const cancelStarted = vi.fn();
+    return { tracking: lifecycle.track({ waitForAdmission, cancelStarted }), cancelStarted };
+  };
+  it.each(["started", "handled"] as const)("confirms a %s prompt before SDK invocation settlement", async disposition => {
+    const { tracking, cancelStarted } = track(new PromptLifecycle(failure));
+    tracking.preflightResult(disposition, false);
     await expect(tracking.admission).resolves.toBe("confirmed");
     tracking.finish(new Error("later provider error"));
     await expect(tracking.admission).resolves.toBe("confirmed");
     expect(tracking.queuedCancellation).toBe(false);
+    expect(cancelStarted).not.toHaveBeenCalled();
   });
-  it("rejects definitive false preflight with the actual SDK error", async () => {
-    const tracking = new PromptLifecycle(failure).track({ waitForAdmission: true });
+  it("rejects with the actual SDK error when the SDK reports no disposition", async () => {
+    const { tracking } = track(new PromptLifecycle(failure));
     const error = new Error("no model");
-    tracking.preflightResult(false, false);
     const rejected = expect(tracking.admission).rejects.toBe(error);
     tracking.finish(error);
     await rejected;
   });
-  it("rejects a handled false callback even if the SDK returns normally", async () => {
-    const tracking = new PromptLifecycle(failure).track({ waitForAdmission: true });
-    tracking.preflightResult(false, false);
-    const rejected = expect(tracking.admission).rejects.toMatchObject({ status: 409 });
-    tracking.finish();
-    await rejected;
-  });
-  it("rejects Stop before queue mutation", async () => {
+  it("rejects Stop before a handled prompt", async () => {
     const lifecycle = new PromptLifecycle(failure);
-    const tracking = lifecycle.track({ waitForAdmission: true });
+    const { tracking, cancelStarted } = track(lifecycle);
     const rejected = expect(tracking.admission).rejects.toMatchObject({ status: 409 });
     lifecycle.stop();
-    expect(() => tracking.preflightResult(true, false)).toThrow("canceled before admission");
+    expect(() => tracking.preflightResult("handled", false)).toThrow("canceled before admission");
     tracking.finish();
     await rejected;
     expect(tracking.queuedCancellation).toBe(false);
+    expect(cancelStarted).not.toHaveBeenCalled();
   });
-  it("keeps queued Stop unknown despite false-callback unwind", async () => {
+  it("stops a run the SDK started after Stop, without throwing into the SDK", async () => {
     const lifecycle = new PromptLifecycle(failure);
-    const tracking = lifecycle.track({ waitForAdmission: true });
+    const { tracking, cancelStarted } = track(lifecycle);
     lifecycle.stop();
-    expect(() => tracking.preflightResult(true, true)).toThrow("admission unknown");
-    tracking.preflightResult(false, true);
+    expect(() => tracking.preflightResult("started", false)).not.toThrow();
+    expect(cancelStarted).toHaveBeenCalledOnce();
+    tracking.finish();
+    await expect(tracking.admission).resolves.toBe("confirmed");
+    expect(tracking.queuedCancellation).toBe(false);
+  });
+  it("keeps queued Stop unknown", async () => {
+    const lifecycle = new PromptLifecycle(failure);
+    const { tracking, cancelStarted } = track(lifecycle);
+    lifecycle.stop();
+    expect(() => tracking.preflightResult("queued", true)).toThrow("admission unknown");
     tracking.finish(new Error("callback unwind"));
     await expect(tracking.admission).resolves.toBe("unknown");
     expect(tracking.queuedCancellation).toBe(true);
+    expect(cancelStarted).not.toHaveBeenCalled();
   });
   it("returns unknown on early SDK return but keeps late callback epoch checks", async () => {
     const lifecycle = new PromptLifecycle(failure);
-    const tracking = lifecycle.track({ waitForAdmission: true });
+    const { tracking, cancelStarted } = track(lifecycle);
     tracking.finish();
     await expect(tracking.admission).resolves.toBe("unknown");
     lifecycle.stop();
-    expect(() => tracking.preflightResult(true, false)).toThrow("canceled before admission");
+    expect(() => tracking.preflightResult("started", false)).not.toThrow();
+    expect(cancelStarted).toHaveBeenCalledOnce();
     await expect(tracking.admission).resolves.toBe("unknown");
   });
-  it("keeps ambiguous errors unknown and finish idempotent", async () => {
-    const tracking = new PromptLifecycle(failure).track({ waitForAdmission: true });
-    tracking.finish(new Error("SDK outcome uncertain"));
-    tracking.preflightResult(false, false);
+  it("keeps the first outcome: finish is idempotent", async () => {
+    const { tracking } = track(new PromptLifecycle(failure));
+    const first = new Error("SDK rejected the prompt");
+    const rejected = expect(tracking.admission).rejects.toBe(first);
+    tracking.finish(first);
     tracking.finish(new Error("must not replace first outcome"));
-    await expect(tracking.admission).resolves.toBe("unknown");
+    await rejected;
   });
   it("does not allocate a receipt or fence future calls in non-wait mode", () => {
     const lifecycle = new PromptLifecycle(failure);
-    const tracking = lifecycle.track({ waitForAdmission: false });
+    const { tracking } = track(lifecycle, false);
     lifecycle.stop();
-    expect(() => tracking.preflightResult(true, true)).toThrow("admission unknown");
-    tracking.preflightResult(false, true);
+    expect(() => tracking.preflightResult("queued", true)).toThrow("admission unknown");
     tracking.finish(); tracking.finish();
     expect(tracking.admission).toBeUndefined();
-    const next = lifecycle.track({ waitForAdmission: false });
-    expect(() => next.preflightResult(true, false)).not.toThrow();
+    const next = track(lifecycle, false).tracking;
+    expect(() => next.preflightResult("handled", false)).not.toThrow();
     next.finish();
   });
 });
