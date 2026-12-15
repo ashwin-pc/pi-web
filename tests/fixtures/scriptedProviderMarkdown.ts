@@ -77,7 +77,7 @@ export function assertBuiltinReadTools(active: readonly string[], infos: readonl
   const reads = infos.filter(value => object(value) && value.name === "read");
   if (active.length !== 1 || active[0] !== "read" || reads.length !== 1) throw new Error("Wrong builtin read loadout");
   const info = reads[0];
-  if (!object(info) || !object(info.sourceInfo) || info.sourceInfo.source !== "builtin" || info.sourceInfo.path !== "<builtin:read>"
+  if (!object(info) || !object(info.sourceInfo) || info.sourceInfo.source !== "builtin" || info.sourceInfo.path !== "builtin:read"
     || !object(info.parameters) || info.parameters.type !== "object" || !object(info.parameters.properties)
     || JSON.stringify(Object.keys(info.parameters.properties).sort()) !== JSON.stringify(["limit", "offset", "path"])
     || !object(info.parameters.properties.path) || info.parameters.properties.path.type !== "string"

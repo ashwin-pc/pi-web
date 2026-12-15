@@ -1,6 +1,7 @@
 import { isAbsolute,join,resolve } from "node:path";
 import { describe,expect,it } from "vitest";
 import { assertScriptedBundledResources,assertScriptedContextAncestors,executablePermissionMask,executableRefusalDetails,observerTargetAllowed,observerToolCandidates,parseRootHandles,resolveObserverToolPath,rootHandleObserverArguments,scriptedHostLaunchPaths,type RoleRootReceipt } from "./fixtures/scriptedProviderHostApp.js";
+import { fixtureDisabledBuiltinExtensions } from "./fixtures/scriptedProviderRuntime.js";
 import { scriptedProjectRoot } from "./fixtures/scriptedProviderSourceEvidence.js";
 import { sanitizedFixtureStack } from "./helpers/fixtureDiagnostics.js";
 
@@ -11,6 +12,11 @@ const workspace: RoleRootReceipt = { ...role, path: join(role.path, "workspace")
 const physical = { canonicalPath: workspace.path, isDirectory: true, isSymbolicLink: false };
 
 describe("scripted Host actual resource scope and launch policy (rootless)", () => {
+  it("disables only the three application-default builtins through normal isolated SDK settings", () => {
+    expect(fixtureDisabledBuiltinExtensions).toEqual(["-builtin:codemode", "-builtin:tool-search", "-builtin:mcp"]);
+    expect(Object.isFrozen(fixtureDisabledBuiltinExtensions)).toBe(true);
+    expect(fixtureDisabledBuiltinExtensions.some(value => value.includes("*"))).toBe(false);
+  });
   it("launches from the owned workspace with absolute checkout entrypoints", () => {
     const launch = scriptedHostLaunchPaths(scriptedProjectRoot, role, workspace, physical);
     expect(launch).toEqual({ cwd: workspace.path, server: join(scriptedProjectRoot, "server.ts"),

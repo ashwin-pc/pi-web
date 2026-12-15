@@ -8,7 +8,7 @@ import { assertBuiltinReadTools,assertMarkdownReadCall,assertMarkdownReadPhase,m
 // ROOTLESS synthetic protocol data: NOT claimed native SDK execution/history or builtin provenance evidence.
 const id = "22222222-2222-4222-8222-222222222222";
 function info() {
-  return { name: "read", sourceInfo: { source: "builtin", path: "<builtin:read>" }, parameters: {
+  return { name: "read", sourceInfo: { source: "builtin", path: "builtin:read" }, parameters: {
     type: "object", properties: { path: { type: "string" }, offset: { type: "number" }, limit: { type: "number" } }, required: ["path"],
   } };
 }
@@ -88,7 +88,7 @@ describe("finite rich Markdown protocol ROOTLESS (no owners, tools or SDK runs)"
   });
   it("accepts only the public builtin read provenance/schema and read-only loadout", () => {
     expect(() => assertBuiltinReadTools(["read"], [info()])).not.toThrow();
-    const bad = [[], [info(), info()], [{ ...info(), sourceInfo: { source: "extension", path: "<builtin:read>" } }],
+    const bad = [[], [info(), info()], [{ ...info(), sourceInfo: { source: "extension", path: "builtin:read" } }],
       [{ ...info(), sourceInfo: { source: "builtin", path: "<sdk:read>" } }], [{ ...info(), parameters: { type: "object" } }],
       [{ ...info(), parameters: { ...info().parameters, properties: { ...info().parameters.properties, path: { type: "number" } } } }],
       [{ ...info(), parameters: { ...info().parameters, required: [] } }]];

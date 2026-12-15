@@ -71,7 +71,7 @@ export function assertNativeToolLoadout(kind: NativeToolKind, active: readonly s
   if (active.includes("read")) assertBuiltinReadTools(["read"], infos);
   if (active.includes("edit")) {
     const edits = infos.filter(value => object(value) && value.name === "edit"); const info = edits[0];
-    if (edits.length !== 1 || !object(info) || !object(info.sourceInfo) || info.sourceInfo.source !== "builtin" || info.sourceInfo.path !== "<builtin:edit>" || !object(info.parameters) || info.parameters.type !== "object" || !object(info.parameters.properties)
+    if (edits.length !== 1 || !object(info) || !object(info.sourceInfo) || info.sourceInfo.source !== "builtin" || info.sourceInfo.path !== "builtin:edit" || !object(info.parameters) || info.parameters.type !== "object" || !object(info.parameters.properties)
       || Object.keys(info.parameters.properties).sort().join(",") !== "edits,path" || !object(info.parameters.properties.path) || info.parameters.properties.path.type !== "string" || !object(info.parameters.properties.edits) || info.parameters.properties.edits.type !== "array"
       || !object(info.parameters.properties.edits.items) || !object(info.parameters.properties.edits.items.properties) || !object(info.parameters.properties.edits.items.properties.oldText) || info.parameters.properties.edits.items.properties.oldText.type !== "string" || !object(info.parameters.properties.edits.items.properties.newText) || info.parameters.properties.edits.items.properties.newText.type !== "string"
       || JSON.stringify(info.parameters.properties.edits.items.required) !== JSON.stringify(["oldText", "newText"]) || JSON.stringify(info.parameters.required) !== JSON.stringify(["path", "edits"])) throw new Error("Stock native edit source/schema refused");

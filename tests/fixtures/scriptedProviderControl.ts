@@ -12,7 +12,6 @@ import { assertSessionDefaultsJoins,assertSessionDefaultsRegistry,assertSessionD
 
 import { assertSummaryProof,compactionPlans,isCompactionScenario,summaryInput,summaryOrdinal,summaryReadMarkers,type CompactionScenario,type SummaryProof } from "./scriptedProviderCompaction.js";
 
-import type { ProviderModelConfig } from "@earendil-works/pi-coding-agent";
 import type { FileMessageAttachment } from "../../server/shared/attachments.js";
 import { assertAttachmentAdmission,assertAttachmentDescriptor,attachmentBytes,attachmentPlans,attachmentReportInput,isAttachmentScenario,parseAttachmentInput,type AttachmentFileIdentity,type AttachmentInputReceipt,type AttachmentScenario } from "./scriptedProviderAttachments.js";
 
@@ -55,12 +54,10 @@ export const syntheticProviderMetadata = Object.freeze({
 /** Visual metadata/capabilities only: finite provider/model/API identity remains unchanged. */
 export function scriptedProviderPresentation(kind?: NativeToolKind) {
   // Original Mock exposes off/low/medium/high: the public SDK map declares minimal unsupported.
-  const thinkingLevelMap: ProviderModelConfig["thinkingLevelMap"] = undefined;
   return Object.freeze({
     modelName: syntheticProviderMetadata.model.name,
     reasoning: syntheticProviderMetadata.model.reasoning,
     thinkingLevel: "off" as const,
-    ...(thinkingLevelMap ? { thinkingLevelMap: Object.freeze(thinkingLevelMap) } : {}),
   });
 }
 /** Fresh mutable SDK/config values, both derived from the same immutable finite metadata. */

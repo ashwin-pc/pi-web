@@ -18,7 +18,7 @@ import { isMarkdownScenario,markdownRead,markdownToolCallId,streamingMarkdownFix
 import { assertNativeFreshHeader,parseNativeSessionJsonl,withNativeSessionSource } from "./scriptedProviderNativeSource.js";
 import { assertNativeToolContext,assertNativeToolResult,inspectNativeToolFile,isNativeToolScenario,nativeToolCalls,nativeToolContent,nativeToolEnd,nativeToolNames,nativeToolPath,nativeToolPlans,nativeToolScenario,prepareNativeToolFile,type NativeOwnership,type NativeToolKind } from "./scriptedProviderNativeTools.js";
 import { assertNextFourResourceClosure,isNextFourScenario,nextFourPlans,nextFourText,type NextFourScenario } from "./scriptedProviderNextFour.js";
-import { sdkRetrySettings,type SdkRuntimePreset } from "./scriptedProviderRuntime.js";
+import { fixtureDisabledBuiltinExtensions,sdkRetrySettings,type SdkRuntimePreset } from "./scriptedProviderRuntime.js";
 import { assertSessionDefaultsHistory,assertSessionDefaultsName,assertSessionDefaultsResponse,assertSessionDefaultsStartup,isSessionDefaultsScenario,sessionDefaultsMember,sessionDefaultsPlans,type SessionDefaultsRegistry,type SessionDefaultsScenario } from "./scriptedProviderSessionDefaults.js";
 import { scriptedProjectRoot } from "./scriptedProviderSourceEvidence.js";
 import { assertTerminateEntries,assertTerminateMessages } from "./scriptedProviderTerminate.js";
@@ -706,7 +706,7 @@ export class ScriptedProviderHostApp {
     privateFile(join(this.root, "inert.cjs"), "// Owned inert CommonJS role; no ambient preload.\n");
     privateFile(join(this.root, "agent/auth.json"), "{}");
     privateFile(join(this.root, "agent/models.json"), JSON.stringify(scriptedModelsConfig()));
-    privateFile(join(this.root, "agent/settings.json"), JSON.stringify({ defaultProvider: PROVIDER, defaultModel: MODEL, enabledModels: [`${PROVIDER}/${MODEL}`], defaultThinkingLevel: "off", defaultTools: [], cacheWarming: "off", compaction: { enabled: false }, retry, packages: [], extensions: [this.extensionPath], skills: [], prompts: [], themes: [], defaultProjectTrust: "never", enableInstallTelemetry: false, enableAnalytics: false }));
+    privateFile(join(this.root, "agent/settings.json"), JSON.stringify({ defaultProvider: PROVIDER, defaultModel: MODEL, enabledModels: [`${PROVIDER}/${MODEL}`], defaultThinkingLevel: "off", defaultTools: [], cacheWarming: "off", compaction: { enabled: false }, retry, packages: [], extensions: [this.extensionPath, ...fixtureDisabledBuiltinExtensions], skills: [], prompts: [], themes: [], defaultProjectTrust: "never", enableInstallTelemetry: false, enableAnalytics: false }));
     const privateNodeBin = createScriptedNodeBin(this.roleRoot, this.node); // bin is deliberately absent from roles above
     this.tools = { python: admitObserverTool("python", this.platform, budget.workDeadline), pgrep: admitObserverTool("pgrep", this.platform, budget.workDeadline), lsof: admitObserverTool("lsof", this.platform, budget.workDeadline) };
     this.observerEnv = Object.freeze({ PATH: privateNodeBin.path, HOME: join(this.root, "home"), LC_ALL: "C", TMPDIR: join(this.root, "tmp") });
@@ -1885,12 +1885,12 @@ export class ScriptedProviderHostApp {
     ].join("; "));
     if (nativeTools) for (const name of nativeTools) {
       const configured = rows(tools.configured).filter(tool => tool.name === name);
-      if (configured.length !== 1 || record(configured[0]?.sourceInfo).source !== "builtin" || record(configured[0]?.sourceInfo).path !== `<builtin:${name}>`) throw new Error("Native tool builtin HTTP provenance refused");
+      if (configured.length !== 1 || record(configured[0]?.sourceInfo).source !== "builtin" || record(configured[0]?.sourceInfo).path !== `builtin:${name}`) throw new Error("Native tool builtin HTTP provenance refused");
     }
 
     if ((isMarkdownScenario(binding.scenario) && this.control.has(id, 2, "input"))) {
       const read = rows(tools.configured).filter(tool => tool.name === "read");
-      if (read.length !== 1 || record(read[0]?.sourceInfo).source !== "builtin" || record(read[0]?.sourceInfo).path !== "<builtin:read>") throw new Error("Actual builtin read provenance mismatch");
+      if (read.length !== 1 || record(read[0]?.sourceInfo).source !== "builtin" || record(read[0]?.sourceInfo).path !== "builtin:read") throw new Error("Actual builtin read provenance mismatch");
     }
     if (!rows(resources.extensions).some(extension => extension.path === this.extensionPath || extension.resolvedPath === this.extensionPath)
       || !Array.isArray(resources.diagnostics) || resources.diagnostics.length !== 0 || !this.control.has(id, 1, "loaded")) throw new Error(fixtureMismatch("Provider extension diagnostics failed; no prompt permitted (diagnostic count)", 0, Array.isArray(resources.diagnostics) ? resources.diagnostics.length : -1));

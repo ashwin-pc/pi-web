@@ -1,4 +1,5 @@
-import { createAssistantMessageEventStream,getCurrentTools,Type,type Api,type AssistantMessage,type Model,type SimpleStreamOptions,type ToolCall,type TranscriptContext } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream,getCurrentTools,type Api,type AssistantMessage,type Model,type SimpleStreamOptions,type ToolCall,type TranscriptContext } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { defineTool,type ExtensionAPI,type ExtensionContext,type InputEvent,type InputEventResult,type ProviderConfig } from "@earendil-works/pi-coding-agent";
 import { existsSync,lstatSync,realpathSync } from "node:fs";
 import { dirname,join } from "node:path";
@@ -767,8 +768,15 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
       if (control.binding(id).scenario !== "toolError" || toolCallId !== `fixture-${id}` || args.value !== "synthetic") throw new Error("fixture tool refused");
       throw new Error("fixture tool failure");
     } }));
-  // No prior before_agent_start handler exists here: these two public hooks
-  // explicitly increase provider contributions from6 to8 (closed guards updated).
+  // Tree navigation rebuilds the SDK tool registry. Reassert this finite
+  // fixture's loadout through the public post-navigation hook, before another turn.
+  pi.on("session_tree", (_event, ctx) => {
+    const binding = control.binding(ctx.sessionManager.getSessionId());
+    if (binding.scenario !== "branchSummaryRetry" && !isMessageActionsScenario(binding.scenario)) return;
+    assertFixtureModel(ctx.model);
+    pi.setActiveTools([...TOOLS]);
+    assertFixtureTools(pi.getActiveTools());
+  });
   pi.on("before_agent_start", async (event, ctx) => {
     const id = ctx.sessionManager.getSessionId(); const binding = control.binding(id);
     if (isNativeToolScenario(binding.scenario)) {
@@ -778,6 +786,7 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
     if (binding.scenario !== "customMessageCard") return;
     assertFixtureModel(ctx.model); assertFixtureTools(pi.getActiveTools()); assertEmptyPublicCommands(pi.getCommands?.());
     if (pi.getSessionName() !== binding.name || ctx.cwd !== join(dirname(control.root), "workspace")) throw new Error("Custom public hook ownership refused");
+    if (event.messageType !== "user") throw new Error("Custom fixture requires a genuine user-started turn");
     assertCustomMessageHook(event.prompt, event.images, control.has(id, 1, "input"), control.has(id, 1, "custom-hook-entered"));
     control.mark(id, 1, "custom-hook-entered");
     await customMessageWait("hook", () => control.remaining(65_000), ctx.signal);

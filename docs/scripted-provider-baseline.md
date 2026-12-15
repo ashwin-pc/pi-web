@@ -45,6 +45,10 @@ Missing or unsupported prerequisites fail explicitly; the tests do not install t
 
 The fixture launches the normal CLI in a fresh private workspace and uses the public `registerProvider`/`streamSimple` interface to supply finite model responses. Pi owns session IDs, model callbacks, context, tool execution/results, lifecycle events, queues and persisted entries. There is no replacement AgentSession/factory, injected lifecycle stream or fabricated tool result.
 
+The isolated agent settings explicitly disable the application's three default builtin extensions (`codemode`, `tool-search`, `mcp`) through the SDK's supported `-builtin:<name>` entries. This preserves the fixture's deliberately closed command/tool surface; it does not replace those extensions or change product defaults. Their application-default behavior has separate product tests. No wildcard exclusion is used, so a future unexpected builtin still fails the existing command/resource checks.
+
+Pi 1.10 rebuilds its tool registry during tree navigation. The fixture uses the public `session_tree` hook to restore its declared two-tool loadout for the three tree/summary profiles before another turn. The public resource check accounts for that ninth registered handler; unexpected tools and foreign model identity still fail. Builtin read/edit profiles are not changed by this hook.
+
 Each prompt is correlated with the actual session, provider/model/API, input source, finite request ordinal and tool loadout. API, WebSocket and native-session observations are checked independently. Browser integration assertions run before supplemental drains and source checks; these checks do not substitute for the UI assertions.
 
 Native tools operate on owned files. The showcase API observes real concurrent read/edit results, including valid intermediate read states, and verifies the final edited bytes independently. Whitespace command-like input is checked against the public command/resource catalog before submission, so the test cannot accidentally execute reload or shell commands.

@@ -13,8 +13,8 @@ const child = "22222222-2222-4222-8222-222222222222";
 const identity = { provider: "policy-provider", model: "policy-model", api: "policy-api" };
 const context = (value: unknown) => value as TranscriptContext["messages"];
 const readValue = { content: [{ type: "text", text: nativeReadText }] };
-const readInfo = { name: "read", sourceInfo: { source: "builtin", path: "<builtin:read>" }, parameters: { type: "object", properties: { path: { type: "string" }, offset: { type: "number" }, limit: { type: "number" } }, required: ["path"] } };
-const editInfo = { name: "edit", sourceInfo: { source: "builtin", path: "<builtin:edit>" }, parameters: { type: "object", properties: { path: { type: "string" }, edits: { type: "array", items: { type: "object", properties: { oldText: { type: "string" }, newText: { type: "string" } }, required: ["oldText", "newText"] } } }, required: ["path", "edits"] } };
+const readInfo = { name: "read", sourceInfo: { source: "builtin", path: "builtin:read" }, parameters: { type: "object", properties: { path: { type: "string" }, offset: { type: "number" }, limit: { type: "number" } }, required: ["path"] } };
+const editInfo = { name: "edit", sourceInfo: { source: "builtin", path: "builtin:edit" }, parameters: { type: "object", properties: { path: { type: "string" }, edits: { type: "array", items: { type: "object", properties: { oldText: { type: "string" }, newText: { type: "string" } }, required: ["oldText", "newText"] } } }, required: ["path", "edits"] } };
 
 describe("native tools finite protocol policy (rootless)", () => {
   it("closes the four retained native profiles and their callback bounds", () => {

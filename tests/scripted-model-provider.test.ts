@@ -1,4 +1,5 @@
-import { normalizeContext,Type,type Api,type AssistantMessageEvent,type Model } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
+import { normalizeContext,type Api,type AssistantMessageEvent,type Model } from "@earendil-works/pi-ai";
 import type { Page } from "@playwright/test";
 import { getCurrentTest } from "@vitest/runner";
 import { createHash,randomUUID } from "node:crypto";
