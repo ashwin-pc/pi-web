@@ -17,7 +17,9 @@ import type { QuoteRepliesController } from "../quotes/quoteReplies.js";
 import type { PiWebPanelEvent } from "../extensions.js";
 import type { RuntimeErrorPresentation } from "../tools/toolCards.js";
 import { createArtifactOwnerRegistry, placeNodes, planRetention, recordOwner, textBlockOwner } from "./artifactOwnerRetention.js";
-import { noticeSegments, parseNotices, placeNotices, type SessionNotice } from "./notices.js";
+import { copyTextToClipboard } from "../app/clipboard.js";
+import { parseNotices, placeNotices, type SessionNotice } from "./notices.js";
+import { createNoticeView } from "./noticeView.js";
 
 export type AddToolHistoryCard = (toolName: string, isError: boolean, result: unknown, args?: Record<string, unknown>) => void;
 export type AddPendingToolCard = (toolCallId: string | undefined, toolName: string, args: Record<string, unknown>, startedAt?: string | number | Date) => void;
@@ -534,33 +536,6 @@ export function createMessageList(options: {
   }, true);
   window.addEventListener("resize", closeActionMenu);
 
-  async function copyTextToClipboard(text: string) {
-    if (navigator.clipboard?.writeText) {
-      try {
-        await navigator.clipboard.writeText(text);
-        return;
-      } catch {
-        // Fall through to the textarea-based fallback.
-      }
-    }
-
-    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-    const textarea = document.createElement("textarea");
-    textarea.value = text;
-    textarea.setAttribute("readonly", "true");
-    textarea.style.position = "fixed";
-    textarea.style.left = "-9999px";
-    textarea.style.top = "0";
-    try {
-      document.body.append(textarea);
-      textarea.select();
-      if (!document.execCommand("copy")) throw new Error("Clipboard unavailable");
-    } finally {
-      textarea.remove();
-      if (previousFocus?.isConnected) try { previousFocus.focus({ preventScroll: true }); } catch { previousFocus.focus(); }
-    }
-  }
-
   function copyCitation(reference: SessionCitation) {
     if (!citationHref) return Promise.reject(new Error("Citation copying is unavailable"));
     return copyTextToClipboard(citationHref(reference));
@@ -1049,102 +1024,13 @@ export function createMessageList(options: {
     setJumpButtonVisible(false);
   }
 
-  // Notices are kept by the server with the session. This is the browser's view of them for the
-  // session on screen: it lets a transcript rebuild keep a notice that arrived while the rebuild's
-  // snapshot was being fetched, and keeps a dismissed one from coming back out of an older snapshot.
-  let noticeSessionId = "";
-  const knownNotices = new Map<string, SessionNotice>();
-  const dismissedNotices = new Set<string>();
-  // When each notice arrived as a live event, on a counter that a refresh reads as it starts. The
-  // server's own order cannot tell a notice that arrived during the fetch from one the server no
-  // longer has: after a server restart the snapshot is empty and its numbering starts again.
-  let noticeClock = 0;
-  const noticeArrivals = new Map<string, number>();
-
-  function noticesFor(sessionId: string) {
-    if (sessionId === noticeSessionId) return;
-    noticeSessionId = sessionId;
-    knownNotices.clear();
-    dismissedNotices.clear();
-    noticeArrivals.clear();
-  }
-
-  function dismissNotice(notice: SessionNotice, button: HTMLButtonElement) {
-    const sessionId = noticeSessionId;
-    button.disabled = true;
-    void fetch("/api/notices/dismiss", { method: "POST", headers: apiHeaders?.() ?? { "content-type": "application/json" }, body: JSON.stringify({ sessionId, id: notice.id }) })
-      .then(async (response) => { if (!response.ok) throw new Error(await response.text()); })
-      .then(() => removeNotice(notice.id, sessionId), (error) => {
-        button.disabled = false;
-        addMessage("system", `Could not dismiss the notice. ${error instanceof Error ? error.message : String(error)}`, "error");
-      });
-  }
-
-  function noticeElement(notice: SessionNotice) {
-    const { element, body } = createMessagePresentation("system", `notice notice--${notice.kind} notice--${notice.level}`);
-    element.dataset.noticeId = notice.id;
-    if (notice.kind === "command") body.textContent = `› ${notice.text}`;
-    else {
-      for (const segment of noticeSegments(notice.text)) {
-        if (!segment.href) { body.append(segment.text); continue; }
-        const link = document.createElement("a");
-        link.href = segment.href;
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
-        link.textContent = segment.text;
-        body.append(link);
-      }
-      if (notice.level !== "info") element.setAttribute("role", notice.level === "error" ? "alert" : "status");
-    }
-    const dismiss = document.createElement("button");
-    dismiss.type = "button";
-    dismiss.className = "noticeDismiss";
-    dismiss.textContent = "×";
-    dismiss.title = "Dismiss";
-    dismiss.setAttribute("aria-label", notice.kind === "command" ? "Dismiss this command line" : "Dismiss this notice");
-    dismiss.addEventListener("click", () => dismissNotice(notice, dismiss));
-    element.append(dismiss);
-    return element;
-  }
-
-  function addNotice(notice: SessionNotice, sessionId: string) {
-    if (!sessionId || sessionId !== getSessionId()) return;
-    noticesFor(sessionId);
-    if (knownNotices.has(notice.id) || dismissedNotices.has(notice.id)) return;
-    knownNotices.set(notice.id, notice);
-    noticeArrivals.set(notice.id, ++noticeClock);
-    // Said now, so it goes at the end for now; a later rebuild puts it after the entry it names.
-    messagesEl.append(noticeElement(notice));
-    activity.schedule();
-    scrollToBottom();
-  }
-
-  function removeNotice(noticeId: string, sessionId: string) {
-    if (sessionId !== noticeSessionId) return;
-    dismissedNotices.add(noticeId);
-    knownNotices.delete(noticeId);
-    noticeArrivals.delete(noticeId);
-    messagesEl.querySelector(`[data-notice-id="${CSS.escape(noticeId)}"]`)?.remove();
-  }
-
-  /**
-   * The notices to draw in a rebuild: the server's snapshot, plus any that arrived while it was being
-   * fetched. `startedAt` is the notice clock when the fetch began.
-   */
-  function reconcileNotices(sessionId: string, snapshot: SessionNotice[], startedAt: number) {
-    noticesFor(sessionId);
-    const listed = new Set(snapshot.map((notice) => notice.id));
-    // Known here before the fetch began and absent from the snapshot: the server no longer has it.
-    // It was dismissed in another browser, or the server restarted.
-    for (const id of [...knownNotices.keys()]) {
-      if (listed.has(id) || (noticeArrivals.get(id) ?? 0) > startedAt) continue;
-      knownNotices.delete(id);
-      noticeArrivals.delete(id);
-    }
-    for (const notice of snapshot) if (!dismissedNotices.has(notice.id)) knownNotices.set(notice.id, notice);
-    const newer = [...knownNotices.values()].filter((notice) => !listed.has(notice.id));
-    return { placed: [...knownNotices.values()].filter((notice) => listed.has(notice.id)), newer: newer.sort((a, b) => a.order - b.order) };
-  }
+  const noticeView = createNoticeView({
+    messagesEl,
+    headers: apiHeaders,
+    currentSessionId: getSessionId,
+    onAppended: () => { activity.schedule(); scrollToBottom(); },
+    onError: (message) => addMessage("system", message, "error"),
+  });
 
   function checkpoint() {
     invalidatePendingRefreshes();
@@ -1425,7 +1311,7 @@ export function createMessageList(options: {
   }) {
     const refreshId = ++refreshSerial;
     const mutationAtStart = mutationSerial;
-    const noticesAtStart = noticeClock;
+    const noticesAtStart = noticeView.clock();
     const query = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : "";
     const res = await fetch(`/api/messages${query}`, { headers: headers() });
     if (!res.ok) throw new Error(await res.text());
@@ -1454,11 +1340,11 @@ export function createMessageList(options: {
       for (const message of allMessages) {
         if (message.role === "toolResult" && message.toolCallId) completedToolResults.set(message.toolCallId, message);
       }
-      const notices = reconcileNotices(sessionId, parseNotices(data.notices), noticesAtStart);
+      const notices = noticeView.reconcile(sessionId, parseNotices(data.notices), noticesAtStart);
       const noticePlacement = placeNotices(notices.placed, allMessages);
       const drawNotices = (list: readonly SessionNotice[] | undefined) => {
         for (const notice of list ?? []) {
-          const node = noticeElement(notice);
+          const node = noticeView.element(notice);
           messagesEl.append(node);
           orderedNodes.push(node);
         }
@@ -1563,8 +1449,8 @@ export function createMessageList(options: {
     endStreamFollow,
     endStreamingThinking,
     refreshMessages,
-    addNotice,
-    removeNotice,
+    addNotice: noticeView.add,
+    removeNotice: noticeView.remove,
     checkpoint,
     resetStreamingAssistant,
     invalidateRefreshes: invalidateExternalRefreshes,

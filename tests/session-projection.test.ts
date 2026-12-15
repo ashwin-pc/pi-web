@@ -6,6 +6,7 @@ import {
   conversationTreeForSession,
   entryMessage,
   getSessionSlashCommands,
+  lastTranscriptEntryId,
   messageEntryRefs,
   projectCommittedMessage,
   projectMessages,
@@ -164,6 +165,27 @@ describe("pure session projections", () => {
       });
       expect(simplifyMessage({ ...message, display: false })).toBeUndefined();
     }
+  });
+
+  it("names the entry of the last message the transcript shows, without projecting it", () => {
+    const session = fixtureSession();
+    expect(lastTranscriptEntryId(session)).toBe("assistant-1");
+    expect(lastTranscriptEntryId(session)).toBe(projectMessages(session).findLast((message) => message.entryId)?.entryId);
+
+    // A hidden custom message and entries that are not messages come after it; neither is shown.
+    const branch = [
+      ...session.sessionManager.getBranch!(),
+      { id: "hidden-1", parentId: "assistant-1", type: "custom_message", customType: "probe", content: "quiet", display: false, timestamp: "now" },
+      { id: "model-1", parentId: "hidden-1", type: "model_change", provider: "test", modelId: "model" },
+    ] as any[];
+    session.sessionManager.getBranch = () => branch;
+    session.messages = [...session.messages, { role: "custom", customType: "probe", content: "quiet", display: false }] as never;
+    expect(lastTranscriptEntryId(session)).toBe("assistant-1");
+    expect(lastTranscriptEntryId(session)).toBe(projectMessages(session).findLast((message) => message.entryId)?.entryId);
+
+    session.messages = [] as never;
+    session.sessionManager.getBranch = () => [];
+    expect(lastTranscriptEntryId(session)).toBeUndefined();
   });
 
   it("recovers persisted metadata for the committed message reference", () => {

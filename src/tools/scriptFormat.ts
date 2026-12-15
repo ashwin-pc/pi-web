@@ -178,6 +178,8 @@ function statementBreaks(code: string): number[] | undefined {
 /** Words that continue the statement a closing brace belongs to. */
 const blockContinuations = new Set(["catch", "finally", "else", "while", "instanceof", "in", "of", "as"]);
 const reformatMinLength = 80;
+/** A longer one-line script is shown as written: reading it statement by statement would cost more than it gives. */
+const reformatMaxLength = 20_000;
 
 /**
  * Models often write a whole script on one line. Break such a script after each
@@ -187,7 +189,7 @@ const reformatMinLength = 80;
 export function scriptForDisplay(code: string): ScriptDisplay {
   const original = code.replace(/\r/g, "").replace(/\s+$/, "");
   const asWritten = { text: original, reformatted: false, lines: original ? original.split("\n").length : 0 };
-  if (original.includes("\n") || original.length < reformatMinLength) return asWritten;
+  if (original.includes("\n") || original.length < reformatMinLength || original.length > reformatMaxLength) return asWritten;
   const breaks = statementBreaks(original);
   if (!breaks || breaks.length === 0) return asWritten;
   const statements: string[] = [];
@@ -228,6 +230,20 @@ function outputPart(text: string): ScriptOutputPart | undefined {
   return { text: text.replace(/^\n+|\s+$/g, "") };
 }
 
+/** The text parts of a tool result, live or from a transcript message. */
+function resultTexts(result: unknown): string[] {
+  const value = record(result);
+  const content = [value?.content, record(value?.raw)?.content].find(Array.isArray) as unknown[] | undefined;
+  if (content) return content.flatMap((item) => { const part = record(item); return part?.type === "text" && typeof part.text === "string" ? [part.text] : []; });
+  return typeof value?.text === "string" ? [value.text] : typeof result === "string" ? [result] : [];
+}
+
+/** Seconds the script ran, read from Pi's result header without formatting the output. */
+export function scriptWallTimeSeconds(result: unknown): number | undefined {
+  const seconds = Number(resultHeader.exec(resultTexts(result)[0] ?? "")?.[1]);
+  return Number.isFinite(seconds) ? seconds : undefined;
+}
+
 /**
  * What a script printed, without Pi's "Script completed / Wall time / Output:"
  * preamble, one part per printed value. A value that is JSON is indented.
@@ -235,26 +251,18 @@ function outputPart(text: string): ScriptOutputPart | undefined {
 export function scriptOutput(result: unknown): ScriptOutput {
   const value = record(result);
   const raw = record(value?.raw);
-  const content = [value?.content, raw?.content].find(Array.isArray) as unknown[] | undefined;
-  const texts = content
-    ? content.flatMap((item) => { const part = record(item); return part?.type === "text" && typeof part.text === "string" ? [part.text] : []; })
-    : typeof value?.text === "string" ? [value.text] : typeof result === "string" ? [result] : [];
-
-  let wallTimeSeconds: number | undefined;
+  const texts = resultTexts(result);
+  const wallTimeSeconds = scriptWallTimeSeconds(result);
   const bodies: string[] = [];
   texts.forEach((text, index) => {
-    let body = text;
-    if (index === 0) {
-      const header = resultHeader.exec(body);
-      if (header) { wallTimeSeconds = Number(header[1]); body = body.slice(header[0].length); }
-    }
+    const body = index === 0 ? text.replace(resultHeader, "") : text;
     // A transcript message carries the printed values joined into one text; a live result keeps them apart.
     for (const piece of body.split(partSplit)) bodies.push(piece.replace(partMarker, ""));
   });
   const fullOutputPath = [record(value?.details)?.fullOutputPath, record(raw?.details)?.fullOutputPath].find((path): path is string => typeof path === "string");
   return {
     parts: bodies.flatMap((body) => outputPart(body) ?? []),
-    ...(wallTimeSeconds !== undefined && Number.isFinite(wallTimeSeconds) ? { wallTimeSeconds } : {}),
+    ...(wallTimeSeconds !== undefined ? { wallTimeSeconds } : {}),
     ...(fullOutputPath ? { fullOutputPath } : {}),
   };
 }

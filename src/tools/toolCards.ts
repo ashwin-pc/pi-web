@@ -11,7 +11,7 @@ import { toolErrorPresentation as errorRowPresentation } from "../../server/shar
 export { toolErrorPresentation as errorRowPresentation } from "../../server/shared/errorPresentation.js";
 import { scopeArtifactUrl } from "../artifacts/url.js";
 import { fetchSameOriginAttachmentImage } from "../messages/attachmentImageFetch.js";
-import { nestedCallsOf, scriptFailureCause, type NestedCall } from "./scriptFormat.js";
+import { nestedCallsOf, scriptFailureCause, scriptWallTimeSeconds, type NestedCall } from "./scriptFormat.js";
 import { renderCalls, renderOutput, renderScript, scriptSubtitle, scriptToolName } from "./scriptCard.js";
 
 export type RuntimeErrorPresentation = { title: string; subtitle?: string; technicalDetails?: string };
@@ -239,11 +239,8 @@ function showNestedCalls(card: HTMLDivElement, calls: NestedCall[], running: boo
 function showScriptResult(card: HTMLDivElement, result: unknown, isError: boolean) {
   const calls = nestedCallsOf(result) ?? latestCalls.get(card)?.calls ?? [];
   latestCalls.set(card, { calls, running: false });
-  let wallTimeSeconds: number | undefined;
   // Read the run time now: the title line must be right even while the details stay closed.
-  const header = /^Script (?:completed|failed)\nWall time ([\d.]+) seconds/.exec(textFromToolResult(result));
-  if (header) wallTimeSeconds = Number(header[1]);
-  const summary = scriptSubtitle(calls, false, wallTimeSeconds);
+  const summary = scriptSubtitle(calls, false, scriptWallTimeSeconds(result));
   // A failed card stays folded to this line, so the line leads with what failed and why.
   setCardPresentation(card, scriptToolName, isError ? `${scriptFailureCause(calls, result) || "script failed"} · ${summary}` : summary);
   renderWhenVisible(card, () => {

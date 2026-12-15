@@ -19,7 +19,7 @@ import { mapPiEvent } from "./piEventMap.js";
 import { ResponsePreviewReader } from "./responsePreview.js";
 import { PiSessionHandle } from "./piHandle.js";
 import { PromptLifecycle, withSettleTimeout } from "./promptLifecycle.js";
-import { SessionNotices, type SessionNoticeDto } from "./notices.js";
+import { SessionNoticeBook, type SessionNoticeDto } from "./notices.js";
 import { randomUUID } from "node:crypto";
 import { resolveRawTranscriptImage } from "./transcriptImages.js";
 import { createSettingsStore } from "../settings.js";
@@ -325,7 +325,7 @@ export class LocalSessionService implements SessionService {
   private readonly workLeaseWatchdogMs = envMs("PI_WEB_WORK_LEASE_WATCHDOG_MS", 3 * 60 * 1000);
   private readonly operationSettleTimeoutMs = Math.max(1, envMs("PI_WEB_OPERATION_SETTLE_TIMEOUT_MS", 10_000));
   private readonly captureStore = new EphemeralCaptureStore();
-  private readonly sessionNotices = new Map<string, SessionNotices>();
+  private readonly noticeBook = new SessionNoticeBook((event) => this.emit({ type: "wire", value: event }), randomUUID);
   private readonly webUiBridge;
   readonly responsePreviews = new ResponsePreviewReader({
     loaded: id => this.liveById.get(id),
@@ -703,31 +703,20 @@ export class LocalSessionService implements SessionService {
 
   /** What extensions said in this session outside the conversation, oldest first. */
   async notices(sessionId: string): Promise<SessionNoticeDto[]> {
-    const value = await this.require(sessionId);
-    return this.sessionNotices.get(value.sessionId)?.list() ?? [];
+    return this.noticeBook.list((await this.require(sessionId)).sessionId);
   }
 
   async dismissNotice(sessionId: string, noticeId: string): Promise<{ sessionId: string; dismissed: boolean }> {
     const value = await this.require(sessionId);
-    const dismissed = this.sessionNotices.get(value.sessionId)?.dismiss(noticeId) ?? false;
-    if (dismissed) this.emit({ type: "wire", value: { type: "session_notice_removed", sessionId: value.sessionId, sessionFile: value.sessionFile, id: noticeId } });
-    return { sessionId: value.sessionId, dismissed };
+    return { sessionId: value.sessionId, dismissed: this.noticeBook.dismiss(value, noticeId) };
   }
 
-  /**
-   * Keep a notice with the session and tell every browser. It is anchored to the
-   * last transcript entry of the moment, so a browser that rebuilds the transcript
-   * later, or opens the session on another device, puts it in the same place.
-   */
+  /** Keep a notice with the session, after the last entry its transcript shows at this moment. */
   private addNotice(value: PiWebSession, input: { kind: SessionNoticeDto["kind"]; level?: unknown; text: string }) {
-    let notices = this.sessionNotices.get(value.sessionId);
-    if (!notices) this.sessionNotices.set(value.sessionId, notices = new SessionNotices());
     let afterEntryId: string | undefined;
-    try { afterEntryId = this.runtimeFor(value).messages().findLast((message) => message.entryId)?.entryId; }
-    catch { /* a transcript that cannot be projected right now anchors the notice at the top */ }
-    const notice = notices.add({ id: randomUUID(), ...input, ...(afterEntryId ? { afterEntryId } : {}) });
-    if (notice) this.emit({ type: "wire", value: { type: "session_notice", sessionId: value.sessionId, sessionFile: value.sessionFile, notice } });
-    return notice;
+    try { afterEntryId = this.runtimeFor(value).lastEntryId(); }
+    catch { /* a transcript that cannot be read right now anchors the notice at the top */ }
+    return this.noticeBook.add(value, input, afterEntryId);
   }
 
   private recordExtensionNotice(wire: Record<string, unknown>) {
@@ -1317,7 +1306,7 @@ export class LocalSessionService implements SessionService {
     this.liveSessions.delete(key);
     this.pendingPromptCorrelations.delete(key);
     if (this.liveById.get(sessionId) === value) this.liveById.delete(sessionId);
-    this.sessionNotices.delete(sessionId);
+    this.noticeBook.drop(sessionId);
     this.emit({ type: "shutdown", sessionId, sessionFile, sessionKey: key });
   }
 

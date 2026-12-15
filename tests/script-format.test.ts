@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { callSummary, callsSummary, formatCallCost, formatCallDuration, nestedCallsOf, scriptFailureCause, scriptForDisplay, scriptOutput, type NestedCall } from "../src/tools/scriptFormat.js";
+import { callSummary, callsSummary, formatCallCost, formatCallDuration, nestedCallsOf, scriptFailureCause, scriptForDisplay, scriptOutput, scriptWallTimeSeconds, type NestedCall } from "../src/tools/scriptFormat.js";
 
 const header = "Script completed\nWall time 6.1 seconds\nOutput:\n";
 
@@ -103,6 +103,11 @@ describe("a script, as shown", () => {
     const code = `const total = (await tools.count({ path: "a.txt" })) / 2; const half = total / 2; text({ total, half, note: "ok" });`;
     expect(scriptForDisplay(code).text.split("\n")).toHaveLength(3);
   });
+
+  it("shows a very long one-line script as written", () => {
+    const code = `const rows = [${"1,".repeat(12_000)}1]; text(rows.length); text("done");`;
+    expect(scriptForDisplay(code)).toEqual({ text: code, reformatted: false, lines: 1 });
+  });
 });
 
 describe("what a script printed", () => {
@@ -117,6 +122,14 @@ describe("what a script printed", () => {
       wallTimeSeconds: 6.1,
       fullOutputPath: "/tmp/full.txt",
     });
+  });
+
+  it("reads the run time alone, from a live result and from a saved message", () => {
+    expect(scriptWallTimeSeconds({ content: [{ type: "text", text: header }, { type: "text", text: "{}" }] })).toBe(6.1);
+    expect(scriptWallTimeSeconds({ role: "toolResult", text: `${header}\nplain` })).toBe(6.1);
+    expect(scriptWallTimeSeconds({ raw: { content: [{ type: "text", text: header }] } })).toBe(6.1);
+    expect(scriptWallTimeSeconds({ content: [{ type: "text", text: "no header here" }] })).toBeUndefined();
+    expect(scriptWallTimeSeconds(undefined)).toBeUndefined();
   });
 
   it("reads the same output from a saved transcript message, where the values are joined", () => {

@@ -107,3 +107,69 @@ export function noticeSegments(text: string): NoticeSegment[] {
   push(text.slice(cursor));
   return segments;
 }
+
+/**
+ * One browser's view of the notices of the session on screen. The server owns
+ * the notices; this keeps what a transcript rebuild needs to stay right:
+ * a notice that arrived while the rebuild's snapshot was being fetched is kept,
+ * a notice the server no longer has is dropped, and a dismissed notice does not
+ * come back out of an older snapshot.
+ */
+export function createNoticeCache() {
+  let sessionId = "";
+  const known = new Map<string, SessionNotice>();
+  const dismissed = new Set<string>();
+  // When each notice arrived as a live event, on a counter that a rebuild reads as its fetch
+  // starts. The server's own order cannot tell a notice that arrived during the fetch from one the
+  // server no longer has: after a server restart the snapshot is empty and its numbering starts again.
+  let clock = 0;
+  const arrivals = new Map<string, number>();
+
+  function use(id: string) {
+    if (id === sessionId) return;
+    sessionId = id;
+    known.clear();
+    dismissed.clear();
+    arrivals.clear();
+  }
+
+  return {
+    sessionId: () => sessionId,
+    /** The value a rebuild reads before it asks the server for its snapshot. */
+    clock: () => clock,
+    /** A notice that arrived as a live event. False when it is already known or was dismissed here. */
+    add(notice: SessionNotice, forSession: string): boolean {
+      use(forSession);
+      if (known.has(notice.id) || dismissed.has(notice.id)) return false;
+      known.set(notice.id, notice);
+      arrivals.set(notice.id, ++clock);
+      return true;
+    },
+    /** A notice dismissed here or in another browser. False when it belongs to another session. */
+    remove(noticeId: string, forSession: string): boolean {
+      if (forSession !== sessionId) return false;
+      dismissed.add(noticeId);
+      known.delete(noticeId);
+      arrivals.delete(noticeId);
+      return true;
+    },
+    /**
+     * The notices to draw in a rebuild. `placed` are the server's, to be put after the entries they
+     * name; `newer` arrived after the fetch began (`startedAt` is the clock from then) and go at the end.
+     */
+    reconcile(forSession: string, snapshot: readonly SessionNotice[], startedAt: number): { placed: SessionNotice[]; newer: SessionNotice[] } {
+      use(forSession);
+      const listed = new Set(snapshot.map((notice) => notice.id));
+      // Known before the fetch began and absent from the snapshot: the server no longer has it.
+      // It was dismissed in another browser, or the server restarted.
+      for (const id of [...known.keys()]) {
+        if (listed.has(id) || (arrivals.get(id) ?? 0) > startedAt) continue;
+        known.delete(id);
+        arrivals.delete(id);
+      }
+      for (const notice of snapshot) if (!dismissed.has(notice.id)) known.set(notice.id, notice);
+      const all = [...known.values()];
+      return { placed: all.filter((notice) => listed.has(notice.id)), newer: all.filter((notice) => !listed.has(notice.id)).sort((a, b) => a.order - b.order) };
+    },
+  };
+}

@@ -4,6 +4,7 @@
  * serves any other tool whose result records calls to other tools.
  */
 import hljs from "highlight.js/lib/common";
+import { copyTextToClipboard } from "../app/clipboard.js";
 import {
   callSummary, callsSummary, formatCallCost, formatCallDuration, scriptForDisplay, scriptOutput,
   type NestedCall, type ScriptOutputPart,
@@ -42,21 +43,6 @@ function setCode(code: HTMLElement, text: string, language?: string) {
   if (language && text.length <= highlightLimit && hljs.getLanguage(language)) {
     code.innerHTML = hljs.highlight(text, { language, ignoreIllegals: true }).value;
   } else code.textContent = text;
-}
-
-async function copyText(text: string) {
-  if (navigator.clipboard?.writeText) {
-    try { await navigator.clipboard.writeText(text); return; } catch { /* fall back below */ }
-  }
-  const textarea = document.createElement("textarea");
-  textarea.value = text;
-  textarea.setAttribute("readonly", "true");
-  textarea.style.cssText = "position:fixed;left:-9999px;top:0";
-  document.body.append(textarea);
-  try {
-    textarea.select();
-    if (!document.execCommand("copy")) throw new Error("Clipboard unavailable");
-  } finally { textarea.remove(); }
 }
 
 function sectionHead(title: string) {
@@ -142,7 +128,7 @@ export function renderScript(card: HTMLDivElement, code: string) {
   copy.setAttribute("aria-label", "Copy script");
   copy.addEventListener("click", (event) => {
     event.stopPropagation();
-    void copyText(code).then(() => "Copied", () => "Copy failed").then((label) => {
+    void copyTextToClipboard(code).then(() => "Copied", () => "Copy failed").then((label) => {
       copy.textContent = label;
       window.setTimeout(() => { if (copy.isConnected) copy.textContent = "Copy"; }, 1400);
     });

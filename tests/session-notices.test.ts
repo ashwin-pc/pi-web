@@ -90,11 +90,11 @@ describe("notices an extension leaves with a session", () => {
     await service.prompt("parent", { ...prompt, message: "/mcp without the mark" });
     await service.prompt("parent", { ...prompt, message: "tell me about /mcp" });
     await vi.waitFor(() => expect(raw().prompt).toHaveBeenCalledTimes(3));
-    await vi.waitFor(async () => expect(await service.notices("parent")).toHaveLength(3));
-    expect(await service.notices("parent")).toMatchObject([
-      { order: 1, kind: "command", text: "/mcp login github" },
-      { order: 2, kind: "notice", text: "scripted: connected" },
-      { order: 3, kind: "notice", text: "scripted: connected" },
+    await vi.waitFor(async () => expect(await service.notices("parent")).toHaveLength(2));
+    // The unmarked command said the same thing again in the same place: one notice is kept.
+    expect(await service.notices("parent")).toEqual([
+      expect.objectContaining({ order: 1, kind: "command", text: "/mcp login github" }),
+      expect.objectContaining({ order: 2, kind: "notice", text: "scripted: connected" }),
     ]);
   });
 

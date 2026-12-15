@@ -210,6 +210,20 @@ function messageProjectionContext(targetSession: PiWebSession) {
   return { toolCallArgs, refs: messageEntryRefs(targetSession) };
 }
 
+/**
+ * The entry of the last message the transcript shows, without projecting the transcript.
+ * `undefined` when nothing is shown yet.
+ */
+export function lastTranscriptEntryId(targetSession: PiWebSession): string | undefined {
+  const refs = messageEntryRefs(targetSession);
+  const messages = targetSession.messages;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const entryId = refs[index]?.entryId;
+    if (entryId && isVisibleTranscriptMessage(messages[index])) return entryId;
+  }
+  return undefined;
+}
+
 export function projectMessages(targetSession: PiWebSession): MessageDto[] {
   const { toolCallArgs, refs } = messageProjectionContext(targetSession);
   return targetSession.messages.flatMap((message, index) => {
