@@ -143,7 +143,7 @@ export class ExtensionHttpRegistry {
   private validateTarget(client: ClientRecord, method: string, url: URL, body: unknown) {
     // Each read route explicitly permits only its own bounded selectors.
     const selectors: Record<string, readonly string[]> = {
-      "/api/session/reference": ["entryId"],
+      "/api/session/reference": ["entryId", "tail"],
       "/api/messages/image": ["imageId"],
       "/api/messages": ["images", "scope"],
     };
@@ -160,6 +160,8 @@ export class ExtensionHttpRegistry {
     if (scopes.length && (scopes.length !== 1 || scopes[0] !== "branch")) throw new Error("Only scope=branch is permitted");
     const entryIds = url.searchParams.getAll("entryId");
     if (entryIds.length && (entryIds.length !== 1 || !validId(entryIds[0]))) throw new Error("Unambiguous entryId is required");
+    const tails = url.searchParams.getAll("tail");
+    if (tails.length && (tails.length !== 1 || !/^(?:[1-9]\d?|1\d\d|200)$/.test(tails[0]))) throw new Error("tail must be one whole number from 1 to 200");
     const value = body as Record<string, unknown>;
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid request body");
     if (value.clientId !== undefined) throw new Error("Extension API cannot supply a browser viewer identity");

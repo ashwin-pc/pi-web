@@ -196,6 +196,12 @@ describe("scoped extension HTTP credentials", () => {
     expect((await h.registry.authenticate(request(h.auth, "/api/session/reference?sessionId=parent&entryId=entry-1"))).ok).toBe(true);
     expect(await h.registry.authenticate(request(h.auth, "/api/session/reference?sessionId=other&entryId=entry-1"))).toEqual({ ok: false, status: 403 });
     expect(await h.registry.authenticate(request(h.auth, "/api/session/reference?sessionId=parent", "POST"))).toEqual({ ok: false, status: 403 });
+    // A bounded tail of the client's own targets may be read; other selectors and sizes are refused.
+    for (const tail of ["1", "20", "200"]) expect((await h.registry.authenticate(request(h.auth, `/api/session/reference?sessionId=parent&tail=${tail}`))).ok).toBe(true);
+    expect(await h.registry.authenticate(request(h.auth, "/api/session/reference?sessionId=other&tail=20"))).toEqual({ ok: false, status: 403 });
+    for (const query of ["tail=0", "tail=201", "tail=2.5", "tail=-1", "tail=abc", "tail=", "tail=5&tail=6", "tail=5&limit=6"]) {
+      expect(await h.registry.authenticate(request(h.auth, `/api/session/reference?sessionId=parent&${query}`)), query).toEqual({ ok: false, status: 403 });
+    }
     h.body.sessionId = "other";
     expect(await h.registry.authenticate(request(h.auth, "/api/prompt", "POST"))).toEqual({ ok: false, status: 403 });
     await expect(h.client.request("POST", "/api/auth/tokens")).rejects.toThrow("scope");

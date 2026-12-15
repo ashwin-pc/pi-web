@@ -1152,8 +1152,11 @@ const server = createServer(withAccessLog(async (req, res, url) => {
       if (method === "GET" && url.pathname === "/api/session/reference") {
         const sessionId = url.searchParams.get("sessionId")?.trim() || "";
         const entryId = url.searchParams.get("entryId")?.trim() || "";
-        if (!sessionId || !entryId) return sendJson(res, 400, { ok: false, error: "sessionId and entryId are required" });
-        return sendJson(res, 200, { ok: true, ...await sessionService.readSession({ sessionId, entryId }, 1) });
+        // One exact entry, or the last `tail` entries of the session. An entry wins over a tail.
+        const tail = url.searchParams.get("tail");
+        if (!sessionId || (!entryId && tail === null)) return sendJson(res, 400, { ok: false, error: "sessionId and entryId or tail are required" });
+        if (!entryId && !/^(?:[1-9]\d?|1\d\d|200)$/.test(tail!)) return sendJson(res, 400, { ok: false, error: "tail must be a whole number from 1 to 200" });
+        return sendJson(res, 200, { ok: true, ...await sessionService.readSession(entryId ? { sessionId, entryId } : { sessionId }, entryId ? 1 : Number(tail)) });
       }
 
       if (method === "GET" && url.pathname === "/api/sessions/response-previews") {
