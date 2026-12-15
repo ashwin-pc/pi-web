@@ -489,6 +489,206 @@ details[open] > .toolCardSummary::before { content: "▼ "; }
   .toolCard--stateChanging .toolCardImage { animation: none !important; }
 }
 
+/* ── Script card: a tool that runs a script and calls other tools from it ── */
+.scriptCardSection {
+  border-top: 1px solid var(--border);
+  padding: 8px 12px 10px;
+  min-width: 0;
+}
+.scriptCardHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+  margin-bottom: 4px;
+}
+.scriptCardTitle {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.scriptCardNote {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--muted) 78%, transparent);
+  font-size: 11px;
+  font-style: italic;
+}
+.scriptCardActions { margin-left: auto; display: inline-flex; gap: 6px; flex: 0 0 auto; }
+.scriptCardCopy,
+.scriptCardMore {
+  appearance: none;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  /* The global button size does not apply inside a card. */
+  height: 22px;
+  min-height: 0;
+  padding: 0 8px;
+  cursor: pointer;
+}
+.scriptCardCopy:hover, .scriptCardMore:hover,
+.scriptCardCopy:focus-visible, .scriptCardMore:focus-visible {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+.scriptCardCode { position: relative; min-width: 0; }
+.scriptCardPre {
+  display: flex;
+  gap: 10px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, .22);
+  color: color-mix(in srgb, var(--text) 86%, var(--muted));
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  white-space: pre;
+}
+.scriptCardPre code.hljs {
+  display: block;
+  flex: 1 0 auto;
+  /* The block scrolls, never the code inside it: a second scroller would trap a swipe over the folded preview. */
+  overflow: visible;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font-size: inherit;
+  white-space: inherit;
+}
+.scriptCardGutter {
+  flex: 0 0 auto;
+  text-align: right;
+  color: color-mix(in srgb, var(--muted) 55%, transparent);
+  user-select: none;
+}
+.scriptCardCode--collapsed .scriptCardPre {
+  max-height: calc(var(--script-preview-lines, 12) * 1.5em + 16px);
+  overflow: hidden;
+  /* A swipe over the folded preview moves the transcript. */
+  touch-action: pan-y;
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 2.6em), transparent);
+  mask-image: linear-gradient(#000 calc(100% - 2.6em), transparent);
+}
+.scriptCardMore { margin-top: 6px; }
+.scriptCardOutputPart + .scriptCardOutputPart { margin-top: 8px; }
+.scriptCardPartLabel, .scriptCardFoot {
+  color: var(--muted);
+  font-size: 11px;
+  margin: 0 0 3px;
+  overflow-wrap: anywhere;
+}
+.scriptCardFoot { margin: 6px 0 0; }
+
+.scriptCalls { display: flex; flex-direction: column; }
+.scriptCall { min-width: 0; border-radius: 6px; }
+.scriptCallSummary {
+  display: grid;
+  /* A long tool name gives way before it squeezes out the arguments. */
+  grid-template-columns: 16px fit-content(55%) minmax(0, 1fr) max-content 10px;
+  align-items: center;
+  column-gap: 8px;
+  min-height: 26px;
+  padding: 1px 6px;
+  margin: 0 -6px;
+  border-radius: 6px;
+  list-style: none;
+  cursor: pointer;
+  font-size: 12px;
+}
+.scriptCallSummary::-webkit-details-marker { display: none; }
+.scriptCallSummary:hover { background: rgba(255, 255, 255, .045); }
+.scriptCallSummary:focus-visible { outline: 1px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: -1px; }
+.scriptCallIcon { display: inline-flex; justify-content: center; width: 16px; line-height: 1; }
+.scriptCall--ok .scriptCallIcon::before { content: "✓"; color: #a9c6b9; }
+.scriptCall--error .scriptCallIcon::before { content: "✗"; color: var(--danger); }
+.scriptCall--cancelled .scriptCallIcon::before { content: "⊘"; color: var(--muted); }
+.scriptCall--running .scriptCallIcon::before {
+  content: "";
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  border-top-color: var(--accent);
+  animation: toolSpin .65s linear infinite;
+  box-sizing: border-box;
+}
+.scriptCallName {
+  color: var(--text);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scriptCallArgs {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scriptCallTime {
+  color: color-mix(in srgb, var(--muted) 82%, transparent);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-align: right;
+}
+.scriptCall--running .scriptCallTime { color: var(--accent); }
+.scriptCallCaret::before {
+  content: "›";
+  display: inline-block;
+  color: color-mix(in srgb, var(--muted) 70%, transparent);
+  transition: transform .15s ease;
+}
+.scriptCall[open] > .scriptCallSummary .scriptCallCaret::before { transform: rotate(90deg); }
+.scriptCardCode--collapsed .scriptCardPre { cursor: pointer; }
+.scriptCall--error .scriptCallName { color: color-mix(in srgb, var(--danger) 70%, var(--text)); }
+.scriptCallBody { padding: 2px 0 8px 24px; min-width: 0; }
+.scriptCallFull, .scriptCallError {
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, .22);
+  font-size: 12px;
+  line-height: 1.45;
+  max-height: 16rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.scriptCallFull code.hljs { display: block; overflow: visible; background: transparent; padding: 0; color: inherit; font-size: inherit; white-space: inherit; }
+.scriptCallError { color: color-mix(in srgb, var(--danger) 75%, var(--text)); border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); }
+.scriptCallError + .scriptCallFull { margin-top: 6px; }
+.scriptCallEmpty { color: var(--muted); font-size: 11px; }
+
+/* Narrow screens: wrap code instead of scrolling sideways. A call stays on one line; its row opens to the full arguments. */
+@media (max-width: 600px) {
+  .scriptCardPre { white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: hidden; }
+  .scriptCardPre code.hljs { flex: 1 1 0; min-width: 0; }
+  .scriptCardGutter { display: none; }
+  .scriptCallSummary { column-gap: 6px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .scriptCall--running .scriptCallIcon::before { animation: none; border-color: var(--accent); }
+  .scriptCallCaret::before { transition: none; }
+}
+
 /* ── end Tool Cards ──────────────────────────────────────── */
 
 .sessionItemMeta, .sessionEmpty {

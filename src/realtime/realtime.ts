@@ -1,4 +1,5 @@
 import type { ApiClient } from "../app/api.js";
+import { parseNotice } from "../messages/notices.js";
 import { receiveArtifactBridgeEvent, setArtifactBridgeSocket } from "../extensions/artifactBridge.js";
 import type { AppElements } from "../app/elements.js";
 import type { AppState, PiEvent } from "../app/types.js";
@@ -204,6 +205,8 @@ export function createRealtime(options: {
 
     switch (data.method) {
       case "notify":
+        // The server keeps this one as a notice and has sent it as such.
+        if (typeof data.noticeId === "string") return;
         addMessage("system", String(data.message || ""), data.notifyType === "error" ? "error" : undefined);
         return;
       case "set_editor_text":
@@ -847,6 +850,15 @@ export function createRealtime(options: {
       }
       if (data.type === "session_ui_state_changed") {
         sessions.applySessionUiState(data.sessionUiState);
+        return;
+      }
+      if (data.type === "session_notice") {
+        const notice = parseNotice(data.notice);
+        if (notice && state.mainView.kind === "conversation") messages.addNotice(notice, String(data.sessionId || ""));
+        return;
+      }
+      if (data.type === "session_notice_removed") {
+        if (typeof data.id === "string") messages.removeNotice(data.id, String(data.sessionId || ""));
         return;
       }
       if (data.type === "interaction_request" || data.type === "interaction_effect") {
