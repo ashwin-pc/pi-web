@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { createScriptedWaitCompletion, createScriptedPredicateWait, scriptedWaitFailureContext, type ScriptedWaitFailureContext, scriptedWaitObservation as observation, type ScriptedWaitCompletion } from "./fixtures/scriptedProviderControl.js";
+import { describe,expect,it,vi } from "vitest";
+import { createScriptedPredicateWait,createScriptedWaitCompletion,scriptedWaitObservation as observation,scriptedWaitFailureContext,type ScriptedWaitCompletion,type ScriptedWaitFailureContext } from "./fixtures/scriptedProviderControl.js";
 
 type Cleanup = { clearTimer: () => void; closeWatcher: () => void; removeAbortListener: () => void };
 function completion(overrides: Partial<Cleanup> = {}, withSignal = true, settle?: { resolve: () => void; reject: (error: unknown) => void }) {

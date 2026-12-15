@@ -1,6 +1,6 @@
-import { test, expect } from "./helpers/scriptedProviderTest.js";
-import type { Locator, Page } from "@playwright/test";
+import type { Locator,Page } from "@playwright/test";
 import { ScriptedProviderPage } from "./helpers/scriptedProviderPage.js";
+import { expect,test } from "./helpers/scriptedProviderTest.js";
 
 // Original device branches and the 650ms native pointer hold are preserved.
 async function clickMessageAction(page: Page, message: Locator, buttonName: string, menuLabel: string) {

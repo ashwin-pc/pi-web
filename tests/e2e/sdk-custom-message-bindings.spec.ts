@@ -1,5 +1,5 @@
-import { expect, test } from "./helpers/scriptedProviderTest.js";
 import { ScriptedProviderPage } from "./helpers/scriptedProviderPage.js";
+import { expect,test } from "./helpers/scriptedProviderTest.js";
 
 test("base-f3fcc39f8719 custom-messages:55-78 renders an extension custom message as a card that links to referenced sessions", async ({ sdkApp: app, page }) => {
   await page.route("**/api/settings", route => route.request().method() === "GET"

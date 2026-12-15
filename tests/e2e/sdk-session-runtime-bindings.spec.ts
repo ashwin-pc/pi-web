@@ -1,10 +1,9 @@
 import type { Page } from "@playwright/test";
-import { expect, test } from "./helpers/scriptedProviderTest.js";
+import { plans,seededPlan } from "../fixtures/scriptedProviderControl.js";
+import { record,rows } from "../fixtures/scriptedProviderHostApp.js";
 import { ScriptedProviderPage } from "./helpers/scriptedProviderPage.js";
+import { expect,test } from "./helpers/scriptedProviderTest.js";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
-import { shouldCloseSessionDrawerAfterSwitch } from "./helpers/sessionDrawer.js";
-import { plans, seededPlan } from "../fixtures/scriptedProviderControl.js";
-import { record, rows } from "../fixtures/scriptedProviderHostApp.js";
 
 // Additive replacements; original tests remain. Shared openRoles owns the sole
 // startup root receipt, independent older allocation, both completed SDK seed
@@ -89,33 +88,6 @@ async function finishRoles(
   }
 }
 
-test("base-360eeb6666df session-bar:1393-1410 running session tab gets the running class and loses it after the session ends", async ({ sdkApp: app, page }) => {
-  const roles = await ScriptedProviderPage.openRoles(app, page, "slowBackground", "reset-only", "current");
-  const { current } = roles;
-
-  await expect(page.locator("#sessionBar")).toBeVisible();
-
-  // Start a slow task so the session is running while we can check.
-  await page.locator("#prompt").fill("slow background task");
-  await page.locator("#primaryButton").click();
-
-  // The running tab should get the .running class without needing to open the
-  // drawer — session_runtime_changed events now drive the bar directly.
-  const tab = page.locator(".sessionBarTab").filter({ hasText: "Current mock session" });
-  await expect(tab).toHaveClass(/\brunning\b/, { timeout: 3000 });
-
-  // Start the ORIGINAL terminal observer before supplemental readiness/release.
-  await Promise.all([
-    expect(tab).not.toHaveClass(/\brunning\b/, { timeout: 5000 }),
-    (async () => {
-      await app.control.waitMarker(current.sessionId, 2, "held");
-      app.control.release(current.sessionId, 2, "model");
-    })(),
-  ]);
-
-  await finishRoles(roles, "done");
-});
-
 test("base-05bbe5d10a86 session-bar:1443-1466 running class appears on a background session without opening the drawer", async ({ sdkApp: app, page }) => {
   const roles = await ScriptedProviderPage.openRoles(app, page, "slowBackground", "reset-only", "both");
   const { current } = roles;
@@ -163,55 +135,6 @@ test("base-58db17fcd2ed session-switch-runtime:44-56 switching into a streaming 
   await expect(page.locator("#runtimeStatus")).toContainText("Running");
 
   // Presentation-only cleanup AFTER every old oracle, not UI Stop-click proof.
-  await app.control.waitMarker(current.sessionId, 2, "held");
-  expect(await app.abort(current.sessionId)).toMatchObject({ ok: true, idle: true, pendingMessageCount: 0 });
-  await finishRoles(roles, "aborted");
-});
-
-test("base-357d61fd8471 session-switch-runtime:58-70 switching away from a streaming session clears the composer runtime", async ({ sdkApp: app, page }) => {
-  const roles = await ScriptedProviderPage.openRoles(app, page, "quietForeground", "reset-only", "both");
-  const { current } = roles;
-  await expect(page.locator("#connectionStatus")).toBeHidden();
-
-  await page.locator("#prompt").fill("slow quiet runtime foreground task");
-  await page.locator("#primaryButton").click();
-  await expect(page.locator("#stopButton")).toBeVisible();
-
-  await switchToOlder(page);
-  await expect(page.locator("#stopButton")).toBeHidden();
-  await expect(page.locator("#runtimeStatus")).toBeHidden();
-
-  const currentTab = page.locator(".sessionBarTab").filter({ hasText: "Current mock session" });
-  await currentTab.click();
-  await expect(page.locator("#stopButton")).toBeVisible();
-
-  await app.control.waitMarker(current.sessionId, 2, "held");
-  expect(await app.abort(current.sessionId)).toMatchObject({ ok: true, idle: true, pendingMessageCount: 0 });
-  await finishRoles(roles, "aborted");
-});
-
-test("base-8462e2919c96 pi-web:995-1012 shows a spinner for a background running session", async ({ sdkApp: app, page }) => {
-  // Original pi-web reset has initialized empty pins: both real histories are
-  // still seeded, but no older pinned tab duplicates the original global text target.
-  const roles = await ScriptedProviderPage.openRoles(app, page, "quietBackground", "markdown", "none");
-  const { current } = roles;
-
-  await page.locator("#prompt").fill("slow quiet runtime background task");
-  await page.locator("#primaryButton").click();
-  await page.locator("#sessionButton").click();
-  await expect(page.locator(".sessionItem", { hasText: "Current mock session" }).locator(".sessionSpinner")).toBeVisible();
-
-  await page.getByText("Older mock session").click();
-  const closesAfterSwitch = await shouldCloseSessionDrawerAfterSwitch(page);
-  if (closesAfterSwitch) {
-    await expect(page.locator("#sessionDrawer")).toBeHidden();
-    await page.locator("#sessionButton").click();
-  } else {
-    await expect(page.locator("#sessionDrawer")).toBeVisible();
-  }
-  await expect(page.locator(".sessionItem", { hasText: "Current mock session" }).locator(".sessionSpinner")).toBeVisible();
-  await expect(page.locator(".sessionItem", { hasText: "Older mock session" }).locator(".sessionSpinner")).toHaveCount(0);
-
   await app.control.waitMarker(current.sessionId, 2, "held");
   expect(await app.abort(current.sessionId)).toMatchObject({ ok: true, idle: true, pendingMessageCount: 0 });
   await finishRoles(roles, "aborted");

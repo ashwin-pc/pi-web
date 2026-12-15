@@ -1,24 +1,24 @@
-import { EventEmitter } from "node:events";
+import { normalizeContext,Type,type Api,type AssistantMessageEvent,type Model } from "@earendil-works/pi-ai";
 import type { Page } from "@playwright/test";
-import { seedSessionUiState } from "./e2e/helpers/sessionUiState.js";
-import { createHash, randomUUID } from "node:crypto";
 import { getCurrentTest } from "@vitest/runner";
-import { chmodSync, closeSync, constants, fstatSync, fsyncSync, openSync, readSync, existsSync, lstatSync, mkdirSync, readlinkSync, readdirSync, readFileSync, renameSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync, symlinkSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { createHash,randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { chmodSync,closeSync,constants,existsSync,fstatSync,fsyncSync,lstatSync,mkdirSync,mkdtempSync,openSync,readdirSync,readFileSync,readlinkSync,readSync,realpathSync,renameSync,rmSync,symlinkSync,unlinkSync,writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi, type TestContext } from "vitest";
-import { normalizeContext, Type, type Api, type Model, type AssistantMessageEvent } from "@earendil-works/pi-ai";
-import { scriptedControlFromEnvironment, createScriptedControlLookup, fixtureModelState, assertFixtureModel, assertFixtureTools, fixtureInputGuard, assertRoutingContext, assertSeededContext, assertQueuedContext, assertGenericMarkdownContext, makeScriptedStream, registerScriptedProvider, type ScriptedRegistrationAPI } from "./fixtures/scripted-model-provider.js";
-import { API, MODEL, PROVIDER, scriptedModelsConfig, scriptedProviderMetadataConfig, syntheticProviderMetadata, ScriptedControl, scriptedWaitObservation, TOOLS, plans, seededPlan, inputForRequest, queuePlans, streamFollowSeed, roleNames, sessionKey, type Scenario } from "./fixtures/scriptedProviderControl.js";
+import { dirname,join } from "node:path";
+import { afterAll,afterEach,beforeEach,describe,expect,it,vi,type TestContext } from "vitest";
+import { seedSessionUiState } from "./e2e/helpers/sessionUiState.js";
+import { assertFixtureModel,assertFixtureTools,assertQueuedContext,assertRoutingContext,assertSeededContext,createScriptedControlLookup,fixtureInputGuard,fixtureModelState,makeScriptedStream,registerScriptedProvider,scriptedControlFromEnvironment,type ScriptedRegistrationAPI } from "./fixtures/scripted-model-provider.js";
+import { API,inputForRequest,MODEL,plans,PROVIDER,queuePlans,roleNames,ScriptedControl,scriptedModelsConfig,scriptedProviderMetadataConfig,scriptedWaitObservation,seededPlan,sessionKey,streamFollowSeed,syntheticProviderMetadata,TOOLS,type Scenario } from "./fixtures/scriptedProviderControl.js";
+import { assertLiveListenerActor,attachScriptedChildObservers,captureScriptedStartupDiagnostics,clientSettlementConfirmed,controlledTerminationConfirmed,createScriptedNodeBin,groupObserverArguments,measureCurrentNode,parseGroupObservation,parseKernelIdentity,parseOwnedListener,parseRootHandles,retirementConfirmed,retirementHolderDetails,scriptedBrowserHeaders,ScriptedChildAdmission,ScriptedChildOwner,ScriptedLifecycleBudget,scriptedMutationHeaders,ScriptedStartupDiagnostics,ScriptedStartupLineClassifier,scriptedTempParent,settleScriptedClient,type ObserverResult,type ProcessStartIdentity,type RoleRootReceipt,type StartupFailureMetadata } from "./fixtures/scriptedProviderHostApp.js";
 import { scriptedProjectRoot } from "./fixtures/scriptedProviderSourceEvidence.js";
-import { scriptedBrowserHeaders, scriptedMutationHeaders, measureCurrentNode, scriptedTempParent, parseKernelIdentity, groupObserverArguments, parseGroupObservation, parseRootHandles, retirementHolderDetails, type ObserverResult, ScriptedStartupLineClassifier, ScriptedStartupDiagnostics, captureScriptedStartupDiagnostics, type StartupFailureMetadata, createScriptedNodeBin, type RoleRootReceipt, parseOwnedListener, assertLiveListenerActor, controlledTerminationConfirmed, clientSettlementConfirmed, settleScriptedClient, ScriptedChildOwner, ScriptedChildAdmission, attachScriptedChildObservers, ScriptedLifecycleBudget, retirementConfirmed, type ProcessStartIdentity } from "./fixtures/scriptedProviderHostApp.js";
 
 const roots: string[] = []; // ONLY the eight independent helper roots; never canonical provider fixtures.
 // Fixed once: even empty/partial opt-in is controlled and may NEVER downgrade.
 const retentionControlled = process.env.PI_WEB_SCRIPTED_DIAGNOSTIC_PARENT !== undefined || process.env.PI_WEB_SCRIPTED_RETENTION_SOURCE_SHA256 !== undefined;
 const retentionVersion = "scripted-fixture-retention-v1";
 const retentionFile = join(scriptedProjectRoot, "tests/scripted-model-provider.test.ts");
-const canonicalUnitCaseCount = 146; // Exact C prefix140 +5holder-detail tests +1collected-graph guard; fixed authored graph, not a dynamic quota.
+const canonicalUnitCaseCount = 145; // Fixed authored graph after removing the discarded presentation-family policy test.
 type DiagnosticDirectory = Readonly<{ path: string; dev: number; ino: number; uid: number; mode: number }>;
 type PhysicalRoot = { path: string | null; dev: number | null; ino: number | null; uid: number | null; mode: number | null };
 type RetentionControl = Readonly<{ state: "unavailable" }> | Readonly<{ state: "available"; nonce: string; sessionId: string; scenario: Scenario }>;
@@ -409,26 +409,6 @@ describe("scripted transport unit protocol (not SDK loop conformance)", () => {
     controller.abort();
     expect((await stream.result()).content).toEqual([{ type: "text", text: "Prefix — " }]);
     expect(f.control.attempts().map(item => item.outcome)).toEqual(["aborted"]);
-  });
-  it("legacy markdown plan emits the exact pinned mock payload through model transport", async () => {
-    // Pure finite context records, not an SDK/history producer. Keep the existing
-    // unit/task/root cardinality; validate negatives before the existing transport unit.
-    const user = { role: "user", content: [{ type: "text", text: "please return markdown" }], timestamp: 1 };
-    expect(() => assertGenericMarkdownContext(context("markdown").messages, 1)).not.toThrow();
-    expect(() => assertGenericMarkdownContext([{ role: "user", content: "please return markdown", timestamp: 1 }], 1)).not.toThrow();
-    const invalid: unknown[][] = [[], [user, user], [user, { role: "assistant", content: [] }],
-      [user, { role: "toolResult", content: [] }], [{ ...user, content: " please return markdown" }],
-      [{ ...user, content: "please return markdown " }], [{ ...user, content: "different" }],
-      [{ ...user, content: [...user.content, { type: "image", data: "invalid", mimeType: "image/png" }] }],
-      [{ ...user, content: [{ type: "text", text: "please return " }, { type: "text", text: "markdown" }] }]];
-    for (const records of invalid) expect(() => assertGenericMarkdownContext(records as Parameters<typeof assertGenericMarkdownContext>[0], 1)).toThrow();
-    for (const ordinal of [0, 2, NaN, 1.5]) expect(() => assertGenericMarkdownContext(context("markdown").messages, ordinal)).toThrow();
-    const f = fixture("markdown");
-    const final = await f.stream(model, context("markdown"), { sessionId: f.id }).result();
-    expect(final.stopReason).toBe("stop");
-    expect(final.content).toEqual([{ type: "text", text: "Here is **bold** markdown.\n\n- one\n- two\n\n```ts\nconst answer = 42;\n```" }]);
-    expect(f.control.attempts().map(item => item.outcome)).toEqual(["done"]);
-    expect(f.control.has(f.id, 1, "context")).toBe(true);
   });
   it("cancels a held gate without tail or successful terminal", async () => {
     const f = fixture("abort"); const controller = new AbortController(); const stream = f.stream(model, context("abort"), { sessionId: f.id, signal: controller.signal });

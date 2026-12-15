@@ -1,10 +1,20 @@
-import { describe, expect, it } from "vitest";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
-import { API, MODEL, PROVIDER, TOOLS, inputForRequest, maximumRequests } from "./fixtures/scriptedProviderControl.js";
-import { isSessionDefaultsScenario, sessionDefaultsPlans, sessionDefaultsName, sessionDefaultsInput, sessionDefaultsMember,
-  assertSessionDefaultsStartup, assertSessionDefaultsRegistry, assertSessionDefaultsName, assertSessionDefaultsResponse,
-  assertSessionDefaultsJoins, assertSessionDefaultsContext, assertSessionDefaultsHistory,
-  type SessionDefaultsScenario, type SessionDefaultsStartup, type SessionDefaultsRegistry } from "./fixtures/scriptedProviderSessionDefaults.js";
+import { describe,expect,it } from "vitest";
+import { API,MODEL,PROVIDER,TOOLS,inputForRequest,maximumRequests } from "./fixtures/scriptedProviderControl.js";
+import {
+assertSessionDefaultsContext,assertSessionDefaultsHistory,
+assertSessionDefaultsJoins,
+assertSessionDefaultsName,
+assertSessionDefaultsRegistry,
+assertSessionDefaultsResponse,
+assertSessionDefaultsStartup,
+isSessionDefaultsScenario,
+sessionDefaultsInput,sessionDefaultsMember,
+sessionDefaultsName,
+sessionDefaultsPlans,
+type SessionDefaultsRegistry,
+type SessionDefaultsScenario,type SessionDefaultsStartup
+} from "./fixtures/scriptedProviderSessionDefaults.js";
 
 // Finite input-record validators only: no AgentSession, SDK event producer,
 // fake history insertion, process, root allocation, browser, native tool or API.

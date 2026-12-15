@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
-import { expect, test } from "./helpers/scriptedProviderTest.js";
 import { ScriptedProviderPage } from "./helpers/scriptedProviderPage.js";
+import { expect,test } from "./helpers/scriptedProviderTest.js";
 
 // Original new-session-defaults.spec.ts:6–26, 58–91. No hydration or
 // provider-settlement helper is inserted into the original action sequences.
@@ -68,27 +68,6 @@ test.afterEach(async ({ sdkApp: app, page }) => {
   });
   expect(response.ok()).toBe(true);
   await response.dispose();
-});
-
-test("base-60c245ae2ea7 new-session-defaults:153-170 persists the opt-in preference and pins only newly created sessions", async ({ sdkApp: app, page }) => {
-  const fixture = await ScriptedProviderPage.openSessionDefaults(app, page, "sessionDefaultsPin");
-  await expect(page.locator("#connectionStatus")).toBeHidden();
-  await setPinNewSessions(page, true);
-  await page.reload();
-  await expect(await openNewSessionSettings(page)).toBeChecked();
-  await page.locator("#settingsCloseButton").evaluate((button: HTMLButtonElement) => button.click());
-
-  const pinnedId = await createNewSession(page);
-  await expectPinned(page, pinnedId);
-  await page.locator("#prompt").fill("leave the pinned tab nonempty");
-  await page.locator("#primaryButton").click();
-  await expect(page.locator(".message.user")).toContainText("leave the pinned tab nonempty");
-
-  await setPinNewSessions(page, false);
-  const unpinnedId = await createNewSession(page);
-  await expectPinned(page, unpinnedId, false);
-  await expectPinned(page, pinnedId);
-  await fixture.drainAndVerify();
 });
 
 test("base-81eeabd6eada new-session-defaults:382-418 keeps working tabs pinned while an empty latest tab is reused until explicitly unpinned", async ({ sdkApp: app, page }) => {

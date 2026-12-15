@@ -1,14 +1,5 @@
-import { test, expect } from "./helpers/scriptedProviderTest.js";
 import { ScriptedProviderPage } from "./helpers/scriptedProviderPage.js";
-import { openLauncherAction } from "./helpers/actionLauncher.js";
-
-// Original conversation-tree helper; actual launcher/tree UI, not a supplied history response.
-async function openConversationTree(page: any) {
-  await openLauncherAction(page, "Conversation tree");
-  const panel = page.locator(".conversationTreePanel");
-  await expect(panel).toBeVisible();
-  return panel;
-}
+import { expect,test } from "./helpers/scriptedProviderTest.js";
 
 test("base-549ebd7bb4b6 conversation-tree:72-94 renders assistant provider errors as compact expandable error cards in chat", async ({ sdkApp: app, page }) => {
   const history = await ScriptedProviderPage.openProviderError(app, page, "compact");
@@ -33,21 +24,5 @@ test("base-549ebd7bb4b6 conversation-tree:72-94 renders assistant provider error
   await expect(card.locator(".toolCardBody")).toContainText("usage_limit_reached");
 
   // Supplemental actual SDK error/history/tree proof only after all original card predicates.
-  await history.drainAndVerify();
-});
-
-test("base-419d71b55b8b conversation-tree:96-109 keeps provider errors out of the default tree but exposes them in all entries", async ({ sdkApp: app, page }) => {
-  const history = await ScriptedProviderPage.openProviderError(app, page, "comfortable");
-  await page.locator("#prompt").fill("provider error");
-  await page.locator("#primaryButton").click();
-  await expect(page.locator(".runtimeErrorCard").last()).toBeVisible();
-
-  const panel = await openConversationTree(page);
-  await expect(panel).not.toContainText("usage limit");
-
-  await panel.locator(".conversationTreeFilter").selectOption("all");
-  await expect(panel).toContainText("error:");
-  await expect(panel).toContainText("The usage limit has been reached");
-
   await history.drainAndVerify();
 });

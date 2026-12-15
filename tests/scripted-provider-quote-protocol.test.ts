@@ -1,8 +1,13 @@
-import { describe, expect, it } from "vitest";
-import type { AssistantMessage, TranscriptContext } from "@earendil-works/pi-ai";
+import type { AssistantMessage,TranscriptContext } from "@earendil-works/pi-ai";
+import { describe,expect,it } from "vitest";
 import { assertQuotedContext } from "./fixtures/scripted-model-provider.js";
-import { API, MODEL, PROVIDER, plans, adjacentTextParts, assertQuoteInput, inputForRequest, isQuoteScenario, maximumRequests, quoteAttachments, quoteInputText,
-  quotePlans, quoteSelectionFromSnapshot, requestOrdinalForScenario, streamFollowSeed, type QuoteScenario, type QuoteSelection, type QuoteSource } from "./fixtures/scriptedProviderControl.js";
+import {
+API,MODEL,PROVIDER,
+adjacentTextParts,assertQuoteInput,inputForRequest,isQuoteScenario,maximumRequests,
+plans,
+quoteAttachments,quoteInputText,
+quotePlans,quoteSelectionFromSnapshot,requestOrdinalForScenario,streamFollowSeed,type QuoteScenario,type QuoteSelection,type QuoteSource
+} from "./fixtures/scriptedProviderControl.js";
 
 // Synthetic data for SAME pure production validators, not actual SDK IDs/history.
 // No fixture(), files, processes, browser, SDK run or canonical-root allocations.

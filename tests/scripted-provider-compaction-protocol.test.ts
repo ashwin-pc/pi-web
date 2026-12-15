@@ -1,13 +1,13 @@
-import { readFile } from "node:fs/promises";
+import { normalizeContext,type AssistantMessage,type TranscriptContext } from "@earendil-works/pi-ai";
+import { estimateTokens,findCutPoint,type SessionEntry } from "@earendil-works/pi-coding-agent";
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
-import { estimateTokens, findCutPoint, type SessionEntry } from "@earendil-works/pi-coding-agent";
-import { normalizeContext, type TranscriptContext, type AssistantMessage } from "@earendil-works/pi-ai";
-import { compactionPlans, isCompactionScenario, summaryReadIndexes, summaryReadPath, summaryReadText, summaryReadCallId, summaryReadIndex, summaryReadMarker, assertSummaryReadCall, assertSummaryReadResult, assertSummarySeedOwner, type SummarySeedQuery, summaryOrdinal, summaryInput, summaryOutput, assertSummaryProof, matchesSummaryContext, assertSummaryRoutingHistory, nativeSummarySystem, nativeTurnPrefixInstructions, nativeBranchInstructions, fixtureEstimatedUsage, type SummaryProof } from "./fixtures/scriptedProviderCompaction.js";
-import { inputForRequest, maximumRequests, requestOrdinalForScenario, isClosedCommandScenario, API, MODEL, PROVIDER, type Binding } from "./fixtures/scriptedProviderControl.js";
-import { sdkRetrySettings } from "./fixtures/scriptedProviderRetry.js";
-import { branchMessages } from "../server/session/referenceTools.js";
+import { readFile } from "node:fs/promises";
+import { describe,expect,it } from "vitest";
 import { simplifyMessage } from "../server/session/projection.js";
+import { branchMessages } from "../server/session/referenceTools.js";
+import { assertSummaryProof,assertSummaryReadCall,assertSummaryReadResult,assertSummaryRoutingHistory,assertSummarySeedOwner,compactionPlans,fixtureEstimatedUsage,isCompactionScenario,matchesSummaryContext,nativeBranchInstructions,nativeSummarySystem,nativeTurnPrefixInstructions,summaryInput,summaryOrdinal,summaryOutput,summaryReadCallId,summaryReadIndex,summaryReadIndexes,summaryReadMarker,summaryReadPath,summaryReadText,type SummaryProof,type SummarySeedQuery } from "./fixtures/scriptedProviderCompaction.js";
+import { API,inputForRequest,isClosedCommandScenario,maximumRequests,MODEL,PROVIDER,requestOrdinalForScenario,type Binding } from "./fixtures/scriptedProviderControl.js";
+import { sdkRetrySettings } from "./fixtures/scriptedProviderRuntime.js";
 
 // ROOTLESS protocol/data tests. Synthetic values below are schema examples, NOT SDK sessions, actual entries, callbacks or migration evidence.
 const sid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
@@ -17,11 +17,11 @@ const schemaNonce = "cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const schemaWorkspace = "/schema-root/workspace";
 const bindingSchema = (sessionId: string, scenario: Binding["scenario"], role: Binding["role"] = "current"): Binding => ({ version: 1, nonce: schemaNonce, sessionId, scenario, role, name: "schema-only name" });
 // Read-only schema doubles, not Control instances or SDK sessions; never runtime evidence.
-function ownerQuery(bindings: readonly Binding[], markers: readonly string[] = [], registry?: ReturnType<SummarySeedQuery["visualRegistry"]>, attempts: ReturnType<SummarySeedQuery["attempts"]> = []): SummarySeedQuery {
+function ownerQuery(bindings: readonly Binding[], markers: readonly string[] = [], attempts: ReturnType<SummarySeedQuery["attempts"]> = []): SummarySeedQuery {
   return { root: "/schema-root/control", nonce: schemaNonce,
     binding: id => { const value = bindings.find(row => row.sessionId === id); if (!value) throw new Error("Unknown schema binding"); return value; },
     loadedSessions: () => bindings.map(row => ({ version: 1, nonce: schemaNonce, sessionId: row.sessionId, ...identity, extensionPath: "/schema-root/provider.ts" })),
-    has: (id, ordinal, marker) => markers.includes(`${id}:${ordinal}:${marker}`), visualRegistry: () => registry, attempts: () => attempts };
+    has: (id, ordinal, marker) => markers.includes(`${id}:${ordinal}:${marker}`), attempts: () => attempts };
 }
 const assistant = (content: AssistantMessage["content"]): AssistantMessage => ({ role: "assistant", content, ...identity, stopReason: "stop", timestamp: 1,
   usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } });
@@ -77,29 +77,6 @@ describe("approved finite native compaction/branch summary protocol ROOTLESS", (
     expect(() => assertSummarySeedOwner(sole, "foreign", schemaWorkspace)).toThrow();
     expect(() => assertSummarySeedOwner(sole, sid, "/foreign/workspace")).toThrow();
   });
-  it("schema-only visual ownership selects actual registry-created ID despite two current bindings", () => {
-    const starter = bindingSchema(otherSid, "compactionVisual"); const created = bindingSchema(sid, "compactionVisual");
-    const root = { version: 1 as const, nonce: schemaNonce, sessionId: otherSid, reason: "startup", cwd: schemaWorkspace, previousSessionFile: null,
-      sessionFile: "/schema-root/agent/sessions/root.jsonl", observedName: null, ...identity, extensionPath: "/schema-root/provider.ts" };
-    const registry: NonNullable<ReturnType<SummarySeedQuery["visualRegistry"]>> = {
-      plan: { version: 1, nonce: schemaNonce, scenario: "compactionVisual", rootId: otherSid, cwd: schemaWorkspace, sessionRoot: "/schema-root/agent/sessions" }, root,
-      created: { ...root, sessionId: sid, reason: "new", previousSessionFile: root.sessionFile, sessionFile: "/schema-root/agent/sessions/created.jsonl" },
-    };
-    const query = ownerQuery([starter, created], [], registry);
-    expect(() => assertSummarySeedOwner(query, sid, schemaWorkspace)).not.toThrow();
-    expect(() => assertSummarySeedOwner(ownerQuery([{ ...starter, role: undefined }, created], [], registry), sid, schemaWorkspace)).not.toThrow();
-    expect(() => assertSummarySeedOwner(query, otherSid, schemaWorkspace)).toThrow();
-    for (const bad of [ownerQuery([starter, created]), ownerQuery([created], [], registry), ownerQuery([{ ...starter, role: "older" }, created], [], registry),
-      ownerQuery([starter, created], [`${otherSid}:1:input`], registry),
-      ownerQuery([starter, created], [], registry, [{ version: 1, nonce: schemaNonce, attempt: 1, sessionId: otherSid, admitted: null, outcome: "refused" }]),
-      ownerQuery([starter, created], [], { ...registry, plan: { ...registry.plan, nonce: "foreign" } }),
-      ownerQuery([starter, created], [], { ...registry, root: { ...registry.root, nonce: "foreign" } }),
-      ownerQuery([starter, created], [], { ...registry, created: { ...registry.created!, nonce: "foreign" } }),
-      ownerQuery([starter, created], [], { ...registry, plan: { ...registry.plan, rootId: sid } }),
-      ownerQuery([starter, created], [], { ...registry, created: { ...registry.created!, sessionId: otherSid } }),
-      ownerQuery([starter, created, bindingSchema("dddddddd-bbbb-4ccc-8ddd-eeeeeeeeeeee", "compactionVisual")], [], registry),
-    ]) expect(() => assertSummarySeedOwner(bad, sid, schemaWorkspace)).toThrow();
-  });
   it("public SDK cut selection on shape-only data chooses one split prefix, with no preceding conversation", () => {
     const messages = [
       { role: "user", content: [{ type: "text", text: "Can you add image attachments?" }], timestamp: 1 },
@@ -153,7 +130,7 @@ describe("approved finite native compaction/branch summary protocol ROOTLESS", (
   it("scopes native retry policy without reopening Retry214 or changing standard retention/runtime settings", () => {
     expect(sdkRetrySettings("branchSummaryRetry")).toEqual({ enabled: true, maxRetries: 3, baseDelayMs: 400, maxAgentDelayMs: 800, provider: { maxRetries: 0 } });
     expect(sdkRetrySettings("standard")).toEqual({ enabled: false, maxRetries: 0, provider: { maxRetries: 0 } });
-    expect(sdkRetrySettings("retryErrors")).toEqual({ enabled: true, maxRetries: 3, baseDelayMs: 1500, maxAgentDelayMs: 1500, provider: { maxRetries: 0 } });
+
   });
   it("joins the existing owned hello before launching, not awaiting, the same native operation", async () => {
     const page = await readFile(new URL("./e2e/helpers/scriptedProviderPage.ts", import.meta.url), "utf8");

@@ -1,39 +1,22 @@
-import { terminatePlan, terminateEchoResult, assertTerminateMessages, assertTerminateEntries } from "./scriptedProviderTerminate.js";
-import { assertQuietElapsedPlan, assertQuietContext } from "./scriptedProviderQuietElapsed.js";
-import { inspectCompactToolFile } from "./scriptedProviderCompactTool.js";
-import { nativeToolNewRegistry, isNativeToolScenario, nativeToolPlans, nativeToolNames, nativeToolCalls, nativeToolContent, nativeToolInput, nativeToolNeedsNew, nativeToolNewName, nativeToolDelay, nativeToolPacing, assertNativeToolLoadout, assertNativeToolCall, assertNativeToolResult, assertNativeToolContext, inspectNativeToolFile, type NativeToolKind } from "./scriptedProviderNativeTools.js";
-import { compactionPlans, isCompactionScenario, isSummaryCallback, summaryOutput, summaryInput, summaryReadIndexes, summaryReadPath, summaryReadCallId, summaryReadIndex, summaryReadMarker, assertSummaryReadCall, assertSummaryReadResult, assertSummarySeedOwner, inspectSummaryFiles, captureSummaryProof, matchesSummaryContext, assertSummaryRoutingHistory, assertSummaryAgentContext, fixtureEstimatedUsage, branchRetryFailure } from "./scriptedProviderCompaction.js";
-import { websiteStoryPlan, registerWebsiteStoryUi } from "./scriptedProviderWebsiteStory.js";
-import { websiteStoryBootstrap, websiteStoryStartups, websiteOutput, websiteNames, websiteCalls, websiteToolMarker, assertWebsiteTools, assertWebsiteCall, assertWebsiteResult, assertWebsiteContext, inspectWebsiteFiles } from "./scriptedProviderWebsiteStoryRuntime.js";
-import { assertRecommendedAddonContext, recommendedAddonTurn, registerRecommendedAddonCore } from "./scriptedProviderRecommendedAddons.js";
-import { requiredRecommendedAddonTurn } from "./recommendedAddonsRuntime.js";
-import { githubReferenceBootstrap, assertGithubContext, registerGithubReference } from "./scriptedProviderGithubReference.js";
-import { visualRecoveryText, visualRecoveryError, recoveryHeading, recoveryThought, assertRecoveryInput, assertVisualRecoveryContext, captureVisualRecovery, visualRecoveryHookDiagnostic } from "./scriptedProviderVisualRecovery.js";
-import { retryErrorPlan, retryError, assertRetryContext, assertRetryAssistant, captureRetrySnapshot } from "./scriptedProviderRetry.js";
-import { customMessagePlan, customMessagePayload, customMessageWait, assertCustomMessageInput, assertCustomMessageHook, assertCustomMessageContext, assertCustomAbortedAssistant } from "./scriptedProviderCustomMessage.js";
-import { existsSync, lstatSync, realpathSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { createAssistantMessageEventStream,getCurrentTools,Type,type Api,type AssistantMessage,type Model,type SimpleStreamOptions,type ToolCall,type TranscriptContext } from "@earendil-works/pi-ai";
+import { defineTool,type ExtensionAPI,type ExtensionContext,type InputEvent,type InputEventResult,type ProviderConfig } from "@earendil-works/pi-coding-agent";
+import { existsSync,lstatSync,realpathSync } from "node:fs";
+import { dirname,join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createAssistantMessageEventStream, getCurrentTools, Type, type AssistantMessage, type Model, type Api, type TranscriptContext, type SimpleStreamOptions, type ToolCall } from "@earendil-works/pi-ai";
-import { defineTool, type ExtensionAPI, type ExtensionContext, type InputEvent, type InputEventResult, type ProviderConfig } from "@earendil-works/pi-coding-agent";
-import { API, MODEL, PROVIDER, TOOLS, scriptedProviderMetadataConfig, scriptedProviderPresentation, ScriptedControl, verifyScriptedControlOwner, checkSignal, plans, seededPlan, inputForRequest, isQueueScenario, isQuoteScenario, quotePlans, adjacentTextParts, streamFollowSeed, providerTreeError, isMessageActionsScenario, sessionKey, nativeInputRefusalMarkers, type NativeInputRefusalMarker, type Scenario, type AttemptReceipt } from "./scriptedProviderControl.js";
+import { assertSummaryAgentContext,assertSummaryReadCall,assertSummaryReadResult,assertSummaryRoutingHistory,assertSummarySeedOwner,branchRetryFailure,captureSummaryProof,compactionPlans,fixtureEstimatedUsage,inspectSummaryFiles,isCompactionScenario,isSummaryCallback,matchesSummaryContext,summaryInput,summaryOutput,summaryReadCallId,summaryReadIndex,summaryReadIndexes,summaryReadMarker,summaryReadPath } from "./scriptedProviderCompaction.js";
+import { adjacentTextParts,API,checkSignal,inputForRequest,isMessageActionsScenario,isQueueScenario,isQuoteScenario,MODEL,nativeInputRefusalMarkers,plans,PROVIDER,providerTreeError,quotePlans,ScriptedControl,scriptedProviderMetadataConfig,seededPlan,sessionKey,streamFollowSeed,TOOLS,verifyScriptedControlOwner,type AttemptReceipt,type NativeInputRefusalMarker,type Scenario } from "./scriptedProviderControl.js";
+import { assertCustomAbortedAssistant,assertCustomMessageContext,assertCustomMessageHook,assertCustomMessageInput,customMessagePayload,customMessagePlan,customMessageWait } from "./scriptedProviderCustomMessage.js";
+import { assertNativeToolCall,assertNativeToolContext,assertNativeToolLoadout,assertNativeToolResult,inspectNativeToolFile,isNativeToolScenario,nativeToolCalls,nativeToolContent,nativeToolDelay,nativeToolInput,nativeToolNames,nativeToolPacing,nativeToolPlans,type NativeToolKind } from "./scriptedProviderNativeTools.js";
+import { assertTerminateEntries,assertTerminateMessages,terminateEchoResult,terminatePlan } from "./scriptedProviderTerminate.js";
 
-import { isGalleryScenario, galleryContextReply, galleryReplyText } from "./scriptedProviderGallery.js";
-import { isVisualScenario, visualInputs, visualInitialDelay, assertVisualContext } from "./scriptedProviderVisual.js";
-import { isMarkdownScenario, streamingMarkdownFixtureBlocks, markdownRead, markdownToolCallId, markdownBoundaryDelay, markdownResponse, markdownResponseChunks, markdownResponseDelay, assertBuiltinReadTools, assertMarkdownReadCall, assertMarkdownReadPhase } from "./scriptedProviderMarkdown.js";
+import { assertBuiltinReadTools,assertMarkdownReadCall,assertMarkdownReadPhase,isMarkdownScenario,markdownBoundaryDelay,markdownRead,markdownResponse,markdownResponseChunks,markdownResponseDelay,markdownToolCallId,streamingMarkdownFixtureBlocks } from "./scriptedProviderMarkdown.js";
 
-import { isRevealScenario, isControlledRevealScenario, revealPlans, revealFinal, revealChunk, assertControlledRevealMessages } from "./scriptedProviderReveal.js";
-import { artifactPlan, isArtifactScenario, assertArtifactContext, assertArtifactInput, assertImageArtifactSystem, inspectImageArtifacts } from "./scriptedProviderImageArtifact.js";
-import { isSessionDefaultsScenario, sessionDefaultsMember, sessionDefaultsInput, assertSessionDefaultsName, assertSessionDefaultsContext } from "./scriptedProviderSessionDefaults.js";
-import { isNextFourScenario, nextFourRead, nextFourText, nextFourChunks, nextFourChunkDelay, nextFourInteractionPause, nextFourReadDelay, nextFourToolCallId, assertNextFourReadCall, assertNextFourReadPhase, assertNextFourContext, assertNextFourInput, assertNextFourSignal, assertEmptyPublicCommands } from "./scriptedProviderNextFour.js";
+import { assertImageArtifactSystem } from "./scriptedProviderImageArtifact.js";
+import { assertEmptyPublicCommands,assertNextFourContext,assertNextFourInput,assertNextFourSignal,isNextFourScenario,nextFourChunks,nextFourText } from "./scriptedProviderNextFour.js";
+import { assertSessionDefaultsContext,assertSessionDefaultsName,isSessionDefaultsScenario,sessionDefaultsInput,sessionDefaultsMember } from "./scriptedProviderSessionDefaults.js";
 
-import { isAttachmentScenario, attachmentPlans, attachmentReportOutput } from "./scriptedProviderAttachments.js";
+import { attachmentPlans,attachmentReportOutput,isAttachmentScenario } from "./scriptedProviderAttachments.js";
 import { inspectOwnedAttachment } from "./scriptedProviderControl.js";
-
-/** Original mock presentation/artifact branches append a complete message, not live text deltas. */
-export function isFinalOnlyPresentationScenario(scenario: Scenario): boolean {
-  return scenario === "recommendedAddons" || scenario === "githubReference" || scenario === "retryErrors" || isGalleryScenario(scenario) || isArtifactScenario(scenario) || isVisualScenario(scenario);
-}
 
 export function assertAutomaticThinkingContext(messages: TranscriptContext["messages"], request: number, scenario: "thinkingCardAutomatic" | "apiEventApproved" = "thinkingCardAutomatic"): void {
   messages.filter(item => item.role === "system").forEach(assertImageArtifactSystem);
@@ -126,14 +109,6 @@ export function assertGenericMarkdownContext(messages: TranscriptContext["messag
   if (typeof content === "string" ? content !== plans.markdown.input
     : content.length !== 1 || content[0]?.type !== "text" || content[0].text !== plans.markdown.input) throw new Error("Wrong generic markdown user input");
 }
-export function assertRevealContext(messages: TranscriptContext["messages"], scenario: Scenario, request: number): void {
-  if (isControlledRevealScenario(scenario)) messages.filter(item => item.role === "system").forEach(assertImageArtifactSystem);
-  const turns = messages.filter(item => item.role !== "system"); const user = turns[0];
-  if (!isRevealScenario(scenario) || request !== 1 || turns.length !== 1 || user?.role !== "user") throw new Error("Unexpected finite reveal context");
-  const content = user.content;
-  if (typeof content === "string" ? content !== revealPlans[scenario].input
-    : content.length !== 1 || content[0]?.type !== "text" || content[0].text !== revealPlans[scenario].input) throw new Error("Wrong finite reveal user input");
-}
 export function assertTreeProfileContext(messages: TranscriptContext["messages"], scenario: Scenario, request: number): void {
   const turns = messages.filter(item => item.role !== "system");
   const user = (index: number, expected: string) => {
@@ -156,28 +131,25 @@ export function assertTreeProfileContext(messages: TranscriptContext["messages"]
   }
 }
 export function assertMarkdownContext(messages: TranscriptContext["messages"], request: number, scenario: Scenario, sessionId: string): void {
-  if ((!isMarkdownScenario(scenario) && scenario !== "minimalScrollAutomatic") || ![1, 2, 3].includes(request)) throw new Error("Invalid Markdown context plan");
-  const minimal = scenario === "minimalScrollAutomatic";
-  if (minimal) messages.filter(item => item.role === "system").forEach(assertImageArtifactSystem);
+  if ((!isMarkdownScenario(scenario)) || ![1, 2, 3].includes(request)) throw new Error("Invalid Markdown context plan");
+  ;
   const turns = messages.filter(item => item.role !== "system");
   if (turns.length !== (request === 1 ? 1 : request === 2 ? 3 : 5)
     || turns[0]?.role !== "user" || text(turns[0].content) !== streamFollowSeed.input) throw new Error("Wrong Markdown seed context");
-  if (minimal && typeof turns[0]?.content !== "string" && JSON.stringify(turns[0]?.content) !== JSON.stringify([{ type: "text", text: streamFollowSeed.input }])) throw new Error("Minimal seed must be text only");
+  ;
   if (request === 1) return;
   const seed = turns[1]; const user = turns[2];
   if (seed?.role !== "assistant" || seed.stopReason !== "stop" || seed.provider !== PROVIDER || seed.model !== MODEL || seed.api !== API
     || text(seed.content) !== streamFollowSeed.final || user?.role !== "user" || text(user.content) !== inputForRequest(scenario, 2)) throw new Error("Missing actual Markdown seed/user");
-  if (minimal && (JSON.stringify(seed.content) !== JSON.stringify([{ type: "text", text: streamFollowSeed.final }])
-    || typeof user.content !== "string" && JSON.stringify(user.content) !== JSON.stringify([{ type: "text", text: plans.minimalScrollAutomatic.input }]))) throw new Error("Minimal actual seed/body parts refused");
+  ;
   if (request === 2) return;
-  const read = minimal ? nextFourRead("interleavingRead")! : markdownRead;
+  const read = markdownRead;
   const prior = turns[3]; const result = turns[4];
   if (prior?.role !== "assistant" || prior.stopReason !== "toolUse" || prior.provider !== PROVIDER || prior.model !== MODEL || prior.api !== API
-    || prior.content.length !== 2 || prior.content[0]?.type !== "text" || prior.content[0].text !== (minimal ? plans.minimalScrollAutomatic.prefix : streamingMarkdownFixtureBlocks[0])
+    || prior.content.length !== 2 || prior.content[0]?.type !== "text" || prior.content[0].text !== (streamingMarkdownFixtureBlocks[0])
     || prior.content[1]?.type !== "toolCall") throw new Error("Missing actual pre-read assistant");
-  if (minimal) assertNextFourReadCall("interleavingRead", sessionId, prior.content[1].name, prior.content[1].id, prior.content[1].arguments);
-  else assertMarkdownReadCall(scenario, sessionId, prior.content[1].name, prior.content[1].id, prior.content[1].arguments);
-  if (result?.role !== "toolResult" || result.toolName !== "read" || result.toolCallId !== (minimal ? nextFourToolCallId(sessionId) : markdownToolCallId(sessionId)) || result.isError !== false
+  assertMarkdownReadCall(scenario, sessionId, prior.content[1].name, prior.content[1].id, prior.content[1].arguments);
+  if (result?.role !== "toolResult" || result.toolName !== "read" || result.toolCallId !== (markdownToolCallId(sessionId)) || result.isError !== false
     || result.content.length !== 1 || result.content[0]?.type !== "text" || result.content[0].text !== read.contents) throw new Error("Actual builtin read result mismatch");
 }
 /** Chunk waits use ONLY the provider's real supplied signal; no fabricated signal. */
@@ -255,9 +227,7 @@ export function makeScriptedStream(control: ScriptedControl) {
       } else if (isCompactionScenario(scenario)) {
         if (summaryOwnerSessionId ? names.length !== 0 : scenario === "branchSummaryRetry" ? false : names.length !== 1 || names[0] !== "read") throw new Error("Summary actual tool context refused");
         if (!summaryOwnerSessionId && scenario === "branchSummaryRetry") assertFixtureTools(names);
-      } else if (scenario === "websiteStory") {
-        if (names.length !== 2 || !names.includes("read") || !names.includes("write")) throw new Error("Website actual model tools refused");
-      } else if (((isMarkdownScenario(scenario) || scenario === "minimalScrollAutomatic") && control.has(sessionId, 2, "input")) || (isNextFourScenario(scenario) && nextFourRead(scenario))) {
+      } else if (((isMarkdownScenario(scenario)) && control.has(sessionId, 2, "input"))) {
         if (names.length !== 1 || names[0] !== "read") throw new Error("Wrong Markdown model tools");
       } else assertFixtureTools(names);
       lease = control.acquire(sessionId); // Synchronous, including exclusive durable key, before hook/await.
@@ -270,12 +240,6 @@ export function makeScriptedStream(control: ScriptedControl) {
         if (!control.has(sessionId, 1, "input")) throw new Error("No public input admission");
         const users = context.messages.filter(item => item.role === "user");
         const lastUser = users.at(-1);
-        if (binding.scenario === "quietRuntime" && existsSync(join(control.root, "quiet-elapsed.json"))) {
-          assertQuietElapsedPlan(control.read("quiet-elapsed.json"), control.nonce, sessionId);
-          if (binding.role !== "current" || options?.maxRetries !== 0) throw new Error("Quiet elapsed callback authority refused");
-          assertQuietContext(context.messages, request, options?.signal); control.requireStartupCommands(sessionId);
-          control.mark(sessionId, request, "context");
-        }
         if (isNativeToolScenario(binding.scenario)) {
           assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
           if (options?.maxRetries !== 0) throw new Error("Native provider retry disabled");
@@ -288,57 +252,23 @@ export function makeScriptedStream(control: ScriptedControl) {
           if (isSummaryCallback(binding.scenario, request)) {
             const proof = control.summaryProof(sessionId);
             if (!summaryOwnerSessionId || !proof || !matchesSummaryContext(context, proof)) throw new Error("Summary native operation/context phase refused");
-            if (binding.scenario !== "compactionVisual" && binding.scenario !== "branchSummaryRetry" && !control.has(sessionId, 1, "summary-controller-input")) throw new Error("Summary exact handled input missing");
+            if (binding.scenario !== "branchSummaryRetry" && !control.has(sessionId, 1, "summary-controller-input")) throw new Error("Summary exact handled input missing");
           } else {
             if (summaryOwnerSessionId) throw new Error("Summary route cannot impersonate an agent session");
             assertSummaryAgentContext(context, binding.scenario, request, sessionId, { provider: PROVIDER, model: MODEL, api: API });
             if (request === 2 && binding.scenario !== "branchSummaryRetry") for (const index of summaryReadIndexes) if (!control.has(sessionId, 1, summaryReadMarker(index, "end"))) throw new Error("Summary read continuation precedes native results");
           }
           estimateSummaryUsage = true; control.mark(sessionId, request, "context");
-        } else if (binding.scenario === "websiteStory") {
-          assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
-          if (options?.maxRetries !== 0 || binding.role !== "current" || websiteStoryStartups(control)[0]?.sessionId !== sessionId) throw new Error("Website callback authority refused");
-          assertWebsiteContext(context.messages, sessionId, request, { provider: PROVIDER, model: MODEL, api: API });
-          if (request === 2 && (!control.has(sessionId, 1, "website-read-end") || !control.has(sessionId, 1, "website-write-end"))) throw new Error("Website continuation precedes actual SDK results");
-          inspectWebsiteFiles(join(dirname(control.root), "workspace"), control.identity.uid, request === 2, request === 2 ? websiteOutput(control, sessionId) : undefined);
-          control.mark(sessionId, request, "context");
-        } else if (binding.scenario === "recommendedAddons") {
-          assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
-          if (options?.maxRetries !== 0) throw new Error("Recommended add-ons provider retries must remain disabled");
-          assertRecommendedAddonContext(context.messages, control.recommendedAddonIndex(sessionId), request);
-          inspectImageArtifacts(join(dirname(control.root), "workspace"), control.identity.uid, undefined, "visual"); control.mark(sessionId, request, "context");
-        } else if (binding.scenario === "githubReference") {
-          assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
-          if (!githubReferenceBootstrap(control)) throw new Error("GitHub startup authority missing");
-          assertGithubContext(context.messages, request, options?.maxRetries); control.mark(sessionId, request, "context");
-        } else if (binding.scenario === "visualRecovery") {
-          assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
-          if (control.visualRegistry()?.created?.sessionId !== sessionId) throw new Error("Recovery callback actual New owner");
-          assertVisualRecoveryContext(context.messages, request, { provider: PROVIDER, model: MODEL, api: API }, options?.maxRetries);
-          inspectImageArtifacts(join(dirname(control.root), "workspace"), control.identity.uid, undefined, "visual"); control.mark(sessionId, request, "context");
-        } else if (binding.scenario === "retryErrors") {
-          assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
-          assertRetryContext(context.messages, request, options?.maxRetries); control.mark(sessionId, request, "context");
         } else if (binding.scenario === "customMessageCard") {
           if (options?.signal !== undefined && !(options.signal instanceof AbortSignal)) throw new Error("Custom callback signal is not native");
           control.requireStartupCommands(sessionId);
           if (!control.has(sessionId, 1, "custom-hook-returned")) throw new Error("Custom public hook not observed");
           assertCustomMessageContext(context.messages, request); control.mark(sessionId, 1, "context");
-        } else if (isGalleryScenario(binding.scenario)) {
-          assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
-          const kind = galleryContextReply(context.messages, binding.scenario, request, control.galleryInputs(sessionId), { provider: PROVIDER, model: MODEL, api: API });
-          control.galleryReply(sessionId, request, kind);
-          inspectImageArtifacts(join(dirname(control.root), "workspace"), control.identity.uid); control.mark(sessionId, request, "context");
-        } else if (isVisualScenario(binding.scenario)) {
-          assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
-          if (control.visualRegistry()?.created?.sessionId !== sessionId) throw new Error("Starter visual session cannot prompt");
-          assertVisualContext(context.messages, binding.scenario, request, plan.final, { provider: PROVIDER, model: MODEL, api: API }, binding.scenario === "visualQueue" ? control.visualQueuedInputs(sessionId).length : 0);
-          inspectImageArtifacts(join(dirname(control.root), "workspace"), control.identity.uid, undefined, "visual"); control.mark(sessionId, request, "context");
         } else {
           const expected = control.expectedInput(sessionId, request);
           if (!lastUser || text(lastUser.content) !== expected) throw new Error("Unexpected context marker");
         }
-        if (binding.scenario === "thinkingCardAutomatic" || binding.scenario === "apiEventApproved") {
+        if (binding.scenario === "apiEventApproved") {
           assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
           assertAutomaticThinkingContext(context.messages, request, binding.scenario); control.mark(sessionId, request, "context");
         }
@@ -370,21 +300,9 @@ export function makeScriptedStream(control: ScriptedControl) {
           assertAttachmentContext(context.messages, binding.scenario, request, receipt.text);
           control.mark(sessionId, request, "context");
         }
-        if (isArtifactScenario(binding.scenario)) {
-          assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
-          assertArtifactContext(binding.scenario, context.messages, request);
-          inspectImageArtifacts(join(dirname(control.root), "workspace"), control.identity.uid);
-          control.mark(sessionId, 1, "context");
-        }
+
         if (binding.scenario === "markdown") { assertGenericMarkdownContext(context.messages, request); control.mark(sessionId, 1, "context"); }
-        if (isRevealScenario(binding.scenario)) {
-          assertRevealContext(context.messages, binding.scenario, request);
-          if (isControlledRevealScenario(binding.scenario)) {
-            assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId);
-            if (options?.maxRetries !== 0) throw new Error("Controlled reveal provider retries must remain disabled");
-          }
-          control.mark(sessionId, 1, "context");
-        }
+
         if (binding.scenario === "providerErrorTree" || isMessageActionsScenario(binding.scenario)) {
           assertTreeProfileContext(context.messages, binding.scenario, request);
           if (request === 2) {
@@ -392,22 +310,22 @@ export function makeScriptedStream(control: ScriptedControl) {
             control.mark(sessionId, request, "context");
           }
         }
-        if (isMarkdownScenario(binding.scenario) || binding.scenario === "minimalScrollAutomatic") {
-          if (binding.scenario === "minimalScrollAutomatic") { assertNextFourSignal(options?.signal); control.requireStartupCommands(sessionId); }
+        if (isMarkdownScenario(binding.scenario)) {
+
           assertMarkdownContext(context.messages, request, binding.scenario, sessionId);
-          if (binding.scenario === "minimalScrollAutomatic" && request === 1) control.mark(sessionId, request, "context");
+
           if (request > 1) {
             if (!control.has(sessionId, 2, "input") || !control.has(sessionId, 1, "done")) throw new Error("Missing Markdown body admission");
             if (request === 3 && (!control.has(sessionId, 2, "sdk-tool-end") || !control.has(sessionId, 2, "read-boundary"))) throw new Error("Missing native read observations");
             control.mark(sessionId, request, "context");
           }
         }
-        let finalText: string = isCompactionScenario(binding.scenario) ? summaryOutput(binding.scenario, request) : binding.scenario === "websiteStory" ? (request === 1 ? websiteStoryPlan.intro : websiteStoryPlan.final) : binding.scenario === "recommendedAddons" ? requiredRecommendedAddonTurn(control.recommendedAddonIndex(sessionId)).final : binding.scenario === "minimalScrollAutomatic" ? (request === 1 ? streamFollowSeed.final : request === 2 ? plans.minimalScrollAutomatic.prefix : plans.minimalScrollAutomatic.final) : isGalleryScenario(binding.scenario) ? galleryReplyText(binding.scenario, control.galleryReply(sessionId, request)) : isNextFourScenario(binding.scenario) ? nextFourText(binding.scenario, request)
+        let finalText: string = isCompactionScenario(binding.scenario) ? summaryOutput(binding.scenario, request) : isNextFourScenario(binding.scenario) ? nextFourText(binding.scenario, request)
           : (isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final
           : isMarkdownScenario(binding.scenario) ? markdownResponse(binding.scenario, request)
           : isAttachmentScenario(binding.scenario) && request === 2 ? attachmentReportOutput : plan.final;
         if (isQuoteScenario(binding.scenario) && request > 1) control.mark(sessionId, request, "context");
-        if (binding.scenario === "visualRecovery") finalText = visualRecoveryText(request);
+
         const seeded = seededPlan(binding.scenario);
         if (seeded) {
           assertSeededContext(context.messages, request, binding.scenario);
@@ -443,32 +361,32 @@ export function makeScriptedStream(control: ScriptedControl) {
         const replacement = await payloadHook(options, payload, model, control.remaining());
         finalText = payloadText(replacement === undefined ? payload : replacement,
           isCompactionScenario(binding.scenario) ? summaryOutput(binding.scenario, request).length : isNextFourScenario(binding.scenario) ? nextFourText(binding.scenario, request).length
-            : (binding.scenario === "minimalScrollAutomatic" || binding.scenario === "streamFollow" || isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final.length
+            : (binding.scenario === "streamFollow" || isQuoteScenario(binding.scenario) || isMarkdownScenario(binding.scenario) || isMessageActionsScenario(binding.scenario)) && request === 1 ? streamFollowSeed.final.length
             : isMarkdownScenario(binding.scenario) ? streamingMarkdownFixtureBlocks[request === 2 ? 0 : 1].length : 512);
         if (isNativeToolScenario(binding.scenario) && finalText !== plan.final) throw new Error("Native immutable model payload refused");
         if (isCompactionScenario(binding.scenario) && finalText !== summaryOutput(binding.scenario, request)) throw new Error("Summary immutable model output refused");
-        if (binding.scenario === "websiteStory" && finalText !== (request === 1 ? websiteStoryPlan.intro : websiteStoryPlan.final)) throw new Error("Website immutable model text refused");
-        if (binding.scenario === "recommendedAddons" && finalText !== requiredRecommendedAddonTurn(control.recommendedAddonIndex(sessionId)).final) throw new Error("Recommended add-ons immutable scene payload refused");
-        if (binding.scenario === "minimalScrollAutomatic" && finalText !== (request === 1 ? streamFollowSeed.final : request === 2 ? plans.minimalScrollAutomatic.prefix : plans.minimalScrollAutomatic.final)) throw new Error("Minimal immutable model text refused");
-        if ((binding.scenario === "thinkingCardAutomatic" || binding.scenario === "apiEventApproved") && finalText !== plans.thinkingCardAutomatic.final) throw new Error("Automatic thinking immutable final refused");
-        if (binding.scenario === "visualRecovery" && finalText !== visualRecoveryText(request)) throw new Error("Recovery immutable model payload refused");
+
+
+
+        if ((binding.scenario === "apiEventApproved") && finalText !== plans.thinkingCardAutomatic.final) throw new Error("Automatic thinking immutable final refused");
+
         if (binding.scenario === "incompleteTerminate" && finalText !== terminatePlan.final) throw new Error("Terminate immutable output refused");
-        if (binding.scenario === "retryErrors" && finalText !== retryErrorPlan.final) throw new Error("Retry immutable recovery payload refused");
+
         if (binding.scenario === "customMessageCard" && finalText !== customMessagePlan.final) throw new Error("Custom immutable payload refused");
-        if (isGalleryScenario(binding.scenario) && finalText !== galleryReplyText(binding.scenario, control.galleryReply(sessionId, request))) throw new Error("Gallery immutable final-only payload refused");
-        if (isVisualScenario(binding.scenario) && finalText !== plan.final) throw new Error("Visual immutable payload refused");
-        if (isArtifactScenario(binding.scenario) && finalText !== artifactPlan(binding.scenario).final) throw new Error("Finite artifact immutable text payload refused");
+
+
+
         if (isSessionDefaultsScenario(binding.scenario) && finalText !== "Mock response.") throw new Error("Defaults immutable ordinary payload refused");
         if (isNextFourScenario(binding.scenario) && finalText !== nextFourText(binding.scenario, request)) throw new Error("Next-four immutable payload replacement refused");
         if (isMarkdownScenario(binding.scenario) && finalText !== (request === 1 ? streamFollowSeed.final : markdownResponse(binding.scenario, request))) throw new Error("Rich immutable payload replacement refused");
         if (isAttachmentScenario(binding.scenario) && finalText !== (request === 2 ? attachmentReportOutput : "Mock response.")) throw new Error("Finite pointer payload replacement refused");
-        if (isRevealScenario(binding.scenario) && finalText !== revealFinal(binding.scenario)) throw new Error("Finite reveal payload replacement refused");
+
         checkSignal(options?.signal);
         // There is no HTTP response; do not fabricate an onResponse callback.
         if (binding.scenario === "providerError") throw new Error("fixture provider failure");
         if (binding.scenario === "providerErrorTree") { finiteTreeError = true; throw new Error("finite provider tree presentation error"); }
-        if (binding.scenario === "visualRecovery" && request >= 3) { finiteRetryError = visualRecoveryError(request); throw new Error("finite native visual recovery model failure"); }
-        if (binding.scenario === "retryErrors" && request < 5) { finiteRetryError = retryError(request); throw new Error("finite retryable model failure"); }
+
+
         if (binding.scenario === "branchSummaryRetry" && (request === 3 || request === 4)) { finiteRetryError = branchRetryFailure; throw new Error("finite native summary transient failure"); }
         stream.push({ type: "start", partial: output });
         if (isCompactionScenario(binding.scenario) && isSummaryCallback(binding.scenario, request)) {
@@ -476,22 +394,22 @@ export function makeScriptedStream(control: ScriptedControl) {
           if (binding.scenario === "branchSummaryRetry") await markdownWait(500, control, options?.signal);
         }
         if (binding.scenario === "attachmentCorrelation") await markdownWait(750, control, options?.signal);
-        if (binding.scenario === "visualQueue" && request === 1) await markdownWait(visualInitialDelay, control, options?.signal);
+
         if (binding.scenario === "quietRuntime" || (isQueueScenario(binding.scenario) && request === 1) || (seeded?.gate === "before-final" && request === 2)) {
           control.mark(sessionId, request, "held");
           await control.waitGate(sessionId, request, "model", options?.signal); checkSignal(options?.signal);
         }
-        if (binding.scenario === "thinkingCard" || binding.scenario === "thinkingCardAutomatic" || binding.scenario === "apiEventApproved" || binding.scenario === "visualRecovery" && request === 2) {
+        if (binding.scenario === "thinkingCard" || binding.scenario === "apiEventApproved") {
           const thought = { type: "thinking" as const, thinking: "" }; output.content.push(thought);
           thinkingOpen = true; stream.push({ type: "thinking_start", contentIndex: 0, partial: output });
-          const heading = binding.scenario === "visualRecovery" ? recoveryHeading : plans.thinkingCard.heading;
-          const body = binding.scenario === "visualRecovery" ? recoveryThought.slice(recoveryHeading.length) : plans.thinkingCard.body;
+          const heading = plans.thinkingCard.heading;
+          const body = plans.thinkingCard.body;
           thought.thinking = heading;
           stream.push({ type: "thinking_delta", contentIndex: 0, delta: heading, partial: output });
           thought.thinking += body;
           stream.push({ type: "thinking_delta", contentIndex: 0, delta: body, partial: output });
           control.mark(sessionId, request, "thinking-prefix");
-          if (binding.scenario === "thinkingCardAutomatic" || binding.scenario === "apiEventApproved" || binding.scenario === "visualRecovery") await markdownWait(plans.thinkingCardAutomatic.automaticMilliseconds, control, options?.signal);
+          if (binding.scenario === "apiEventApproved") await markdownWait(plans.thinkingCardAutomatic.automaticMilliseconds, control, options?.signal);
           else await control.waitGate(sessionId, request, "model", options?.signal);
           checkSignal(options?.signal);
           stream.push({ type: "thinking_end", contentIndex: 0, content: thought.thinking, partial: output }); thinkingOpen = false;
@@ -522,36 +440,10 @@ export function makeScriptedStream(control: ScriptedControl) {
             stream.push({ type: "toolcall_end", contentIndex: index, toolCall, partial: output });
           }
           output.stopReason = "toolUse";
-        } else if (binding.scenario === "websiteStory") {
-          const block = { type: "text" as const, text: "" }; output.content.push(block); textOpen = true;
-          stream.push({ type: "text_start", contentIndex: 0, partial: output }); block.text = finalText;
-          stream.push({ type: "text_delta", contentIndex: 0, delta: finalText, partial: output });
-          stream.push({ type: "text_end", contentIndex: 0, content: finalText, partial: output }); textOpen = false;
-          if (request === 1) for (const [index, expected] of websiteCalls(sessionId).entries()) {
-            const call: ToolCall = { type: "toolCall", id: expected.id, name: expected.name, arguments: {} }; output.content.push(call);
-            stream.push({ type: "toolcall_start", contentIndex: index + 1, partial: output }); call.arguments = expected.arguments;
-            stream.push({ type: "toolcall_delta", contentIndex: index + 1, delta: JSON.stringify(call.arguments), partial: output });
-            stream.push({ type: "toolcall_end", contentIndex: index + 1, toolCall: call, partial: output });
-          }
-          output.stopReason = request === 1 ? "toolUse" : "stop";
-        } else if (binding.scenario === "minimalScrollAutomatic" && request > 1) {
-          const profile = plans.minimalScrollAutomatic;
-          await markdownWait(request === 2 ? profile.prefixMilliseconds : profile.boundaryMilliseconds, control, options?.signal);
-          const block = { type: "text" as const, text: "" }; output.content.push(block); textOpen = true;
-          stream.push({ type: "text_start", contentIndex: 0, partial: output }); block.text = finalText;
-          stream.push({ type: "text_delta", contentIndex: 0, delta: finalText, partial: output });
-          stream.push({ type: "text_end", contentIndex: 0, content: finalText, partial: output }); textOpen = false;
-          await markdownWait(profile.boundaryMilliseconds, control, options?.signal);
-          if (request === 2) {
-            const call: ToolCall = { type: "toolCall", id: nextFourToolCallId(sessionId), name: "read", arguments: {} }; output.content.push(call);
-            stream.push({ type: "toolcall_start", contentIndex: 1, partial: output }); call.arguments = { path: nextFourRead("interleavingRead")!.path };
-            stream.push({ type: "toolcall_delta", contentIndex: 1, delta: JSON.stringify(call.arguments), partial: output });
-            stream.push({ type: "toolcall_end", contentIndex: 1, toolCall: call, partial: output }); output.stopReason = "toolUse";
-          } else output.stopReason = "stop";
         } else if (isNextFourScenario(binding.scenario)) {
           // Exact interleaving/progress inputs do not match the mock's /slow|running/750ms branch.
-          if (binding.scenario === "sanitizedPaced" && request === 2) await markdownWait(nextFourInteractionPause(binding.scenario, "after-read"), control, options?.signal);
-          if ((binding.scenario === "compactTool" || binding.scenario === "interleavingRead" || binding.scenario === "runningTimerRead") && request === 2) await markdownWait(nextFourChunkDelay(binding.scenario, request, 0), control, options?.signal);
+
+
           const block = { type: "text" as const, text: "" }; output.content.push(block); textOpen = true;
           stream.push({ type: "text_start", contentIndex: 0, partial: output });
           const chunks = nextFourChunks(binding.scenario, request);
@@ -559,36 +451,9 @@ export function makeScriptedStream(control: ScriptedControl) {
             const delta = chunks[index]!;
             checkSignal(options?.signal); control.remaining(); block.text += delta;
             stream.push({ type: "text_delta", contentIndex: 0, delta, partial: output });
-            if (binding.scenario === "collapsePaced" || binding.scenario === "sanitizedPaced") await markdownWait(nextFourChunkDelay(binding.scenario, request, index), control, options?.signal);
+
           }
-          if (binding.scenario === "sanitizedPaced" && request === 1) await markdownWait(nextFourInteractionPause(binding.scenario, "before-first-text-end"), control, options?.signal);
-          stream.push({ type: "text_end", contentIndex: 0, content: block.text, partial: output }); textOpen = false;
-          if (binding.scenario === "compactTool" || binding.scenario === "interleavingRead" || binding.scenario === "runningTimerRead") await markdownWait(nextFourChunkDelay(binding.scenario, request, 0), control, options?.signal);
-          const read = nextFourRead(binding.scenario);
-          if (read && request === 1) {
-            const toolCall: ToolCall = { type: "toolCall", id: nextFourToolCallId(sessionId), name: "read", arguments: {} };
-            output.content.push(toolCall); stream.push({ type: "toolcall_start", contentIndex: 1, partial: output });
-            toolCall.arguments = { path: read.path };
-            stream.push({ type: "toolcall_delta", contentIndex: 1, delta: JSON.stringify(toolCall.arguments), partial: output });
-            stream.push({ type: "toolcall_end", contentIndex: 1, toolCall, partial: output }); output.stopReason = "toolUse";
-          } else output.stopReason = "stop";
-        } else if (isRevealScenario(binding.scenario)) {
-          const block = { type: "text" as const, text: "" }; output.content.push(block); textOpen = true;
-          stream.push({ type: "text_start", contentIndex: 0, partial: output });
-          for (let index = 0; index < revealPlans[binding.scenario].chunks.length; index++) {
-            checkSignal(options?.signal); control.remaining();
-            const delta = revealPlans[binding.scenario].chunks[index]!; block.text += delta;
-            stream.push({ type: "text_delta", contentIndex: 0, delta, partial: output });
-            if (isControlledRevealScenario(binding.scenario)) {
-              // ACK means model publication, never a DOM observation or fabricated SDK event.
-              control.mark(sessionId, 1, index === 0 ? "prefix" : "reveal-continuation");
-              await control.waitGate(sessionId, 1, index === 0 ? "model" : "finish", options?.signal);
-              checkSignal(options?.signal);
-            } else {
-              // Original automatic profiles keep every original wait unchanged.
-              await markdownWait(revealChunk(binding.scenario, index).wait, control, options?.signal);
-            }
-          }
+
           stream.push({ type: "text_end", contentIndex: 0, content: block.text, partial: output }); textOpen = false;
           output.stopReason = "stop";
         } else if (isMarkdownScenario(binding.scenario) && request > 1) {
@@ -625,11 +490,6 @@ export function makeScriptedStream(control: ScriptedControl) {
             stream.push({ type: "text_delta", contentIndex, delta: value, partial: output });
             stream.push({ type: "text_end", contentIndex, content: value, partial: output });
           }
-          output.stopReason = "stop";
-        } else if (isFinalOnlyPresentationScenario(binding.scenario)) {
-          // Supply a complete model result; the SDK still commits/emits the actual assistant entry.
-          // No UI settlement wait or fabricated SDK lifecycle event is involved.
-          output.content.push({ type: "text", text: finalText });
           output.stopReason = "stop";
         } else if ((binding.scenario === "tool" || binding.scenario === "toolError" || binding.scenario === "incompleteTerminate") && request === 1) {
           const toolCall: ToolCall = { type: "toolCall", id: `fixture-${sessionId}`, name: binding.scenario === "toolError" ? "fixture_fail" : "fixture_echo", arguments: {} };
@@ -718,7 +578,7 @@ export function fixtureInputGuard(
     if (isNativeToolScenario(binding.scenario)) {
       nativeFailure = { id, step: "native-input-refused-registry" };
       const refuse = (code: NativeInputRefusalMarker): InputEventResult => { observeNativeInputRefusal(control, id, code); return { action: "handled" }; };
-      const kind = nativeToolPlans[binding.scenario].kind; const registry = nativeToolNewRegistry(control);
+      const kind = nativeToolPlans[binding.scenario].kind;
       nativeFailure.step = "native-input-refused-cwd";
       if (ctx.cwd !== join(dirname(control.root), "workspace")) return refuse(nativeFailure.step);
       nativeFailure.step = "native-input-refused-source";
@@ -730,19 +590,18 @@ export function fixtureInputGuard(
       nativeFailure.step = "native-input-refused-idle";
       if (!ctx.isIdle()) return refuse(nativeFailure.step);
       nativeFailure.step = "native-input-refused-owner";
-      if (nativeToolNeedsNew(kind) ? registry?.created?.sessionId !== id : binding.role !== "current") return refuse(nativeFailure.step);
+      if (binding.role !== "current") return refuse(nativeFailure.step);
       nativeFailure.step = "native-input-refused-sequence";
       const sequence = control.has(id, 1, "input") ? 2 : 1;
       nativeFailure.step = "native-input-refused-text";
       if (event.text !== nativeToolInput(kind, sequence)) return refuse(nativeFailure.step);
       nativeFailure.step = "native-input-refused-sequence";
-      if (sequence === 2 && (kind !== "visualTool" || control.has(id, 2, "input") || !control.has(id, 2, "native-sdk-ended"))) return refuse(nativeFailure.step);
+      if (sequence === 2) return refuse(nativeFailure.step);
       nativeFailure.step = "native-input-refused-tools";
       if (!pi.getAllTools || !pi.setActiveTools) return refuse(nativeFailure.step);
       nativeFailure.step = "native-input-refused-name";
       if (pi.getSessionName() !== binding.name) {
-        if ((kind !== "hero" && kind !== "diffReview") || !pi.setSessionName || ![undefined, "", "New session"].includes(pi.getSessionName())) return refuse(nativeFailure.step);
-        pi.setSessionName(nativeToolNewName(kind));
+        return refuse(nativeFailure.step);
       }
       nativeFailure.step = "native-input-refused-startup"; control.requireStartupCommands(id);
       nativeFailure.step = "native-input-refused-commands"; assertEmptyPublicCommands(pi.getCommands?.());
@@ -756,7 +615,7 @@ export function fixtureInputGuard(
       if (binding.role !== "current" || pi.getSessionName() !== binding.name || ctx.cwd !== join(dirname(control.root), "workspace") || event.source !== "interactive" || event.streamingBehavior !== undefined || !ctx.isIdle() || control.busy(id)) return { action: "handled" };
       assertEmptyPublicCommands(pi.getCommands?.()); control.requireStartupCommands(id);
       if (scenario !== "branchSummaryRetry") assertSummarySeedOwner(control, id, ctx.cwd);
-      if ((scenario === "compactionSummary" || scenario === "compactionAnimation") && event.text === compactionPlans[scenario].input) {
+      if ((scenario === "compactionSummary") && event.text === compactionPlans[scenario].input) {
         const proof = control.summaryProof(id);
         if (!proof || !ctx.compact || control.has(id, 1, "summary-controller-input")) return { action: "handled" };
         control.mark(id, 1, "summary-controller-input");
@@ -767,7 +626,7 @@ export function fixtureInputGuard(
         return { action: "handled" }; // Honest native controller interception: NO stored user/assistant for this input.
       }
       const request = !control.has(id, 1, "input") ? 1 : scenario === "branchSummaryRetry" ? 2 : 3;
-      if (request > 1 && (scenario !== "branchSummaryRetry" && scenario !== "compactionVisual" || !control.has(id, request - 1, "done"))
+      if (request > 1 && (scenario !== "branchSummaryRetry" || !control.has(id, request - 1, "done"))
         || control.has(id, request, "input") || event.text !== summaryInput(scenario, request)) return { action: "handled" };
       if (scenario !== "branchSummaryRetry") {
         if (!pi.getAllTools || !pi.setActiveTools) throw new Error("Public builtin read activation missing");
@@ -775,27 +634,9 @@ export function fixtureInputGuard(
       } else assertFixtureTools(pi.getActiveTools());
       control.mark(id, request, "input"); return { action: "continue" };
     }
-    if (isControlledRevealScenario(binding.scenario)) {
-      if (binding.role !== "current" || pi.getSessionName() !== binding.name || ctx.cwd !== join(dirname(control.root), "workspace")
-        || event.source !== "interactive" || event.streamingBehavior !== undefined || event.text !== revealPlans[binding.scenario].input
-        || !ctx.isIdle() || control.busy(id) || control.has(id, 1, "input")) return { action: "handled" };
-      assertFixtureTools(pi.getActiveTools()); assertEmptyPublicCommands(pi.getCommands?.()); control.requireStartupCommands(id);
-      control.mark(id, 1, "input"); return { action: "continue" };
-    }
-    if (binding.scenario === "websiteStory") {
-      if (binding.role !== "current" || websiteStoryStartups(control)[0]?.sessionId !== id || pi.getSessionName() !== websiteNames.current
-        || ctx.cwd !== join(dirname(control.root), "workspace") || event.source !== "interactive" || event.streamingBehavior !== undefined
-        || event.text !== websiteStoryPlan.input || !ctx.isIdle() || control.busy(id) || control.has(id, 1, "input")) return { action: "handled" };
-      assertWebsiteTools(pi.getActiveTools(), pi.getAllTools?.() ?? []); assertEmptyPublicCommands(pi.getCommands?.()); control.requireStartupCommands(id);
-      inspectWebsiteFiles(ctx.cwd, control.identity.uid, false); control.mark(id, 1, "input"); return { action: "continue" };
-    }
-    if (binding.scenario === "recommendedAddons") {
-      const turn = recommendedAddonTurn(control.recommendedAddonIndex(id));
-      if (!turn || pi.getSessionName() !== binding.name || ctx.cwd !== join(dirname(control.root), "workspace") || event.source !== "interactive"
-        || event.streamingBehavior !== undefined || event.text !== turn.input || !ctx.isIdle() || control.busy(id) || control.has(id, 1, "input")) return { action: "handled" };
-      control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.()); assertFixtureTools(pi.getActiveTools());
-      inspectImageArtifacts(ctx.cwd, control.identity.uid, undefined, "visual"); control.mark(id, 1, "input"); return { action: "continue" };
-    }
+
+
+
     if (isSessionDefaultsScenario(binding.scenario)) {
       const registry = control.sessionDefaultsRegistry(); if (!registry || registry.plan.scenario !== binding.scenario || ctx.cwd !== registry.plan.cwd) return { action: "handled" };
       const member = sessionDefaultsMember(registry, id);
@@ -808,7 +649,7 @@ export function fixtureInputGuard(
       control.mark(id, 1, "input"); return { action: "continue" };
     }
     if (pi.getSessionName() !== binding.name) return { action: "handled" };
-    if (binding.scenario === "thinkingCardAutomatic" || binding.scenario === "apiEventApproved" || binding.scenario === "customMessageCard" || binding.scenario === "retryErrors" || binding.scenario === "githubReference") {
+    if (binding.scenario === "apiEventApproved" || binding.scenario === "customMessageCard") {
       if (ctx.cwd !== join(dirname(control.root), "workspace")) return { action: "handled" };
       if (binding.scenario === "customMessageCard") {
         assertCustomMessageInput(event.text, event.source, event.streamingBehavior, ctx.isIdle(), control.busy(id), control.has(id, 1, "input"));
@@ -817,55 +658,19 @@ export function fixtureInputGuard(
       control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.()); assertFixtureTools(pi.getActiveTools());
       control.mark(id, 1, "input"); return { action: "continue" };
     }
-    if (binding.scenario === "visualRecovery") {
-      if (binding.role !== "current" || control.visualRegistry()?.created?.sessionId !== id || ctx.cwd !== join(dirname(control.root), "workspace")) return { action: "handled" };
-      const sequence = !control.has(id, 1, "input") ? 1 : !control.has(id, 2, "input") ? 2 : !control.has(id, 3, "input") ? 3 : 4;
-      assertRecoveryInput(event.text, event.source, event.streamingBehavior, ctx.isIdle(), control.busy(id), sequence);
-      if (sequence > 1 && (!control.has(id, sequence - 1, "done") || control.has(id, sequence - 1, "error") || control.has(id, sequence - 1, "aborted"))) return { action: "handled" };
-      control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.()); assertFixtureTools(pi.getActiveTools());
-      inspectImageArtifacts(ctx.cwd, control.identity.uid, undefined, "visual"); control.mark(id, sequence, "input"); return { action: "continue" };
-    }
-    if (isGalleryScenario(binding.scenario)) {
-      if (binding.role !== "current" || binding.name !== "Current mock session" || ctx.cwd !== join(dirname(control.root), "workspace")) return { action: "handled" };
-      control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.()); assertFixtureTools(pi.getActiveTools());
-      inspectImageArtifacts(ctx.cwd, control.identity.uid);
-      control.admitGalleryInput(id, event.text, event.source, event.streamingBehavior, ctx.isIdle()); return { action: "continue" };
-    }
-    if (isVisualScenario(binding.scenario)) {
-      if (binding.role !== "current" || control.visualRegistry()?.created?.sessionId !== id || ctx.cwd !== join(dirname(control.root), "workspace") || event.source !== "interactive") return { action: "handled" };
-      control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.()); assertFixtureTools(pi.getActiveTools()); inspectImageArtifacts(ctx.cwd, control.identity.uid, undefined, "visual");
-      if (binding.scenario === "visualQueue" && event.streamingBehavior !== undefined) {
-        if (ctx.isIdle()) return { action: "handled" };
-        control.admitVisualQueueInput(id, event.text, event.streamingBehavior);
-      } else {
-        if (event.streamingBehavior !== undefined || control.busy(id) || !ctx.isIdle() || control.has(id, 1, "input") || event.text !== visualInputs[binding.scenario]) return { action: "handled" };
-        control.mark(id, 1, "input");
-      }
-      return { action: "continue" };
-    }
-    if (isArtifactScenario(binding.scenario)) {
-      assertArtifactInput(binding.scenario, event.text, event.source, event.streamingBehavior);
-      if (binding.role !== "current" || binding.name !== "Current mock session" || control.busy(id) || !ctx.isIdle() || control.has(id, 1, "input") || ctx.cwd !== join(dirname(control.root), "workspace")) return { action: "handled" };
-      control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.()); assertFixtureTools(pi.getActiveTools());
-      inspectImageArtifacts(ctx.cwd, control.identity.uid);
-      control.mark(id, 1, "input"); return { action: "continue" };
-    }
+
+
+
+
     if (isNextFourScenario(binding.scenario)) {
       if (event.source !== "interactive" || event.streamingBehavior !== undefined || control.busy(id) || !ctx.isIdle() || control.has(id, 1, "input")) return { action: "handled" };
       control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.());
       assertNextFourInput(binding.scenario, event.text); assertFixtureTools(pi.getActiveTools());
-      if (nextFourRead(binding.scenario)) {
-        if (!pi.getAllTools || !pi.setActiveTools) return { action: "handled" };
-        assertBuiltinReadTools(["read"], pi.getAllTools());
-        pi.setActiveTools(["read"]); assertBuiltinReadTools(pi.getActiveTools(), pi.getAllTools());
-      }
+      ;
       control.mark(id, 1, "input"); return { action: "continue" };
     }
-    if (isMarkdownScenario(binding.scenario) || binding.scenario === "minimalScrollAutomatic") {
-      if (binding.scenario === "minimalScrollAutomatic") {
-        if (event.source !== "interactive" || ctx.cwd !== join(dirname(control.root), "workspace")) return { action: "handled" };
-        control.requireStartupCommands(id); assertEmptyPublicCommands(pi.getCommands?.());
-      }
+    if (isMarkdownScenario(binding.scenario)) {
+
       if (event.streamingBehavior !== undefined || control.busy(id) || !ctx.isIdle() || control.has(id, 2, "input")) return { action: "handled" };
       assertFixtureTools(pi.getActiveTools());
       const request = control.has(id, 1, "input") ? 2 : 1;
@@ -893,7 +698,7 @@ export function fixtureInputGuard(
       if (ctx.cwd !== join(dirname(control.root), "workspace")) return { action: "handled" };
       control.admitAttachmentInput(id, event.text, event.streamingBehavior, ctx.isIdle()); return { action: "continue" };
     }
-    if (isRevealScenario(binding.scenario) && (event.streamingBehavior !== undefined || control.has(id, 1, "input"))) return { action: "handled" };
+
     if (isMessageActionsScenario(binding.scenario)) {
       if (event.streamingBehavior !== undefined || control.busy(id) || !ctx.isIdle() || control.has(id, 2, "input")) return { action: "handled" };
       const request = control.has(id, 1, "input") ? 2 : 1;
@@ -968,19 +773,6 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
     const id = ctx.sessionManager.getSessionId(); const binding = control.binding(id);
     if (isNativeToolScenario(binding.scenario)) {
       const kind = nativeToolPlans[binding.scenario].kind;
-      const presentation = scriptedProviderPresentation(kind);
-      if (presentation.thinkingLevel === "medium") {
-        // The existing native input guard has already admitted the actual New owner/CWD/input.
-        if (ctx.cwd !== join(dirname(control.root), "workspace") || ctx.cwd !== ctx.sessionManager.getCwd()
-          || pi.getSessionName() !== binding.name || !control.has(id, 1, "input")) throw new Error("Visual metadata actual input owner refused");
-        if (!pi.setThinkingLevel || !pi.getThinkingLevel) throw new Error("Public visual thinking configuration unavailable");
-        // App creation defaults have finished. Public before_agent_start explicitly supports model selection.
-        registerModelProfile(kind);
-        const registered = ctx.modelRegistry.find(PROVIDER, MODEL);
-        if (registered?.name !== presentation.modelName || registered.reasoning !== presentation.reasoning) throw new Error("Public visual model registration refused");
-        pi.setThinkingLevel(presentation.thinkingLevel);
-        if (pi.getThinkingLevel() !== presentation.thinkingLevel) throw new Error("Actual SDK visual thinking level refused");
-      }
       return;
     }
     if (binding.scenario !== "customMessageCard") return;
@@ -1010,8 +802,7 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
       const attempts = control.attempts().filter(row => row.sessionId === id); const request = attempts.at(-1)?.admitted;
       if (!request || ctx.cwd !== join(dirname(control.root), "workspace")) throw new Error("Native SDK end ownership refused");
       if (ctx.signal instanceof AbortSignal && ctx.signal.aborted) {
-        if (nativeToolPlans[binding.scenario].kind !== "activity") throw new Error("Unexpected native cancellation");
-        control.mark(id, 1, "native-sdk-aborted");
+        throw new Error("Unexpected native cancellation");
       } else {
         const last = event.messages.filter(row => row.role === "assistant").at(-1);
         if (!last || last.stopReason !== "stop") throw new Error("Native SDK successful end has no completed final assistant");
@@ -1029,46 +820,9 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
       }
       return; // Read-only public SDK capture in the existing hook; not a synthetic compaction callback.
     }
-    if (isControlledRevealScenario(binding.scenario)) {
-      assertFixtureModel(ctx.model); assertFixtureTools(pi.getActiveTools()); assertEmptyPublicCommands(pi.getCommands?.()); control.requireStartupCommands(id);
-      if (binding.role !== "current" || pi.getSessionName() !== binding.name || ctx.cwd !== join(dirname(control.root), "workspace")
-        || !control.has(id, 1, "input") || !control.has(id, 1, "context") || !control.has(id, 1, "reveal-continuation") || !control.has(id, 1, "done")) throw new Error("Controlled reveal actual SDK end phase refused");
-      assertControlledRevealMessages(event.messages, binding.scenario, { provider: PROVIDER, model: MODEL, api: API });
-      control.mark(id, 1, "reveal-sdk-ended"); return; // Read-only actual SDK lifecycle receipt; no new hook.
-    }
-    if (binding.scenario === "visualRecovery") {
-      const attempts = control.attempts();
-      if (attempts.length < 6) return; // Passive natural SDK callbacks only; never wait for or force one.
-      if (attempts.length !== 6 || attempts[5]?.outcome !== "error") throw new Error("Recovery final SDK receipt phase");
-      let stage: "eligible" | "capture" | "publish" = "eligible";
-      try {
-        assertFixtureModel(ctx.model); assertFixtureTools(pi.getActiveTools()); assertEmptyPublicCommands(pi.getCommands?.()); control.requireStartupCommands(id);
-        if (binding.role !== "current" || control.visualRegistry()?.created?.sessionId !== id
-          || ctx.cwd !== join(dirname(control.root), "workspace") || pi.getSessionName() !== binding.name) throw new Error("Recovery final SDK source owner");
-        stage = "capture";
-        const snapshot = captureVisualRecovery(ctx.sessionManager.getEntries(), ctx.sessionManager.getLeafId(), { provider: PROVIDER, model: MODEL, api: API });
-        stage = "publish";
-        control.recordRetrySnapshot({ version: 1, family: "visualRecovery", nonce: control.nonce, sessionId: id, request: 6, source: "agent_end:getEntries", ...snapshot });
-      } catch (error) {
-        try { console.error(visualRecoveryHookDiagnostic(error, stage)); } catch { /* Do not replace the original first failure with logging failure. */ }
-        throw error; // Existing SDK/production error forwarding is unchanged.
-      }
-      return;
-    }
-    if (binding.scenario === "retryErrors") {
-      assertFixtureModel(ctx.model); assertFixtureTools(pi.getActiveTools()); control.requireStartupCommands(id);
-      if (pi.getSessionName() !== binding.name || ctx.cwd !== join(dirname(control.root), "workspace") || !control.has(id, 1, "input")) throw new Error("Retry SDK read receipt ownership refused");
-      const attempts = control.attempts(); const request = attempts.length;
-      if (request < 1 || request > 5 || attempts.some((item, index) => item.sessionId !== id || item.admitted !== index + 1 || item.outcome !== (index < 4 ? "error" : "done"))) throw new Error("Retry SDK completion/transport disagreement");
-      const assistants = event.messages.filter(item => item.role === "assistant");
-      if (assistants.length !== 1) throw new Error("Retry actual agent-end assistant count refused");
-      assertRetryAssistant(assistants[0], request, { provider: PROVIDER, model: MODEL, api: API });
-      if (request === 4 || request === 5) {
-        const snapshot = captureRetrySnapshot(ctx.sessionManager.getEntries(), ctx.sessionManager.getLeafId(), request, { provider: PROVIDER, model: MODEL, api: API });
-        control.recordRetrySnapshot({ version: 1, nonce: control.nonce, sessionId: id, request, source: "agent_end:getEntries", ...snapshot });
-      }
-      return; // Read-only public SDK evidence, never lifecycle emission/history mutation.
-    }
+
+
+
     if (binding.scenario !== "customMessageCard") return;
     assertFixtureModel(ctx.model); assertFixtureTools(pi.getActiveTools());
     const assistants = event.messages.filter(item => item.role === "assistant");
@@ -1097,24 +851,11 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
       assertFixtureModel(ctx.model); assertBuiltinReadTools(pi.getActiveTools(), pi.getAllTools?.() ?? []); inspectSummaryFiles(ctx.cwd, control.identity.uid);
       control.mark(id, 1, summaryReadMarker(index, "admitted")); return;
     }
-    if (binding.scenario === "websiteStory") {
-      assertFixtureModel(ctx.model); assertWebsiteTools(pi.getActiveTools(), pi.getAllTools?.() ?? []);
-      const ordinal = assertWebsiteCall(id, event.toolName, event.toolCallId, event.input);
-      if (binding.role !== "current" || websiteStoryStartups(control)[0]?.sessionId !== id || pi.getSessionName() !== websiteNames.current
-        || ctx.cwd !== join(dirname(control.root), "workspace") || !control.has(id, 1, "input") || !control.has(id, 1, "done") || !control.has(id, 1, websiteToolMarker(ordinal, "start"))) throw new Error("Website native tool admission phase refused");
-      inspectWebsiteFiles(ctx.cwd, control.identity.uid, false);
-      control.mark(id, 1, websiteToolMarker(ordinal, "admitted")); return; // Untouched SDK implementation executes; no result replacement.
-    }
-    const minimal = binding.scenario === "minimalScrollAutomatic";
-    const nextRead = minimal ? nextFourRead("interleavingRead") : isNextFourScenario(binding.scenario) ? nextFourRead(binding.scenario) : undefined;
-    if (!isMarkdownScenario(binding.scenario) && !nextRead) return;
+    if (!isMarkdownScenario(binding.scenario)) return;
     assertFixtureModel(ctx.model); assertBuiltinReadTools(pi.getActiveTools(), pi.getAllTools?.() ?? []);
-    const read = nextRead ?? markdownRead; const request = minimal ? 2 : nextRead ? 1 : 2;
-    if (minimal) assertNextFourReadCall("interleavingRead", id, event.toolName, event.toolCallId, event.input);
-    else if (isNextFourScenario(binding.scenario)) assertNextFourReadCall(binding.scenario, id, event.toolName, event.toolCallId, event.input);
-    else assertMarkdownReadCall(binding.scenario, id, event.toolName, event.toolCallId, event.input);
+    const read = markdownRead; const request = 2;
+    assertMarkdownReadCall(binding.scenario, id, event.toolName, event.toolCallId, event.input);
     const workspace = join(dirname(control.root), "workspace");
-    const compactIdentity = binding.scenario === "compactTool" ? inspectCompactToolFile(workspace, control.identity.uid) : undefined;
     const directory = lstatSync(join(workspace, "src")); const file = lstatSync(join(workspace, read.path));
     if (ctx.cwd !== workspace || realpathSync(workspace) !== workspace || realpathSync(join(workspace, "src")) !== join(workspace, "src")
       || !directory.isDirectory() || directory.isSymbolicLink() || directory.uid !== control.identity.uid || (directory.mode & 0o777) !== 0o700
@@ -1123,21 +864,12 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
     if (pi.getSessionName() !== binding.name) throw new Error("Native read name refused");
     const phase = { input: control.has(id, request, "input"), done: control.has(id, request, "done"),
       claimed: control.has(id, request, "read-admitted"), error: control.has(id, request, "error"), aborted: control.has(id, request, "aborted") };
-    if (isNextFourScenario(binding.scenario)) assertNextFourReadPhase(phase); else assertMarkdownReadPhase(phase);
+    assertMarkdownReadPhase(phase);
     control.mark(id, request, "read-admitted"); // One immutable claim BEFORE await; NOT a tool result.
     // Public tool_call exposes no AbortSignal. This fixed boundary is bounded, NOT claimed preemptible.
-    let delay: number;
-    if (minimal) {
-      if (!control.has(id, 2, "sdk-tool-start")) throw new Error("Minimal running-read boundary requires actual SDK start");
-      delay = plans.minimalScrollAutomatic.readMilliseconds;
-    } else if (isNextFourScenario(binding.scenario)) {
-      if (binding.scenario === "runningTimerRead" && !control.has(id, 1, "sdk-tool-start")) throw new Error("Running timer boundary requires the actual SDK tool start");
-      delay = nextFourReadDelay(binding.scenario);
-    }
-    else if (isMarkdownScenario(binding.scenario)) delay = markdownBoundaryDelay(binding.scenario, request);
-    else throw new Error("Unknown finite builtin read boundary");
+    const delay = markdownBoundaryDelay(binding.scenario, request);
     await markdownWait(delay, control);
-    if (binding.scenario === "compactTool") inspectCompactToolFile(workspace, control.identity.uid, compactIdentity);
+
     control.mark(id, request, "read-boundary"); // SDK proceeds to its untouched builtin implementation.
   });
   pi.on("tool_execution_start", (event, ctx) => {
@@ -1154,15 +886,6 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
       const index = assertSummaryReadCall(id, event.toolCallId, event.toolName, event.args);
       if (binding.scenario === "branchSummaryRetry" || binding.role !== "current" || !control.has(id, 1, "done")) throw new Error("Summary actual read start refused");
       control.mark(id, 1, summaryReadMarker(index, "start"));
-    } else if (binding.scenario === "websiteStory") {
-      const ordinal = assertWebsiteCall(id, event.toolName, event.toolCallId, event.args);
-      if (binding.role !== "current" || !control.has(id, 1, "input") || !control.has(id, 1, "done")) throw new Error("Website actual SDK tool start refused");
-      control.mark(id, 1, websiteToolMarker(ordinal, "start"));
-    } else if (binding.scenario === "minimalScrollAutomatic") {
-      assertNextFourReadCall("interleavingRead", id, event.toolName, event.toolCallId, event.args); control.mark(id, 2, "sdk-tool-start");
-    } else if (isNextFourScenario(binding.scenario) && nextFourRead(binding.scenario)) {
-      assertNextFourReadCall(binding.scenario, id, event.toolName, event.toolCallId, event.args);
-      control.mark(id, 1, "sdk-tool-start");
     } else if (isMarkdownScenario(binding.scenario)) {
       assertMarkdownReadCall(binding.scenario, id, event.toolName, event.toolCallId, event.args);
       control.mark(id, 2, "sdk-tool-start");
@@ -1179,8 +902,7 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
       const call = Array.from({ length: nativeToolPlans[binding.scenario].requests }, (_, index) => nativeToolCalls(kind, index + 1, id)).flat().find(call => call.id === event.toolCallId && call.name === event.toolName);
       if (!call || ctx.cwd !== join(dirname(control.root), "workspace") || !control.has(id, call.ordinal, "read-admitted") || !control.has(id, call.ordinal, "read-boundary")) throw new Error("Native actual tool-end phase refused");
       if (event.isError) {
-        if (kind !== "activity" || !(ctx.signal instanceof AbortSignal) || !ctx.signal.aborted) throw new Error("Native tool failed without admitted native cancellation");
-        control.recordNativeToolEnd(id, call, event.result); control.mark(id, call.ordinal, "aborted"); control.mark(id, call.ordinal, "sdk-tool-end"); return;
+        throw new Error("Native tool failed without admitted native cancellation");
       }
       assertNativeToolResult(kind, call, event.result);
       // API read and edit remain concurrent. A read-end event does not establish a stable
@@ -1196,23 +918,7 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
       assertSummaryReadResult(index, event.result, event.isError); inspectSummaryFiles(ctx.cwd, control.identity.uid);
       control.mark(id, 1, summaryReadMarker(index, "end")); return;
     }
-    if (binding.scenario === "websiteStory") {
-      assertWebsiteResult(id, event.toolName, event.toolCallId, event.result.content, event.isError);
-      const ordinal = event.toolName === "read" ? 1 : 2;
-      if (binding.role !== "current" || ctx.cwd !== join(dirname(control.root), "workspace") || !control.has(id, 1, websiteToolMarker(ordinal, "admitted")) || !control.has(id, 1, websiteToolMarker(ordinal, "start"))) throw new Error("Website actual SDK tool end phase refused");
-      if (ordinal === 2) control.recordWebsiteOutput(id, inspectWebsiteFiles(ctx.cwd, control.identity.uid, true));
-      control.mark(id, 1, websiteToolMarker(ordinal, "end"));
-    } else if (binding.scenario === "minimalScrollAutomatic") {
-      const read = nextFourRead("interleavingRead")!;
-      if (event.toolName !== "read" || event.toolCallId !== nextFourToolCallId(id) || event.isError || event.result.content.length !== 1
-        || event.result.content[0]?.type !== "text" || event.result.content[0].text !== read.contents || !control.has(id, 2, "read-boundary")) throw new Error("Minimal actual builtin read result refused");
-      control.mark(id, 2, "sdk-tool-end");
-    } else if (isNextFourScenario(binding.scenario) && nextFourRead(binding.scenario)) {
-      const read = nextFourRead(binding.scenario)!;
-      if (event.toolName !== "read" || event.toolCallId !== nextFourToolCallId(id) || event.isError || event.result.content.length !== 1
-        || event.result.content[0]?.type !== "text" || event.result.content[0].text !== read.contents || !control.has(id, 1, "read-boundary")) throw new Error("Actual next-four native read end refused");
-      control.mark(id, 1, "sdk-tool-end");
-    } else if (isMarkdownScenario(binding.scenario)) {
+    if (isMarkdownScenario(binding.scenario)) {
       if (event.toolName !== "read" || event.toolCallId !== markdownToolCallId(id) || event.isError || event.result.content.length !== 1
         || event.result.content[0]?.type !== "text" || event.result.content[0].text !== markdownRead.contents || !control.has(id, 2, "read-boundary")) throw new Error("Actual native read end refused");
       control.mark(id, 2, "sdk-tool-end");
@@ -1223,22 +929,12 @@ export function registerScriptedProvider(pi: ScriptedRegistrationAPI, control: S
     control.recordStartupCommands(id, pi.getCommands?.());
     const model = ctx.model; control.mark(id, 1, `startup-model-${fixtureModelState(model)}`);
     pi.setActiveTools([...TOOLS]); assertFixtureTools(pi.getActiveTools()); control.mark(id, 1, "startup-tools-verified"); assertFixtureModel(ctx.model);
-    if (websiteStoryBootstrap(control)) {
-      if (ctx.cwd !== join(dirname(control.root), "workspace") || !ctx.sessionManager.getSessionFile() || websiteStoryStartups(control).length >= 2) throw new Error("Website startup ownership refused");
-      assertWebsiteTools(["read", "write"], pi.getAllTools?.() ?? []); pi.setActiveTools(["read", "write"]); assertWebsiteTools(pi.getActiveTools(), pi.getAllTools?.() ?? []);
-      registerWebsiteStoryUi(ctx.ui, id);
-    }
+
     control.loaded(id, realpathSync(fileURLToPath(import.meta.url)));
     control.mark(id, 1, "loaded");
     if (ctx.cwd !== ctx.sessionManager.getCwd()) throw new Error("Actual SDK cwd disagreement");
-    if (githubReferenceBootstrap(control)) {
-      if (ctx.cwd !== join(dirname(control.root), "workspace") || !ctx.sessionManager.getSessionFile() || control.loadedSessions().length !== 1) throw new Error("GitHub startup root/cwd authority refused");
-      registerGithubReference(ctx.ui);
-    }
-    if (control.recommendedAddonsBootstrap()) {
-      if (ctx.cwd !== join(dirname(control.root), "workspace") || !ctx.sessionManager.getSessionFile() || (control.recommendedAddonsRegistry()?.startups.length ?? 0) >= 6) throw new Error("Recommended add-ons startup ownership refused");
-      registerRecommendedAddonCore(ctx.ui, id);
-    }
+
+
     control.recordSessionDefaultsStartup({ version: 1, nonce: control.nonce, sessionId: id, reason: event.reason, cwd: ctx.cwd,
       previousSessionFile: event.previousSessionFile ?? null, sessionFile: ctx.sessionManager.getSessionFile() ?? null,
       observedName: pi.getSessionName() ?? null, provider: ctx.model!.provider, model: ctx.model!.id, api: ctx.model!.api,

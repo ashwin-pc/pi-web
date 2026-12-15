@@ -1,9 +1,9 @@
+import type { AssistantMessage,TranscriptContext } from "@earendil-works/pi-ai";
+import { collectEntriesForBranchSummary,convertToLlm,DEFAULT_COMPACTION_SETTINGS,estimateTokens,findCutPoint,prepareBranchEntries,serializeConversation,type ExtensionContext,type SessionEntry } from "@earendil-works/pi-coding-agent";
 import { createHash } from "node:crypto";
-import { constants, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { closeSync,constants,fstatSync,lstatSync,mkdirSync,openSync,readSync,realpathSync,writeFileSync } from "node:fs";
+import { dirname,join } from "node:path";
 import type { ScriptedControl } from "./scriptedProviderControl.js";
-import { collectEntriesForBranchSummary, convertToLlm, DEFAULT_COMPACTION_SETTINGS, estimateTokens, findCutPoint, prepareBranchEntries, serializeConversation, type ExtensionContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
-import type { AssistantMessage, TranscriptContext } from "@earendil-works/pi-ai";
 import { assertImageArtifactSystem } from "./scriptedProviderImageArtifact.js";
 
 /** Four user-approved SDK-only adaptations; no configurable history/gate service. */
@@ -37,7 +37,7 @@ export function summaryReadMarker(index: SummaryReadIndex, phase: "start" | "adm
 }
 function id(value: unknown): value is string { return typeof value === "string" && /^[a-zA-Z0-9-]{1,128}$/.test(value); }
 function session(value: string): string { if (typeof value !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value)) throw new Error("Summary actual session ID refused"); return value; }
-export type SummarySeedQuery = Readonly<Pick<ScriptedControl, "root" | "nonce" | "binding" | "loadedSessions" | "has" | "visualRegistry" | "attempts">>;
+export type SummarySeedQuery = Readonly<Pick<ScriptedControl, "root" | "nonce" | "binding" | "loadedSessions" | "has" | "attempts">>;
 /** Read-only ownership check. Stable paths identify files, never SDK sessions. */
 export function assertSummarySeedOwner(control: SummarySeedQuery, ownerSessionId: string, workspace: string): void {
   session(ownerSessionId);
@@ -53,16 +53,7 @@ export function assertSummarySeedOwner(control: SummarySeedQuery, ownerSessionId
   const owner = bindings.find(row => row.sessionId === ownerSessionId);
   if (!owner || owner.role !== "current" || !isCompactionScenario(owner.scenario) || owner.scenario === "branchSummaryRetry") throw new Error("Summary evidence owner/profile refused");
   const others = bindings.filter(row => row.sessionId !== ownerSessionId);
-  if (owner.scenario === "compactionVisual") {
-    // The canonical registry already verifies genuine startup/New lineage and source.
-    // The starter may omit role; only created.sessionId selects the evidence owner, never a count of current roles.
-    const registry = control.visualRegistry();
-    if (!registry || registry.plan.nonce !== control.nonce || registry.plan.scenario !== "compactionVisual" || registry.plan.cwd !== workspace
-      || registry.root.nonce !== control.nonce || !registry.created || registry.created.nonce !== control.nonce || registry.created.sessionId !== ownerSessionId
-      || registry.root.sessionId !== registry.plan.rootId || registry.plan.rootId === ownerSessionId
-      || others.length !== 1 || others[0]?.sessionId !== registry.plan.rootId || others[0].scenario !== "compactionVisual" || others[0].role !== undefined && others[0].role !== "current"
-      || control.has(registry.plan.rootId, 1, "input") || control.attempts().some(row => row.sessionId === registry.plan.rootId || row.ownerSessionId === registry.plan.rootId)) throw new Error("Summary actual visual created-owner/empty-starter refused");
-  } else if (others.length) {
+  if (others.length) {
     const older = others[0]!;
     if (owner.scenario !== "compactionAnimation" || older.scenario !== "routingOlder" || older.role !== "older"
       || !control.has(ownerSessionId, 2, "done") || !control.has(older.sessionId, 1, "input") || !control.has(older.sessionId, 1, "done")) throw new Error("Summary finite seeded older ownership refused");

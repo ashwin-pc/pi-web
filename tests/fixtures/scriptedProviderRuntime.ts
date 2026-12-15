@@ -1,0 +1,7 @@
+/** Retry is disabled for ordinary fixture runs; only native branch-summary retry opts in. */
+export type SdkRuntimePreset = "standard" | "branchSummaryRetry";
+export function sdkRetrySettings(preset: SdkRuntimePreset) {
+  if (preset === "branchSummaryRetry") return { enabled: true, maxRetries: 3, baseDelayMs: 400, maxAgentDelayMs: 800, provider: { maxRetries: 0 } };
+  if (preset === "standard") return { enabled: false, maxRetries: 0, provider: { maxRetries: 0 } };
+  throw new Error("Unknown SDK runtime preset");
+}

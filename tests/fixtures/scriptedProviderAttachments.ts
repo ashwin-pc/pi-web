@@ -1,4 +1,4 @@
-import { attachmentFence, serializeAttachmentMarkup, type FileMessageAttachment } from "../../server/shared/attachments.js";
+import { attachmentFence,serializeAttachmentMarkup,type FileMessageAttachment } from "../../server/shared/attachments.js";
 export const attachmentPngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 export const attachmentReport = "# Artifact report\n\nThis **markdown** artifact renders inline.\n\n[Self reference](/api/artifacts/report.md)\n\n[Open HTML](/api/artifacts/preview.html)\n\n[External docs](https://example.com/)\n\n```ts\nconst preview = true;\n```\n";
 export const attachmentReportInput = "show markdown artifact";

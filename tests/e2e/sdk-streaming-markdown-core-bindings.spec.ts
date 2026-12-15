@@ -1,7 +1,7 @@
-import { test, expect } from "./helpers/scriptedProviderTest.js";
 import type { Page } from "@playwright/test";
-import { ScriptedProviderPage } from "./helpers/scriptedProviderPage.js";
 import { streamingMarkdownFixtureBlocks } from "../fixtures/scriptedProviderMarkdown.js";
+import { ScriptedProviderPage } from "./helpers/scriptedProviderPage.js";
+import { expect,test } from "./helpers/scriptedProviderTest.js";
 
 type Variant = "plain" | "batched";
 type Profile = "paced" | "bursty";
@@ -170,35 +170,3 @@ for (const variant of ["plain", "batched"] as const) {
     });
   }
 }
-
-test("base-a37bab7dbbd7 streaming-markdown:169-203 batched streaming preserves scroll-away intent and a selection in stable content", async ({ sdkApp: app, page }) => {
-  await configureVariant(page, "batched");
-  const owner = await ScriptedProviderPage.openMarkdown(app, page, "markdownSelectionPaced");
-  await page.locator("#prompt").fill("streaming markdown benchmark paced");
-  await page.locator("#primaryButton").click();
-  const stableText = page.locator(".message.assistant p", { hasText: "This deliberately long response" });
-  await expect(stableText).toContainText("avoid executing unsafe markup", { timeout: 10_000 });
-  const messages = page.locator("#messages");
-  // Preserve real viewport movement and the original tall-viewport bounds.
-  await expect.poll(() => messages.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeGreaterThan(200);
-  await expect(page.locator("#stopButton")).toBeVisible();
-  await messages.hover();
-  await page.mouse.wheel(0, -600);
-  await expect.poll(() => messages.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeGreaterThan(48);
-  await stableText.evaluate((element) => {
-    const node = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode();
-    if (!node) throw new Error("selection text missing");
-    const range = document.createRange(); range.setStart(node, 0); range.setEnd(node, Math.min(24, node.textContent?.length || 0));
-    const selection = getSelection(); selection?.removeAllRanges(); selection?.addRange(range);
-    (globalThis as typeof globalThis & { __selectedStableParagraph?: Element }).__selectedStableParagraph = element;
-  });
-  const selected = await page.evaluate(() => getSelection()?.toString() || "");
-  await expect(page.locator(".message.assistant", { hasText: "Paragraph 8 explains" })).toBeVisible({ timeout: 10_000 });
-  expect(await page.evaluate(() => ({
-    text: getSelection()?.toString() || "",
-    sameNode: (globalThis as typeof globalThis & { __selectedStableParagraph?: Element }).__selectedStableParagraph?.isConnected === true,
-  }))).toEqual({ text: selected, sameNode: true });
-  await expect(page.locator(".jumpToLatestButton")).toBeVisible();
-  await expect(page.locator("#stopButton")).toBeHidden({ timeout: 20_000 });
-  await app.markdownDrain(owner.binding);
-});

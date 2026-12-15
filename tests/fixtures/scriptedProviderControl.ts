@@ -1,40 +1,24 @@
-import { terminatePlan } from "./scriptedProviderTerminate.js";
-import { assertQuietElapsedPlan, quietElapsedPlan, type QuietElapsedInputPlan } from "./scriptedProviderQuietElapsed.js";
-import { websiteStoryPlan } from "./scriptedProviderWebsiteStory.js";
-import { websiteStoryBootstrap, websiteStoryStartups, assertWebsiteStartups, type WebsiteBootstrap, type WebsiteOutputReceipt, type WebsiteOwnership } from "./scriptedProviderWebsiteStoryRuntime.js";
-import { recommendedAddonsPlan, recommendedAddonName, requiredRecommendedAddonTurn, assertRecommendedAddonsBootstrap, type RecommendedAddonsBootstrap } from "./recommendedAddonsRuntime.js";
-import { assertRecommendedAddonRegistry, recommendedAddonMember, type RecommendedAddonRegistry } from "./scriptedProviderRecommendedAddons.js";
-import { githubReferencePlan, githubReferenceBootstrap, type GithubBootstrap } from "./scriptedProviderGithubReference.js";
-import { visualRecoveryInputs, visualRecoveryInput, visualRecoveryRequest, assertRecoveryAcquire, assertRecoverySnapshot, type VisualRecoverySnapshot } from "./scriptedProviderVisualRecovery.js";
-import { retryErrorPlan, retryOrdinal, assertRetrySnapshotNodes, type RetrySnapshot } from "./scriptedProviderRetry.js";
+import { createHash,randomUUID } from "node:crypto";
+import { closeSync,constants,existsSync,fstatSync,linkSync,lstatSync,mkdirSync,openSync,opendirSync,readSync,realpathSync,unlinkSync,writeFileSync } from "node:fs";
+import { dirname,join } from "node:path";
+import { attachmentFence,serializeAttachmentMarkup,type QuoteReplyMessageAttachment } from "../../server/shared/attachments.js";
 import { customMessagePlan } from "./scriptedProviderCustomMessage.js";
-import { createHash, randomUUID } from "node:crypto";
-import { constants, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, opendirSync, readSync, realpathSync, writeFileSync, linkSync, unlinkSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { attachmentFence, serializeAttachmentMarkup, type QuoteReplyMessageAttachment } from "../../server/shared/attachments.js";
+import { terminatePlan } from "./scriptedProviderTerminate.js";
 
-import { galleryPlans, isGalleryScenario, galleryInput, assertGalleryAdmission, assertGalleryUpload, galleryUploadBytes, type GalleryScenario, type GalleryInputReceipt, type GalleryReplyReceipt, type GalleryReply } from "./scriptedProviderGallery.js";
-import { visualInputs, visualName, visualQueuedInputs, isVisualScenario, isVisualAllocationScenario, type VisualAllocationScenario, assertVisualRegistry, type VisualScenario, type VisualPlan, type VisualRegistry } from "./scriptedProviderVisual.js";
-import { artifactPlans, artifactPlan, isArtifactScenario, type ArtifactScenario } from "./scriptedProviderImageArtifact.js";
-import { isMarkdownScenario, markdownPlans, streamingMarkdownFixtureBlocks } from "./scriptedProviderMarkdown.js";
-import { nativeToolNewRegistry, nativeToolPlans, nativeToolInput, nativeToolRequest, nativeToolNewName, nativeToolCalls, isNativeToolScenario, assertNativeNew, type NativeNewPlan, type NativeToolScenario, type NativeToolKind, type NativeCall, type NativeToolEndReceipt } from "./scriptedProviderNativeTools.js";
-import { isNextFourScenario, nextFourPlans, nextFourRequest, assertNextFourStartupCommands } from "./scriptedProviderNextFour.js";
-import { sessionDefaultsPlans, isSessionDefaultsScenario, defaultsBindingName, sessionDefaultsInput, assertSessionDefaultsStartup, assertSessionDefaultsRegistry, assertSessionDefaultsJoins, sessionDefaultsMember, defaultsObject, type SessionDefaultsScenario, type SessionDefaultsPlan, type SessionDefaultsStartup, type SessionDefaultsAllocation, type SessionDefaultsRegistry, type SessionDefaultsJoin } from "./scriptedProviderSessionDefaults.js";
+import { isMarkdownScenario,markdownPlans,streamingMarkdownFixtureBlocks } from "./scriptedProviderMarkdown.js";
+import { isNativeToolScenario,nativeToolCalls,nativeToolInput,nativeToolPlans,nativeToolRequest,type NativeCall,type NativeToolEndReceipt,type NativeToolKind,type NativeToolScenario } from "./scriptedProviderNativeTools.js";
+import { assertNextFourStartupCommands,isNextFourScenario,nextFourPlans,nextFourRequest } from "./scriptedProviderNextFour.js";
+import { assertSessionDefaultsJoins,assertSessionDefaultsRegistry,assertSessionDefaultsStartup,defaultsBindingName,defaultsObject,isSessionDefaultsScenario,sessionDefaultsInput,sessionDefaultsMember,sessionDefaultsPlans,type SessionDefaultsAllocation,type SessionDefaultsJoin,type SessionDefaultsPlan,type SessionDefaultsRegistry,type SessionDefaultsScenario,type SessionDefaultsStartup } from "./scriptedProviderSessionDefaults.js";
 
-import { compactionPlans, isCompactionScenario, summaryInput, summaryOrdinal, summaryReadMarkers, assertSummaryProof, type CompactionScenario, type SummaryProof } from "./scriptedProviderCompaction.js";
-import { revealPlans, revealFinal, isRevealScenario, isControlledRevealScenario, assertControlledRevealPhase, type ControlledRevealScenario } from "./scriptedProviderReveal.js";
+import { assertSummaryProof,compactionPlans,isCompactionScenario,summaryInput,summaryOrdinal,summaryReadMarkers,type CompactionScenario,type SummaryProof } from "./scriptedProviderCompaction.js";
 
-import { attachmentPlans, isAttachmentScenario, parseAttachmentInput, assertAttachmentDescriptor, attachmentBytes, attachmentReportInput, assertAttachmentAdmission, type AttachmentScenario, type AttachmentFileIdentity, type AttachmentInputReceipt } from "./scriptedProviderAttachments.js";
-import type { FileMessageAttachment } from "../../server/shared/attachments.js";
 import type { ProviderModelConfig } from "@earendil-works/pi-coding-agent";
+import type { FileMessageAttachment } from "../../server/shared/attachments.js";
+import { assertAttachmentAdmission,assertAttachmentDescriptor,attachmentBytes,attachmentPlans,attachmentReportInput,isAttachmentScenario,parseAttachmentInput,type AttachmentFileIdentity,type AttachmentInputReceipt,type AttachmentScenario } from "./scriptedProviderAttachments.js";
 
 export function inspectOwnedAttachment(workspace: string, uid: number, scenario: AttachmentScenario, file: FileMessageAttachment, expected?: AttachmentFileIdentity): AttachmentFileIdentity {
   assertAttachmentDescriptor(scenario, workspace, file);
   return inspectOwnedUpload(workspace, uid, file, attachmentBytes(scenario), expected);
-}
-export function inspectGalleryUpload(workspace: string, uid: number, file: unknown, expected?: AttachmentFileIdentity): AttachmentFileIdentity {
-  assertGalleryUpload(workspace, file);
-  return inspectOwnedUpload(workspace, uid, file, galleryUploadBytes(), expected);
 }
 function inspectOwnedUpload(workspace: string, uid: number, file: FileMessageAttachment, expectedBytes: Buffer, expected?: AttachmentFileIdentity): AttachmentFileIdentity {
   const parent = lstatSync(workspace);
@@ -70,13 +54,12 @@ export const syntheticProviderMetadata = Object.freeze({
 });
 /** Visual metadata/capabilities only: finite provider/model/API identity remains unchanged. */
 export function scriptedProviderPresentation(kind?: NativeToolKind) {
-  const visual = kind === "hero" || kind === "diffReview";
   // Original Mock exposes off/low/medium/high: the public SDK map declares minimal unsupported.
-  const thinkingLevelMap: ProviderModelConfig["thinkingLevelMap"] = visual ? { minimal: null } : undefined;
+  const thinkingLevelMap: ProviderModelConfig["thinkingLevelMap"] = undefined;
   return Object.freeze({
-    modelName: visual ? "Mock Model" : syntheticProviderMetadata.model.name,
-    reasoning: visual ? true : syntheticProviderMetadata.model.reasoning,
-    thinkingLevel: visual ? "medium" as const : "off" as const,
+    modelName: syntheticProviderMetadata.model.name,
+    reasoning: syntheticProviderMetadata.model.reasoning,
+    thinkingLevel: "off" as const,
     ...(thinkingLevelMap ? { thinkingLevelMap: Object.freeze(thinkingLevelMap) } : {}),
   });
 }
@@ -87,7 +70,7 @@ export function scriptedProviderMetadataConfig(kind?: NativeToolKind) {
   const cost: { input: number; output: number; cacheRead: number; cacheWrite: number } = { ...value.model.cost };
   return { name: value.name, api: value.api, baseUrl: value.baseUrl, apiKey: value.apiKey,
     models: [{ ...value.model, name: presentation.modelName, reasoning: presentation.reasoning,
-      ...(presentation.thinkingLevelMap ? { thinkingLevelMap: { ...presentation.thinkingLevelMap } } : {}),
+
       input: [...value.model.input], cost }] };
 }
 export function scriptedModelsConfig() { return { providers: { [syntheticProviderMetadata.provider]: scriptedProviderMetadataConfig() } }; }
@@ -99,20 +82,10 @@ const thinkingCardPlan = Object.freeze({ input: "please show a thinking card", h
 export const plans = Object.freeze({
   incompleteTerminate: terminatePlan,
   ...nativeToolPlans,
-  websiteStory: websiteStoryPlan,
-  recommendedAddons: recommendedAddonsPlan,
-  githubReference: githubReferencePlan,
-  retryErrors: retryErrorPlan,
-  visualRecovery: Object.freeze({ input: visualRecoveryInputs[0], final: "" }),
   minimalScrollAutomatic: Object.freeze({ input: "slow pending tool refresh", prefix: "Let me check that for you. ", final: "Done reading.", prefixMilliseconds: 750, boundaryMilliseconds: 80, readMilliseconds: 3000 }),
   thinkingCardAutomatic: Object.freeze({ ...thinkingCardPlan, automaticMilliseconds: 800 }),
   apiEventApproved: Object.freeze({ ...thinkingCardPlan, input: "thinking card", automaticMilliseconds: 800 }),
   customMessageCard: customMessagePlan,
-  ...galleryPlans,
-  visualMermaid: Object.freeze({ input: visualInputs.visualMermaid, final: mermaidPlan.final }),
-  visualQuote: Object.freeze({ input: visualInputs.visualQuote, final: markdownPlan.final }),
-  visualQueue: Object.freeze({ input: visualInputs.visualQueue, final: "Mock response." }),
-  ...artifactPlans,
   ...nextFourPlans,
   ...sessionDefaultsPlans,
   plain: Object.freeze({ input: "fixture:plain", final: "Plain fixture complete." }),
@@ -159,24 +132,16 @@ export const plans = Object.freeze({
   compactionAnimation: Object.freeze({ input: compactionPlans.compactionAnimation.input, final: "Mock compacted context summary." }),
   compactionVisual: Object.freeze({ input: compactionPlans.compactionVisual.input, final: "Mock compacted context summary." }),
   branchSummaryRetry: Object.freeze({ input: compactionPlans.branchSummaryRetry.input, final: "Mock compacted context summary." }),
-  revealFade: Object.freeze({ input: revealPlans.revealFade.input, final: revealFinal("revealFade") }),
-  revealRapid: Object.freeze({ input: revealPlans.revealRapid.input, final: revealFinal("revealRapid") }),
-  revealDuplicate: Object.freeze({ input: revealPlans.revealDuplicate.input, final: revealFinal("revealDuplicate") }),
-  revealReference: Object.freeze({ input: revealPlans.revealReference.input, final: revealFinal("revealReference") }),
-  revealSplitAcute: Object.freeze({ input: revealPlans.revealSplitAcute.input, final: revealFinal("revealSplitAcute") }),
-  revealSplitFamily: Object.freeze({ input: revealPlans.revealSplitFamily.input, final: revealFinal("revealSplitFamily") }),
-  revealSplitSurrogate: Object.freeze({ input: revealPlans.revealSplitSurrogate.input, final: revealFinal("revealSplitSurrogate") }),
-  revealSettledSelection: Object.freeze({ input: revealPlans.revealSettledSelection.input, final: revealFinal("revealSettledSelection") }),
   markdownCorePaced: Object.freeze({ input: markdownPlans.markdownCorePaced.input, final: streamingMarkdownFixtureBlocks[1] }),
   markdownCoreBursty: Object.freeze({ input: markdownPlans.markdownCoreBursty.input, final: streamingMarkdownFixtureBlocks[1] }),
   markdownSelectionPaced: Object.freeze({ input: markdownPlans.markdownSelectionPaced.input, final: streamingMarkdownFixtureBlocks[1] }),
   markdownAdjacent: Object.freeze({ input: "streaming markdown adjacent indexes", final: "## Adjacent block zero\n\nFirst independent buffer.\n\n## Adjacent block one\n\nSecond independent buffer." }),
 });
 export type Scenario = keyof typeof plans;
-export type ClosedCommandScenario = "incompleteTerminate" | CompactionScenario | NativeToolScenario | ControlledRevealScenario | "websiteStory" | "recommendedAddons" | "githubReference" | "retryErrors" | "visualRecovery" | "minimalScrollAutomatic" | "thinkingCardAutomatic" | "apiEventApproved" | "customMessageCard" | GalleryScenario | VisualScenario | ArtifactScenario | keyof typeof nextFourPlans | SessionDefaultsScenario;
+export type ClosedCommandScenario = "incompleteTerminate" | CompactionScenario | NativeToolScenario | "apiEventApproved" | "customMessageCard" | keyof typeof nextFourPlans | SessionDefaultsScenario;
 /** Eligibility only; every eligible profile still requires the actual startup receipt and public closure. */
 export function isClosedCommandScenario(value: unknown): value is ClosedCommandScenario {
-  return value === "incompleteTerminate" || isCompactionScenario(value) || isNativeToolScenario(value) || isControlledRevealScenario(value) || value === "websiteStory" || value === "recommendedAddons" || value === "githubReference" || value === "retryErrors" || value === "visualRecovery" || value === "minimalScrollAutomatic" || value === "thinkingCardAutomatic" || value === "apiEventApproved" || value === "customMessageCard" || isGalleryScenario(value) || isVisualScenario(value) || isArtifactScenario(value) || isNextFourScenario(value) || isSessionDefaultsScenario(value);
+  return value === "incompleteTerminate" || isCompactionScenario(value) || isNativeToolScenario(value) || value === "apiEventApproved" || value === "customMessageCard" || isNextFourScenario(value) || isSessionDefaultsScenario(value);
 }
 export type MessageActionsScenario = "messageRerun" | "messageContinue";
 export function isMessageActionsScenario(value: unknown): value is MessageActionsScenario { return value === "messageRerun" || value === "messageContinue"; }
@@ -252,31 +217,25 @@ export function seededPlan(scenario: Scenario): SeededPlan | undefined {
   return undefined;
 }
 export function inputForRequest(scenario: Scenario, request: number): string {
-  if (isNativeToolScenario(scenario)) { nativeToolRequest(scenario, request); return nativeToolInput(nativeToolPlans[scenario].kind, nativeToolPlans[scenario].kind === "visualTool" && request >= 3 ? 2 : 1); }
+  if (isNativeToolScenario(scenario)) { nativeToolRequest(scenario, request); return nativeToolInput(nativeToolPlans[scenario].kind, 1); }
   if (isCompactionScenario(scenario)) return summaryInput(scenario, request);
   if (scenario === "apiEventApproved") { if (request !== 1) throw new Error("One approved API event input only"); return plans.apiEventApproved.input; }
-  if (scenario === "recommendedAddons") throw new Error("Recommended add-ons input requires actual startup role");
-  if (scenario === "githubReference") { if (request !== 1) throw new Error("One GitHub reference callback only"); return githubReferencePlan.input; }
-  if (scenario === "retryErrors") { retryOrdinal(request); return retryErrorPlan.input; }
-  if (scenario === "visualRecovery") return visualRecoveryInput(request);
-  if (scenario === "minimalScrollAutomatic") {
-    if (request !== 1 && request !== 2 && request !== 3) throw new Error("Minimal seeded read ordinal refused");
-    return request === 1 ? streamFollowSeed.input : plans.minimalScrollAutomatic.input;
-  }
+
+
+
+
+
   if (scenario === "customMessageCard") { if (request !== 1) throw new Error("One custom message request only"); return customMessagePlan.input; }
-  if (isGalleryScenario(scenario)) throw new Error("Gallery inputs and callbacks have independent finite ordinals");
-  if (isVisualScenario(scenario)) { if (request !== 1) throw new Error("Visual continuation derives from actual context, not fixed alternating requests"); return visualInputs[scenario]; }
-  if (isArtifactScenario(scenario)) { if (request !== 1) throw new Error("One finite artifact request only"); return artifactPlan(scenario).input; }
+
+
+
   if (isSessionDefaultsScenario(scenario)) throw new Error("Defaults input requires actual owned role authority");
   if (isNextFourScenario(scenario)) { nextFourRequest(scenario, request); return nextFourPlans[scenario].wireInput; }
   if (isAttachmentScenario(scenario)) {
     if (request === 2 && attachmentPlans[scenario].requests === 2) return attachmentReportInput;
     throw new Error("Attachment first input requires actual owned pointer authority");
   }
-  if (isRevealScenario(scenario)) {
-    if (request !== 1) throw new Error("Invalid finite reveal request ordinal");
-    return revealPlans[scenario].input;
-  }
+
   if (isMessageActionsScenario(scenario)) {
     if (request !== 1 && request !== 2) throw new Error("Invalid message action request ordinal");
     return request === 1 ? streamFollowSeed.input : plans[scenario].input;
@@ -328,32 +287,29 @@ export function sessionKey(value: string): string {
 export function isScenario(value: unknown): value is Scenario { return typeof value === "string" && Object.hasOwn(plans, value); }
 function object(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null && !Array.isArray(value); }
 /** One canonical finite name rule for publication AND validation of a binding. */
-function expectedBindingName(control: Readonly<Pick<ScriptedControl, "recommendedAddonIndex" | "sessionDefaultsRegistry">>, sessionId: string, scenario: Scenario, role?: RoleName): string {
-  return isNativeToolScenario(scenario) && role === undefined ? nativeToolNewName(nativeToolPlans[scenario].kind)
-    : scenario === "recommendedAddons" ? recommendedAddonName(control.recommendedAddonIndex(sessionId))
-    : isVisualAllocationScenario(scenario) ? visualName
-    : isSessionDefaultsScenario(scenario) ? defaultsBindingName(control.sessionDefaultsRegistry(), sessionId, scenario)
+function expectedBindingName(control: Readonly<Pick<ScriptedControl, "sessionDefaultsRegistry">>, sessionId: string, scenario: Scenario, role?: RoleName): string {
+  return isSessionDefaultsScenario(scenario) ? defaultsBindingName(control.sessionDefaultsRegistry(), sessionId, scenario)
     : isAttachmentScenario(scenario) && attachmentPlans[scenario].title ? "Current mock session"
     : role === undefined ? `Fixture ${scenario}` : roleNames[role];
 }
 export function maximumRequests(scenario: Scenario): number {
   if (isNativeToolScenario(scenario)) return nativeToolPlans[scenario].requests;
   if (isCompactionScenario(scenario)) return compactionPlans[scenario].callbacks;
-  if (scenario === "websiteStory") return 2;
-  if (scenario === "retryErrors") return retryErrorPlan.callbacks;
-  if (scenario === "visualRecovery") return 6;
-  return scenario === "minimalScrollAutomatic" ? 3 : isGalleryScenario(scenario) ? 2 : scenario === "visualQueue" ? 3 : isNextFourScenario(scenario) ? nextFourPlans[scenario].requests : isAttachmentScenario(scenario) ? attachmentPlans[scenario].requests : isMarkdownScenario(scenario) ? 3 : isQueueScenario(scenario) ? queuePlans[scenario].inputs.length + 1 : isQuoteScenario(scenario) ? quotePlans[scenario].requests
+
+
+
+  return isNextFourScenario(scenario) ? nextFourPlans[scenario].requests : isAttachmentScenario(scenario) ? attachmentPlans[scenario].requests : isMarkdownScenario(scenario) ? 3 : isQueueScenario(scenario) ? queuePlans[scenario].inputs.length + 1 : isQuoteScenario(scenario) ? quotePlans[scenario].requests
     : isMessageActionsScenario(scenario) || ["tool", "toolError", "twoTurn", "incompleteTerminate"].includes(scenario) || seededPlan(scenario) ? 2 : 1;
 }
 export function requestOrdinalForScenario(scenario: Scenario, request: number): number {
   if (isNativeToolScenario(scenario)) return nativeToolRequest(scenario, request);
   if (isCompactionScenario(scenario)) return summaryOrdinal(scenario, request);
-  if (isControlledRevealScenario(scenario)) { if (request !== 1) throw new Error("Controlled reveal has one callback ordinal"); return request; }
-  if (scenario === "recommendedAddons") { if (request !== 1) throw new Error("One recommended add-ons role ordinal only"); return request; }
-  if (scenario === "githubReference") { if (request !== 1) throw new Error("One GitHub reference ordinal only"); return request; }
-  if (scenario === "retryErrors") return retryOrdinal(request);
-  if (scenario === "visualRecovery") return visualRecoveryRequest(request);
-  if (request === 1 || request === 2 || ((request === 3 || request === 4) && scenario === "queueThree") || (request === 3 && (scenario === "minimalScrollAutomatic" || scenario === "visualQueue" || scenario === "quotePairs" || isMarkdownScenario(scenario)))) return request;
+
+
+
+
+
+  if (request === 1 || request === 2 || ((request === 3 || request === 4) && scenario === "queueThree") || (request === 3 && (scenario === "quotePairs" || isMarkdownScenario(scenario)))) return request;
   throw new Error("Invalid scenario request ordinal");
 }
 function ordinal(value: number): number { if (value !== 1 && value !== 2) throw new Error("Invalid request ordinal"); return value; }
@@ -616,7 +572,7 @@ export function createScriptedPredicateWait(options: {
 
 /** Files are immutable, exclusive and bounded. No arbitrary plan contents or path adoption. */
 /** Read-only family queries cannot publish, mark, acquire, configure or use loaded's writer overload. */
-export type ScriptedControlQueryView = Readonly<Pick<ScriptedControl, "root" | "nonce" | "read" | "assertRoot" | "binding" | "has" | "recommendedAddonsBootstrap">> & {
+export type ScriptedControlQueryView = Readonly<Pick<ScriptedControl, "root" | "nonce" | "read" | "assertRoot" | "binding" | "has">> & {
   readonly loaded: (sessionId: string) => LoadedReceipt;
 };
 export class ScriptedControl {
@@ -706,7 +662,7 @@ export class ScriptedControl {
       return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     } finally { closeSync(fd); }
   }
-  private write(key: string, value: SummaryProof | QuietElapsedInputPlan | NativeNewPlan | NativeToolEndReceipt | WebsiteBootstrap | WebsiteOutputReceipt | RecommendedAddonsBootstrap | GithubBootstrap | RetrySnapshot | VisualRecoverySnapshot | GalleryInputReceipt | GalleryReplyReceipt | VisualPlan | Binding | LoadedReceipt | StartupCommandReceipt | SessionDefaultsPlan | SessionDefaultsStartup | SessionDefaultsAllocation | SessionDefaultsJoin | AttemptReceipt | QueueInputReceipt | QuoteSourceReceipt | QuoteSelectionReceipt | QuoteInputReceipt | AttachmentInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
+  private write(key: string, value: SummaryProof | NativeToolEndReceipt | Binding | LoadedReceipt | StartupCommandReceipt | SessionDefaultsPlan | SessionDefaultsStartup | SessionDefaultsAllocation | SessionDefaultsJoin | AttemptReceipt | QueueInputReceipt | QuoteSourceReceipt | QuoteSelectionReceipt | QuoteInputReceipt | AttachmentInputReceipt | { readonly version: 1; readonly nonce: string; readonly marker: Marker | Gate; readonly ordinal: number }): void {
     // Every variable-length field is bounded BEFORE JSON serialization.
     if (value.nonce !== this.nonce || ("name" in value && (value.name.length > 100 || value.sessionId.length > 36 || !isScenario(value.scenario)))
       || ("extensionPath" in value && (value.extensionPath.length > 512 || /[\p{Cc}]/u.test(value.extensionPath) || value.provider !== PROVIDER || value.model !== MODEL || value.api !== API))) throw new Error("Invalid control value");
@@ -726,45 +682,6 @@ export class ScriptedControl {
     try { linkSync(temporary, destination); } catch (error) { primary = error; }
     try { unlinkSync(temporary); } catch (cleanup) { throw new AggregateError(primary ? [primary, cleanup] : [cleanup], "Control publication cleanup failed"); }
     if (primary) throw primary;
-  }
-  configureWebsiteStory(): void {
-    if (this.loadedSessions().length || this.attempts().length || githubReferenceBootstrap(this) || this.recommendedAddonsBootstrap()) throw new Error("Website preset must precede SDK startup");
-    this.write("website-bootstrap.json", { version: 1, nonce: this.nonce, preset: "websiteStory" });
-  }
-  recordWebsiteOutput(sessionId: string, ownership: WebsiteOwnership): void {
-    if (websiteStoryStartups(this)[0]?.sessionId !== sessionId || !this.has(sessionId, 1, "website-write-admitted") || !ownership.write) throw new Error("Website actual output authority refused");
-    this.write("website-output.json", { version: 1, nonce: this.nonce, sessionId, ownership });
-  }
-  configureRecommendedAddons(): void {
-    if (this.loadedSessions().length || this.attempts().length || githubReferenceBootstrap(this)) throw new Error("Recommended add-ons must be selected before SDK startup");
-    this.write("recommended-addons-bootstrap.json", { version: 1, nonce: this.nonce, preset: "recommendedAddons" });
-  }
-  recommendedAddonsBootstrap(): boolean {
-    if (!existsSync(this.path("recommended-addons-bootstrap.json"))) return false;
-    assertRecommendedAddonsBootstrap(this.read("recommended-addons-bootstrap.json"), this.nonce);
-    if (githubReferenceBootstrap(this)) throw new Error("Conflicting finite startup presets"); return true;
-  }
-  recommendedAddonsRegistry(): RecommendedAddonRegistry | undefined {
-    if (!this.recommendedAddonsBootstrap()) return undefined;
-    const startups: SessionDefaultsStartup[] = []; let missing = false;
-    for (let index = 0; index < 6; index++) {
-      const key = `recommended-addons-${index}.json`;
-      if (!existsSync(this.path(key))) { missing = true; continue; }
-      const row = this.read(key); assertSessionDefaultsStartup(row, this.nonce);
-      if (missing || JSON.stringify(row) !== JSON.stringify(this.read(`${sessionKey(row.sessionId)}.sdk-start.json`))) throw new Error("Recommended add-ons startup gap/source disagreement");
-      startups.push(row);
-    }
-    if (!startups.length) return undefined;
-    const registry: RecommendedAddonRegistry = { nonce: this.nonce, cwd: join(dirname(this.root), "workspace"), sessionRoot: join(dirname(this.root), "agent/sessions"), startups: Object.freeze(startups) };
-    assertRecommendedAddonRegistry(registry, { provider: PROVIDER, model: MODEL, api: API, extensionPath: this.loaded(startups[0]!.sessionId).extensionPath });
-    return Object.freeze(registry);
-  }
-  recommendedAddonIndex(sessionId: string): number {
-    const registry = this.recommendedAddonsRegistry(); if (!registry) throw new Error("Recommended add-ons startup registry missing");
-    return recommendedAddonMember(registry, { provider: PROVIDER, model: MODEL, api: API, extensionPath: this.loaded(registry.startups[0]!.sessionId).extensionPath }, sessionId);
-  }
-  configureGithubReference(): void {
-    this.write("github-reference-bootstrap.json", { version: 1, nonce: this.nonce, preset: "githubReference" });
   }
   beginAttempt(candidate: unknown): AttemptReceipt {
     this.attemptedCalls = Math.min(65, this.attemptedCalls + 1); // before guards, including root/writer failures
@@ -815,7 +732,7 @@ export class ScriptedControl {
   }
   bind(sessionId: string, scenario: Scenario, role?: RoleName): Binding {
     this.admitSession(sessionId); if (!isScenario(scenario)) throw new Error("Unknown scenario");
-    if (role !== undefined && (!isRoleName(role) || isSessionDefaultsScenario(scenario) || scenario === "recommendedAddons")) throw new Error("Unknown finite role");
+    if (role !== undefined && (!isRoleName(role) || isSessionDefaultsScenario(scenario))) throw new Error("Unknown finite role");
     const value: Binding = Object.freeze({ version: 1, nonce: this.nonce, sessionId, scenario, name: expectedBindingName(this, sessionId, scenario, role), ...(role === undefined ? {} : { role }) });
     this.write(`${sessionId}.binding.json`, value); return value;
   }
@@ -831,68 +748,13 @@ export class ScriptedControl {
     this.write(`${sessionId}.startup-commands.json`, { version: 1, nonce: this.nonce, sessionId,
       source: "session_start:getCommands", available: Array.isArray(commands), empty: Array.isArray(commands) && commands.length === 0 });
   }
-  prepareQuietElapsedPlan(sessionId: string): void {
-    const binding = this.binding(sessionId);
-    if (binding.scenario !== "quietRuntime" || binding.role !== "current" || this.attempts().length || this.has(sessionId, 1, "input")) throw new Error("Quiet elapsed input plan authority refused");
-    this.loaded(sessionId);
-    const plan: QuietElapsedInputPlan = { version: 1, nonce: this.nonce, sessionId, profile: "quietElapsed" };
-    assertQuietElapsedPlan(plan, this.nonce, sessionId);
-    this.write("quiet-elapsed.json", plan);
-  }
   requireStartupCommands(sessionId: string): void {
-    if (!isClosedCommandScenario(this.binding(sessionId).scenario)) {
-      if (this.binding(sessionId).scenario !== "quietRuntime" || this.binding(sessionId).role !== "current") throw new Error("Not a closed-command profile");
-      assertQuietElapsedPlan(this.read("quiet-elapsed.json"), this.nonce, sessionId);
-    }
+    if (!isClosedCommandScenario(this.binding(sessionId).scenario)) throw new Error("Not a closed-command profile");
     assertNextFourStartupCommands(this.read(`${sessionId}.startup-commands.json`), this.nonce, sessionId);
-  }
-  configureNativeToolNew(scenario: NativeToolScenario, rootId: string, cwd: string): void {
-    if (nativeToolNewRegistry(this) || this.attempts().length) throw new Error("Native New already configured");
-    const plan: NativeNewPlan = { version: 1, nonce: this.nonce, scenario, rootId, cwd, sessionRoot: join(dirname(this.root), "agent/sessions") };
-    const root = this.read(`${sessionKey(rootId)}.sdk-start.json`); assertSessionDefaultsStartup(root, this.nonce); assertNativeNew(plan, root);
-    this.write("native-new-plan.json", plan);
   }
   recordNativeToolEnd(sessionId: string, call: NativeCall, result: unknown): void {
     const binding = this.binding(sessionId); if (!isNativeToolScenario(binding.scenario)) throw new Error("Not native tool session");
     this.write(`${sessionId}.native-tool-${call.ordinal}.json`, { version: 1, nonce: this.nonce, sessionId, ordinal: call.ordinal, call, result });
-  }
-  configureVisual(scenario: VisualAllocationScenario, rootId: string, cwd: string): void {
-    if (!isVisualAllocationScenario(scenario) || this.visualRegistry() || this.sessionDefaultsRegistry() || this.loadedSessions().length !== 1 || this.attempts().length) throw new Error("Visual allocation configuration refused");
-    const plan: VisualPlan = { version: 1, nonce: this.nonce, scenario, rootId: sessionKey(rootId), cwd, sessionRoot: join(dirname(this.root), "agent/sessions") };
-    const root = this.read(`${rootId}.sdk-start.json`); assertSessionDefaultsStartup(root, this.nonce);
-    assertVisualRegistry({ plan, root }, { provider: PROVIDER, model: MODEL, api: API, extensionPath: this.loaded(rootId).extensionPath });
-    this.write("visual-plan.json", plan);
-  }
-  visualRegistry(): VisualRegistry | undefined {
-    if (!existsSync(this.path("visual-plan.json"))) return undefined;
-    const value = this.read("visual-plan.json");
-    if (!object(value) || Object.keys(value).sort().join(",") !== "cwd,nonce,rootId,scenario,sessionRoot,version" || value.version !== 1 || value.nonce !== this.nonce
-      || !isVisualAllocationScenario(value.scenario) || typeof value.rootId !== "string" || typeof value.cwd !== "string" || typeof value.sessionRoot !== "string" || value.sessionRoot !== join(dirname(this.root), "agent/sessions")) throw new Error("Visual plan receipt refused");
-    const plan: VisualPlan = { version: 1, nonce: this.nonce, scenario: value.scenario, rootId: sessionKey(value.rootId), cwd: value.cwd, sessionRoot: value.sessionRoot };
-    const root = this.read(`${plan.rootId}.sdk-start.json`); assertSessionDefaultsStartup(root, this.nonce);
-    const created = existsSync(this.path("visual-created.json")) ? this.read("visual-created.json") : undefined;
-    if (created !== undefined) assertSessionDefaultsStartup(created, this.nonce);
-    const registry = { plan, root, ...(created === undefined ? {} : { created: created as SessionDefaultsStartup }) };
-    assertVisualRegistry(registry, { provider: PROVIDER, model: MODEL, api: API, extensionPath: this.loaded(plan.rootId).extensionPath });
-    return registry;
-  }
-  visualQueuedInputs(sessionId: string): readonly QueueInputReceipt[] {
-    if (this.binding(sessionId).scenario !== "visualQueue" || this.visualRegistry()?.created?.sessionId !== sessionId) throw new Error("Not the actual visual queue session");
-    const result: QueueInputReceipt[] = [];
-    for (let sequence = 1; sequence <= 2; sequence++) {
-      const path = `${sessionId}.queue-input-${sequence}.json`;
-      if (!existsSync(this.path(path))) break;
-      const value = this.read(path); const mode = sequence === 1 ? "steer" : "followUp";
-      if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || value.sequence !== sequence || value.mode !== mode || value.text !== visualQueuedInputs[sequence - 1]) throw new Error("Visual queue admission receipt refused");
-      result.push({ version: 1, nonce: this.nonce, sessionId, sequence, mode, text: visualQueuedInputs[sequence - 1]! });
-    }
-    return Object.freeze(result);
-  }
-  admitVisualQueueInput(sessionId: string, text: string, mode: unknown): void {
-    const sequence = this.visualQueuedInputs(sessionId).length + 1;
-    if (sequence > 2 || text !== visualQueuedInputs[sequence - 1] || mode !== (sequence === 1 ? "steer" : "followUp")
-      || !this.has(sessionId, 1, "input") || this.has(sessionId, 1, "error") || this.has(sessionId, 1, "aborted")) throw new Error("Visual finite steering/follow-up refused");
-    this.write(`${sessionId}.queue-input-${sequence}.json`, { version: 1, nonce: this.nonce, sessionId, sequence, mode: sequence === 1 ? "steer" : "followUp", text });
   }
   configureSessionDefaults(scenario: SessionDefaultsScenario, rootId: string, cwd: string): void {
     if (!isSessionDefaultsScenario(scenario) || this.sessionDefaultsRegistry() || this.loadedSessions().length !== 1 || this.attempts().length) throw new Error("Defaults initial allocation refused");
@@ -925,31 +787,8 @@ export class ScriptedControl {
   recordSessionDefaultsStartup(receipt: SessionDefaultsStartup): void {
     this.admitSession(receipt.sessionId); assertSessionDefaultsStartup(receipt, this.nonce);
     this.write(`${receipt.sessionId}.sdk-start.json`, receipt);
-    if (websiteStoryBootstrap(this)) {
-      const rows = [...websiteStoryStartups(this), receipt];
-      assertWebsiteStartups(rows, this.nonce, join(dirname(this.root), "workspace"), join(dirname(this.root), "agent/sessions"), { provider: PROVIDER, model: MODEL, api: API, extensionPath: this.loaded(rows[0]!.sessionId).extensionPath });
-      this.write(`website-startup-${rows.length - 1}.json`, receipt); return;
-    }
-    if (this.recommendedAddonsBootstrap()) {
-      const registry = this.recommendedAddonsRegistry(); const startups = [...(registry?.startups ?? []), receipt];
-      const candidate: RecommendedAddonRegistry = { nonce: this.nonce, cwd: join(dirname(this.root), "workspace"), sessionRoot: join(dirname(this.root), "agent/sessions"), startups };
-      assertRecommendedAddonRegistry(candidate, { provider: PROVIDER, model: MODEL, api: API, extensionPath: this.loaded(startups[0]!.sessionId).extensionPath });
-      this.write(`recommended-addons-${startups.length - 1}.json`, receipt);
-      if (startups.length > 1) this.bind(receipt.sessionId, "recommendedAddons"); // Genuine New membership before response/hello; no SDK rename here.
-      return;
-    }
-    const native = nativeToolNewRegistry(this);
-    if (native) {
-      if (native.created) throw new Error("Only one actual native-tool New permitted");
-      assertNativeNew(native.plan, native.root, receipt);
-      this.write("native-new-created.json", receipt); this.bind(receipt.sessionId, native.plan.scenario); return;
-    }
-    const visual = this.visualRegistry();
-    if (visual) {
-      if (visual.created) throw new Error("Only one actual visual New session permitted");
-      assertVisualRegistry({ ...visual, created: receipt }, { provider: PROVIDER, model: MODEL, api: API, extensionPath: this.loaded(visual.plan.rootId).extensionPath });
-      this.write("visual-created.json", receipt); this.bind(receipt.sessionId, visual.plan.scenario, "current"); return;
-    }
+
+
     const registry = this.sessionDefaultsRegistry(); if (!registry) return;
     const allocation: SessionDefaultsAllocation = { version: 1, nonce: this.nonce, index: registry.allocations.length + 1, startup: receipt };
     assertSessionDefaultsRegistry({ ...registry, allocations: [...registry.allocations, allocation] }, { provider: PROVIDER, model: MODEL, api: API, extensionPath: this.loaded(registry.plan.rootId).extensionPath });
@@ -983,7 +822,7 @@ export class ScriptedControl {
   binding(sessionId: string): Binding {
     const value = this.read(`${this.admitSession(sessionId)}.binding.json`);
     if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || !isScenario(value.scenario)
-      || (value.role !== undefined && (!isRoleName(value.role) || isSessionDefaultsScenario(value.scenario) || value.scenario === "recommendedAddons")) || typeof value.name !== "string"
+      || (value.role !== undefined && (!isRoleName(value.role) || isSessionDefaultsScenario(value.scenario))) || typeof value.name !== "string"
       || value.name !== expectedBindingName(this, sessionId, value.scenario, isRoleName(value.role) ? value.role : undefined)) throw new Error("Invalid session binding");
     return Object.freeze({ version: 1, nonce: this.nonce, sessionId, scenario: value.scenario, name: value.name, ...(isRoleName(value.role) ? { role: value.role } : {}) });
   }
@@ -1060,10 +899,7 @@ export class ScriptedControl {
   }
   expectedInput(sessionId: string, request: number): string {
     const binding = this.binding(sessionId);
-    if (binding.scenario === "recommendedAddons") {
-      if (request !== 1) throw new Error("One recommended add-ons callback per prompted role");
-      return requiredRecommendedAddonTurn(this.recommendedAddonIndex(sessionId)).input;
-    }
+
     if (isSessionDefaultsScenario(binding.scenario)) {
       if (request !== 1) throw new Error("One defaults callback per prompted role");
       const registry = this.sessionDefaultsRegistry(); if (!registry) throw new Error("Missing defaults registry");
@@ -1090,54 +926,6 @@ export class ScriptedControl {
   private requestOrdinal(sessionId: string, request: number): number {
     if (request === 1 || request === 2) return ordinal(request);
     return requestOrdinalForScenario(this.binding(sessionId).scenario, request);
-  }
-  recordRetrySnapshot(value: RetrySnapshot | VisualRecoverySnapshot): void {
-    if ("family" in value) {
-      const binding = this.binding(value.sessionId);
-      if (binding.scenario !== "visualRecovery" || this.visualRegistry()?.created?.sessionId !== value.sessionId) throw new Error("Recovery snapshot actual New owner");
-      assertRecoverySnapshot(value, this.nonce, binding.sessionId, { provider: PROVIDER, model: MODEL, api: API });
-      const attempts = this.attempts();
-      if (attempts.length !== 6 || attempts.some((row, index) => row.sessionId !== value.sessionId || row.admitted !== index + 1 || row.outcome !== (index < 2 ? "done" : "error"))) throw new Error("Recovery snapshot transport provenance");
-      for (let request = 1; request <= 6; request++) {
-        if (!this.has(value.sessionId, request, "context") || this.has(value.sessionId, request, "aborted") || (request <= 3 ? !this.has(value.sessionId, request, "input") : this.has(value.sessionId, request, "input"))) throw new Error("Recovery snapshot admission provenance");
-      }
-      this.write(`${value.sessionId}.visual-recovery-sdk-6.json`, value); return;
-    }
-    if (value.version !== 1 || value.nonce !== this.nonce || value.source !== "agent_end:getEntries" || this.binding(value.sessionId).scenario !== "retryErrors") throw new Error("Retry actual SDK snapshot authority refused");
-    assertRetrySnapshotNodes(value.nodes, value.leafId, value.request, { provider: PROVIDER, model: MODEL, api: API });
-    this.write(`${value.sessionId}.retry-sdk-${value.request}.json`, value);
-  }
-  galleryInputs(sessionId: string): readonly GalleryInputReceipt[] {
-    const binding = this.binding(sessionId); if (!isGalleryScenario(binding.scenario)) throw new Error("Not a gallery binding");
-    const result: GalleryInputReceipt[] = [];
-    for (let sequence = 1; sequence <= 2; sequence++) {
-      const key = `${sessionId}.gallery-input-${sequence}.json`; if (!existsSync(this.path(key))) break;
-      const value = this.read(key);
-      if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || value.sequence !== sequence || value.source !== "interactive"
-        || value.text !== galleryInput(binding.scenario, sequence) || (sequence === 1 ? value.mode !== "idle" : value.mode !== "idle" && value.mode !== "steer")) throw new Error("Gallery input receipt refused");
-      result.push({ version: 1, nonce: this.nonce, sessionId, sequence, source: "interactive", mode: value.mode as "idle" | "steer", text: galleryInput(binding.scenario, sequence) });
-    }
-    return Object.freeze(result);
-  }
-  admitGalleryInput(sessionId: string, text: string, source: string, mode: unknown, idle: boolean): void {
-    const binding = this.binding(sessionId); if (!isGalleryScenario(binding.scenario)) throw new Error("Not a gallery binding");
-    const sequence = this.galleryInputs(sessionId).length + 1;
-    assertGalleryAdmission(binding.scenario, sequence, text, source, mode, idle, this.busy(sessionId), this.has(sessionId, 1, "done"));
-    if (this.has(sessionId, 1, "error") || this.has(sessionId, 1, "aborted")) throw new Error("Gallery prior attempt failed");
-    this.write(`${sessionId}.gallery-input-${sequence}.json`, { version: 1, nonce: this.nonce, sessionId, sequence, text, source: "interactive", mode: mode === undefined ? "idle" : "steer" });
-    this.mark(sessionId, sequence, "input");
-  }
-  galleryReply(sessionId: string, request: number, kind?: GalleryReply): GalleryReply {
-    if (!isGalleryScenario(this.binding(sessionId).scenario) || request !== 1 && request !== 2) throw new Error("Gallery reply ordinal refused");
-    const key = `${sessionId}.gallery-reply-${request}.json`;
-    if (kind !== undefined) {
-      if (request === 1 ? kind !== "first" && kind !== "combined" : kind !== "second" || this.galleryReply(sessionId, 1) !== "first") throw new Error("Gallery reply lineage refused");
-      this.write(key, { version: 1, nonce: this.nonce, sessionId, request, kind });
-    }
-    const value = this.read(key);
-    if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.sessionId !== sessionId || value.request !== request
-      || (request === 1 ? value.kind !== "first" && value.kind !== "combined" : value.kind !== "second")) throw new Error("Gallery reply receipt refused");
-    return value.kind as GalleryReply;
   }
   /** Durable input-hook admissions, separate from model request ordinals. */
   queueInputs(sessionId: string): readonly QueueInputReceipt[] {
@@ -1181,27 +969,24 @@ export class ScriptedControl {
     sessionKey(sessionId); if (this.active.has(sessionId)) throw new Error("Overlapping fixture request");
     const binding = this.binding(sessionId); const request = this.next.get(sessionId) ?? 1;
     const maximum = maximumRequests(binding.scenario);
-    if (binding.scenario === "visualRecovery") assertRecoveryAcquire(this, sessionId, request);
-    if (binding.scenario === "websiteStory" && (binding.role !== "current" || websiteStoryStartups(this)[0]?.sessionId !== sessionId)) throw new Error("Website older role cannot admit a model");
-    if (binding.scenario === "recommendedAddons") requiredRecommendedAddonTurn(this.recommendedAddonIndex(sessionId));
-    if (binding.scenario === "retryErrors" && request > 1 && (!this.has(sessionId, request - 1, "error") || this.has(sessionId, request - 1, "done") || this.has(sessionId, request - 1, "aborted"))) throw new Error("Retry continuation lacks actual prior model error");
+
+
+
+
     if (request > maximum) throw new Error("Fixture ordinal exhausted");
     if (seededPlan(binding.scenario) && request === 2
       && (!this.has(sessionId, 1, "done") || !this.has(sessionId, 2, "input")
         || this.has(sessionId, 1, "error") || this.has(sessionId, 1, "aborted"))) throw new Error("Routing seed incomplete/unadmitted followup");
     if (isQuoteScenario(binding.scenario) && (!this.has(sessionId, request, "input") || (request > 1
       && (!this.has(sessionId, request - 1, "done") || this.has(sessionId, request - 1, "error") || this.has(sessionId, request - 1, "aborted"))))) throw new Error("Quote request not admitted after completed history");
-    if (isGalleryScenario(binding.scenario) && request === 2 && (this.galleryInputs(sessionId).length !== 2 || this.galleryReply(sessionId, 1) !== "first"
-      || !this.has(sessionId, 1, "done") || this.has(sessionId, 1, "error") || this.has(sessionId, 1, "aborted"))) throw new Error("Gallery continuation not naturally admitted");
-    if (binding.scenario === "visualQueue" && request > 1
-      && (this.visualQueuedInputs(sessionId).length < request - 1 || !this.has(sessionId, request - 1, "done")
-        || this.has(sessionId, request - 1, "error") || this.has(sessionId, request - 1, "aborted"))) throw new Error("Visual continuation not naturally admitted");
+
+
     if (isQueueScenario(binding.scenario) && request > 1
       && (this.queueInputs(sessionId).length < request - 1 || !this.has(sessionId, request - 1, "done")
         || this.has(sessionId, request - 1, "error") || this.has(sessionId, request - 1, "aborted"))) throw new Error("Queue continuation not naturally admitted");
     if (isNativeToolScenario(binding.scenario) && request > 1) {
       const kind = nativeToolPlans[binding.scenario].kind;
-      if (!this.has(sessionId, request - 1, "done") || this.has(sessionId, request - 1, "error") || this.has(sessionId, request - 1, "aborted") || kind === "visualTool" && request === 3 && !this.has(sessionId, 2, "input")
+      if (!this.has(sessionId, request - 1, "done") || this.has(sessionId, request - 1, "error") || this.has(sessionId, request - 1, "aborted")
         || nativeToolCalls(kind, request - 1, sessionId).some(call => !this.has(sessionId, call.ordinal, "sdk-tool-end"))) throw new Error("Native continuation lacks real completed model/tool/input");
     }
     const owner = Symbol(); this.active.set(sessionId, owner);
@@ -1211,13 +996,7 @@ export class ScriptedControl {
   }
   private assertGatePhase(sessionId: string, request: number, gate: Gate, operation: "wait" | "release"): void {
     const scenario = this.binding(sessionId).scenario;
-    if (isControlledRevealScenario(scenario)) {
-      assertControlledRevealPhase(scenario, request, gate, {
-        input: this.has(sessionId, 1, "input"), request: this.has(sessionId, 1, "request"), context: this.has(sessionId, 1, "context"), prefix: this.has(sessionId, 1, "prefix"),
-        continuation: this.has(sessionId, 1, "reveal-continuation"), modelReleased: existsSync(this.path(`${sessionKey(sessionId)}.1.model.release.json`)),
-        done: this.has(sessionId, 1, "done"), error: this.has(sessionId, 1, "error"), aborted: this.has(sessionId, 1, "aborted"),
-      }, operation); return;
-    }
+
     if (gate !== "finish") return;
     if (scenario !== "streamFollow" || request !== 2) throw new Error("Gate not in immutable plan");
     if (!this.has(sessionId, 2, "held") || !this.has(sessionId, 2, "request") || !this.has(sessionId, 2, "context")
@@ -1228,7 +1007,7 @@ export class ScriptedControl {
     const gate = gateKey(candidate);
     const binding = this.binding(sessionId);
     const seeded = seededPlan(binding.scenario);
-    const controlled = isControlledRevealScenario(binding.scenario);
+    const controlled = false;
     this.assertGatePhase(sessionId, request, gate, "release");
     const permitted = controlled ? request === 1 && (gate === "model" || gate === "finish") : gate === "finish" ? binding.scenario === "streamFollow" && request === 2
       : gate === "tool" ? request === 1 && binding.scenario === "tool"
@@ -1254,23 +1033,18 @@ export class ScriptedControl {
         const value = this.read(key);
         if (!object(value) || value.version !== 1 || value.nonce !== this.nonce || value.ordinal !== request || value.marker !== gate) throw new Error("Invalid gate release");
         return true;
-      }, signal, observation, gate === "model" && request === 1 && this.binding(sessionId).scenario === "quietRuntime"
-        && existsSync(this.path("quiet-elapsed.json")) ? (() => {
-          assertQuietElapsedPlan(this.read("quiet-elapsed.json"), this.nonce, sessionId);
-          if (this.binding(sessionId).role !== "current") throw new Error("Quiet elapsed hold requires current role");
-          return "quietElapsed" as const;
-        })() : "standard");
+      }, signal, observation);
     } catch (error) { recordWaitObservation(observation, { point: "setup", stage: "failed" }); throw error; }
   }
   async waitMarker(sessionId: string, request: number, marker: Marker, signal?: AbortSignal): Promise<void> {
     const observation = beginWaitObservation(this, { kind: "marker", label: marker, sessionId, request, listener: signal !== undefined });
-    try { await this.wait(() => this.has(sessionId, request, marker), signal, observation, "standard", request === 4 && marker === "done" ? { sessionId, request: 4, marker: "done" } : undefined); }
+    try { await this.wait(() => this.has(sessionId, request, marker), signal, observation, request === 4 && marker === "done" ? { sessionId, request: 4, marker: "done" } : undefined); }
     catch (error) { recordWaitObservation(observation, { point: "setup", stage: "failed" }); throw error; }
   }
-  private wait(check: () => boolean, signal?: AbortSignal, observation?: object, profile: "standard" | "quietElapsed" = "standard", failureTuple?: Readonly<{ sessionId: string; request: 4; marker: "done" }>): Promise<void> {
+  private wait(check: () => boolean, signal?: AbortSignal, observation?: object, failureTuple?: Readonly<{ sessionId: string; request: 4; marker: "done" }>): Promise<void> {
     checkSignal(signal); recordWaitObservation(observation, { point: "setup", stage: "signal-checked" });
     this.assertRoot(); recordWaitObservation(observation, { point: "setup", stage: "root-checked" });
-    const initialMonotonic = performance.now(); const initialWall = Date.now(); const remaining = this.remaining(profile === "quietElapsed" ? quietElapsedPlan.hold : 15_000, initialWall);
+    const initialMonotonic = performance.now(); const initialWall = Date.now(); const remaining = this.remaining(15_000, initialWall);
     recordWaitObservation(observation, { point: "setup", stage: "prechecked" });
     const controlDeadline = this.deadline;
     const pending = new Promise<void>((resolve, reject) => {
@@ -1290,7 +1064,7 @@ export class ScriptedControl {
         progress.inspect("initial", { monotonic: performance.now(), wall: Date.now() });
       } catch (error) { progress.setupFailed(error); } // Cancel every allocated slot; preserve original setup cause.
     });
-    if (!failureTuple || profile !== "standard") return pending;
+    if (!failureTuple) return pending;
     return pending.catch(original => {
       let failureWall: number; let failureMonotonic: number;
       try { failureWall = Date.now(); failureMonotonic = performance.now(); } catch { throw original; }

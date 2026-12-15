@@ -1,8 +1,8 @@
-import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
-import { API, MODEL, PROVIDER, providerTreeError, streamFollowSeed, inputForRequest, maximumRequests, requestOrdinalForScenario, plans, type Scenario } from "./fixtures/scriptedProviderControl.js";
+import { readFileSync } from "node:fs";
+import { describe,expect,it } from "vitest";
 import { assertTreeProfileContext } from "./fixtures/scripted-model-provider.js";
+import { API,inputForRequest,maximumRequests,MODEL,plans,PROVIDER,providerTreeError,requestOrdinalForScenario,streamFollowSeed,type Scenario } from "./fixtures/scriptedProviderControl.js";
 
 // Synthetic ROOTLESS protocol values only; not actual SDK history, errors, navigation or native proof.
 const user = (content: string) => ({ role: "user" as const, content, timestamp: 1 });

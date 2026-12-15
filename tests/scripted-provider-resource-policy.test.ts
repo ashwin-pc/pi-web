@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { isAbsolute, join, resolve } from "node:path";
-import { rootHandleObserverArguments, parseRootHandles, executablePermissionMask, executableRefusalDetails, assertScriptedBundledResources, assertScriptedContextAncestors, observerToolCandidates, observerTargetAllowed, resolveObserverToolPath, scriptedHostLaunchPaths, type RoleRootReceipt } from "./fixtures/scriptedProviderHostApp.js";
+import { isAbsolute,join,resolve } from "node:path";
+import { describe,expect,it } from "vitest";
+import { assertScriptedBundledResources,assertScriptedContextAncestors,executablePermissionMask,executableRefusalDetails,observerTargetAllowed,observerToolCandidates,parseRootHandles,resolveObserverToolPath,rootHandleObserverArguments,scriptedHostLaunchPaths,type RoleRootReceipt } from "./fixtures/scriptedProviderHostApp.js";
 import { scriptedProjectRoot } from "./fixtures/scriptedProviderSourceEvidence.js";
 import { sanitizedFixtureStack } from "./helpers/fixtureDiagnostics.js";
 

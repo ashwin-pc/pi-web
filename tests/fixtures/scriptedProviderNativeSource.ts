@@ -1,6 +1,6 @@
-import { constants, openSync, closeSync, lstatSync, fstatSync, readSync, realpathSync, type BigIntStats } from "node:fs";
-import { isAbsolute, normalize, dirname, relative, join, sep } from "node:path";
 import { createHash } from "node:crypto";
+import { closeSync,constants,fstatSync,lstatSync,openSync,readSync,realpathSync,type BigIntStats } from "node:fs";
+import { dirname,isAbsolute,join,normalize,relative,sep } from "node:path";
 
 export interface NativeSourceRoot { readonly path: string; readonly dev: number; readonly ino: number; readonly uid: number; readonly mode: number }
 export interface NativeSourceTuple {
