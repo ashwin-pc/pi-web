@@ -395,7 +395,7 @@ describe("supplemental acceptance-propagation wiring contracts",  () => {
     const command = await source("composer/composer.ts");
     expect(command).toContain("if (data.state && !sessionState.applySnapshot(data.state, { activate: resetsSession, request })) return;\n    if (resetsSession) beginTranscriptLoading?.();");
     const tree = await source("tree/conversationTree.ts");
-    expect(tree).toContain('if (data.state && !sessionState.applySnapshot(data.state, { request })) {\n        if (scope.owns()) setStatus(unappliedServerNavigation, true);\n        return;\n      }\n      if (!scope.owns()) return;\n      composer.setPromptText');
+    expect(tree).toContain('if (data.state && !sessionState.applySnapshot(data.state, { request })) {\n        if (scope.owns()) setNavigationOutcome(unappliedServerNavigation);\n        return;\n      }\n      if (!scope.owns()) return;\n      composer.setPromptText');
     expect(tree).toContain("} finally {");
   });
 });
