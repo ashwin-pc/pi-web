@@ -104,18 +104,25 @@ describe("real SDK native showcase API", () => {
     ).toBe(`Successfully replaced 1 block(s) in ${nativeToolPaths.showcase}.`);
     await app.idle(binding.sessionId);
     expect(app.requests(binding.sessionId)).toHaveLength(2);
-    expect(app.log("tool_execution_end", binding.sessionId)).toMatchObject([
-      { toolCallId: "call-showcase-read", isError: false },
-      { toolCallId: "call-showcase-edit", isError: false },
-    ]);
-    expect(
-      app
-        .requests(binding.sessionId)[1]!
-        .messages.filter((row) => row.role === "toolResult"),
-    ).toMatchObject([
-      { toolCallId: "call-showcase-read", isError: false },
-      { toolCallId: "call-showcase-edit", isError: false },
-    ]);
+    const completed = app.log("tool_execution_end", binding.sessionId);
+    const results = app
+      .requests(binding.sessionId)[1]!
+      .messages.filter((row) => row.role === "toolResult");
+    expect(completed).toHaveLength(2);
+    expect(results).toHaveLength(2);
+    // Concurrent completions and context results correlate by call ID, not order.
+    for (const name of ["read", "edit"]) {
+      const id = `call-showcase-${name}`;
+      const execution = completed.filter((row) => row.toolCallId === id);
+      expect(execution).toMatchObject([{ toolName: name, isError: false }]);
+      expect(results.filter((row) => row.toolCallId === id)).toMatchObject([
+        {
+          toolName: name,
+          isError: false,
+          content: record(execution[0]!.result).content,
+        },
+      ]);
+    }
     expect(
       readFileSync(
         join(app.root, "workspace", nativeToolPaths.showcase),
