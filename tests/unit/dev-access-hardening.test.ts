@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,10 +36,13 @@ beforeAll(async () => {
 
 describe("development public asset resolution", () => {
   it("accepts canonical paths to regular files inside public/", () => {
-    expect(resolveDevPublicAsset(publicDir, "/icon.svg")).toBe(join(publicDir, "icon.svg"));
-    expect(resolveDevPublicAsset(publicDir, "/avatars/cat/still.png?v=2")).toBe(join(publicDir, "avatars", "cat", "still.png"));
-    expect(resolveDevPublicAsset(publicDir, "/new%20chat.css")).toBe(join(publicDir, "new chat.css"));
-    expect(resolveDevPublicAsset(publicDir, "/inside-link.svg")).toBe(join(publicDir, "icon.svg"));
+    // Results are real paths. On macOS the temporary directory itself sits
+    // behind a symlink (/var -> /private/var), which must still be accepted.
+    const real = (...parts: string[]) => realpathSync(join(publicDir, ...parts));
+    expect(resolveDevPublicAsset(publicDir, "/icon.svg")).toBe(real("icon.svg"));
+    expect(resolveDevPublicAsset(publicDir, "/avatars/cat/still.png?v=2")).toBe(real("avatars", "cat", "still.png"));
+    expect(resolveDevPublicAsset(publicDir, "/new%20chat.css")).toBe(real("new chat.css"));
+    expect(resolveDevPublicAsset(publicDir, "/inside-link.svg")).toBe(real("icon.svg"));
   });
 
   it("rejects traversal, encoded separators and noncanonical spellings", () => {
