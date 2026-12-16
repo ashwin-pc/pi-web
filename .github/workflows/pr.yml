@@ -91,6 +91,50 @@ jobs:
           npm run build
           npm run test:package
 
+  sdk-api-linux:
+    name: SDK API smoke (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Real SDK API tests (no browser or external model)
+        run: npm run test:unit -- tests/scripted- tests/session-scripted-provider- tests/session-sdk-
+
+  sdk-integration-linux:
+    name: SDK integration (Linux)
+    needs: sdk-api-linux
+    # Playwright 1.59.1 supports Ubuntu 24.04, not ubuntu-latest's 26.04.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install normal Chromium dependencies
+        run: npx playwright install --with-deps chromium
+
+      - name: Build native Linux application assets
+        run: npm run build
+
+      - name: Exercise SDK browser integrations on Linux
+        run: npx playwright test tests/e2e/sdk-native-tools-bindings.spec.ts tests/e2e/sdk-streaming-markdown-core-bindings.spec.ts tests/e2e/sdk-provider-bindings.spec.ts --project=mobile --project=tablet --project=desktop
+
   checks:
     name: Typecheck, unit, build and package
     runs-on: macos-latest
@@ -109,6 +153,9 @@ jobs:
 
       - name: Typecheck
         run: npm run typecheck
+
+      - name: Typecheck SDK fixtures and bindings
+        run: npm run typecheck:sdk
 
       - name: Unit tests
         run: npm run test:unit
