@@ -600,7 +600,6 @@ export type AppState = {
   lastRealtimeSeq: number;
   reconnectNoticeTimer: number | undefined;
   connectionLostTimer: number | undefined;
-  reconnectedClearTimer: number | undefined;
   pinnedSessions: PinnedSession[];
   laneDefinitions: SessionLaneDefinition[];
   lanes: SessionLaneEntry[];
@@ -792,7 +791,6 @@ export function createAppState(): AppState {
     lastRealtimeSeq: 0,
     reconnectNoticeTimer: undefined,
     connectionLostTimer: undefined,
-    reconnectedClearTimer: undefined,
     pinnedSessions: readLegacyPinnedSessions(),
     laneDefinitions: defaultLaneDefinitions(),
     lanes: readLegacyPinnedSessions().map((item) => ({ sessionId: item.id, lane: "pinned" as const, ...(item.cwd ? { cwd: item.cwd } : {}), since: new Date().toISOString() })),
