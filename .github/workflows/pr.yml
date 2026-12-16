@@ -107,7 +107,7 @@ jobs:
         run: npm ci
 
       - name: Real SDK API tests (no browser or external model)
-        run: npm run test:unit -- tests/scripted-host-process.test.ts tests/scripted-provider-resource-policy.test.ts tests/scripted-provider-registry.test.ts tests/session-scripted-provider-http.test.ts tests/session-scripted-provider-bindings.test.ts tests/session-sdk-attachment-bindings.test.ts tests/session-sdk-event-stream-bindings.test.ts tests/session-sdk-native-tools-bindings.test.ts
+        run: npm run test:unit -- tests/scripted- tests/session-scripted-provider- tests/session-sdk-
 
   sdk-integration-linux:
     name: SDK integration (Linux)

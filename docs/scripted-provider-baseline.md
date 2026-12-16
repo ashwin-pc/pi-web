@@ -16,8 +16,9 @@ This is complementary compatibility coverage, not a replacement UI suite.
   privacy, background work, explicit session routing and abort.
 - Twenty-four browser scenarios connect real execution to tool cards, pending input,
   runtime switching, tree navigation, quotes, literal command-like input, thinking,
-  errors, Markdown, custom messages and compaction/recovery. Device parameterization
-  produces 81 records using the existing mobile, tablet and desktop projects.
+  errors, Markdown, custom messages and compaction/recovery. These are 27 Playwright
+  tests because one Markdown scenario runs four plain/batched × paced/bursty variants.
+  The existing mobile, tablet and desktop projects produce 27 × 3 = 81 records.
 
 [Issue #322](https://github.com/ashwin-pc/pi-web/issues/322) tracks abort during tool
 execution, resuming after a server restart and automatic model-request retries.
@@ -84,7 +85,7 @@ npm ci
 npm run typecheck
 npm run typecheck:sdk
 npm run build
-npx vitest run tests/scripted-*.test.ts tests/session-scripted-provider-*.test.ts tests/session-sdk-*.test.ts
+npm run test:unit -- tests/scripted- tests/session-scripted-provider- tests/session-sdk-
 npx playwright test tests/e2e/sdk-*.spec.ts --project=mobile --project=tablet --project=desktop --retries=0
 npm test
 ```

@@ -154,7 +154,6 @@ export class ScriptedHostProcess {
           PORT: String(port),
           PI_WEB_AUTH_MODE: "external",
           PI_WEB_AUTH_TRUSTED_HEADER: "x-scripted-fixture-user",
-          PI_WEB_SCRIPTED_PROVIDER: "owned-fixture-v1",
           PI_WEB_SCRIPTED_ROOT: this.root,
         },
       },
