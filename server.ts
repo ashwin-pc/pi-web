@@ -37,6 +37,7 @@ import { SessionSettlementTracker } from "./server/session/settlement.js";
 import { RealtimeHub, SessionUnreadTracker } from "./server/realtime.js";
 import { createPushNotificationService } from "./server/pushNotifications.js";
 import { LocalSessionService, SessionServiceError } from "./server/session/service.js";
+import { maxReferenceTail, parseReferenceTail } from "./server/shared/sessionReference.js";
 import { createSystemInfoProvider } from "./server/systemInfo.js";
 import { logRequest, logWebSocket, startEventLoopTelemetry } from "./server/telemetry.js";
 import {
@@ -1152,8 +1153,12 @@ const server = createServer(withAccessLog(async (req, res, url) => {
       if (method === "GET" && url.pathname === "/api/session/reference") {
         const sessionId = url.searchParams.get("sessionId")?.trim() || "";
         const entryId = url.searchParams.get("entryId")?.trim() || "";
-        if (!sessionId || !entryId) return sendJson(res, 400, { ok: false, error: "sessionId and entryId are required" });
-        return sendJson(res, 200, { ok: true, ...await sessionService.readSession({ sessionId, entryId }, 1) });
+        // One exact entry, or the last `tail` entries of the session. An entry wins over a tail.
+        const tailText = url.searchParams.get("tail");
+        if (!sessionId || (!entryId && tailText === null)) return sendJson(res, 400, { ok: false, error: "sessionId and entryId or tail are required" });
+        const tail = entryId ? 1 : parseReferenceTail(tailText);
+        if (tail === undefined) return sendJson(res, 400, { ok: false, error: `tail must be a whole number from 1 to ${maxReferenceTail}` });
+        return sendJson(res, 200, { ok: true, ...await sessionService.readSession(entryId ? { sessionId, entryId } : { sessionId }, tail) });
       }
 
       if (method === "GET" && url.pathname === "/api/sessions/response-previews") {

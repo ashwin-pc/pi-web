@@ -42,7 +42,6 @@ function factory(noSession = false, rememberCwd = vi.fn()) {
     additionalExtensionPaths: (workspace) => [join(workspace, "extension.ts")],
     sessionCwd: (manager) => String(manager.getCwd() || cwd),
     rememberCwd,
-    readSession: async () => { throw new Error("not called during creation"); },
   });
 }
 
@@ -64,7 +63,8 @@ describe("PiSessionFactory resource lifecycle", () => {
     expect(input.sessionManager!.getSessionFile()).toContain(piSessionDirectory(cwd));
     expect(input.cwd).toBe(cwd);
     expect(input.sessionStartEvent).toBe(start);
-    expect(input.customTools?.map((tool) => tool.name)).toContain("sessions_read");
+    // pi-web adds no tool of its own; reading a session belongs to the orchestrator extension.
+    expect(input.customTools).toBeUndefined();
     expect(result.modelFallbackMessage).toBe("fallback");
     expect(value.loaderFor(result.session)).toBe(input.resourceLoader);
     expect(loaderState.reload).toHaveBeenCalledTimes(1);

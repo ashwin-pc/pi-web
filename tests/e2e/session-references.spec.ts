@@ -238,3 +238,27 @@ test("discards a stale quote response after citation navigation", async ({ page 
   await page.waitForTimeout(250);
   await expect(page.getByRole("dialog", { name: "Referenced message" })).not.toBeVisible();
 });
+
+test("the reference route reads a bounded tail of a session as well as one exact entry", async ({ page }) => {
+  await page.request.post("/api/mock/reset");
+  await page.goto("/");
+  await page.locator("#prompt").fill("tail fixture");
+  await page.locator("#primaryButton").click();
+  await expect(page.locator(".message.assistant").last()).toContainText("Mock response.");
+  await expect(page.locator("#stopButton")).toBeHidden();
+  const { sessionId } = await (await page.request.get("/api/state")).json();
+  const read = (query: string) => page.request.get(`/api/session/reference?sessionId=${encodeURIComponent(sessionId)}${query}`);
+
+  const tail = await (await read("&tail=2")).json();
+  expect(tail).toMatchObject({ ok: true, reference: { sessionId }, source: "active branch" });
+  expect(tail.entries).toHaveLength(2);
+  expect(tail.entries.map((entry: { text: string }) => entry.text)).toEqual([expect.stringContaining("tail fixture"), expect.stringContaining("Mock response.")]);
+  expect((await (await read("&tail=1")).json()).entries).toHaveLength(1);
+
+  // One exact entry, as before; an entry wins over a tail.
+  const entryId = tail.entries[1].entryId as string;
+  const exact = await (await read(`&entryId=${encodeURIComponent(entryId)}&tail=200`)).json();
+  expect(exact.entries).toEqual([expect.objectContaining({ entryId, text: expect.stringContaining("Mock response.") })]);
+
+  for (const query of ["", "&tail=0", "&tail=201", "&tail=1.5", "&tail=many"]) expect((await read(query)).status(), query).toBe(400);
+});

@@ -12,7 +12,6 @@ import type { PiWebSession, PiWebSessionInfo } from "../types.js";
 import { ResilientResourceLoader } from "../extensions/resilientLoader.js";
 import { WorkspaceExtensionTrust } from "../extensions/workspaceTrust.js";
 import { createShallowLister, shallowSessionCwd } from "./shallowList.js";
-import { createSessionsReadTools } from "./referenceTools.js";
 
 export interface LocalSessionFactoryInput {
   path?: string;
@@ -84,7 +83,6 @@ type ProductionFactoryOptions = {
   additionalExtensionPaths(cwd: string, projectTrusted?: boolean): string[];
   sessionCwd(manager: SessionManager): string;
   rememberCwd(cwd: string): void;
-  readSession: Parameters<typeof createSessionsReadTools>[0];
 };
 
 /** Pi resources and disk lifecycle only; the service owns binding and live sessions. */
@@ -147,7 +145,6 @@ export class PiSessionFactory implements LocalSessionFactory<LocalSessionInfo> {
       modelRuntime: this.options.modelRuntime,
       settingsManager,
       resourceLoader: loader,
-      customTools: createSessionsReadTools(this.options.readSession),
       sessionStartEvent,
     });
     this.loaders.set(result.session, loader);

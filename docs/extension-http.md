@@ -91,8 +91,9 @@ a caller-provided lineage claim. `sessionIds: [id, ...]` adds explicit targets;
 `all` because its tools deliberately operate on user-selected sessions and restored
 workers as well as newly spawned children. Neither route scope nor target scope is
 inferred from UI focus. Both are checked server-side even for a copied credential.
-GET routes accept a single `sessionId`. The exact-reference route additionally
-accepts one `entryId`; `/api/messages/image` requires one bounded `imageId`;
+GET routes accept a single `sessionId`. The reference route additionally
+accepts one `entryId` for an exact entry, or one `tail` (a whole number from 1
+to 200) for the last entries of the session; `/api/messages/image` requires one bounded `imageId`;
 `/api/messages` permits the optional `images=inline` compatibility selector or
 `scope=branch` for uncompacted live lineage.
 Unknown or duplicate selectors are rejected. POST routes accept no query

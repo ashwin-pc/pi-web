@@ -95,7 +95,7 @@ describe("resolveModel", () => {
 });
 
 // ---------------------------------------------------------------------------
-// sessions_spawn: create-unprompted -> resolve -> dispatch or delete
+// spawn: create-unprompted -> resolve -> dispatch or delete
 // ---------------------------------------------------------------------------
 
 type Call = { method: string; path: string; body?: any };
@@ -111,6 +111,7 @@ const registry = [
 let calls: Call[];
 let tools: Map<string, any>;
 let handlers: Map<string, (event: any, ctx: any) => any>;
+let activated = false;
 let realFetch: typeof globalThis.fetch;
 let stateDir: string;
 let branch: any[];
@@ -137,6 +138,7 @@ const originalAdvance = vi.advanceTimersByTimeAsync.bind(vi);
 function makeExtension(options: { wakeupFails?: boolean } = {}) {
   tools = new Map();
   handlers = new Map();
+  activated = false;
   const pi: any = {
     registerTool: (tool: any) => tools.set(tool.name, tool),
     on: (event: string, handler: any) => handlers.set(event, handler),
@@ -226,6 +228,8 @@ function stubFetch(options: {
       payload = { ok: true, models: options.models ?? registry };
     } else if (path.startsWith("/api/state")) {
       payload = { ok: true, model: { provider: "anthropic", id: options.parentModelId ?? "fast-1" } };
+    } else if (path.startsWith("/api/session/reference")) {
+      payload = { ok: true, source: "active branch", entries: [{ entryId: "e1", text: "[assistant] done" }], truncated: false };
     } else if (transcriptRoute(path)) {
       const query = new URL(path, "http://local").searchParams;
       const id = query.get("sessionId")!;
@@ -245,11 +249,17 @@ function stubFetch(options: {
   }) as any;
 }
 
+/** One action of the single `sessions` tool, called the way the tests called the former separate tools. */
+function action(name: string) {
+  return { execute: (toolCallId: string, params: Record<string, unknown> = {}, ...rest: unknown[]) => tools.get("sessions").execute(toolCallId, { action: name, ...params }, ...rest) };
+}
+
 function pathsFor(method: string) {
   return calls.filter((call) => call.method === method).map((call) => call.path);
 }
 
 async function activate(ctx: any) {
+  activated = true;
   await handlers.get("session_start")?.({}, ctx);
   // Ignore activation traffic (settings registration, ledger re-arm) so each
   // test asserts only on its own spawn flow.
@@ -257,18 +267,18 @@ async function activate(ctx: any) {
 }
 
 function serializedSpawnDefinition() {
-  const { name, description, parameters } = tools.get("sessions_spawn");
+  const { name, description, parameters } = tools.get("sessions");
   return JSON.stringify({ name, description, parameters });
 }
 
 async function spawn(ctx: any, params: Record<string, unknown>): Promise<any> {
-  // sessions_spawn is (re)built from config on session_start, so activate first.
-  if (!tools.has("sessions_spawn")) await activate(ctx);
-  const tool = tools.get("sessions_spawn");
+  // The tool is rebuilt from config on session_start, which also opens the HTTP client, so activate first.
+  if (!activated) await activate(ctx);
+  const tool = tools.get("sessions");
   const wrapped = wrapRegisteredTool({ definition: tool } as any, { createToolContext: () => ctx } as any);
   // Model the agent's conversion of a thrown tool failure to a tool result.
   try {
-    return await wrapped.execute("call-1", params as any, undefined);
+    return await wrapped.execute("call-1", { action: "spawn", ...params } as any, undefined);
   } catch (error) {
     return { isError: true, content: [{ type: "text", text: String((error as Error).message) }] };
   }
@@ -310,8 +320,8 @@ describe("issue 190 quick fixes", () => {
   it("throws spawn refusals through the SDK wrapper rather than returning isError", async () => {
     const ctx = makeCtx({ worker: true });
     await activate(ctx);
-    const tool = wrapRegisteredTool({ definition: tools.get("sessions_spawn") } as any, { createToolContext: () => ctx } as any);
-    await expect(tool.execute("refusal", { name: "nested", task: "work" }, undefined)).rejects.toThrow(/depth cap/);
+    const tool = wrapRegisteredTool({ definition: tools.get("sessions") } as any, { createToolContext: () => ctx } as any);
+    await expect(tool.execute("refusal", { action: "spawn", name: "nested", task: "work" } as any, undefined)).rejects.toThrow(/depth cap/);
     expect(calls).toHaveLength(0);
   });
 
@@ -374,7 +384,7 @@ describe("issue 190 quick fixes", () => {
 
 });
 
-describe("sessions_spawn tool surface", () => {
+describe("sessions tool surface", () => {
   it("requests explicit scoped cross-session access and disposes it at shutdown", async () => {
     const ctx = makeCtx();
     await activate(ctx);
@@ -395,20 +405,49 @@ describe("sessions_spawn tool surface", () => {
     expect(calls).toEqual([]);
   });
 
-  it("registers worker-management tools, leaving sessions_read to core", async () => {
+  it("registers one tool whose action names the verb, from load and again once settings are read", async () => {
+    expect([...tools.keys()]).toEqual(["sessions"]);
+    const atLoad = tools.get("sessions");
+    await activate(makeCtx({ categories: [FAST], defaultCategory: "Fast" }));
+    expect([...tools.keys()]).toEqual(["sessions"]);
+    expect(tools.get("sessions")).not.toBe(atLoad);
+    const parameters = tools.get("sessions").parameters;
+    expect(parameters.required).toEqual(["action"]);
+    expect(parameters.properties.action.anyOf.map((option: any) => option.const)).toEqual(["spawn", "status", "read", "send", "prompt", "abort"]);
+    expect(Object.keys(parameters.properties).sort()).toEqual(["action", "category", "cwd", "id", "ids", "interrupt", "kind", "message", "messageIds", "name", "tail", "task"]);
+    for (const verb of ["spawn", "status", "read", "send", "prompt", "abort"]) expect(tools.get("sessions").description).toContain(`• ${verb} (`);
+  });
+
+  it("reads another session through the scoped client, without watching or changing it", async () => {
     await activate(makeCtx());
-    expect([...tools.keys()].sort()).toEqual([
-      "sessions_abort",
-      "sessions_prompt",
-      "sessions_send",
-      "sessions_spawn",
-      "sessions_status",
-    ]);
+    const result = await action("read").execute("read", { id: "/?sessionId=worker-9", tail: 5 });
+    expect(calls).toEqual([{ method: "GET", path: "/api/session/reference?sessionId=worker-9&tail=5", body: undefined }]);
+    expect(resultText(result)).toBe("Read-only session /?sessionId=worker-9 (active branch).\n/?sessionId=worker-9&entryId=e1\n[assistant] done");
+    expect(result.details).toMatchObject({ sessionId: "worker-9", sessionRefs: [{ sessionId: "worker-9" }] });
+    expect(resultText(await action("status").execute("status", {}))).toContain("No tracked workers");
+  });
+
+  it("rejects an unknown action and an action that lacks what it needs, before doing anything", async () => {
+    await activate(makeCtx());
+    const run = (params: Record<string, unknown>) => tools.get("sessions").execute("call", params, undefined, undefined, makeCtx());
+    await expect(run({ action: "delete", id: "worker-1" })).rejects.toThrow(/action must be one of spawn, status, read, send, prompt, abort/);
+    await expect(run({ id: "worker-1" })).rejects.toThrow(/action must be one of/);
+    await expect(run({ action: "constructor" })).rejects.toThrow(/action must be one of/);
+    await expect(run({ action: "spawn", task: "work" })).rejects.toThrow(/spawn: name/);
+    await expect(run({ action: "spawn", name: "worker" })).rejects.toThrow(/nonblank/);
+    await expect(run({ action: "prompt", message: "continue" })).rejects.toThrow(/prompt: id/);
+    await expect(run({ action: "abort" })).rejects.toThrow(/abort: id/);
+    await expect(run({ action: "read" })).rejects.toThrow(/read: id/);
+    await expect(run({ action: "send", id: "peer", message: "hello" })).rejects.toThrow(/send: kind must be one of task, question, answer, handoff, notice/);
+    await expect(run({ action: "send", kind: "notice", message: "hello" })).rejects.toThrow(/send: id/);
+    await expect(run({ action: "send", id: "peer", kind: "notice" })).rejects.toThrow(/send: message/);
+    await expect(run({ action: "status", ids: "worker-1" })).rejects.toThrow(/status: ids and messageIds/);
+    expect(calls).toEqual([]);
   });
 
   it("takes a category name rather than a model id", async () => {
     await activate(makeCtx());
-    const properties = tools.get("sessions_spawn").parameters?.properties ?? {};
+    const properties = tools.get("sessions").parameters?.properties ?? {};
     expect(Object.keys(properties)).toContain("category");
     expect(Object.keys(properties)).not.toContain("model");
   });
@@ -417,7 +456,7 @@ describe("sessions_spawn tool surface", () => {
     const ctx = makeCtx({ categories: [FAST, SMART], defaultCategory: "Fast" });
     await handlers.get("session_start")?.({}, ctx);
 
-    const description = tools.get("sessions_spawn").description as string;
+    const description = tools.get("sessions").description as string;
     expect(description).toContain("Fast");
     expect(description).toContain("Cheap scouting.");
     expect(description).toContain("Smart");
@@ -428,7 +467,7 @@ describe("sessions_spawn tool surface", () => {
 
   it("describes the session default when nothing is configured", async () => {
     await handlers.get("session_start")?.({}, makeCtx());
-    expect(tools.get("sessions_spawn").description as string).toMatch(/no categories/i);
+    expect(tools.get("sessions").description as string).toMatch(/no categories/i);
   });
 
   it("keeps the complete tool definition stable when only a category model changes", async () => {
@@ -484,7 +523,7 @@ describe("sessions_spawn tool surface", () => {
   });
 });
 
-describe("sessions_spawn fail-closed resolution", () => {
+describe("spawn fail-closed resolution", () => {
   it("dispatches on an exact category match after setting the model", async () => {
     const ctx = makeCtx({ categories: [FAST, SMART], defaultCategory: "Fast" });
     const result = await spawn(ctx, { name: "scout", task: "look around", category: "Smart" });
@@ -532,7 +571,7 @@ describe("sessions_spawn fail-closed resolution", () => {
     const ctx = makeCtx({ categories: [FAST], defaultCategory: "Fast" });
     await spawn(ctx, { name: "scout", task: "look around", category: "Fast" });
 
-    const result = await tools.get("sessions_status").execute("status-1", {});
+    const result = await action("status").execute("status-1", {});
     const visibleResult = `${resultText(result)}\n${JSON.stringify(result.details)}`;
     expect(visibleResult).toContain('category "Fast"');
     expect(visibleResult).not.toContain("anthropic");
@@ -703,7 +742,7 @@ describe("sessions_spawn fail-closed resolution", () => {
     expect(resultText(result)).toMatch(/failed to confirm task admission/i);
     expect(calls.filter((call) => call.path === "/api/prompt")).toHaveLength(1);
     expect(calls.find((call) => call.path === "/api/sessions/delete")?.body).toEqual({ sessionId: "worker-1" });
-    const status = await tools.get("sessions_status").execute("status-1", {});
+    const status = await action("status").execute("status-1", {});
     expect(resultText(status)).toMatch(/no tracked workers/i);
   });
 
@@ -730,11 +769,11 @@ describe("sessions_spawn fail-closed resolution", () => {
     expect(calls.filter((call) => call.path === "/api/new-chat")).toHaveLength(4);
   });
 
-  it("does not charge sessions_prompt watches against the spawn cap", async () => {
+  it("does not charge prompt watches against the spawn cap", async () => {
     const ctx = makeCtx({ categories: [FAST], defaultCategory: "Fast" });
     await activate(ctx);
     for (let i = 0; i < 4; i += 1) {
-      await tools.get("sessions_prompt").execute("prompt", { id: `existing-${i}`, message: "continue" });
+      await action("prompt").execute("prompt", { id: `existing-${i}`, message: "continue" });
     }
 
     const result = await spawn(ctx, { name: "new worker", task: "work" });
@@ -815,7 +854,7 @@ describe("issue 190 durable delivery", () => {
     await vi.advanceTimersByTimeAsync(7500);
     const other = journal().pending[1];
     expect(other).toBeDefined();
-    await tools.get("sessions_prompt").execute("renew", { id: "worker-1", message: "new task" });
+    await action("prompt").execute("renew", { id: "worker-1", message: "new task" });
     const renewed = journal().watches.find((w: any) => w.id === "worker-1").watchId;
     await spawn(ctx, { name: "new completion", task: "task" }); finalReply("worker-3", "NEW COMPLETION");
     await spawn(ctx, { name: "lost worker", task: "task" });
@@ -887,7 +926,7 @@ describe("issue 190 durable delivery", () => {
     const blocked = journal().pending[0];
     sendFailure = undefined;
     await spawn(ctx, { name: "healthy", task: "task" }); finalReply("worker-2", "HEALTHY RESULT");
-    await tools.get("sessions_prompt").execute("lost", { id: "lost-session", message: "task" });
+    await action("prompt").execute("lost", { id: "lost-session", message: "task" });
     const fetch = globalThis.fetch;
     globalThis.fetch = (async (url: any, init: any) => String(url) === "/api/state?sessionId=lost-session"
       ? { ok: false, status: 404, json: async () => ({ ok: false, error: "not found" }) }
@@ -928,7 +967,7 @@ describe("issue 190 durable delivery", () => {
     let hold = true;
     globalThis.fetch = (async (url: any, init: any) => transcriptRoute(url) && hold ? held.promise : fetch(url, init)) as any;
     await vi.advanceTimersByTimeAsync(2500);
-    await tools.get("sessions_prompt").execute("follow", { id: "worker-1", message: "new task" });
+    await action("prompt").execute("follow", { id: "worker-1", message: "new task" });
     const newId = journal().watches[0].watchId;
     expect(newId).not.toBe(oldId);
     hold = false;
@@ -947,7 +986,7 @@ describe("issue 190 durable delivery", () => {
     await spawn(ctx, { name: "work", task: "task" }); finalReply(); completionPending = true;
     await vi.advanceTimersByTimeAsync(7500);
     const old = journal().pending[0];
-    await tools.get("sessions_prompt").execute("follow", { id: "worker-1", message: "new task" });
+    await action("prompt").execute("follow", { id: "worker-1", message: "new task" });
     const renewed = journal().watches[0].watchId;
     await restart(ctx);
     expect(journal().pending[0]).toEqual(old);
@@ -960,7 +999,7 @@ describe("issue 190 durable delivery", () => {
     const ctx = makeCtx(); await spawn(ctx, { name: "work", task: "task" });
     const old = journal().watches[0];
     stubFetch({ promptFails: true });
-    await expect(tools.get("sessions_prompt").execute("follow", { id: "worker-1", message: "rejected" })).rejects.toThrow(/prompt failed/);
+    await expect(action("prompt").execute("follow", { id: "worker-1", message: "rejected" })).rejects.toThrow(/prompt failed/);
     expect(journal().watches[0]).toEqual(old);
     expect(journal().pending).toHaveLength(0);
   });
@@ -971,7 +1010,7 @@ describe("issue 190 durable delivery", () => {
     const fetch = globalThis.fetch;
     globalThis.fetch = (async (url: any, init: any) => String(url) === "/api/abort"
       ? { ok: true, json: async () => ({ ok: true, idle: true, pendingMessageCount }) } : fetch(url, init)) as any;
-    const result = await tools.get("sessions_prompt").execute("redirect", { id: "worker-1", message: "replacement", interrupt: true });
+    const result = await action("prompt").execute("redirect", { id: "worker-1", message: "replacement", interrupt: true });
     expect(result.isError).not.toBe(true);
     expect(result.details).toMatchObject({ dispatched: false, watchRetained: true });
     expect(resultText(result)).toContain("ordinary user prompt can consume queued input");
@@ -991,7 +1030,7 @@ describe("issue 190 durable delivery", () => {
       return { ok: true, status: 202, json: async () => ({ ok: true, admission: "unknown" }) };
     }) as any;
     const result = kind === "spawn" ? await spawn(ctx, { name: "deferred", task: "same task" })
-      : await tools.get("sessions_prompt").execute("deferred", { id: "worker-1", message: "same task" });
+      : await action("prompt").execute("deferred", { id: "worker-1", message: "same task" });
     expect(result.isError).not.toBe(true);
     expect(result.details).toMatchObject({ admission: "unknown", admissionPending: true, doNotResend: true });
     expect(resultText(result)).toContain("DO NOT RESEND");
@@ -1020,7 +1059,7 @@ describe("issue 190 durable delivery", () => {
       return { ok: true, json: async () => ({ ok: true, admission: "invalid", accepted: true }) };
     }) as any;
     const result = kind === "spawn" ? await spawn(ctx, { name: "uncertain", task: "same task" })
-      : await tools.get("sessions_prompt").execute("uncertain", { id: "worker-1", message: "same task" });
+      : await action("prompt").execute("uncertain", { id: "worker-1", message: "same task" });
     expect(result.isError).not.toBe(true);
     expect(result.details).toMatchObject({ admissionPending: true, doNotResend: true });
     expect(journal().watches[0].admissionPending).toBe(true);
@@ -1042,7 +1081,7 @@ describe("issue 190 durable delivery", () => {
       attempts++;
       return { ok: status < 400, status, json: async () => receipt };
     }) as any;
-    const result = await tools.get("sessions_prompt").execute("follow", { id: "worker-1", message: "new task" });
+    const result = await action("prompt").execute("follow", { id: "worker-1", message: "new task" });
     expect(result.isError).not.toBe(true);
     expect(resultText(result)).toContain("DO NOT RESEND");
     expect(journal().watches[0]).toMatchObject({ admissionPending: true });
@@ -1055,7 +1094,7 @@ describe("issue 190 durable delivery", () => {
     const ctx = makeCtx(); await activate(ctx);
     const held = deferred<any>(); const fetch = globalThis.fetch;
     globalThis.fetch = (async (url: any, init: any) => String(url) === "/api/abort" ? held.promise : fetch(url, init)) as any;
-    const redirect = tools.get("sessions_prompt").execute("redirect", { id: "worker-1", message: "correct", interrupt: true });
+    const redirect = action("prompt").execute("redirect", { id: "worker-1", message: "correct", interrupt: true });
     await vi.advanceTimersByTimeAsync(10000);
     expect(calls.some((c) => c.path === "/api/prompt")).toBe(false);
     held.resolve({ ok: true, json: async () => ({ ok: true, idle: true, pendingMessageCount: 0 }) });
@@ -1071,7 +1110,7 @@ describe("issue 190 durable delivery", () => {
       if (String(url) === "/api/prompt") workerMessages.set("worker-1", [{ role: "assistant", text: "OLD RESULT", entryId: "old" }]);
       return response;
     }) as any;
-    await tools.get("sessions_prompt").execute("follow", { id: "worker-1", message: "queued task" });
+    await action("prompt").execute("follow", { id: "worker-1", message: "queued task" });
     await vi.advanceTimersByTimeAsync(20000);
     expect(saved.size).toBe(0);
     const dispatchId = journal().watches[0].dispatchId;
@@ -1107,7 +1146,7 @@ describe("issue 190 durable delivery", () => {
     const invalid = join(stateDir, "not-a-directory"); writeFileSync(invalid, "file");
     vi.stubEnv("PI_WEB_ORCHESTRATOR_STATE_DIR", invalid);
     const prompts = calls.filter((c) => c.path === "/api/prompt").length;
-    await expect(tools.get("sessions_prompt").execute("follow", { id: "worker-1", message: "not sent" })).rejects.toThrow();
+    await expect(action("prompt").execute("follow", { id: "worker-1", message: "not sent" })).rejects.toThrow();
     vi.stubEnv("PI_WEB_ORCHESTRATOR_STATE_DIR", stateDir);
     expect(journal().watches[0]).toEqual(old);
     expect(calls.filter((c) => c.path === "/api/prompt")).toHaveLength(prompts);
@@ -1136,7 +1175,7 @@ describe("issue 190 durable delivery", () => {
       }
       return fetch(url, init);
     }) as any;
-    const operation = kind === "spawn" ? spawn(ctx, { name: "ambiguous", task: "task" }) : tools.get("sessions_prompt").execute("follow", { id: "worker-1", message: "task" });
+    const operation = kind === "spawn" ? spawn(ctx, { name: "ambiguous", task: "task" }) : action("prompt").execute("follow", { id: "worker-1", message: "task" });
     const settled = Promise.resolve(operation).catch(() => undefined);
     await vi.advanceTimersByTimeAsync(0);
     expect(journal().watches[0]).toMatchObject({ dispatchId: dispatched.message.match(/^\[pi-web-dispatch:([^\]]+)\]/)[1], admissionPending: true });
@@ -1185,11 +1224,11 @@ describe("issue 190 durable delivery", () => {
     const ctx = makeCtx(); await spawn(ctx, { name: "work", task: "task" });
     const held = deferred<any>(); const fetch = globalThis.fetch;
     globalThis.fetch = (async (url: any, init: any) => String(url) === "/api/abort" ? held.promise : fetch(url, init)) as any;
-    const abort = tools.get("sessions_abort").execute("abort", { id: "worker-1" });
+    const abort = action("abort").execute("abort", { id: "worker-1" });
     const rejected = expect(abort).rejects.toThrow(/replaced/);
     await vi.advanceTimersByTimeAsync(0);
     await restart(ctx);
-    await tools.get("sessions_prompt").execute("follow", { id: "worker-1", message: "new assignment" });
+    await action("prompt").execute("follow", { id: "worker-1", message: "new assignment" });
     const renewed = journal();
     held.resolve({ ok: true, json: async () => ({ idle: true, pendingMessageCount: 0 }) });
     await rejected;
@@ -1201,8 +1240,8 @@ describe("issue 190 durable delivery", () => {
     const held = deferred<any>(); const fetch = globalThis.fetch;
     globalThis.fetch = (async (url: any, init: any) => String(url) === "/api/abort" ? held.promise : fetch(url, init)) as any;
     const before = calls.filter((c) => c.path === "/api/prompt").length;
-    const abort = tools.get("sessions_abort").execute("abort", { id: "worker-1" });
-    const follow = tools.get("sessions_prompt").execute("follow", { id: "worker-1", message: "new assignment" });
+    const abort = action("abort").execute("abort", { id: "worker-1" });
+    const follow = action("prompt").execute("follow", { id: "worker-1", message: "new assignment" });
     await vi.advanceTimersByTimeAsync(10000);
     expect(calls.filter((c) => c.path === "/api/prompt")).toHaveLength(before);
     held.resolve({ ok: true, json: async () => ({ idle: true, pendingMessageCount: 0 }) });
@@ -1214,7 +1253,7 @@ describe("issue 190 durable delivery", () => {
     const ctx = makeCtx(); await spawn(ctx, { name: "existing", task: "old task" });
     const before = readFileSync(join(stateDir, "parent-1.json"), "utf8");
     calls.length = 0;
-    await expect(tools.get("sessions_prompt").execute("command", { id: "worker-1", message, interrupt: true })).rejects.toThrow(/nonblank/);
+    await expect(action("prompt").execute("command", { id: "worker-1", message, interrupt: true })).rejects.toThrow(/nonblank/);
     expect(calls).toEqual([]);
     expect(readFileSync(join(stateDir, "parent-1.json"), "utf8")).toBe(before);
     expect((await spawn(ctx, { name: "blank", task: message })).isError).toBe(true);
@@ -1224,7 +1263,7 @@ describe("issue 190 durable delivery", () => {
   it.each(["plain text", "/src/foo.ts fails, fix it", "/unknown literal task", "/skill:unknown literal task", "/help explain this", "  /template literal text", "/my-ext-command\targs", "/skill:foo\targs", "/my-ext-command foo", "/template args", "/template\targs", "/skill:foo"])("dispatches literal %j after extension prefix with exact payload", async (message) => {
     const ctx = makeCtx(); await spawn(ctx, { name: "existing", task: "old task" });
     calls.length = 0;
-    await tools.get("sessions_prompt").execute("literal", { id: "worker-1", message, interrupt: true });
+    await action("prompt").execute("literal", { id: "worker-1", message, interrupt: true });
     expect(calls.map(({ method, path }) => `${method} ${path}`)).toEqual([
       "POST /api/abort", "POST /api/prompt",
     ]);
@@ -1240,14 +1279,14 @@ describe("issue 190 durable delivery", () => {
     const ctx = makeCtx(); await spawn(ctx, { name: "existing", task: "old task" });
     const before = readFileSync(join(stateDir, "parent-1.json"), "utf8");
     stubFetch({ promptFails: true, promptFailureStatus: status }); calls.length = 0;
-    await expect(tools.get("sessions_prompt").execute("literal", { id: "worker-1", message: "/template literal", interrupt: true })).rejects.toThrow();
+    await expect(action("prompt").execute("literal", { id: "worker-1", message: "/template literal", interrupt: true })).rejects.toThrow();
     expect(calls.map(c => c.path)).toEqual(["/api/abort", "/api/prompt"]);
     expect(readFileSync(join(stateDir, "parent-1.json"), "utf8")).toBe(before);
   });
 
   it.each([true, false])("never asks core to parse tracked SDK command text (interrupt=%s)", async interrupt => {
     const ctx = makeCtx(); await spawn(ctx, { name: "existing", task: "old task" }); calls.length = 0;
-    await tools.get("sessions_prompt").execute("literal", { id: "worker-1", message: "/skill:foo", interrupt });
+    await action("prompt").execute("literal", { id: "worker-1", message: "/skill:foo", interrupt });
     expect(calls.map(c => c.path)).toEqual(interrupt ? ["/api/abort", "/api/prompt"] : ["/api/prompt"]);
     expect(calls.at(-1)!.body.message).toMatch(/^\[pi-web-dispatch:[^\]]+\]\n\n\/skill:foo$/);
   });
@@ -1257,7 +1296,7 @@ describe("issue 190 durable delivery", () => {
     const held = deferred<any>(); const fetch = globalThis.fetch;
     globalThis.fetch = (async (url: any, init: any) => String(url) === "/api/abort" ? held.promise : fetch(url, init)) as any;
     calls.length = 0;
-    const pending = tools.get("sessions_prompt").execute("stale-validation", { id: "worker-1", message: "new task", interrupt: true });
+    const pending = action("prompt").execute("stale-validation", { id: "worker-1", message: "new task", interrupt: true });
     const rejected = expect(pending).rejects.toThrow(/replaced/);
     await vi.advanceTimersByTimeAsync(0);
     await restart(ctx);
@@ -1273,7 +1312,7 @@ describe("issue 190 durable delivery", () => {
     const ctx = makeCtx(); await spawn(ctx, { name: "existing", task: "old task" });
     const before = readFileSync(join(stateDir, "parent-1.json"), "utf8");
     stubFetch({ promptFails: true, promptFailureStatus: 400 }); calls.length = 0;
-    await expect(tools.get("sessions_prompt").execute("stale", { id: "worker-1", message: "/new-command args" })).rejects.toThrow(/400/);
+    await expect(action("prompt").execute("stale", { id: "worker-1", message: "/new-command args" })).rejects.toThrow(/400/);
     expect(calls.map((call) => call.path)).toEqual(["/api/prompt"]);
     expect(readFileSync(join(stateDir, "parent-1.json"), "utf8")).toBe(before);
   });
@@ -1312,7 +1351,7 @@ describe("issue 190 durable delivery", () => {
     await restart(ctx);
     expect(journal().watches.map((w: any) => w.watchId)).toEqual(original.watches.map((w: any) => w.watchId));
     expect(journal().pending).toEqual(original.pending);
-    const status = await tools.get("sessions_status").execute("status", {});
+    const status = await action("status").execute("status", {});
     expect(resultText(status)).not.toMatch(/Recovery warning|quarantined/);
     completionPending = false;
     await vi.advanceTimersByTimeAsync(10000);
@@ -1366,13 +1405,13 @@ describe("issue 190 durable delivery", () => {
     const ctx = makeCtx(); await spawn(ctx, { name: "old", task: "task" }); finalReply(); completionPending = true;
     await vi.advanceTimersByTimeAsync(7500);
     branch = []; await restart(ctx);
-    const status = resultText(await tools.get("sessions_status").execute("status", { ids: ["healthy-worker"] }));
+    const status = resultText(await action("status").execute("status", { ids: ["healthy-worker"] }));
     expect(status).toContain("healthy-worker");
     expect(status).not.toContain("Recovery warning");
-    await tools.get("sessions_prompt").execute("follow", { id: "worker-1", message: "replacement" });
+    await action("prompt").execute("follow", { id: "worker-1", message: "replacement" });
     expect(journal().watches).toHaveLength(1); // Only the current assignment is watched.
     expect(journal().pending).toHaveLength(1); // Its predecessor is owned independently by this immutable batch.
-    const updated = resultText(await tools.get("sessions_status").execute("status", { ids: ["healthy-worker"] }));
+    const updated = resultText(await action("status").execute("status", { ids: ["healthy-worker"] }));
     expect(updated).toContain("healthy-worker");
     expect(updated).not.toContain("Recovery warning");
   });
@@ -1416,7 +1455,7 @@ describe("issue 190 durable delivery", () => {
     expect(originalDelivery.members).toHaveLength(2);
     expect(hostOwned.size).toBe(1);
     branch = []; await restart(ctx);
-    await tools.get("sessions_prompt").execute("replace A", { id: "worker-1", message: "new A assignment" });
+    await action("prompt").execute("replace A", { id: "worker-1", message: "new A assignment" });
     expect(journal().pending[0]).toEqual(originalDelivery);
     // New A is still awaiting SDK continuation and cannot produce a completion.
     workerMessages.get("worker-1")!.push({ role: "assistant", text: "continuing", raw: { stopReason: "deferred" } });
@@ -1465,7 +1504,7 @@ describe("issue 190 durable delivery", () => {
     const ctx = makeCtx(); await spawn(ctx, { name: "work", task: "task" });
     const held = deferred<any>(); const fetch = globalThis.fetch;
     globalThis.fetch = (async (url: any, init: any) => String(url) === "/api/prompt" ? held.promise : fetch(url, init)) as any;
-    const oldOperation = tools.get("sessions_prompt").execute("follow", { id: "worker-1", message: "late" });
+    const oldOperation = action("prompt").execute("follow", { id: "worker-1", message: "late" });
     const rejected = expect(oldOperation).rejects.toThrow(/replaced/);
     await vi.advanceTimersByTimeAsync(0);
     await restart(ctx);
@@ -1488,7 +1527,7 @@ describe("issue 190 durable delivery", () => {
     await vi.advanceTimersByTimeAsync(10000);
     expect(saved.size).toBe(0);
     expect(journal().pending[0]).toEqual(batch);
-    const status = resultText(await tools.get("sessions_status").execute("status", {}));
+    const status = resultText(await action("status").execute("status", {}));
     expect(status).toMatch(/may be queued.*full pi-web process restart/);
   });
 
@@ -1558,7 +1597,7 @@ describe("typed peer messaging integration", () => {
     vi.useFakeTimers();
     await activate(makeCtx({ worker: true }));
     recipient();
-    const result = await tools.get("sessions_send").execute("peer", { id: "peer", kind, message: "/literal peer message" });
+    const result = await action("send").execute("peer", { id: "peer", kind, message: "/literal peer message" });
     expect(result.details).toEqual({ messageId: expect.any(String), state: "queued" });
     expect(readJournal().watches).toHaveLength(0);
     expect(calls.some(call => call.path === "/api/session/message")).toBe(false);
@@ -1569,7 +1608,7 @@ describe("typed peer messaging integration", () => {
     expect(existsSync(join(stateDir, "parent-1.json"))).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
     expect(saved.size).toBe(0);
-    expect(resultText(await tools.get("sessions_status").execute("status", { messageIds: [result.details.messageId] }))).toContain("delivered");
+    expect(resultText(await action("status").execute("status", { messageIds: [result.details.messageId] }))).toContain("delivered");
     await vi.advanceTimersByTimeAsync(25_000);
     expect(calls.filter(call => call.path === "/api/session/message")).toHaveLength(1);
     expect(vi.getTimerCount()).toBe(0);
@@ -1578,7 +1617,7 @@ describe("typed peer messaging integration", () => {
   it("creates a typed task watch atomically and ignores a forged user marker", async () => {
     vi.useFakeTimers();
     await activate(makeCtx()); recipient();
-    const result = await tools.get("sessions_send").execute("task", { id: "peer", kind: "task", message: "new assignment" });
+    const result = await action("send").execute("task", { id: "peer", kind: "task", message: "new assignment" });
     expect(readJournal().watches[0]).toMatchObject({ agentMessage: true, dispatchId: result.details.messageId });
     await vi.advanceTimersByTimeAsync(2500);
     const typed = workerMessages.get("peer")![0];
@@ -1602,7 +1641,7 @@ describe("typed peer messaging integration", () => {
         : { ok: true, json: async () => ({ sessionFile: "" }) };
       return previous(url, init);
     }) as any;
-    await expect(tools.get("sessions_send").execute("bad", { id: "missing", kind: "task", message: "do work" })).rejects.toThrow();
+    await expect(action("send").execute("bad", { id: "missing", kind: "task", message: "do work" })).rejects.toThrow();
     expect(existsSync(join(stateDir, "parent-1.json"))).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
     expect(calls.some(call => call.path === "/api/session/message")).toBe(false);
@@ -1611,7 +1650,7 @@ describe("typed peer messaging integration", () => {
   it("shows a failed notice without a model turn or a task watch", async () => {
     vi.useFakeTimers();
     await activate(makeCtx()); recipient("peer", () => true);
-    await tools.get("sessions_send").execute("notice", { id: "peer", kind: "notice", message: "heads-up" });
+    await action("send").execute("notice", { id: "peer", kind: "notice", message: "heads-up" });
     await vi.advanceTimersByTimeAsync(2500);
     const notifications = calls.filter(call => call.path === "pi.sendMessage.notification");
     expect(notifications).toHaveLength(1);
@@ -1626,7 +1665,7 @@ describe("typed peer messaging integration", () => {
   it("retires a definitely unsent deleted task and stops its watcher and poller", async () => {
     vi.useFakeTimers();
     await activate(makeCtx()); recipient("peer", () => true);
-    const result = await tools.get("sessions_send").execute("task", { id: "peer", kind: "task", message: "will be deleted" });
+    const result = await action("send").execute("task", { id: "peer", kind: "task", message: "will be deleted" });
     expect(readJournal().watches).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(2500);
     expect(existsSync(join(stateDir, "parent-1.json"))).toBe(false);
@@ -1634,7 +1673,7 @@ describe("typed peer messaging integration", () => {
     expect(saved.size).toBe(1);
     expect([...saved.values()][0].message.content).toContain("Task was not submitted");
     expect([...saved.values()][0].message.content).toContain("recipient deleted");
-    expect(resultText(await tools.get("sessions_status").execute("status", { messageIds: [result.details.messageId] }))).toContain("failed");
+    expect(resultText(await action("status").execute("status", { messageIds: [result.details.messageId] }))).toContain("failed");
     const count = calls.filter(call => call.path === "/api/session/message").length;
     await vi.advanceTimersByTimeAsync(25_000);
     expect(calls.filter(call => call.path === "/api/session/message")).toHaveLength(count);
@@ -1644,7 +1683,7 @@ describe("typed peer messaging integration", () => {
     vi.useFakeTimers();
     await activate(makeCtx()); recipient("peer", () => true);
     completionPending = true;
-    await tools.get("sessions_send").execute("task", { id: "peer", kind: "task", message: "failed task" });
+    await action("send").execute("task", { id: "peer", kind: "task", message: "failed task" });
     await vi.advanceTimersByTimeAsync(2500);
     expect(readJournal().messages).toEqual([]);
     expect(readJournal().watches).toHaveLength(1);
@@ -1662,8 +1701,8 @@ describe("typed peer messaging integration", () => {
   it("an older unsent task failure cannot retire a newer task watch", async () => {
     vi.useFakeTimers();
     await activate(makeCtx()); recipient("peer", body => body.message === "old");
-    await tools.get("sessions_send").execute("old", { id: "peer", kind: "task", message: "old" });
-    const next = await tools.get("sessions_send").execute("new", { id: "peer", kind: "task", message: "new" });
+    await action("send").execute("old", { id: "peer", kind: "task", message: "old" });
+    const next = await action("send").execute("new", { id: "peer", kind: "task", message: "new" });
     await vi.advanceTimersByTimeAsync(2500);
     expect(readJournal().watches).toHaveLength(1);
     expect(readJournal().watches[0].dispatchId).toBe(next.details.messageId);
@@ -1671,7 +1710,7 @@ describe("typed peer messaging integration", () => {
 
   it("uses explicit peer IDs without automatic discovery or new watches", async () => {
     await activate(makeCtx({ worker: true }));
-    const result = resultText(await tools.get("sessions_status").execute("peers", { ids: ["parent-1", "sibling-2"] }));
+    const result = resultText(await action("status").execute("peers", { ids: ["parent-1", "sibling-2"] }));
     expect(result).toContain("parent-1");
     expect(result).toContain("sibling-2");
     expect(calls.some(call => call.path.includes("/status"))).toBe(false);

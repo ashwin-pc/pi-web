@@ -768,19 +768,33 @@ It lets one session spawn, monitor, steer, and interrupt other sessions, turning
 pi-web into a multi-agent workspace where each worker is a **normal, fully
 visible session** in the sidebar rather than a hidden subagent.
 
-It registers five tools — `sessions_spawn`, `sessions_status`, `sessions_send`,
-`sessions_prompt`, and `sessions_abort` — and a background poller that observes workers without
-model turns and delivers completion wakeups, so the parent need not poll. Transcript inspection
-uses core `sessions_read`, which accepts a session ID or message link in `id` and
-an optional `tail`. Update pi-web alongside the extension; the extension no longer
-registers its own reader.
+It registers one tool, `sessions`, whose `action` argument names the verb:
+
+| `action` | Arguments | What it does |
+| --- | --- | --- |
+| `spawn` | `name`, `task`, `category?`, `cwd?` | Start a worker session with a task; its result comes back as a wakeup. |
+| `status` | `ids?`, `messageIds?` | Show tracked workers and whether sent messages were delivered. |
+| `read` | `id`, `tail?` | Read a compact, read-only tail of another session, or one exact entry from a message link. |
+| `send` | `id`, `kind`, `message` | Send attributed text to a parent or peer. |
+| `prompt` | `id`, `message`, `interrupt?` | Steer a worker with a follow-up, optionally interrupting it. |
+| `abort` | `id` | Stop a worker's current turn and stop tracking it. |
+
+Only `action` is required by the schema. The tool checks the arguments each
+action needs and fails the call with a message when one is missing, before it
+does anything.
+
+A background poller observes workers without model turns and delivers completion
+wakeups, so the parent need not poll. Reading a session is part of this extension:
+pi-web itself declares no session tool, so an instance without the extension
+cannot read a session link. Update pi-web alongside the extension; `read` needs
+the `tail` selector of `GET /api/session/reference`.
 Worker models are chosen from user-authored **categories** (name + "when to use"
 prose + a model) configured through the Settings API above; the concrete model
 mapping stays private to the config and the spawn tool resolves it fail-closed.
 
 ### Typed peer messages
 
-Use `sessions_send({ id, kind, message })` for attributed peer text. Only
+Use `sessions({ action: "send", id, kind, message })` for attributed peer text. Only
 `kind:"task"` creates a completion watch. Questions, answers and handoffs wake
 idle recipients without reverse watches; notices never start a turn. The kind
 vocabulary and watch/wake policy belong entirely to this extension. Core sees
@@ -794,11 +808,11 @@ before submission produces **failed** only with definite non-submission evidence
 transient compaction and ambiguous submissions remain pending. Terminal receipts
 are recorded as `orchestrator-message-receipt` entries in the sender's session,
 then removed from the message queue. A failed unsent task uses the existing
-saved completion-wakeup path before releasing its matching watch, never a newer assignment. `sessions_status` reads queued and
+saved completion-wakeup path before releasing its matching watch, never a newer assignment. The `status` action reads queued and
 terminal receipts in the sender's current branch. None claims model reading. Incoming peer messages use the compact linked row.
 Definite non-task failures also append a best-effort visible failure message with
 `triggerTurn:false` and follow-up priority; the durable receipt remains available
-through `sessions_status` even if that UI notification cannot be appended. Failed
+through the `status` action even if that UI notification cannot be appended. Failed
 tasks continue using their existing durable completion wakeup, without duplication.
 
 Human steering precedes actionable SDK follow-ups. Notices received during a
@@ -812,7 +826,7 @@ Pending sends reuse the same process-global claims and restart-only ambiguity
 recovery described below. Only an explicit host `submitted:false` rejection
 before SDK invocation permits a retry; an arbitrary error cannot release a claim.
 
-The existing `sessions_spawn` and `sessions_prompt` paths remain compatible task/
+The `spawn` and `prompt` actions remain task/
 steering operations, including interrupt-and-redirect. They are not silently
 converted to informational sends. New typed tasks require their actual typed
 entry, authenticated sender and task label in the active lineage; ordinary user text
@@ -822,9 +836,9 @@ reassign its work when appropriate.
 
 ### Upgrade and rollback
 
-Upgrade pi-web, the extension entry, both helpers and the companion skill together.
+Upgrade pi-web, the extension entry, its three helpers and the companion skill together.
 An older host rejects the new `sessions.message` scope during client creation,
-which prevents the whole orchestrator from initializing, not only `sessions_send`.
+which prevents the whole orchestrator from initializing, not only the `send` action.
 Back up journals and saved sessions before updating. Existing v9 watches and
 pending completion wakeups are read unchanged; the optional `messages` array is
 added for new sends, and typed task watches carry an `agentMessage` flag.
@@ -932,6 +946,7 @@ mkdir -p .pi/web/extensions/session-orchestrator ~/.pi/agent/skills
 cp examples/pi-web-extensions/session-orchestrator.ts .pi/web/extensions/session-orchestrator.ts
 cp examples/pi-web-extensions/session-orchestrator/delivery.ts .pi/web/extensions/session-orchestrator/delivery.ts
 cp examples/pi-web-extensions/session-orchestrator/messages.ts .pi/web/extensions/session-orchestrator/messages.ts
+cp examples/pi-web-extensions/session-orchestrator/read.ts .pi/web/extensions/session-orchestrator/read.ts
 cp -r examples/pi-web-skills/session-orchestration ~/.pi/agent/skills/session-orchestration
 ```
 
@@ -941,10 +956,10 @@ its runtime imports are self-contained. Update core and installed extension file
 together, then reload resources. Copies need manual updates; symlinks follow source
 changes. Process claims survive same-protocol resource reloads.
 
-To uninstall this project copy, remove all three installed files (the skill is separate):
+To uninstall this project copy, remove all four installed files (the skill is separate):
 
 ```bash
-rm .pi/web/extensions/session-orchestrator.ts .pi/web/extensions/session-orchestrator/delivery.ts .pi/web/extensions/session-orchestrator/messages.ts
+rm .pi/web/extensions/session-orchestrator.ts .pi/web/extensions/session-orchestrator/delivery.ts .pi/web/extensions/session-orchestrator/messages.ts .pi/web/extensions/session-orchestrator/read.ts
 rmdir .pi/web/extensions/session-orchestrator
 ```
 
