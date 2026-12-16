@@ -144,7 +144,7 @@ Right-click a session—or long-press it on touch devices—to open the Inspecto
 
 ### Cross-session references
 
-Copy a saved message or session link and paste it into another conversation. Markdown links such as `[Decision](/?sessionId=<id>&entryId=<entry-id>)` render as chat-icon citations and open the session at that message. If the message is outside the visible transcript, the UI shows a bounded read-only quote with links to the saved message and its session, without changing branches. The core `sessions_read` tool accepts a session ID or a copied link in its `id` argument, with optional `tail` for short session excerpts; links require the instance's usual access.
+Copy a saved message or session link and paste it into another conversation. Markdown links such as `[Decision](/?sessionId=<id>&entryId=<entry-id>)` render as chat-icon citations and open the session at that message. If the message is outside the visible transcript, the UI shows a bounded read-only quote with links to the saved message and its session, without changing branches. With the session-orchestrator extension installed, an agent reads a reference with the `sessions` tool's `read` action, which accepts a session ID or a copied link in `id` and an optional `tail` for short session excerpts; links require the instance's usual access.
 
 ### Workspace Explorer
 

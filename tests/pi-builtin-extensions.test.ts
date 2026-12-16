@@ -24,7 +24,6 @@ async function realSession(agentFiles: Record<string, unknown> = {}) {
   await modelRuntime.setRuntimeApiKey("openai", "offline-test-key");
   const factory = new PiSessionFactory({
     noSession: true, modelRuntime, additionalExtensionPaths: () => [], sessionCwd: (manager) => manager.getCwd(), rememberCwd() {},
-    readSession: async () => { throw new Error("not used"); },
   });
   const info = vi.spyOn(console, "info").mockImplementation(() => {});
   const { session } = await factory.create({ cwd });
@@ -42,7 +41,7 @@ describe("Pi's built-in extensions in pi-web sessions", () => {
     expect(extensions.extensions.map((extension) => extension.path)).toEqual(expect.arrayContaining(["builtin:codemode", "builtin:tool-search", "builtin:mcp"]));
     // Registered, so a setting or an MCP server can turn them on, but not handed to the model.
     expect(raw.getAllTools().map((tool: { name: string }) => tool.name)).toEqual(expect.arrayContaining(["codemode", "tool_search"]));
-    expect([...raw.getActiveToolNames()].sort()).toEqual(["bash", "edit", "read", "sessions_read", "write"]);
+    expect([...raw.getActiveToolNames()].sort()).toEqual(["bash", "edit", "read", "write"]);
     // The model sees exactly what it sees in a session with all three turned off.
     const without = (await realSession({ "settings.json": { extensions: ["-builtin:codemode", "-builtin:tool-search", "-builtin:mcp"] } })).raw;
     const sameWorkspace = (prompt: string) => prompt.replace(/pi-web-builtins-\w+/g, "ROOT");

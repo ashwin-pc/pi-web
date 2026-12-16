@@ -13,6 +13,20 @@ export function isSessionReferenceId(value: unknown): value is string {
   return typeof value === "string" && referenceIdPattern.test(value);
 }
 
+/** The most trailing entries one read of a session may return. */
+export const maxReferenceTail = 200;
+
+/**
+ * The `tail` selector of a reference request: a whole number from 1 to
+ * `maxReferenceTail`, written in plain digits. Anything else is `undefined`.
+ * The route and the extension HTTP target check both use this, so they agree.
+ */
+export function parseReferenceTail(value: unknown): number | undefined {
+  if (typeof value !== "string" || !/^[1-9]\d{0,2}$/.test(value)) return undefined;
+  const tail = Number(value);
+  return tail <= maxReferenceTail ? tail : undefined;
+}
+
 /** Produce a portable link with no origin, credentials or incidental URL state. */
 export function sessionReferenceHref(ref: SessionReference): string {
   if (!isSessionReferenceId(ref.sessionId) || (ref.entryId !== undefined && !isSessionReferenceId(ref.entryId))) {
