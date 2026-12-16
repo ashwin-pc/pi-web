@@ -86,7 +86,7 @@
     "mermaid": "^11.15.0",
     "tsx": "^4.20.6",
     "typescript": "^5.9.3",
-    "vite": "^7.2.7",
+    "vite": "^7.3.8",
     "web-push": "^3.6.7",
     "workbox-core": "^7.4.1",
     "workbox-expiration": "^7.4.1",

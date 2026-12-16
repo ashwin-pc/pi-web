@@ -72,11 +72,11 @@ export default defineConfig((env) => ({
     watch: { ignored: ["**/.pi/**"] },
     fs: {
       strict: true,
-      deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", "**/.pi/**"],
+      deny: [".env", ".env.*", "*.{crt,pem,key}", "**/.git/**", "**/.pi/**"],
     },
-    // The embedded middleware and HMR upgrade are authenticated by server.ts.
-    // Dev server is authenticated and commonly accessed via
-    // Tailscale MagicDNS names like http://studio:8787.
-    allowedHosts: true,
+    // No allowedHosts here. server.ts passes pi-web's hostname policy (see
+    // server/auth/hostPolicy.ts and PI_WEB_ALLOWED_HOSTS) to the embedded
+    // middleware, which only receives authenticated requests. A standalone
+    // `vite` run keeps Vite's default of localhost and IP addresses only.
   },
 }));

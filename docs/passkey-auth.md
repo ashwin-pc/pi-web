@@ -79,7 +79,7 @@ PI_WEB_AUTH_TRUSTED_HEADER=Tailscale-User-Login
 
 External identity is accepted only from the explicitly configured header. The app exchanges it for the same human session cookie; explicit proxy sign-in is also available on the login page. Missing identity does not become an anonymous owner.
 
-**Only enable external authentication when the backend is reachable exclusively through a trusted proxy which removes caller-supplied copies and sets the verified header.** Direct callers, including loopback callers, can forge headers. This release does not infer trust from Tailscale or implement OIDC/GitHub flows. Header selection and network restrictions are server-operator decisions, not unauthenticated web settings.
+**Only enable external authentication when the backend is reachable exclusively through a trusted proxy which removes caller-supplied copies and sets the verified header.** Direct callers, including loopback callers, can forge headers. A DNS-rebinding web page is also a direct caller, so trusted-header identity (and the open policy) is only accepted for allowed hostnames: IP addresses, `localhost`, the `PI_WEB_AUTH_ORIGIN` hostname, this machine's hostname, and `PI_WEB_ALLOWED_HOSTS`. Other hostnames get `403`. Session cookies and API tokens are not affected. See [development server security](dev-server-security.md#hostnames). This release does not infer trust from Tailscale or implement OIDC/GitHub flows. Header selection and network restrictions are server-operator decisions, not unauthenticated web settings.
 
 For an opt-in local identity boundary, run the supervisor with a Unix-domain
 listener in a dedicated directory owned by the pi-web user:

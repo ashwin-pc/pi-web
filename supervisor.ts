@@ -23,6 +23,7 @@ import {
   listenOnTunnelSocket,
 } from "./server/tunnelSocket.js";
 import { resolveWebHomePath } from "./server/shared/webHome.js";
+import { createHostPolicy, hostNotAllowedMessage } from "./server/auth/hostPolicy.js";
 
 const publicHost = process.env.HOST || "127.0.0.1";
 const publicPort = Number(process.env.PORT || 8787);
@@ -30,6 +31,8 @@ const childHost = process.env.PI_WEB_CHILD_HOST || "127.0.0.1";
 const childPort = Number(process.env.PI_WEB_CHILD_PORT || publicPort + 1);
 const childAuthOrigin = process.env.PI_WEB_AUTH_ORIGIN || `http://localhost:${publicPort}`;
 const reportOriginRejection = createOriginRejectionReporter(process.env.PI_WEB_AUTH_ORIGIN);
+// Same names the child derives: it receives PI_WEB_AUTH_INTERNAL_ORIGIN below.
+const hostPolicy = createHostPolicy({ ...process.env, PI_WEB_AUTH_INTERNAL_ORIGIN: childAuthOrigin }, undefined, () => undefined);
 const restartGraceMs = Number(process.env.PI_WEB_RESTART_GRACE_MS || 250);
 const tunnelSocketPath = process.env.PI_WEB_TUNNEL_SOCKET || "";
 const supervisorSecret = randomBytes(32).toString("base64url");
@@ -49,12 +52,12 @@ let childStarting = false;
 let childGeneration = 0;
 const intentionalStops = new Set<number>();
 
-async function authorization(req: IncomingMessage, mutation = false): Promise<"allowed" | "unauthorized" | MutationAdmissionFailure> {
+async function authorization(req: IncomingMessage, mutation = false): Promise<"allowed" | "unauthorized" | "host" | MutationAdmissionFailure> {
   try {
-    const kernel = new AuthKernel(authConfig.mode, new AuthStore(authStorePath), true, authConfig.trustedHeader, authConfig.policy, authConfig.methods, undefined, authConfig.explicitOpenPolicy);
+    const kernel = new AuthKernel(authConfig.mode, new AuthStore(authStorePath), true, authConfig.trustedHeader, authConfig.policy, authConfig.methods, undefined, authConfig.explicitOpenPolicy, hostPolicy);
     await kernel.refreshConfig();
     const auth = await kernel.gate(req);
-    if (!auth.ok) return "unauthorized";
+    if (!auth.ok) return auth.hostRejected ? "host" : "unauthorized";
     if (mutation) {
       const failure = browserMutationFailure(req, auth.via, childAuthOrigin, process.env.PI_WEB_MOCK === "1");
       if (failure) return failure;
@@ -196,7 +199,7 @@ async function handleRequest(
         if (auth === "origin") reportOriginRejection(req);
         return sendJson(res, auth === "unauthorized" ? 401 : 403, {
           ok: false,
-          error: auth === "origin" ? originFailureHint : auth === "intent" ? "CSRF validation failed" : "Unauthorized",
+          error: auth === "origin" ? originFailureHint : auth === "intent" ? "CSRF validation failed" : auth === "host" ? hostNotAllowedMessage : "Unauthorized",
         });
       }
       // Never silently turn an unsupported restart mode into a destructive
@@ -227,7 +230,8 @@ async function handleRequest(
     }
 
     if (url.pathname === "/__supervisor/status") {
-      if (await authorization(req) !== "allowed") return sendJson(res, 401, { ok: false, error: "Unauthorized" });
+      const auth = await authorization(req);
+      if (auth !== "allowed") return sendJson(res, auth === "host" ? 403 : 401, { ok: false, error: auth === "host" ? hostNotAllowedMessage : "Unauthorized" });
       return sendJson(res, 200, {
         ok: true,
         runtimeProtocol: 1,

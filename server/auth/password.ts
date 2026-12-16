@@ -5,6 +5,7 @@ import { bootstrapRequiresLoopback } from "./bootstrapAccess.js";
 import { trustedProxyPeer } from "./proxy.js";
 import { effectivePeerAddress } from "./supervisorPeer.js";
 import { readJsonBody } from "./requestBody.js";
+import { hostNotAllowedMessage } from "./hostPolicy.js";
 import type { AccessPolicy, HumanAuthMethod } from "./config.js";
 import {
   hashPassword,
@@ -202,6 +203,10 @@ export async function handlePasswordLogin(
         url: "/",
         socket: req.socket,
       } as IncomingMessage);
+      if (!result.ok && result.hostRejected) {
+        send(res, 403, { error: hostNotAllowedMessage });
+        return true;
+      }
       if (!result.ok || result.via !== method) {
         send(res, 401, { error: "Invalid credentials" });
         return true;

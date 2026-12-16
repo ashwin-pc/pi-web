@@ -14,6 +14,9 @@ function request(headers: Record<string, string> = {}) {
   } as any;
 }
 
+const allowAllHosts = { allows: () => true };
+const devOptions = { publicDir: "/does-not-exist", hostPolicy: allowAllHosts, contentType: () => undefined };
+
 function response() {
   const headers = new Map<string, string>();
   return {
@@ -51,7 +54,7 @@ describe("authenticated Vite access", () => {
       middlewares: vi.fn((_req, target) => target.end()),
     } as any;
 
-    await serveAuthenticatedViteRequest(vite, kernel, "/does-not-exist", req, res, "/");
+    await serveAuthenticatedViteRequest(vite, kernel, devOptions, req, res);
 
     expect(establishSession).toHaveBeenCalledWith(
       res,
@@ -75,6 +78,7 @@ describe("authenticated Vite access", () => {
       { gate } as any,
       "https://pi.example.invalid",
       viteHmrServer as any,
+      allowAllHosts,
     );
     const applicationListener = vi.fn();
     const startupViteListener = vi.fn();
