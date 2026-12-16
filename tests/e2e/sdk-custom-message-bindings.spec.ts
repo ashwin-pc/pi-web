@@ -1,4 +1,6 @@
-import { ScriptedProviderPage } from "./helpers/scriptedProviderPage.js";
+import { record, rows } from "../fixtures/scriptedHost.js";
+import { openScriptedPage } from "./helpers/scriptedPage.js";
+import { examples } from "../fixtures/scriptedExamples.js";
 import { expect, test } from "./helpers/scriptedProviderTest.js";
 
 test("renders an extension custom message as a card that links to referenced sessions", async ({
@@ -7,10 +9,17 @@ test("renders an extension custom message as a card that links to referenced ses
 }) => {
   await page.route("**/api/settings", (route) =>
     route.request().method() === "GET"
-      ? route.fulfill({ json: { settings: { appearance: { density: "comfortable" } } } })
+      ? route.fulfill({
+          json: { settings: { appearance: { density: "comfortable" } } },
+        })
       : route.continue(),
   );
-  const owner = await ScriptedProviderPage.open(app, page, "customMessageCard", "reset-only");
+  const binding = await openScriptedPage(
+    app,
+    page,
+    examples.customMessageCard,
+    undefined,
+  );
   await page.locator("#prompt").fill("slow live message kinds");
   await page.locator("#primaryButton").click();
 
@@ -30,5 +39,15 @@ test("renders an extension custom message as a card that links to referenced ses
   await expect(page.locator("#stopButton")).toBeHidden();
   await expect(card.locator(".customCardSessionChip")).toHaveCount(1);
 
-  await app.customMessageDrain(owner.binding);
+  await app.idle(binding.sessionId);
+  expect(app.log("response", binding.sessionId)).toMatchObject([
+    { stopReason: "aborted", signalAborted: true },
+  ]);
+  const history = rows((await app.messages(binding.sessionId)).messages);
+  expect(
+    history.filter((row) => record(row.raw).customType === "probe"),
+  ).toMatchObject([
+    { raw: { content: "hello from an extension", display: true } },
+  ]);
+  expect(app.requests(binding.sessionId)).toHaveLength(1);
 });

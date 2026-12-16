@@ -1,7 +1,8 @@
 import type { Page } from "@playwright/test";
-import { plans, seededPlan } from "../fixtures/scriptedProviderControl.js";
-import { record, rows } from "../fixtures/scriptedProviderHostApp.js";
-import { ScriptedProviderPage } from "./helpers/scriptedProviderPage.js";
+import { text, gate } from "../fixtures/scriptedModel.js";
+import { seedInput } from "../fixtures/scriptedData.js";
+import { ScriptedHost, record, rows } from "../fixtures/scriptedHost.js";
+import { openScriptedPage } from "./helpers/scriptedPage.js";
 import { expect, test } from "./helpers/scriptedProviderTest.js";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
 
@@ -22,7 +23,11 @@ async function switchToOlder(page: Page) {
   await expect(page.locator("#sessionDrawer")).toBeHidden();
 }
 
-async function promptCurrentInBackground(page: Page, currentId: string, message: string) {
+async function promptCurrentInBackground(
+  page: Page,
+  currentId: string,
+  message: string,
+) {
   await page.evaluate(
     async ({ promptMessage, sessionId }) => {
       const headers: Record<string, string> = {
@@ -45,77 +50,101 @@ async function promptCurrentInBackground(page: Page, currentId: string, message:
   );
 }
 
+async function openRoles(app: ScriptedHost, page: Page, bodyInput: string) {
+  const currentScript = {
+    input: bodyInput,
+    name: "Current mock session",
+    turns: [[text("Current routing setup complete.")], [gate("model"), text()]],
+  };
+  const current = { sessionId: await app.initial(currentScript) };
+  await app.prompt(current.sessionId, seedInput);
+  await app.idle(current.sessionId);
+  const older = {
+    sessionId: await app.create({
+      input: "Review the mobile composer layout",
+      name: "Older mock session",
+      turns: [[text("Older routing setup complete.")]],
+    }),
+  };
+  await app.prompt(older.sessionId, "Review the mobile composer layout");
+  await app.idle(older.sessionId);
+  await app.request("/api/sessions/open", {
+    sessionId: current.sessionId,
+    cwd: app.root + "/workspace",
+  });
+  await seedSessionUiState(
+    page,
+    { pinnedSessions: [{ id: current.sessionId }, { id: older.sessionId }] },
+    { ownedOrigin: app.origin, mutationHeaders: app.headers },
+  );
+  await openScriptedPage(
+    app,
+    page,
+    currentScript,
+    undefined,
+    current.sessionId,
+  );
+  return { app, current, older, bodyInput };
+}
 async function finishRoles(
-  roles: Awaited<ReturnType<typeof ScriptedProviderPage.openRoles>>,
+  roles: Awaited<ReturnType<typeof openRoles>>,
   outcome: "done" | "aborted",
 ) {
-  const { current, older, owner } = roles;
-  const app = owner.app;
-  const seeded = seededPlan(current.scenario);
-  if (!seeded) throw new Error("Expected finite seeded runtime plan");
-  await app.control.waitMarker(current.sessionId, 2, outcome);
-  await app.idle(current.sessionId, true);
-  await app.idle(older.sessionId, true);
-  expect(app.control.has(current.sessionId, 2, "context")).toBe(true);
+  const { app, current, older, bodyInput } = roles;
+  await app.idle(current.sessionId);
+  await app.idle(older.sessionId);
   expect(current.sessionId).not.toBe(older.sessionId);
-  expect(
-    app.control.attempts().map((item) => ({
-      sessionId: item.sessionId,
-      admitted: item.admitted,
-      outcome: item.outcome,
-    })),
-  ).toEqual([
-    { sessionId: current.sessionId, admitted: 1, outcome: "done" },
-    { sessionId: older.sessionId, admitted: 1, outcome: "done" },
-    { sessionId: current.sessionId, admitted: 2, outcome },
+  expect(app.requests().map((row) => row.sessionId)).toEqual([
+    current.sessionId,
+    older.sessionId,
+    current.sessionId,
   ]);
-  const currentMessages = rows((await app.messages(current.sessionId)).messages);
-  const olderMessages = rows((await app.messages(older.sessionId)).messages);
   expect(
-    currentMessages.filter((message) => message.role === "user").map((message) => message.text),
-  ).toEqual([seeded.seedInput, seeded.bodyInput]);
+    app.log("response", current.sessionId).map((row) => row.stopReason),
+  ).toEqual(["stop", outcome === "done" ? "stop" : "aborted"]);
+  const context = app
+    .requests(current.sessionId)[1]!
+    .messages.filter((row) => row.role !== "system");
+  expect(context).toMatchObject([
+    { role: "user", content: [{ type: "text", text: seedInput }] },
+    {
+      role: "assistant",
+      stopReason: "stop",
+      content: [{ type: "text", text: "Current routing setup complete." }],
+    },
+    { role: "user", content: [{ type: "text", text: bodyInput }] },
+  ]);
+  const currentRows = rows((await app.messages(current.sessionId)).messages),
+    olderRows = rows((await app.messages(older.sessionId)).messages);
   expect(
-    olderMessages.filter((message) => message.role === "user").map((message) => message.text),
-  ).toEqual([plans.routingOlder.input]);
+    olderRows.filter((row) => row.role !== "system").map((row) => row.text),
+  ).toEqual([
+    "Review the mobile composer layout",
+    "Older routing setup complete.",
+  ]);
   expect(
-    olderMessages.filter((message) => message.role === "assistant").map((message) => message.text),
-  ).toEqual([plans.routingOlder.final]);
-  const assistants = currentMessages.filter((message) => message.role === "assistant");
-  if (outcome === "done") {
-    expect(assistants.map((message) => message.text)).toEqual([seeded.seedFinal, seeded.bodyFinal]);
-    expect(record(assistants.at(-1)?.raw).content).toEqual([
-      { type: "text", text: seeded.bodyFinal },
-    ]);
-  } else {
-    // Held BEFORE final text: no body final may appear after cleanup cancellation.
-    expect(app.control.has(current.sessionId, 2, "done")).toBe(false);
-    expect(assistants[0]?.text).toBe(seeded.seedFinal);
-    expect(assistants.some((message) => record(message.raw).stopReason === "aborted")).toBe(true);
-    for (const assistant of assistants) {
-      expect(
-        rows(record(assistant.raw).content).some(
-          (block) => typeof block.text === "string" && block.text.includes(seeded.bodyFinal),
-        ),
-      ).toBe(false);
-    }
-  }
+    currentRows.filter((row) => row.role === "user").map((row) => row.text),
+  ).toEqual([seedInput, bodyInput]);
+  const assistants = currentRows.filter((row) => row.role === "assistant");
+  expect(assistants[0]!.text).toBe("Current routing setup complete.");
+  expect(record(assistants[1]!.raw)).toMatchObject({
+    stopReason: outcome === "done" ? "stop" : "aborted",
+    content:
+      outcome === "done" ? [{ type: "text", text: "Mock response." }] : [],
+  });
 }
 
 test("running class appears on a background session without opening the drawer", async ({
   sdkApp: app,
   page,
 }) => {
-  const roles = await ScriptedProviderPage.openRoles(
-    app,
-    page,
-    "slowBackground",
-    "reset-only",
-    "both",
-  );
+  const roles = await openRoles(app, page, "slow background task");
   const { current } = roles;
 
   await switchToOlder(page);
-  const currentTab = page.locator(".sessionBarTab").filter({ hasText: "Current mock session" });
+  const currentTab = page
+    .locator(".sessionBarTab")
+    .filter({ hasText: "Current mock session" });
   await seedSessionUiState(
     page,
     {
@@ -127,11 +156,15 @@ test("running class appears on a background session without opening the drawer",
         },
       ],
     },
-    { ownedOrigin: app.origin, mutationHeaders: app.mutationHeaders },
+    { ownedOrigin: app.origin, mutationHeaders: app.headers },
   );
   await expect(currentTab).toHaveClass(/\bunread\b/);
 
-  await promptCurrentInBackground(page, current.sessionId, "slow background task");
+  await promptCurrentInBackground(
+    page,
+    current.sessionId,
+    "slow background task",
+  );
 
   await expect(currentTab).toHaveClass(/\brunning\b/, { timeout: 4000 });
   await expect(currentTab).not.toHaveClass(/\bunread\b/);
@@ -139,8 +172,8 @@ test("running class appears on a background session without opening the drawer",
   await Promise.all([
     expect(currentTab).not.toHaveClass(/\brunning\b/, { timeout: 6000 }),
     (async () => {
-      await app.control.waitMarker(current.sessionId, 2, "held");
-      app.control.release(current.sessionId, 2, "model");
+      await app.wait("hold", current.sessionId);
+      app.release("model");
     })(),
   ]);
   await expect(currentTab).toHaveClass(/\bunread\b/);
@@ -152,21 +185,25 @@ test("switching into a streaming session synchronizes the composer runtime", asy
   sdkApp: app,
   page,
 }) => {
-  const roles = await ScriptedProviderPage.openRoles(
+  const roles = await openRoles(
     app,
     page,
-    "quietBackground",
-    "reset-only",
-    "both",
+    "slow quiet runtime background task",
   );
   const { current } = roles;
 
   await expect(page.locator("#connectionStatus")).toBeHidden();
 
   await switchToOlder(page);
-  await promptCurrentInBackground(page, current.sessionId, "slow quiet runtime background task");
+  await promptCurrentInBackground(
+    page,
+    current.sessionId,
+    "slow quiet runtime background task",
+  );
 
-  const currentTab = page.locator(".sessionBarTab").filter({ hasText: "Current mock session" });
+  const currentTab = page
+    .locator(".sessionBarTab")
+    .filter({ hasText: "Current mock session" });
   await expect(currentTab).toHaveClass(/\brunning\b/, { timeout: 4_000 });
   await expect(page.locator("#stopButton")).toBeHidden();
 
@@ -176,7 +213,7 @@ test("switching into a streaming session synchronizes the composer runtime", asy
   await expect(page.locator("#runtimeStatus")).toContainText("Running");
 
   // Presentation-only cleanup AFTER every UI oracle, not UI Stop-click proof.
-  await app.control.waitMarker(current.sessionId, 2, "held");
+  await app.wait("hold", current.sessionId);
   expect(await app.abort(current.sessionId)).toMatchObject({
     ok: true,
     idle: true,

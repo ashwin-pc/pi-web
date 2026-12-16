@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
-import { ScriptedProviderPage } from "./helpers/scriptedProviderPage.js";
+import { openScriptedPage, pageSettings } from "./helpers/scriptedPage.js";
+import { text, PROVIDER, MODEL } from "../fixtures/scriptedModel.js";
 import { expect, test } from "./helpers/scriptedProviderTest.js";
 
 async function activeSessionId(page: Page) {
@@ -32,7 +33,9 @@ async function createNewSession(page: Page) {
 }
 
 async function openNewSessionSettings(page: Page) {
-  await page.locator("#settingsButton").evaluate((button: HTMLButtonElement) => button.click());
+  await page
+    .locator("#settingsButton")
+    .evaluate((button: HTMLButtonElement) => button.click());
   await page
     .locator("#settingsNavNewSessions")
     .evaluate((button: HTMLButtonElement) => button.click());
@@ -74,7 +77,9 @@ async function expectLane(
 ) {
   await expect
     .poll(async () => {
-      const value = await (await page.request.get(`${appOrigin}/api/session-ui-state`)).json();
+      const value = await (
+        await page.request.get(`${appOrigin}/api/session-ui-state`)
+      ).json();
       return value.sessionUiState.lanes.find(
         (entry: { sessionId: string }) => entry.sessionId === sessionId,
       )?.lane;
@@ -86,8 +91,10 @@ async function expectLane(
 // Fresh prepareSessionDefaults + the Page setup replace only mock/reset/goto.
 test.afterEach(async ({ sdkApp: app, page }) => {
   const response = await page.request.patch(`${app.origin}/api/settings`, {
-    headers: app.mutationHeaders,
-    data: { defaults: { pinNewSessions: false, model: null, thinkingLevel: null } },
+    headers: app.headers,
+    data: {
+      defaults: { pinNewSessions: false, model: null, thinkingLevel: null },
+    },
   });
   expect(response.ok()).toBe(true);
   await response.dispose();
@@ -97,13 +104,21 @@ test("keeps working tabs pinned while an empty latest tab is reused until explic
   sdkApp: app,
   page,
 }) => {
-  const fixture = await ScriptedProviderPage.openSessionDefaults(app, page, "sessionDefaultsReuse");
+  const script = { name: "Default root", turns: [[text()]] };
+  app.inputs({
+    "A is now work in progress": { name: "Working A", turns: [[text()]] },
+    "B is deliberately unpinned work": { name: "Working B", turns: [[text()]] },
+  });
+  const root = await app.initial(script);
+  await openScriptedPage(app, page, script, pageSettings.sessionDefaults, root);
   await expect(page.locator("#connectionStatus")).toBeHidden();
   await setPinNewSessions(page, true);
   const a = await createNewSession(page);
   await page.locator("#prompt").fill("A is now work in progress");
   await page.locator("#primaryButton").click();
-  await expect(page.locator(".message.user")).toContainText("A is now work in progress");
+  await expect(page.locator(".message.user")).toContainText(
+    "A is now work in progress",
+  );
 
   const b = await createNewSession(page);
   await expectPinned(page, a);
@@ -116,22 +131,60 @@ test("keeps working tabs pinned while an empty latest tab is reused until explic
   await expect.poll(() => activeSessionId(page)).toBe(b);
   let newPosts = 0;
   page.on("request", (request) => {
-    if (request.url().endsWith("/api/sessions/new") && request.method() === "POST") newPosts += 1;
+    if (
+      request.url().endsWith("/api/sessions/new") &&
+      request.method() === "POST"
+    )
+      newPosts += 1;
   });
   await clickHeaderNew(page);
   await expect.poll(() => activeSessionId(page)).toBe(b);
   await page.waitForTimeout(150);
   expect(newPosts).toBe(0);
 
-  await page.locator(`.sessionBarTab[data-session-id="${b}"] .sessionBarTabAction`).click();
+  await page
+    .locator(`.sessionBarTab[data-session-id="${b}"] .sessionBarTabAction`)
+    .click();
   await expectPinned(page, b, false);
   await page.locator("#prompt").fill("B is deliberately unpinned work");
   await page.locator("#primaryButton").click();
-  await expect(page.locator(".message.user")).toContainText("B is deliberately unpinned work");
+  await expect(page.locator(".message.user")).toContainText(
+    "B is deliberately unpinned work",
+  );
 
   const c = await createNewSession(page);
   await expectPinned(page, a);
   await expectLane(page, app.origin, b, undefined);
   await expectPinned(page, c);
-  await fixture.drainAndVerify();
+  await app.idle(a);
+  await app.idle(b);
+  await app.idle(c);
+  expect(
+    app
+      .requests()
+      .map((row) => row.sessionId)
+      .sort(),
+  ).toEqual([a, b].sort());
+  const starts = app.log("session_start");
+  expect(starts).toHaveLength(4);
+  expect(new Set(starts.map((row) => row.sessionFile)).size).toBe(4);
+  for (const id of [a, b, c]) {
+    const start = starts.find((row) => row.sessionId === id);
+    expect(start).toMatchObject({
+      model: { provider: PROVIDER, id: MODEL },
+      thinking: "off",
+    });
+    expect(start?.name ?? null).toBeNull();
+    expect((await app.state(id)).sessionFile).toBe(start!.sessionFile);
+  }
+  expect(
+    app.requests(a)[0]!.messages.filter((row) => row.role === "user"),
+  ).toMatchObject([
+    { content: [{ type: "text", text: "A is now work in progress" }] },
+  ]);
+  expect(
+    app.requests(b)[0]!.messages.filter((row) => row.role === "user"),
+  ).toMatchObject([
+    { content: [{ type: "text", text: "B is deliberately unpinned work" }] },
+  ]);
 });

@@ -1,22 +1,32 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { stopScriptedChild } from "./scriptedHostShutdown.js";
-import { scriptedProjectRoot } from "./scriptedProject.js";
-import {
-  MODEL,
-  PROVIDER,
-  ScriptedControl,
-  scriptedModelsConfig,
-} from "./scriptedProviderControl.js";
-import {
-  fixtureDisabledBuiltinExtensions,
-  sdkRetrySettings,
-  type SdkRuntimePreset,
-} from "./scriptedProviderRuntime.js";
+import { fileURLToPath } from "node:url";
+const scriptedProjectRoot = fileURLToPath(new URL("../../", import.meta.url));
+import type { RetrySettings } from "@earendil-works/pi-coding-agent";
+import { API, MODEL, PROVIDER, readObservations } from "./scriptedModel.js";
+// These builtin integrations have separate product coverage. Public API tests
+// verify the exclusions took effect without closing the remaining catalogs.
+export const fixtureDisabledBuiltinExtensions = [
+  "-builtin:codemode",
+  "-builtin:tool-search",
+  "-builtin:mcp",
+];
+export const defaultRetrySettings: RetrySettings = {
+  enabled: false,
+  maxRetries: 0,
+  provider: { maxRetries: 0 },
+};
 
 export class ScriptedLifecycleBudget {
   readonly workDeadline = Date.now() + 35_000;
@@ -40,7 +50,8 @@ async function freePort(): Promise<number> {
     server.listen(0, "127.0.0.1", resolve);
   });
   const address = server.address();
-  if (!address || typeof address === "string") throw new Error("Missing test port");
+  if (!address || typeof address === "string")
+    throw new Error("Missing test port");
   await new Promise<void>((resolve, reject) =>
     server.close((error) => (error ? reject(error) : resolve())),
   );
@@ -48,8 +59,10 @@ async function freePort(): Promise<number> {
 }
 
 export class ScriptedHostProcess {
-  readonly control: ScriptedControl;
-  readonly extensionPath = join(scriptedProjectRoot, "tests/fixtures/scripted-model-provider.ts");
+  readonly extensionPath = join(
+    scriptedProjectRoot,
+    "tests/fixtures/scripted-provider.ts",
+  );
   readonly child: ChildProcess;
   readonly closed: Promise<void>;
   readonly origin: string;
@@ -61,14 +74,35 @@ export class ScriptedHostProcess {
     readonly root: string,
     port: number,
     readonly budget: ScriptedLifecycleBudget,
-    preset: SdkRuntimePreset,
+    retry: RetrySettings,
   ) {
     this.origin = `http://127.0.0.1:${port}`;
     for (const directory of ["home", "agent", "workspace", "web"])
       mkdirSync(join(this.root, directory), { mode: 0o700 });
-    this.control = ScriptedControl.create(this.root, budget.workDeadline);
     writeFileSync(join(this.root, "agent/auth.json"), "{}");
-    writeFileSync(join(this.root, "agent/models.json"), JSON.stringify(scriptedModelsConfig()));
+    writeFileSync(
+      join(this.root, "agent/models.json"),
+      JSON.stringify({
+        providers: {
+          [PROVIDER]: {
+            api: API,
+            baseUrl: "https://scripted.invalid",
+            apiKey: "local-script-no-network",
+            models: [
+              {
+                id: MODEL,
+                name: "Local scripted model",
+                reasoning: true,
+                input: ["text"],
+                contextWindow: 200000,
+                maxTokens: 1024,
+                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+              },
+            ],
+          },
+        },
+      }),
+    );
     writeFileSync(
       join(this.root, "agent/settings.json"),
       JSON.stringify({
@@ -79,7 +113,7 @@ export class ScriptedHostProcess {
         defaultTools: [],
         cacheWarming: "off",
         compaction: { enabled: false },
-        retry: sdkRetrySettings(preset),
+        retry: retry,
         extensions: [this.extensionPath, ...fixtureDisabledBuiltinExtensions],
         packages: [],
         skills: [],
@@ -121,18 +155,21 @@ export class ScriptedHostProcess {
           PI_WEB_AUTH_MODE: "external",
           PI_WEB_AUTH_TRUSTED_HEADER: "x-scripted-fixture-user",
           PI_WEB_SCRIPTED_PROVIDER: "owned-fixture-v1",
-          PI_WEB_SCRIPTED_ROOT: this.control.root,
-          PI_WEB_SCRIPTED_NONCE: this.control.nonce,
+          PI_WEB_SCRIPTED_ROOT: this.root,
         },
       },
     );
-    this.closed = new Promise((resolve) => this.child.once("close", () => resolve()));
+    this.closed = new Promise((resolve) =>
+      this.child.once("close", () => resolve()),
+    );
     this.child.on("error", (error) => {
       this.spawnError = error;
     });
     for (const channel of ["stdout", "stderr"] as const) {
       this.child[channel]?.on("data", (chunk) => {
-        this.output[channel] = (this.output[channel] + chunk.toString()).slice(-64 * 1024);
+        this.output[channel] = (this.output[channel] + chunk.toString()).slice(
+          -64 * 1024,
+        );
       });
     }
   }
@@ -143,14 +180,19 @@ export class ScriptedHostProcess {
 
   static async start(
     budget: ScriptedLifecycleBudget,
-    preset: SdkRuntimePreset,
+    retry: RetrySettings,
   ): Promise<ScriptedHostProcess> {
     for (let attempt = 0; attempt < 3; attempt++) {
       const port = await freePort();
       const root = realpathSync(mkdtempSync(join(tmpdir(), "pi-sdk-")));
       let created: ScriptedHostProcess | undefined;
       try {
-        const host = (created = new ScriptedHostProcess(root, port, budget, preset));
+        const host = (created = new ScriptedHostProcess(
+          root,
+          port,
+          budget,
+          retry,
+        ));
         for (;;) {
           if (host.spawnError) throw host.spawnError;
           if (host.child.exitCode !== null || host.child.signalCode !== null)
@@ -162,7 +204,13 @@ export class ScriptedHostProcess {
             });
             if (response.ok) {
               const state = (await response.json()) as { sessionId?: string };
-              if (host.control.loadedSessions().some((item) => item.sessionId === state.sessionId))
+              if (
+                readObservations(host.root).some(
+                  (item) =>
+                    item.type === "session_start" &&
+                    item.sessionId === state.sessionId,
+                )
+              )
                 return host;
             } else await response.body?.cancel();
           } catch (error) {
@@ -172,11 +220,14 @@ export class ScriptedHostProcess {
         }
       } catch (error) {
         const collision = created?.output.stderr.includes("EADDRINUSE");
-        const diagnostics = created?.diagnostics() ?? "Server process was not started";
+        const diagnostics =
+          created?.diagnostics() ?? "Server process was not started";
         if (created) await created.stop();
         else rmSync(root, { recursive: true, force: true });
         if (collision && attempt < 2) continue;
-        throw new Error("Scripted SDK server startup failed\n" + diagnostics, { cause: error });
+        throw new Error("Scripted SDK server startup failed\n" + diagnostics, {
+          cause: error,
+        });
       }
     }
     throw new Error("Unable to reserve a test server port");

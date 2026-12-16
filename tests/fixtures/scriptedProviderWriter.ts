@@ -5,7 +5,7 @@ import {
   type Model,
   type ToolCall,
 } from "@earendil-works/pi-ai";
-import { message } from "./scriptedProviderContexts.js";
+import { message } from "./scriptedModel.js";
 
 /** Mutable partials and balanced SDK event pairs shared by every scripted reply. */
 export class ScriptedWriter {
@@ -21,14 +21,23 @@ export class ScriptedWriter {
     const index = this.output.content.length;
     this.output.content.push({ type: "text", text: "" });
     this.openText = index;
-    this.stream.push({ type: "text_start", contentIndex: index, partial: this.output });
+    this.stream.push({
+      type: "text_start",
+      contentIndex: index,
+      partial: this.output,
+    });
     return index;
   }
   textDelta(index: number, delta: string): void {
     const block = this.output.content[index];
     if (block?.type !== "text") throw new Error("No open text block");
     block.text += delta;
-    this.stream.push({ type: "text_delta", contentIndex: index, delta, partial: this.output });
+    this.stream.push({
+      type: "text_delta",
+      contentIndex: index,
+      delta,
+      partial: this.output,
+    });
   }
   endText(index: number): void {
     const block = this.output.content[index];
@@ -50,7 +59,11 @@ export class ScriptedWriter {
     const index = this.output.content.length;
     const call: ToolCall = { ...value, arguments: {} };
     this.output.content.push(call);
-    this.stream.push({ type: "toolcall_start", contentIndex: index, partial: this.output });
+    this.stream.push({
+      type: "toolcall_start",
+      contentIndex: index,
+      partial: this.output,
+    });
     call.arguments = value.arguments;
     this.stream.push({
       type: "toolcall_delta",
@@ -70,7 +83,11 @@ export class ScriptedWriter {
     const block = { type: "thinking" as const, thinking: "" };
     this.output.content.push(block);
     this.openThinking = index;
-    this.stream.push({ type: "thinking_start", contentIndex: index, partial: this.output });
+    this.stream.push({
+      type: "thinking_start",
+      contentIndex: index,
+      partial: this.output,
+    });
     for (const delta of parts) {
       block.thinking += delta;
       this.stream.push({

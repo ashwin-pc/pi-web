@@ -26,7 +26,8 @@ export async function stopScriptedChild(
   signal("SIGTERM");
   if (!(await wait(graceMs))) {
     signal("SIGKILL");
-    if (!(await wait(3000))) throw new Error("Test server did not close after SIGKILL");
+    if (!(await wait(3000)))
+      throw new Error("Test server did not close after SIGKILL");
   }
   // Also retire descendants which closed their inherited pipes before the leader.
   signal("SIGKILL");

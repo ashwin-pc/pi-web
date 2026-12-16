@@ -1,24 +1,30 @@
-import { record, rows } from "../fixtures/scriptedProviderHostApp.js";
-import { ScriptedProviderPage } from "./helpers/scriptedProviderPage.js";
-import { exactAttempt, expect, sentOnce, test } from "./helpers/scriptedProviderTest.js";
+import { record, rows } from "../fixtures/scriptedHost.js";
+import { expectPrefix } from "../fixtures/scriptedAssertions.js";
+import { openScriptedPage, pageSettings } from "./helpers/scriptedPage.js";
+import { examples } from "../fixtures/scriptedExamples.js";
+import {
+  exactAttempt,
+  expect,
+  sentOnce,
+  test,
+} from "./helpers/scriptedProviderTest.js";
 
 test("clicking stop aborts streaming", async ({ sdkApp: app, page }) => {
-  const owner = await ScriptedProviderPage.open(app, page, "slowTask", "stop");
-  const { binding } = owner;
-  const wire = await app.observePrefix(binding);
+  const binding = await openScriptedPage(
+    app,
+    page,
+    examples.slowTask,
+    pageSettings.stop,
+  );
+  const wire = await app.wire(binding.sessionId);
   await page.locator("#prompt").fill("slow running task");
   await page.locator("#primaryButton").click();
 
   await Promise.all([
     expect(page.locator("#stopButton")).toBeVisible(),
     (async () => {
-      await app.control.waitMarker(binding.sessionId, 1, "prefix");
-      expect(await wire.prefix()).toEqual({
-        sessionId: binding.sessionId,
-        text: "Prefix — ",
-        deltas: 1,
-        cumulativePartial: false,
-      });
+      await app.wait("hold", binding.sessionId);
+      await expectPrefix(wire, binding.sessionId);
     })(),
   ]);
   // Gate remains CLOSED; actual button is the first/only cancellation initiator.
@@ -26,35 +32,53 @@ test("clicking stop aborts streaming", async ({ sdkApp: app, page }) => {
   await expect(page.locator("#stopButton")).toBeHidden({ timeout: 3000 });
 
   // Verify SDK cancellation after the UI Stop oracle.
-  await app.control.waitMarker(binding.sessionId, 1, "prefix");
-  expect(await wire.prefix()).toEqual({
-    sessionId: binding.sessionId,
-    text: "Prefix — ",
-    deltas: 1,
-    cumulativePartial: false,
-  });
-  await app.control.waitMarker(binding.sessionId, 1, "aborted");
+  await app.wait("hold", binding.sessionId);
+  await expectPrefix(wire, binding.sessionId);
+  await app.wait(
+    "response",
+    binding.sessionId,
+    (row) => row.turn === 0 && row.stopReason === "aborted",
+  );
   await app.idle(binding.sessionId);
-  expect(app.control.has(binding.sessionId, 1, "done")).toBe(false);
+  expect(
+    app
+      .log("response", binding.sessionId)
+      .some((row) => row.turn === 0 && row.stopReason === "stop"),
+  ).toBe(false);
   const messages = await sentOnce(app, binding);
   const assistant = messages.find(
-    (message) => message.role === "assistant" && record(message.raw).stopReason === "aborted",
+    (message) =>
+      message.role === "assistant" &&
+      record(message.raw).stopReason === "aborted",
   );
   expect(assistant).toBeDefined();
-  expect(record(assistant?.raw).content).toEqual([{ type: "text", text: "Prefix — " }]);
-  for (const message of messages.filter((message) => message.role === "assistant")) {
+  expect(record(assistant?.raw).content).toEqual([
+    { type: "text", text: "Prefix — " },
+  ]);
+  for (const message of messages.filter(
+    (message) => message.role === "assistant",
+  )) {
     expect(
       rows(record(message.raw).content).some(
-        (block) => typeof block.text === "string" && block.text.includes("Tail complete"),
+        (block) =>
+          typeof block.text === "string" &&
+          block.text.includes("Tail complete"),
       ),
     ).toBe(false);
   }
   exactAttempt(app, binding, "aborted");
 });
 
-test("streams assistant thinking parts as separate cards", async ({ sdkApp: app, page }) => {
-  const owner = await ScriptedProviderPage.open(app, page, "thinkingCard", "reset-only");
-  const { binding } = owner;
+test("streams assistant thinking parts as separate cards", async ({
+  sdkApp: app,
+  page,
+}) => {
+  const binding = await openScriptedPage(
+    app,
+    page,
+    examples.thinkingCard,
+    undefined,
+  );
   await page.locator("#prompt").fill("please show a thinking card");
   await page.locator("#primaryButton").click();
 
@@ -64,22 +88,39 @@ test("streams assistant thinking parts as separate cards", async ({ sdkApp: app,
     (async () => {
       await expect(card.locator(".toolCardName")).toHaveText("thinking");
       await expect(card).toHaveClass(/toolCard--thinkingStreaming/);
-      await expect(card.locator(".toolCardBody")).toContainText("First I will inspect the request");
-      await expect(page.locator(".message.assistant > .body:empty")).toHaveCount(0);
-      await expect(card.locator(".toolCardThinkingHeading")).toHaveText("Inspecting request");
-      await expect(card.locator(".toolCardThinkingHeading")).toHaveCSS("font-weight", "800");
-      await expect(card.locator(".toolCardBody")).not.toContainText("**Inspecting request**");
+      await expect(card.locator(".toolCardBody")).toContainText(
+        "First I will inspect the request",
+      );
+      await expect(
+        page.locator(".message.assistant > .body:empty"),
+      ).toHaveCount(0);
+      await expect(card.locator(".toolCardThinkingHeading")).toHaveText(
+        "Inspecting request",
+      );
+      await expect(card.locator(".toolCardThinkingHeading")).toHaveCSS(
+        "font-weight",
+        "800",
+      );
+      await expect(card.locator(".toolCardBody")).not.toContainText(
+        "**Inspecting request**",
+      );
     })(),
-    app.control.waitMarker(binding.sessionId, 1, "thinking-prefix"),
+    app.wait("hold", binding.sessionId),
   ]);
   // Only after ALL seven live predicates: finish real SDK thinking and text, no timer sleep.
-  app.control.release(binding.sessionId, 1, "model");
+  app.release("model");
   await expect(page.locator(".message.assistant").last()).toContainText(
     "Final answer after thinking.",
   );
-  await expect(page.locator(".message.assistant").last()).not.toContainText("First I will inspect");
+  await expect(page.locator(".message.assistant").last()).not.toContainText(
+    "First I will inspect",
+  );
 
-  await app.control.waitMarker(binding.sessionId, 1, "done");
+  await app.wait(
+    "response",
+    binding.sessionId,
+    (row) => row.turn === 0 && row.stopReason === "stop",
+  );
   await app.idle(binding.sessionId);
   const messages = await sentOnce(app, binding);
   const assistants = messages.filter((message) => message.role === "assistant");

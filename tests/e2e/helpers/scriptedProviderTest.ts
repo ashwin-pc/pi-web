@@ -1,62 +1,44 @@
 import { test as base, expect } from "@playwright/test";
-import { plans, type Binding } from "../../fixtures/scriptedProviderControl.js";
-import { rows, ScriptedProviderHostApp } from "../../fixtures/scriptedProviderHostApp.js";
-import type { SdkRuntimePreset } from "../../fixtures/scriptedProviderRuntime.js";
-
+import { ScriptedHost, rows } from "../../fixtures/scriptedHost.js";
+import type { RetrySettings } from "@earendil-works/pi-coding-agent";
+import { defaultRetrySettings } from "../../fixtures/scriptedServerProcess.js";
 export { expect };
-
-// Real SDK integration coverage inherits the maintained devices, retries and body deadline.
 export const test = base.extend<{
-  sdkApp: ScriptedProviderHostApp;
-  sdkRuntimePreset: SdkRuntimePreset;
+  sdkApp: ScriptedHost;
+  sdkRetry: RetrySettings;
 }>({
-  sdkRuntimePreset: ["standard", { option: true }],
-  sdkApp: async ({ page, sdkRuntimePreset }, use, testInfo) => {
-    const app = await ScriptedProviderHostApp.start(sdkRuntimePreset);
-    const errors: unknown[] = [];
+  sdkRetry: [defaultRetrySettings, { option: true }],
+  sdkApp: async ({ page, sdkRetry }, use, info) => {
+    const host = await ScriptedHost.start(sdkRetry);
+    host.registerClient(() => page.context().close());
     try {
-      await use(app);
-      app.remainingWork();
-    } catch (cause) {
-      errors.push(cause);
+      await use(host);
+    } finally {
+      if (info.status !== info.expectedStatus)
+        console.error(host.diagnostics());
+      await host.close();
     }
-
-    try {
-      await app.close();
-    } catch (cause) {
-      errors.push(cause);
-    }
-    if (errors.length || testInfo.status !== testInfo.expectedStatus)
-      console.error(app.failureDiagnostics());
-    if (errors.length) {
-      throw new AggregateError(errors, "Browser integration behavior/cleanup failures", {
-        cause: errors[0],
-      });
-    }
-    void page;
   },
 });
-
 export function exactAttempt(
-  app: ScriptedProviderHostApp,
-  binding: Binding,
+  host: ScriptedHost,
+  session: { sessionId: string },
   outcome: "done" | "aborted",
-): void {
-  expect(
-    app.control.attempts().map((item) => ({
-      sessionId: item.sessionId,
-      admitted: item.admitted,
-      outcome: item.outcome,
-    })),
-  ).toEqual([{ sessionId: binding.sessionId, admitted: 1, outcome }]);
+) {
+  const id = session.sessionId;
+  expect(host.requests(id)).toHaveLength(1);
+  expect(host.log("response", id).map((row) => row.stopReason)).toEqual([
+    outcome === "done" ? "stop" : "aborted",
+  ]);
 }
 export async function sentOnce(
-  app: ScriptedProviderHostApp,
-  binding: Binding,
-): Promise<Record<string, unknown>[]> {
-  const messages = rows((await app.messages(binding.sessionId)).messages);
+  host: ScriptedHost,
+  session: { sessionId: string; input: string },
+) {
+  const { sessionId: id, input } = session;
+  const messages = rows((await host.messages(id)).messages);
   expect(
-    messages.filter((message) => message.role === "user").map((message) => message.text),
-  ).toEqual([plans[binding.scenario].input]);
+    messages.filter((row) => row.role === "user").map((row) => row.text),
+  ).toEqual([input]);
   return messages;
 }

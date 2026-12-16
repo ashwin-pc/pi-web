@@ -1,251 +1,305 @@
 import { describe, expect, it } from "vitest";
-import { plans } from "./fixtures/scriptedProviderControl.js";
+import { expectPrefix } from "./fixtures/scriptedAssertions.js";
+import type { TranscriptContext } from "@earendil-works/pi-ai";
 import {
+  ScriptedHost,
+  withScriptedServer,
   record,
   rows,
-  ScriptedProviderHostApp,
-  withScriptedHost,
-} from "./fixtures/scriptedProviderHostApp.js";
-import { fixtureDisabledBuiltinExtensions } from "./fixtures/scriptedProviderRuntime.js";
+} from "./fixtures/scriptedHost.js";
+import {
+  API,
+  MODEL,
+  PROVIDER,
+  gate,
+  text,
+  tool,
+} from "./fixtures/scriptedModel.js";
+import { fixtureDisabledBuiltinExtensions } from "./fixtures/scriptedServerProcess.js";
 
-async function messages(app: ScriptedProviderHostApp, id: string) {
-  return rows((await app.messages(id)).messages);
-}
-function exactAttempts(
-  app: ScriptedProviderHostApp,
-  id: string,
-  outcomes: readonly string[],
-): void {
-  expect(
-    app.control.attempts().map((item) => ({
-      sessionId: item.sessionId,
-      admitted: item.admitted,
-      outcome: item.outcome,
-    })),
-  ).toEqual(outcomes.map((outcome, index) => ({ sessionId: id, admitted: index + 1, outcome })));
-}
-function finalizedAssistant(
+const script = (
+  ...turns: Parameters<ScriptedHost["configure"]>[1]["turns"]
+) => ({ name: "Fixture session", input: "hello fixture", turns });
+const messages = async (host: ScriptedHost, id: string) =>
+  rows((await host.messages(id)).messages).filter(
+    (row) => row.role !== "system",
+  );
+function assistant(
   items: Record<string, unknown>[],
-  expected: string,
-  stopReason = "stop",
+  value: string,
+  reason = "stop",
 ) {
-  const found = items.find((message) => message.role === "assistant" && message.text === expected);
-  expect(found).toBeDefined();
-  if (!found) throw new Error("Expected assistant missing");
-  expect(typeof found.entryId).toBe("string");
-  expect(found.entryId).not.toBe("");
-  expect(record(found.raw).stopReason).toBe(stopReason);
-  return found;
+  const row = items.find(
+    (item) => item.role === "assistant" && item.text === value,
+  );
+  expect(row).toMatchObject({
+    entryId: expect.any(String),
+    raw: {
+      role: "assistant",
+      provider: PROVIDER,
+      model: MODEL,
+      api: API,
+      stopReason: reason,
+    },
+  });
+  expect(row?.entryId).not.toBe("");
+  return record(row);
+}
+function requestMessages(
+  host: ScriptedHost,
+  id: string,
+  index = 0,
+): TranscriptContext["messages"] {
+  return host.requests(id)[index]!.messages;
 }
 
-// Additional real-SDK foundation coverage; existing mocked application tests remain enabled.
-// Each case uses the normal CLI, owned kernel listener and authenticated public API.
-describe("normal CLI public scripted-provider HTTP foundation", () => {
-  it("startup contract: owned kernel listener and authenticated normal CLI", async () => {
-    await withScriptedHost(async (app) => {
-      expect(app.pid).toBeGreaterThan(0);
-      const listener = new URL(app.origin);
-      const origin = new URL(app.origin);
-      expect(origin.hostname).toBe("127.0.0.1");
-      expect(Number(origin.port)).toBeGreaterThan(0);
-      const state = await app.get("/api/state");
-      expect(state.ok).toBe(true);
-      expect(app.owned.has(String(state.sessionId))).toBe(true);
-      expect(app.control.loadedSessions().map((item) => item.sessionId)).toContain(
-        String(state.sessionId),
+describe("normal CLI real SDK HTTP foundations", () => {
+  it("starts an isolated real SDK session and applies only the configured builtin exclusions", async () => {
+    await withScriptedServer(async (host) => {
+      expect(host.pid).toBeGreaterThan(0);
+      expect(new URL(host.origin).port).not.toBe("0");
+      const state = await host.get("/api/state");
+      const id = String(state.sessionId);
+      expect(host.log("session_start", id)).toHaveLength(1);
+      expect(host.requests()).toEqual([]);
+      expect(state.model).toMatchObject({ provider: PROVIDER, id: MODEL });
+      const context = await host.get(`/api/session/context?sessionId=${id}`);
+      const paths = rows(record(context.resources).extensions).map(
+        (row) => row.path,
       );
-      expect(app.control.attempts()).toEqual([]);
-      // Observe the real SDK resource catalog, not just the authored settings list.
-      const context = await app.get(`/api/session/context?sessionId=${state.sessionId}`);
-      const extensionPaths = rows(record(context.resources).extensions).map((item) => item.path);
-      expect(extensionPaths).toContain(app.extensionPath);
+      expect(paths).toContain(host.extensionPath);
       for (const excluded of fixtureDisabledBuiltinExtensions)
-        expect(extensionPaths).not.toContain(excluded.slice(1));
-      const configured = rows(record(context.tools).configured).map((item) => item.name);
+        expect(paths).not.toContain(excluded.slice(1));
+      const configured = rows(record(context.tools).configured).map(
+        (row) => row.name,
+      );
       expect(configured).toEqual(
-        expect.arrayContaining(["read", "edit", "fixture_echo", "fixture_fail"]),
+        expect.arrayContaining([
+          "read",
+          "edit",
+          "fixture_echo",
+          "fixture_fail",
+        ]),
       );
       expect(configured).not.toContain("codemode");
       expect(configured).not.toContain("tool_search");
-      const commands = await app.get(`/api/commands?sessionId=${state.sessionId}`);
-      expect(rows(commands.commands).map((item) => item.name)).not.toContain("mcp");
-    });
-  }, 60_000);
-
-  it("plain: actual session/model/name admission and finalized entry-attributed SDK assistant", async () => {
-    await withScriptedHost(async (app) => {
-      const binding = await app.create("plain");
-      const admitted = await app.prompt(binding);
-      expect(admitted.ok).toBe(true);
-      expect(admitted.admission).toBe("confirmed");
-      await app.control.waitMarker(binding.sessionId, 1, "done");
-      const idle = await app.idle(binding.sessionId);
-      expect(idle.sessionId).toBe(binding.sessionId);
-      expect(idle.isStreaming).toBe(false);
-      const items = await messages(app, binding.sessionId);
       expect(
-        items.filter((message) => message.role === "user").map((message) => message.text),
-      ).toEqual([plans.plain.input]);
-      const assistant = finalizedAssistant(items, plans.plain.final);
-      expect(assistant.entryId).not.toBe(binding.sessionId);
-      expect(record(idle.stats).cost).toBe(0);
-      exactAttempts(app, binding.sessionId, ["done"]);
+        rows((await host.get(`/api/commands?sessionId=${id}`)).commands).map(
+          (row) => row.name,
+        ),
+      ).not.toContain("mcp");
     });
-  }, 60_000);
-
-  it("gated stream: real mapped WS prefix precedes explicit Unicode/Markdown tail release", async () => {
-    await withScriptedHost(async (app) => {
-      const binding = await app.create("stream");
-      const wire = await app.observePrefix(binding);
-      await app.prompt(binding);
-      await app.control.waitMarker(binding.sessionId, 1, "prefix");
-      expect(await wire.prefix()).toEqual({
-        sessionId: binding.sessionId,
-        text: "Prefix — ",
-        deltas: 1,
-        cumulativePartial: false,
+  }, 60000);
+  it("finalizes an entry-attributed assistant from an actual model request", async () => {
+    await withScriptedServer(async (host) => {
+      const id = await host.create(script([text()]));
+      expect(await host.prompt(id, "hello fixture")).toMatchObject({
+        ok: true,
+        admission: "confirmed",
       });
-      expect((await app.state(binding.sessionId)).isStreaming).toBe(true);
-      expect(app.control.has(binding.sessionId, 1, "done")).toBe(false);
-      app.control.release(binding.sessionId, 1, "model");
-      await app.control.waitMarker(binding.sessionId, 1, "done");
-      await app.idle(binding.sessionId);
-      finalizedAssistant(await messages(app, binding.sessionId), plans.stream.final);
-      exactAttempts(app, binding.sessionId, ["done"]);
+      const idle = await host.idle(id);
+      expect(idle).toMatchObject({ sessionId: id, isStreaming: false });
+      expect(record(idle.stats).cost).toBe(0);
+      const history = await messages(host, id);
+      expect(
+        history.filter((row) => row.role === "user").map((row) => row.text),
+      ).toEqual(["hello fixture"]);
+      expect(assistant(history, "Mock response.").entryId).not.toBe(id);
+      expect(host.requests(id)).toHaveLength(1);
+      expect(
+        requestMessages(host, id).filter((row) => row.role === "user"),
+      ).toMatchObject([{ content: [{ type: "text", text: "hello fixture" }] }]);
+      expect(host.log("response", id)).toMatchObject([{ stopReason: "stop" }]);
     });
-  }, 60_000);
-
-  it("tool roundtrip: real SDK keyed start/update/end, held pure execution and correlated followup", async () => {
-    await withScriptedHost(async (app) => {
-      const binding = await app.create("tool");
-      const id = binding.sessionId;
-      await app.prompt(binding);
-      await app.control.waitMarker(id, 1, "sdk-tool-start");
-      await app.control.waitMarker(id, 1, "sdk-tool-update");
-      await app.control.waitMarker(id, 1, "tool-partial");
-      expect((await app.state(id)).isStreaming).toBe(true);
-      expect(app.control.has(id, 1, "tool-final")).toBe(false);
-      expect(app.control.has(id, 2, "request")).toBe(false);
-      app.control.release(id, 1, "tool");
-      await app.control.waitMarker(id, 1, "sdk-tool-end");
-      await app.control.waitMarker(id, 2, "tool-result");
-      await app.control.waitMarker(id, 2, "done");
-      await app.idle(id);
-      const items = await messages(app, id);
-      const result = items.find((message) => message.role === "toolResult");
+  }, 60000);
+  it("maps genuine WS prefix deltas before the explicitly released Unicode/Markdown tail", async () => {
+    await withScriptedServer(async (host) => {
+      const id = await host.create(
+        script([
+          text("Prefix — "),
+          gate("tail"),
+          { type: "text", chunks: ["**雪", "🙂**\n", "Tail complete."] },
+        ]),
+      );
+      const wire = await host.wire(id);
+      await host.prompt(id, "hello fixture");
+      await host.wait("hold", id);
+      await expectPrefix(wire, id);
+      expect((await host.state(id)).isStreaming).toBe(true);
+      expect(host.log("response", id)).toEqual([]);
+      host.release("tail");
+      await host.idle(id);
+      assistant(await messages(host, id), "Prefix — **雪🙂**\nTail complete.");
+    });
+  }, 60000);
+  it("runs a keyed SDK tool start/update/end and forwards the real result to the next request", async () => {
+    await withScriptedServer(async (host) => {
+      const id = await host.create({
+        ...script(
+          [tool("fixture_echo", { value: "synthetic" }, "echo-call")],
+          [text("Tool roundtrip verified.")],
+        ),
+        echoGate: "echo",
+      });
+      await host.prompt(id, "hello fixture");
+      await host.wait("hold", id);
+      expect(host.log("tool_execution_start", id)).toMatchObject([
+        { toolCallId: "echo-call", toolName: "fixture_echo" },
+      ]);
+      expect(host.log("tool_execution_update", id)).toHaveLength(1);
+      expect(host.log("tool_execution_end", id)).toEqual([]);
+      expect(host.requests(id)).toHaveLength(1);
+      expect((await host.state(id)).isStreaming).toBe(true);
+      host.release("echo");
+      await host.idle(id);
+      expect(host.log("tool_execution_end", id)).toMatchObject([
+        { toolCallId: "echo-call", isError: false },
+      ]);
+      expect(
+        requestMessages(host, id, 1).filter((row) => row.role === "toolResult"),
+      ).toMatchObject([
+        {
+          toolCallId: "echo-call",
+          toolName: "fixture_echo",
+          isError: false,
+          content: [{ type: "text", text: "Echo: synthetic" }],
+        },
+      ]);
+      const history = await messages(host, id);
+      const result = history.find((row) => row.role === "toolResult");
       expect(result).toMatchObject({
-        toolCallId: `fixture-${id}`,
+        toolCallId: "echo-call",
         toolName: "fixture_echo",
         text: "Echo: synthetic",
         isError: false,
+        entryId: expect.any(String),
       });
-      expect(typeof result?.entryId).toBe("string");
-      expect(result?.entryId).not.toBe("");
-      expect(result?.entryId).not.toBe(id);
-      expect(result?.entryId).not.toBe(result?.toolCallId);
-      finalizedAssistant(items, plans.tool.final);
-      exactAttempts(app, id, ["done", "done"]);
+      for (const other of ["", id, result?.toolCallId])
+        expect(result?.entryId).not.toBe(other);
+      assistant(history, "Tool roundtrip verified.");
+      expect(host.requests(id)).toHaveLength(2);
     });
-  }, 60_000);
-
-  it("tool error: safe throw becomes actual SDK isError result consumed by request two", async () => {
-    await withScriptedHost(async (app) => {
-      const binding = await app.create("toolError");
-      const id = binding.sessionId;
-      await app.prompt(binding);
-      await app.control.waitMarker(id, 1, "sdk-tool-end");
-      await app.control.waitMarker(id, 2, "tool-result");
-      await app.control.waitMarker(id, 2, "done");
-      await app.idle(id);
-      const items = await messages(app, id);
-      expect(items.find((message) => message.role === "toolResult")).toMatchObject({
-        toolCallId: `fixture-${id}`,
+  }, 60000);
+  it("forwards a real SDK isError tool result rather than inventing successful output", async () => {
+    await withScriptedServer(async (host) => {
+      const id = await host.create(
+        script(
+          [tool("fixture_fail", { value: "synthetic" }, "failed-call")],
+          [text("Tool error observed.")],
+        ),
+      );
+      await host.prompt(id, "hello fixture");
+      await host.idle(id);
+      expect(host.log("tool_execution_end", id)).toMatchObject([
+        { toolCallId: "failed-call", isError: true },
+      ]);
+      expect(
+        requestMessages(host, id, 1).filter((row) => row.role === "toolResult"),
+      ).toMatchObject([
+        {
+          toolCallId: "failed-call",
+          toolName: "fixture_fail",
+          isError: true,
+          content: [{ type: "text", text: "fixture tool failure" }],
+        },
+      ]);
+      const history = await messages(host, id);
+      expect(history.find((row) => row.role === "toolResult")).toMatchObject({
+        toolCallId: "failed-call",
         toolName: "fixture_fail",
         text: "fixture tool failure",
         isError: true,
       });
-      finalizedAssistant(items, plans.toolError.final);
-      exactAttempts(app, id, ["done", "done"]);
+      assistant(history, "Tool error observed.");
+      expect(host.requests(id)).toHaveLength(2);
     });
-  }, 60_000);
-
-  it("provider error: terminal failure is not success or pending and does not retry", async () => {
-    await withScriptedHost(async (app) => {
-      const binding = await app.create("providerError");
-      await app.prompt(binding);
-      await app.control.waitMarker(binding.sessionId, 1, "error");
-      await app.idle(binding.sessionId);
-      const assistants = (await messages(app, binding.sessionId)).filter(
-        (message) => message.role === "assistant",
+  }, 60000);
+  it("keeps provider failure terminal without success, pending work or model retries", async () => {
+    await withScriptedServer(async (host) => {
+      const id = await host.create(
+        script([{ type: "error", message: "fixture provider failure" }]),
       );
-      expect(assistants).toHaveLength(1);
-      const assistant = assistants[0];
-      expect(assistant?.isError).toBe(true);
-      expect(record(assistant?.raw).stopReason).toBe("error");
-      expect(record(assistant?.raw).errorMessage).toBe("fixture provider failure");
-      expect(app.control.has(binding.sessionId, 2, "request")).toBe(false);
-      exactAttempts(app, binding.sessionId, ["error"]);
-    });
-  }, 60_000);
-
-  it("Stop via normal abort waitFor idle: real signal, retained prefix, no tail, numeric drain", async () => {
-    await withScriptedHost(async (app) => {
-      const binding = await app.create("abort");
-      const wire = await app.observePrefix(binding);
-      await app.prompt(binding);
-      await app.control.waitMarker(binding.sessionId, 1, "prefix");
-      expect(await wire.prefix()).toEqual({
-        sessionId: binding.sessionId,
-        text: "Prefix — ",
-        deltas: 1,
-        cumulativePartial: false,
-      });
-      const stopped = await app.abort(binding.sessionId);
-      expect(stopped).toMatchObject({ ok: true, idle: true, pendingMessageCount: 0 });
-      await app.control.waitMarker(binding.sessionId, 1, "aborted");
-      expect((await app.state(binding.sessionId)).isStreaming).toBe(false);
-      const items = await messages(app, binding.sessionId);
-      const assistant = items.find(
-        (message) => message.role === "assistant" && record(message.raw).stopReason === "aborted",
-      );
-      expect(assistant).toMatchObject({ text: "fixture aborted", isError: true });
-      expect(typeof assistant?.entryId).toBe("string");
-      expect(assistant?.entryId).not.toBe("");
-      const raw = record(assistant?.raw);
-      expect(raw.stopReason).toBe("aborted");
-      expect(raw.errorMessage).toBe("fixture aborted");
-      expect(raw.content).toEqual([{ type: "text", text: "Prefix — " }]);
-      for (const item of items)
-        if (item.role === "assistant")
-          expect(
-            rows(record(item.raw).content).some(
-              (block) => typeof block.text === "string" && block.text.includes("Tail complete"),
-            ),
-          ).toBe(false);
-      exactAttempts(app, binding.sessionId, ["aborted"]);
-      expect(app.control.has(binding.sessionId, 1, "done")).toBe(false);
-      // This additional numeric SDK receipt owns NONE of the old exact-null HTTP/domain oracles.
-    });
-  }, 60_000);
-
-  it("two turns: request two inspects real retained user and assistant context for this actual session", async () => {
-    await withScriptedHost(async (app) => {
-      const binding = await app.create("twoTurn");
-      await app.prompt(binding);
-      await app.control.waitMarker(binding.sessionId, 1, "done");
-      await app.idle(binding.sessionId);
-      finalizedAssistant(await messages(app, binding.sessionId), plans.twoTurn.final);
-      await app.prompt(binding, true);
-      await app.control.waitMarker(binding.sessionId, 2, "context");
-      await app.control.waitMarker(binding.sessionId, 2, "done");
-      await app.idle(binding.sessionId);
-      const items = await messages(app, binding.sessionId);
+      await host.prompt(id, "hello fixture");
+      const state = await host.idle(id);
+      expect(host.requests(id)).toHaveLength(1);
+      expect(host.log("response", id)).toMatchObject([{ stopReason: "error" }]);
       expect(
-        items.filter((message) => message.role === "user").map((message) => message.text),
-      ).toEqual([plans.twoTurn.input, "fixture:second"]);
-      finalizedAssistant(items, "Second retained context verified.");
-      exactAttempts(app, binding.sessionId, ["done", "done"]);
-      expect((await app.state(binding.sessionId)).sessionId).toBe(binding.sessionId);
+        (await messages(host, id)).filter((row) => row.role === "assistant"),
+      ).toMatchObject([
+        {
+          isError: true,
+          raw: {
+            stopReason: "error",
+            errorMessage: "fixture provider failure",
+          },
+        },
+      ]);
+      expect(state).toMatchObject({ isStreaming: false, isRetrying: false });
     });
-  }, 60_000);
+  }, 60000);
+  it("forwards real abort, retains the prefix and omits the unreleased tail", async () => {
+    await withScriptedServer(async (host) => {
+      const id = await host.create(
+        script([text("Prefix — "), gate("stop"), text("forbidden tail")]),
+      );
+      const wire = await host.wire(id);
+      await host.prompt(id, "hello fixture");
+      await host.wait("hold", id);
+      await expectPrefix(wire, id);
+      expect(await host.abort(id)).toMatchObject({
+        idle: true,
+        pendingMessageCount: 0,
+      });
+      await host.idle(id);
+      expect(host.requests(id)).toMatchObject([{ nativeSignal: true }]);
+      expect(host.log("response", id)).toMatchObject([
+        { stopReason: "aborted", signalAborted: true },
+      ]);
+      expect(
+        (await messages(host, id)).filter((row) => row.role === "assistant"),
+      ).toMatchObject([
+        {
+          entryId: expect.any(String),
+          text: "fixture aborted",
+          isError: true,
+          raw: {
+            stopReason: "aborted",
+            errorMessage: "fixture aborted",
+            content: [{ type: "text", text: "Prefix — " }],
+          },
+        },
+      ]);
+      expect(JSON.stringify(await host.messages(id))).not.toContain(
+        "forbidden tail",
+      );
+      expect(host.requests(id)).toHaveLength(1);
+    });
+  }, 60000);
+  it("retains actual user and assistant context on the second turn of the same SDK session", async () => {
+    await withScriptedServer(async (host) => {
+      const id = await host.create(
+        script([text()], [text("Second retained context verified.")]),
+      );
+      await host.prompt(id, "hello fixture");
+      await host.idle(id);
+      await host.prompt(id, "fixture:second");
+      await host.idle(id);
+      expect(
+        requestMessages(host, id, 1).filter((row) => row.role !== "system"),
+      ).toMatchObject([
+        { role: "user", content: [{ type: "text", text: "hello fixture" }] },
+        {
+          role: "assistant",
+          provider: PROVIDER,
+          model: MODEL,
+          stopReason: "stop",
+          content: [{ type: "text", text: "Mock response." }],
+        },
+        { role: "user", content: [{ type: "text", text: "fixture:second" }] },
+      ]);
+      assistant(await messages(host, id), "Second retained context verified.");
+      expect(host.requests(id)).toHaveLength(2);
+      expect((await host.state(id)).sessionId).toBe(id);
+    });
+  }, 60000);
 });

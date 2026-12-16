@@ -5,6 +5,7 @@
     "incremental": false
   },
   "include": [
+    "fixtures/scripted-provider.ts",
     "scripted-*.test.ts",
     "session-scripted-provider-*.test.ts",
     "session-sdk-*.test.ts",

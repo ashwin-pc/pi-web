@@ -26,16 +26,24 @@ explicitly exercised SDK operation.
 
 ## Fixture design
 
-`scripted-model-provider.ts` registers the provider and two pure tools through the
-public SDK. Separate modules implement input/context checks, stream writing and
-scenario responses. The SDK—not the fixture—owns the agent loop, native tools,
-messages, history, queues and session operations.
+`scripted-provider.ts` registers a local provider and two tools through the public
+SDK. It executes declarative steps: text, thinking, tool calls, errors, delays and
+named hold/release gates. Scripts are selected by actual session ID or first input;
+a default script can answer the SDK's own summarization requests. Example scripts
+are data, not provider branches. There are no scenario codecs, nonce/name admission
+rules, role registries or session-count bounds.
 
-`ScriptedProviderHostApp` composes small process, session, browser and scenario
-helpers. Each run creates a temporary home, agent directory, workspace and web home.
-The test and provider coordinate through ordinary atomic JSON journal entries for
-request observations and explicit gates. There is no executable attestation,
-external process observer, file-descriptor census or diagnostic publication protocol.
+An append-only JSONL log records actual model requests (messages, tools, model and
+native signal), responses and SDK lifecycle events. Behavioral assertions live in
+the specs or focused assertion helpers, rather than provider-side refusals. The
+SDK—not the fixture—owns the agent loop, native tools, messages, history, queues,
+compaction and branch-summary retries. A configured input hook invokes the public
+`ctx.compact()` operation; it does not manufacture its result.
+
+`ScriptedHost` handles normal CLI startup, public HTTP/WebSocket access, scripts,
+gate releases and cleanup. Each run creates a temporary home, agent directory,
+workspace and web home. There is no executable attestation, external process
+observer, file-descriptor census or diagnostic publication protocol.
 
 The server currently logs the **configured** port: `PORT=0` prints port zero, and no
 existing interface publishes the allocated address. Like the supervisor tests, this
@@ -44,8 +52,8 @@ only an observed `EADDRINUSE` collision, within the same startup budget. Readine
 joins the HTTP session ID to the provider's actual SDK startup observation; it does
 not infer ownership from a log line or a default session list.
 
-Teardown closes browser clients, aborts owned SDK sessions through the API, closes
-WebSockets, then signals and waits for the spawned process group. TERM escalates to
+Teardown closes browser clients and WebSockets, aborts owned SDK sessions through
+the API, then signals and waits for the spawned process group. TERM escalates to
 KILL if needed, and temporary files are removed. Cancellation assertions run before
 this cleanup: killing a test server is not evidence that SDK abort worked. Ordinary
 work/lifecycle budgets remain 35/55 seconds.
@@ -58,7 +66,7 @@ lsof. CI exercises macOS and Linux; Windows SDK execution is not claimed.
 The isolated agent settings use Pi's supported exact resource exclusions:
 
 ```json
-{"extensions": ["/absolute/path/to/scripted-model-provider.ts", "-builtin:codemode", "-builtin:tool-search", "-builtin:mcp"]}
+{"extensions": ["/absolute/path/to/scripted-provider.ts", "-builtin:codemode", "-builtin:tool-search", "-builtin:mcp"]}
 ```
 
 Pi 1.10 documents `-builtin:<name>` in Settings → Resources and the public
