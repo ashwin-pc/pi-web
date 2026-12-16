@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Page, Request } from "@playwright/test";
 import { openScriptedPage, pageSettings } from "./helpers/scriptedPage.js";
 import { text, PROVIDER, MODEL } from "../fixtures/scriptedModel.js";
 import { expect, test } from "./helpers/scriptedProviderTest.js";
@@ -103,7 +103,7 @@ test.afterEach(async ({ sdkApp: app, page }) => {
 test("keeps working tabs pinned while an empty latest tab is reused until explicitly unpinned", async ({
   sdkApp: app,
   page,
-}) => {
+}, info) => {
   const script = { name: "Default root", turns: [[text()]] };
   app.inputs({
     "A is now work in progress": { name: "Working A", turns: [[text()]] },
@@ -142,10 +142,77 @@ test("keeps working tabs pinned while an empty latest tab is reused until explic
   await page.waitForTimeout(150);
   expect(newPosts).toBe(0);
 
-  await page
-    .locator(`.sessionBarTab[data-session-id="${b}"] .sessionBarTabAction`)
-    .click();
-  await expectPinned(page, b, false);
+  const unpin = page
+    .locator(`.sessionBarTab[data-session-id="${b}"]`)
+    .getByRole("button", { name: /^Unpin tab:/ });
+  await expect(unpin).toHaveAttribute("title", "Unpin tab");
+  const writes: unknown[] = [];
+  const observeWrite = (request: Request) => {
+    if (
+      new URL(request.url()).pathname === "/api/session-ui-state" &&
+      request.method() === "PATCH"
+    )
+      writes.push(request.postDataJSON());
+  };
+  page.on("request", observeWrite);
+  const committed = page.waitForResponse(
+    (response) => {
+      if (
+        new URL(response.url()).pathname !== "/api/session-ui-state" ||
+        response.request().method() !== "PATCH" ||
+        !response.ok()
+      )
+        return false;
+      const body = response.request().postDataJSON();
+      return (
+        Array.isArray(body.lanes) &&
+        !body.lanes.some(
+          (entry: { sessionId: string }) => entry.sessionId === b,
+        )
+      );
+    },
+    { timeout: 5000 },
+  );
+  void committed.catch(() => undefined);
+  try {
+    await unpin.click();
+    // Keep the original five-second UI oracle immediately after the click;
+    // the causative write is checked in parallel, not used to delay that clock.
+    await Promise.all([
+      expectPinned(page, b, false),
+      committed.then(async (response) => {
+        const value = await response.json();
+        expect(
+          value.sessionUiState.lanes.some(
+            (entry: { sessionId: string }) => entry.sessionId === b,
+          ),
+        ).toBe(false);
+      }),
+    ]);
+  } catch (error) {
+    try {
+      const response = await page.request.get(
+        `${app.origin}/api/session-ui-state`,
+        { headers: app.headers, timeout: 2000 },
+      );
+      await info.attach("unpin-ui-state.json", {
+        contentType: "application/json",
+        body: Buffer.from(
+          JSON.stringify({
+            sessionId: b,
+            writes,
+            status: response.status(),
+            server: await response.json(),
+          }),
+        ),
+      });
+    } catch (diagnostic) {
+      console.error("Unpin diagnostic read failed", diagnostic);
+    }
+    throw error;
+  } finally {
+    page.off("request", observeWrite);
+  }
   await page.locator("#prompt").fill("B is deliberately unpinned work");
   await page.locator("#primaryButton").click();
   await expect(page.locator(".message.user")).toContainText(
