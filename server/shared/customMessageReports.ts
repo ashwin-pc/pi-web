@@ -2,6 +2,7 @@ import { sessionRefsFromDetails, type SessionRef } from "./sessionRefs.js";
 export type CustomMessageReportInput = { text?: string; customType?: string; details?: unknown; isError?: boolean; raw?: unknown };
 export type CustomMessageReportTone = "neutral" | "accent" | "warning" | "danger";
 export type CustomMessageReportData = { text: string; customType: string; label: string; badge?: string; layout?: "brief"; technical?: string; preview: string; tone: CustomMessageReportTone; refs: SessionRef[]; error: boolean };
+export const CUSTOM_MESSAGE_TECHNICAL_TEXT_LIMIT = 100_000;
 const tones = new Set<CustomMessageReportTone>(["neutral", "accent", "warning", "danger"]);
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 function cleanText(value: unknown, max: number): string | undefined {
@@ -35,14 +36,14 @@ export function customMessageReportData(message: CustomMessageReportInput): Cust
   const tone = typeof requestedTone === "string" && tones.has(requestedTone as CustomMessageReportTone) ? requestedTone as CustomMessageReportTone : "neutral";
   const badge = cleanText(presentation?.badge, 32);
   const brief = presentation?.layout === "brief";
-  const technical = brief && text !== originalText ? originalText.slice(0, 100_000) + (originalText.length > 100_000 ? "\n[Technical text truncated]" : "") : undefined;
+  const technical = brief && text !== originalText ? originalText.slice(0, CUSTOM_MESSAGE_TECHNICAL_TEXT_LIMIT) + (originalText.length > CUSTOM_MESSAGE_TECHNICAL_TEXT_LIMIT ? "\n[Technical text truncated]" : "") : undefined;
   return { text, customType, label, ...(badge ? { badge } : {}), ...(brief ? { layout: "brief" as const } : {}), ...(technical ? { technical } : {}), preview, tone, refs, error: Boolean(message.isError || raw.isError || tone === "danger" || refs.some(ref => ref.status === "error")) };
 }
 
 /** Only an explicit server-bound annotation opts a user DTO into report UI.
  * Text prefixes and arbitrary raw SDK properties never authorize this view. */
 export function promptMessageReportData(message: { role?: unknown; text?: string; presentation?: unknown }): CustomMessageReportData | undefined {
-  if (message.role !== "user" || !isRecord(message.presentation)) return;
+  if (message.role !== "user" || !isRecord(message.presentation) || typeof message.text !== "string" || message.text.length > CUSTOM_MESSAGE_TECHNICAL_TEXT_LIMIT) return;
   const presentation = message.presentation;
   if (presentation.layout !== "brief" || typeof presentation.sourceSessionId !== "string" ||
     typeof presentation.label !== "string" || !presentation.label.trim() || presentation.label.length > 80 ||

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { MessageDto } from "./dto.js";
+import { CUSTOM_MESSAGE_TECHNICAL_TEXT_LIMIT } from "../shared/customMessageReports.js";
 
 export interface PromptPresentationInput { label: string; body: string }
 export type TrustedPromptPresentation = PromptPresentationInput & { sourceSessionId: string };
@@ -56,7 +57,7 @@ export function decoratePromptMessages(messages: MessageDto[], sessionId: string
     if (message.role !== "user") return message;
     const record = byId.get(message.entryId || "");
     const text = userText(message.raw);
-    if (!record || text === undefined || record.excerptEnd > text.length || promptHash(text) !== record.promptHash) return message;
+    if (!record || text === undefined || text.length > CUSTOM_MESSAGE_TECHNICAL_TEXT_LIMIT || record.excerptEnd > text.length || promptHash(text) !== record.promptHash) return message;
     return { ...message, presentation: view(text, record) };
   });
 }
@@ -80,6 +81,7 @@ export class PromptPresentationOperation {
     if (object(message)?.role !== "user") return;
     const pending = this.pending;
     this.clear();
-    return pending && userText(message) === pending.text ? pending.prepared : undefined;
+    // Rendering support is separate from validation: long valid prompts still run.
+    return pending && pending.text.length <= CUSTOM_MESSAGE_TECHNICAL_TEXT_LIMIT && userText(message) === pending.text ? pending.prepared : undefined;
   }
 }

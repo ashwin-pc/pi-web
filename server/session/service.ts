@@ -1146,8 +1146,7 @@ export class LocalSessionService implements SessionService {
           const record = { ...presentation.descriptor, sessionId, entryId: ref.entryId };
           void Promise.resolve().then(() => this.deps.promptPresentations?.save(record)).catch(() => undefined);
         }
-        const message = ref;
-        if (message) this.emit({ type: "committed", sessionId, sessionFile: value.sessionFile, message });
+        if (ref) this.emit({ type: "committed", sessionId, sessionFile: value.sessionFile, message: ref });
       });
     }
     if (raw?.type === "session_info_changed") {

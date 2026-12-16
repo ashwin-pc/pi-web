@@ -34,13 +34,20 @@ describe("explicit prompt presentation", () => {
     expect(promptMessageReportData({ ...user, presentation })).toBeUndefined();
   });
 
-  it("bounds technical display and excludes it from public preview serialization", () => {
-    const message = { ...user, text: "x".repeat(100_001), presentation: annotation };
+  it("keeps all technical text at the limit and excludes it from public preview serialization", () => {
+    const message = { ...user, text: "x".repeat(100_000 - original.length) + original, presentation: annotation };
     const report = promptMessageReportData(message)!;
-    expect(report.technical).toHaveLength(100_000 + "\n[Technical text truncated]".length);
+    expect(report.technical).toBe(message.text);
     const view = publicPresentation(messagePresentation(message as MessageDto), value => value);
     expect(view).toMatchObject({ kind: "custom", report: { layout: "brief", text: annotation.body } });
     expect(JSON.stringify(view)).not.toContain("technical");
     expect(JSON.stringify(view)).not.toContain("Worker bootstrap");
+  });
+
+  it("keeps oversized prompts in the ordinary full-text view", () => {
+    const text = original + "x".repeat(100_001 - original.length);
+    const message = { ...user, text, raw: { role: "user", content: text }, presentation: annotation };
+    expect(promptMessageReportData(message)).toBeUndefined();
+    expect(messagePresentation(message)).toMatchObject({ kind: "prose", role: "user", text });
   });
 });

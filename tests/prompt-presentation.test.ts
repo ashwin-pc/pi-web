@@ -65,6 +65,35 @@ describe("faithful host-only prompt presentation", () => {
     expect(preparePromptPresentation(text, trusted)?.presentation).toEqual(expected);
   });
 
+  it.each([100_000, 100_001])("only decorates fully inspectable prompts live and in history (length=%s)", length => {
+    const prompt = "task" + "x".repeat(length - 4);
+    const prepared = preparePromptPresentation(prompt, { label: "Task", body: "task", sourceSessionId: "parent-session" })!;
+    // A valid excerpt must not turn the display limit into a dispatch rejection.
+    expect(prepared).toBeDefined();
+    const message = { role: "user", content: [{ type: "text", text: prompt }] };
+    const guard = new PromptPresentationOperation();
+    guard.begin(prompt, prepared, false);
+    expect(guard.take(message)).toEqual(length === 100_000 ? prepared : undefined);
+    const dto = { ...simplifyMessage(message)!, entryId: "entry" };
+    const record = { ...prepared.descriptor, sessionId: "session", entryId: "entry" };
+    const [decorated] = decoratePromptMessages([dto], "session", [record]);
+    expect(decorated.presentation).toEqual(length === 100_000 ? prepared.presentation : undefined);
+    expect(decorated.text).toBe(prompt);
+  });
+
+  it("dispatches oversized prompts unchanged without hiding their tail in a brief", async () => {
+    const { session, service, events, save } = await fixture();
+    const prompt = trusted.body + "\n" + "x".repeat(100_000) + "\nTAIL STILL PRESENT";
+    const receipt = await service.prompt(session.sessionId, { message: prompt, mode: "steer", attachments: [], waitFor: "admission", presentation: trusted });
+    expect(receipt.admission).toBe("confirmed");
+    await session.waitForIdle();
+    expect(events.some(event => event.type === "agent" && event.event.type === "message_end" && event.event.presentation)).toBe(false);
+    expect(save).not.toHaveBeenCalled();
+    const user = (await service.messages(session.sessionId)).find(message => message.role === "user")!;
+    expect(user.text).toBe(prompt);
+    expect(user).not.toHaveProperty("presentation");
+  });
+
   it("decorates the original live event immediately; persists actual entry metadata outside SDK history", async () => {
     const { session, service, requests, events, store, file } = await fixture();
     expect((await service.prompt(session.sessionId, { message: text, mode: "steer", attachments: [], waitFor: "admission", presentation: trusted })).admission).toBe("confirmed");

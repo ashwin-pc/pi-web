@@ -158,7 +158,10 @@ serialization**. An unrelated excerpt, caller-supplied preview, ID or source fie
 is rejected with **400 before SDK dispatch**. The server derives the preview by
 collapsing whitespace in that excerpt and taking at most 320 characters. Callers
 should omit this optional field when its bounds would reject an otherwise valid
-prompt.
+prompt. If the complete serialized prompt exceeds the 100,000-character Technical
+details limit, it is dispatched normally but keeps ordinary rendering, even when
+its excerpt is short. History applies the same fallback to older records, so a
+brief never hides the tail of a long model-facing prompt.
 
 The SDK receives the original user prompt, roles and content unchanged. Admission,
 queuing, dispatch markers, raw/reference/copy text and model context are unchanged.
