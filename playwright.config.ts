@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
@@ -9,6 +9,7 @@ const authOnly = process.env.PI_WEB_E2E_AUTH === "1";
 const trustedUser = "owner@example.test";
 const runtimeDir = mkdtempSync(join(tmpdir(), "pi-web-playwright-"));
 const settingsFile = (serverPort: number) => join(runtimeDir, `settings-${serverPort}.json`);
+writeFileSync(settingsFile(port), JSON.stringify({ composer: { catchUpAfterHours: 0 } }));
 const sessionUiStateFile = (serverPort: number) => join(runtimeDir, `session-ui-state-${serverPort}.json`);
 
 export default defineConfig({

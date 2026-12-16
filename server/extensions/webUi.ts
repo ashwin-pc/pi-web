@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { artifactFilterCanMatch, artifactKinds, artifactMatches, normalizeArtifactFilter } from "../shared/artifactMatching.js";
 import type { ExtensionUIDialogOptions, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
-import type { PiWebArtifactDeriveOptions, PiWebArtifactAction, PiWebArtifactPreview, PiWebContribution, PiWebFabAction, PiWebFooter, PiWebGitTab, PiWebHeaderAction, PiWebPanel, PiWebRegisterSettingsResult, PiWebSettingsRegistration, PiWebStoredSettings, PiWebUi } from "../../src/extensions.js";
+import type { PiWebContributionEvent, PiWebContributionView, PiWebArtifactDeriveOptions, PiWebArtifactAction, PiWebArtifactPreview, PiWebContribution, PiWebFabAction, PiWebFooter, PiWebGitTab, PiWebHeaderAction, PiWebPanel, PiWebRegisterSettingsResult, PiWebSettingsRegistration, PiWebStoredSettings, PiWebUi } from "../../src/extensions.js";
 import type { createSettingsStore } from "../settings.js";
 import type { AudioCapturePolicy, ValidatedAudioCapture } from "./captureStore.js";
 import { MAX_CAPTURE_BYTES, MAX_CAPTURE_SECONDS } from "./captureStore.js";
@@ -70,6 +70,7 @@ type WebContribution =
   | { version: 1; key: string; slot: "git-tab"; kind: "rendered"; source: PiWebGitTab }
   | { version: 1; key: string; slot: "panel"; kind: "rendered"; source: PiWebPanel }
   | { version: 1; key: string; slot: "system-info"; kind: "rendered"; source: PiWebPanel }
+  | { version: 1; key: string; slot: "composer-suggestion"; kind: "rendered"; source: { title: string; label?: string; render: (event?: PiWebContributionEvent) => PiWebContributionView | void | Promise<PiWebContributionView | void> } }
   | { version: 1; key: string; slot: "fab"; kind: "static"; source: PiWebFabAction }
   | { version: 1; key: string; slot: "composer-input"; kind: "capture"; source: Extract<PiWebContribution, { slot: "composer-input" }>; policy: AudioCapturePolicy; registrationId: string };
 
@@ -484,6 +485,10 @@ const contributionPolicies = {
     allowedKinds: ["static"], viewFields: [], viewBudget: 0,
     descriptor: (entry: Extract<WebContribution, { slot: "fab" }>) => ({ opens: cleanContributionKey(entry.source.opens) }),
   },
+  "composer-suggestion": {
+    allowedKinds: ["rendered"], viewFields: ["suggestions"], viewBudget: 8_000,
+    descriptor: (_entry: Extract<WebContribution, { slot: "composer-suggestion" }>) => ({}),
+  },
   "composer-input": {
     allowedKinds: ["capture"], viewFields: [], effects: ["insert-composer-text"], viewBudget: 100_000,
     descriptor: (entry: Extract<WebContribution, { slot: "composer-input" }>) => ({ capture: { ...entry.policy, registrationId: entry.registrationId } }),
@@ -514,7 +519,7 @@ function webContributionEntries(value: any) {
       kind: entry.kind,
       ...(source && "title" in source ? { title: cleanHeaderActionText(source.title) || entry.key } : {}),
       ...(source && "label" in source ? { label: cleanHeaderActionText(source.label, 80) } : {}),
-      ...(source && "icon" in source ? { icon: cleanIcon(source.icon) } : {}),
+      ...(entry.slot !== "composer-suggestion" && source && "icon" in source ? { icon: cleanIcon(source.icon) } : {}),
       ...descriptor,
     }];
   });
@@ -564,6 +569,9 @@ function normalizedPublicContribution(key: string, spec: PiWebContribution): Web
   }
   if (spec.slot === "composer-input" && spec.kind === "capture" && typeof spec.invoke === "function") {
     return { version: 1, key, slot: "composer-input", kind: "capture", source: spec, policy: normalizeAudioCapturePolicy(spec.capture), registrationId: randomUUID() };
+  }
+  if (spec.slot === "composer-suggestion" && spec.kind === "rendered" && typeof spec.render === "function") {
+    return { version: 1, key, slot: "composer-suggestion", kind: "rendered", source: spec };
   }
   if ((spec.slot === "header-action" || spec.slot === "artifact-action" || spec.slot === "artifact-preview" || spec.slot === "git-tab" || spec.slot === "panel" || spec.slot === "system-info")
     && spec.kind === "rendered" && typeof spec.render === "function") {
@@ -1072,9 +1080,33 @@ async function bindWebExtensions(value: any) {
     return { title: cleanHeaderActionText(result?.title), html };
   }
 
+  async function invokeComposerSuggestions(value: any, keyValue: unknown) {
+    const key = cleanContributionKey(keyValue);
+    const contribution = key ? contributionState(value).get(contributionId("composer-suggestion", key)) : undefined;
+    if (contribution?.slot !== "composer-suggestion") throw new HttpError("Composer suggestion contribution not found", 404);
+    try {
+      const result = await contribution.source.render({ action: "suggest" });
+      const suggestions: Array<{ label: string; prompt: string }> = [];
+      if (Array.isArray(result?.suggestions)) {
+        for (const entry of result.suggestions) {
+          if (!entry || typeof entry.label !== "string" || typeof entry.prompt !== "string") continue;
+          const label = entry.label.replace(/\s+/g, " ").replace(/[\u0000-\u001F\u007F-\u009F]/g, "").trim().slice(0, 48);
+          const prompt = entry.prompt.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, "").trim().slice(0, 8_000);
+          if (label && prompt) suggestions.push({ label, prompt });
+          if (suggestions.length === 2) break;
+        }
+      }
+      return { suggestions };
+    } catch (error) {
+      console.warn(`pi-web: composer suggestion "${key}" failed:`, error);
+      return { suggestions: [] };
+    }
+  }
+
   async function invokeContribution(value: any, input: { slot?: unknown; key?: unknown; event?: unknown }, signal?: AbortSignal) {
     const slot = input.slot;
     const event = input.event && typeof input.event === "object" ? input.event as Record<string, unknown> : {};
+    if (slot === "composer-suggestion") return invokeComposerSuggestions(value, input.key);
     if (slot === "header-action") return invokeHeaderAction(value, input.key);
     if (slot === "artifact-action" || slot === "artifact-preview") {
       const context = event.context && typeof event.context === "object" ? event.context as Record<string, unknown> : {};

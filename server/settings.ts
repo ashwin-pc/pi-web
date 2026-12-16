@@ -76,6 +76,7 @@ export type PiWebSettings = {
   composer: {
     queueMode: "steer" | "followUp";
     expanded: boolean;
+    catchUpAfterHours: number;
   };
   defaults: {
     model?: PiWebModelSetting;
@@ -103,6 +104,7 @@ export type PiWebSettingsPatch = Partial<{
   composer: Partial<{
     queueMode: unknown;
     expanded: unknown;
+    catchUpAfterHours: unknown;
   }>;
   defaults: Partial<{
     model: unknown;
@@ -123,6 +125,7 @@ export const defaultPiWebSettings: PiWebSettings = {
   composer: {
     queueMode: "steer",
     expanded: false,
+    catchUpAfterHours: 4,
   },
   defaults: {},
 };
@@ -294,6 +297,12 @@ export function normalizeLoadingAnimation(value: unknown): LoadingAnimation | un
     : undefined;
 }
 
+export function normalizeCatchUpAfterHours(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 8760
+    ? Math.round(value)
+    : undefined;
+}
+
 function validIdentityName(value: unknown, max: number): string | undefined {
   if (typeof value !== "string") return undefined;
   const text = value.trim();
@@ -335,6 +344,7 @@ export function normalizeSettings(value: unknown): PiWebSettings {
     settings.composer.queueMode = composer.queueMode;
   }
   if (typeof composer?.expanded === "boolean") settings.composer.expanded = composer.expanded;
+  settings.composer.catchUpAfterHours = normalizeCatchUpAfterHours(composer?.catchUpAfterHours) ?? settings.composer.catchUpAfterHours;
 
   const defaults = isRecord(value.defaults) ? value.defaults : undefined;
   const model = normalizeModel(defaults?.model);
@@ -382,6 +392,7 @@ export function applySettingsPatch(current: PiWebSettings, patch: unknown): PiWe
       next.composer.queueMode = patch.composer.queueMode;
     }
     if (typeof patch.composer.expanded === "boolean") next.composer.expanded = patch.composer.expanded;
+    next.composer.catchUpAfterHours = normalizeCatchUpAfterHours(patch.composer.catchUpAfterHours) ?? next.composer.catchUpAfterHours;
   }
 
   if (isRecord(patch.defaults)) {

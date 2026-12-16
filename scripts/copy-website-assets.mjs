@@ -42,8 +42,8 @@ const allowlist = [
   'addon-notepad-mobile.png',
   'addon-github-desktop.png',
   'addon-github-mobile.png',
-  'addon-recap-desktop.png',
-  'addon-recap-mobile.png',
+  'addon-suggested-reply-desktop.png',
+  'addon-suggested-reply-mobile.png',
   'addon-artifact-reference-desktop.png',
   'addon-artifact-reference-mobile.png',
   'addon-git-footer-desktop.png',
@@ -86,7 +86,14 @@ async function copyRequired(source, filename, kind) {
 }
 
 for (const filename of allowlist) {
-  await copyRequired(resolve(snapshots, filename), filename, 'capture');
+  // Prefer the macOS capture where available. New stories can also ship from
+  // a maintained Linux baseline without mislabelling it as a macOS capture.
+  let source = resolve(snapshots, filename);
+  try { await stat(source); } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    source = resolve(snapshots, 'linux', filename);
+  }
+  await copyRequired(source, filename, 'capture');
 }
 
 for (const filename of animationAssets) {

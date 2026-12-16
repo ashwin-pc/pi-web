@@ -116,6 +116,7 @@ export type PiWebSettings = {
     loadingAnimation: LoadingAnimation;
   };
   composer: {
+    catchUpAfterHours: number;
     queueMode: QueueMode;
     expanded: boolean;
   };
@@ -635,7 +636,7 @@ export const defaultPiWebSettings: PiWebSettings = {
   version: 1,
   identity: structuredClone(defaultAppIdentity),
   appearance: { density: "comfortable", accentColor: defaultAccentColor, loadingAnimation: defaultLoadingAnimation },
-  composer: { queueMode: "steer", expanded: false },
+  composer: { queueMode: "steer", expanded: false, catchUpAfterHours: 4 },
   defaults: {},
 };
 

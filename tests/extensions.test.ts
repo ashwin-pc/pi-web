@@ -348,7 +348,7 @@ describe("bundled extension path discovery", () => {
 
     expect(ui.web.capabilities).toEqual({
       apiVersion: 1,
-      slots: ["footer", "header-action", "artifact-action", "artifact-preview", "git-tab", "panel", "system-info", "fab", "composer-input"],
+      slots: ["footer", "header-action", "artifact-action", "artifact-preview", "git-tab", "panel", "system-info", "fab", "composer-suggestion", "composer-input"],
       kinds: ["static", "rendered", "capture"],
       effects: ["open-panel", "insert-composer-text"],
     });
@@ -391,6 +391,46 @@ describe("bundled extension path discovery", () => {
     })).toThrow("conflicting or missing delivery fields");
     ui.web.contribute("status", undefined);
     expect(bridge.entries(session).webContributions).toEqual([]);
+  });
+
+  it("pulls metadata-only composer suggestions, bounds their output and quietly handles failures", async () => {
+    let ui: any;
+    const emitted: any[] = [];
+    const bridge = createWebUiBridge({
+      emit: (value) => emitted.push(value), clientCount: () => 1,
+      withWorkLease: (_session: any, _label: string, operation: () => Promise<any>) => operation(),
+      createNewSession: async () => ({}), sessionCwd: () => process.cwd(), state: () => ({}),
+    });
+    const session = { sessionId: "session", bindExtensions: async (options: any) => { ui = options.uiContext; } };
+    await bridge.bind(session);
+    const render = vi.fn(() => ({
+      html: "must not leak", effects: [{ type: "open-panel", key: "private" }],
+      suggestions: [null, {}, { label: "  \t\n", prompt: "skip" }, { label: "  Fix\n  build\u0000  ", prompt: " \u0000Keep\tthis\nline\u0007 " }, { label: "x".repeat(60), prompt: "y".repeat(9000) }, { label: "third", prompt: "drop" }],
+    }));
+    ui.web.contribute("next", { slot: "composer-suggestion", kind: "rendered", title: "Next step", label: "Next", icon: "private", render });
+    expect(render).not.toHaveBeenCalled();
+    expect(bridge.entries(session).webContributions).toEqual([
+      { version: 1, key: "next", slot: "composer-suggestion", kind: "rendered", title: "Next step", label: "Next" },
+    ]);
+    const invoke = () => bridge.invokeContribution(session, { slot: "composer-suggestion", key: "next", event: { action: "attacker", payload: "ignored", fields: {} } });
+    await expect(invoke()).resolves.toEqual({ suggestions: [{ label: "Fix build", prompt: "Keep\tthis\nline" }, { label: "x".repeat(48), prompt: "y".repeat(8000) }] });
+    expect(render).toHaveBeenLastCalledWith({ action: "suggest" });
+    ui.web.update("next");
+    expect(emitted.at(-1)).toMatchObject({ type: "web_contribution_updated", key: "next" });
+    for (const result of [undefined, {}, { suggestions: [] }, { suggestions: "invalid" }]) {
+      ui.web.contribute("next", { slot: "composer-suggestion", kind: "rendered", title: "Next", render: () => result });
+      await expect(invoke()).resolves.toEqual({ suggestions: [] });
+    }
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      ui.web.contribute("next", { slot: "composer-suggestion", kind: "rendered", title: "Next", render: () => { throw new Error("private failure"); } });
+      await expect(invoke()).resolves.toEqual({ suggestions: [] });
+      expect(warn).toHaveBeenCalledOnce();
+    } finally { warn.mockRestore(); }
+    expect(() => ui.web.contribute("invalid", { slot: "composer-suggestion", kind: "static", view: {} })).toThrow("Unsupported contribution slot/kind");
+    ui.web.contribute("next", undefined);
+    expect(bridge.entries(session).webContributions).toEqual([]);
+    await expect(invoke()).rejects.toMatchObject({ status: 404 });
   });
 
   it("publishes and securely invokes generic composer audio capture contributions", async () => {

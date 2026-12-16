@@ -47,6 +47,7 @@ import {
   type SessionRuntimeTransition,
   type SessionStateController,
 } from "./app/sessionState.js";
+import { createComposerSuggestions } from "./composer/suggestions.js";
 import { createComposer, type ComposerController } from "./composer/composer.js";
 import type { ComposerCaptureDescriptor } from "./composer/composerCapture.js";
 import { initActionLauncher, type ActionLauncherController } from "./app/actionLauncher.js";
@@ -114,6 +115,7 @@ configureArtifactPreviews({ headers: api.headers, getSessionId: panelSessionRefe
 
 let messages: MessageList;
 let composer: ComposerController;
+let composerSuggestions: ReturnType<typeof createComposerSuggestions>;
 let contextMeter: ContextMeterController;
 let activeWorkerDock: ActiveWorkerDockController;
 let modelSettings: ModelSettings;
@@ -449,6 +451,7 @@ function renderActiveSessionRuntime(
   sessionInfo?.update();
   renderRuntimeActivity(runtime, previous, activity);
   activeWorkerDock?.refresh();
+  composerSuggestions?.running(runtime.isRunning || runtime.isRetrying || runtime.isCompacting);
 }
 
 function renderActiveSessionMetadata() {
@@ -462,7 +465,9 @@ function renderActiveSessionMetadata() {
   const contributions = view?.capabilities?.extensions === false
     ? []
     : Array.isArray(view?.webContributions) ? view.webContributions as Array<Record<string, any>> : [];
+  composerSuggestions?.show(state.currentSessionId, state.mainView.kind === "conversation");
   const inSlot = (slot: string) => contributions.filter((entry) => entry?.version === 1 && entry.slot === slot);
+  composerSuggestions?.contributions(inSlot("composer-suggestion").filter(entry => entry.kind === "rendered" && typeof entry.key === "string") as { key: string }[]);
   renderWebFooters(elements.extensionFooterEl, inSlot("footer").map(({ key, view: footer }) => ({ key, footer })));
   webHeaderActions.render(inSlot("header-action"));
   setArtifactPreviewActions(inSlot("artifact-action").map((entry) => ({ ...entry, ...entry.match })));
@@ -519,7 +524,7 @@ function presentMainView(view: MainView, sessionId = "") {
   selectSession(state, sessionId);
   state.mainView = view;
   document.body.dataset.mainView = view.kind;
-  for (const id of ["messages", "emptyCwdChooser", "pendingMessages", "waitingSessions", "promptForm", "statusTitle", "statusPath", "copySessionLinkButton", "headerActions"]) {
+  for (const id of ["messages", "emptyCwdChooser", "pendingMessages", "waitingSessions", "composerSuggestions", "promptForm", "statusTitle", "statusPath", "copySessionLinkButton", "headerActions"]) {
     const node = document.getElementById(id);
     if (node) node.inert = view.kind === "overview";
   }
@@ -611,7 +616,7 @@ const sessionState: SessionStateController = {
   remove: (sessionId) => removeSessionState(state, sessionId),
 };
 
-async function refreshMessages() {
+async function refreshMessages({ afterObservedRun = false }: { afterObservedRun?: boolean } = {}) {
   if (state.mainView.kind === "overview") return;
   const runtime = sessionRuntime(state);
   // Capture a REAL consumer. Before realtime exists, keep the raw fallback;
@@ -626,6 +631,7 @@ async function refreshMessages() {
     clearActiveToolCards: tools.clearActiveToolCards,
     isStreaming: runtime.isStreaming || runtime.isRetrying,
     updateEmptyCwdChooser: () => sessions.finishTranscriptLoading(),
+    onTranscriptLoaded: (id, transcript) => composerSuggestions?.transcript(id, transcript, afterObservedRun),
     onTranscriptRuntimeState: recovery ? (transcriptState) => recovery.applyTranscriptRuntimeState(transcriptState) : undefined,
   });
   revealPendingCitation();
@@ -775,6 +781,7 @@ settings = createSettings({
   saveBucketPreference: (patch, order) => sessions.saveBucketPreference(patch, order),
   canEditBucketPreference: () => sessions.canEditUiState(),
   onSystemInfoVisibilityChange: active => systemInfo?.setActive(active),
+  onComposerSuggestionsChange: () => composerSuggestions?.refresh(),
   onAppearanceChange: () => {
     activeWorkerDock?.refresh();
     messages.reconcileActivity();
@@ -884,6 +891,11 @@ composer = createComposer({
   drafts: sessionDrafts,
 });
 
+composerSuggestions = createComposerSuggestions({
+  form: elements.formEl, prompt: elements.promptEl, transcript: elements.messagesEl,
+  headers: api.headers, getHours: () => state.settings.composer.catchUpAfterHours ?? 4,
+});
+
 conversationTree = createConversationTree({
   state,
   elements,
@@ -914,6 +926,7 @@ realtime = createRealtime({
   applySettlementDependencies: settlementDependencies.applyReport,
   onSettlementDependenciesChanged: () => activeWorkerDock?.refresh(),
   updateWebContribution: (key) => {
+    composerSuggestions?.update(key);
     webPanels?.update(key);
     gitPanel?.updateExtensionTab(key);
   },

@@ -36,9 +36,25 @@ describe("pi-web settings", () => {
       version: 1,
       identity: { name: "Pi Web", shortName: "Pi", avatar: { type: "preset", id: "current-pi" }, revision: 0 },
       appearance: { density: "comfortable", accentColor: "#e2b15f", loadingAnimation: "fireworks" },
-      composer: { queueMode: "steer", expanded: false },
+      composer: { queueMode: "steer", expanded: false, catchUpAfterHours: 4 },
       defaults: {},
     });
+  });
+
+  it("defaults, rounds, validates and preserves the catch-up duration", async () => {
+    expect(normalizeSettings({ composer: {} }).composer.catchUpAfterHours).toBe(4);
+    for (const [input, expected] of [[0, 0], [1, 1], [4.6, 5], [8760, 8760]]) {
+      expect(normalizeSettings({ composer: { catchUpAfterHours: input } }).composer.catchUpAfterHours).toBe(expected);
+    }
+    const current = normalizeSettings({ composer: { catchUpAfterHours: 72 } });
+    for (const invalid of [-1, 8761, 8760.1, NaN, Infinity, "12", null, true, {}, []]) {
+      expect(applySettingsPatch(current, { composer: { catchUpAfterHours: invalid } }).composer.catchUpAfterHours).toBe(72);
+      expect(normalizeSettings({ composer: { catchUpAfterHours: invalid } }).composer.catchUpAfterHours).toBe(4);
+    }
+    const store = createSettingsStore(await tempFile());
+    await store.patch({ composer: { catchUpAfterHours: 12.4 } });
+    await store.patch({ appearance: { density: "compact" } });
+    expect((await createSettingsStore(store.file).read()).composer.catchUpAfterHours).toBe(12);
   });
 
   it("normalizes and patches the minimal density", () => {
@@ -78,7 +94,7 @@ describe("pi-web settings", () => {
       version: 1,
       identity: { name: "Pi Web", shortName: "Pi", avatar: { type: "preset", id: "current-pi" }, revision: 0 },
       appearance: { density: "compact", accentColor: "#ff00aa", loadingAnimation: "pulse" },
-      composer: { queueMode: "followUp", expanded: true },
+      composer: { queueMode: "followUp", expanded: true, catchUpAfterHours: 4 },
       defaults: { model: { provider: "mock", id: "model" }, thinkingLevel: "low", sessionBucketColor: "purple" },
     });
   });
