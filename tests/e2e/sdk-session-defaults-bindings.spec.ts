@@ -1,9 +1,7 @@
 import type { Page } from "@playwright/test";
 import { ScriptedProviderPage } from "./helpers/scriptedProviderPage.js";
-import { expect,test } from "./helpers/scriptedProviderTest.js";
+import { expect, test } from "./helpers/scriptedProviderTest.js";
 
-// Original new-session-defaults.spec.ts:6–26, 58–91. No hydration or
-// provider-settlement helper is inserted into the original action sequences.
 async function activeSessionId(page: Page) {
   const tab = page.locator(".sessionBarTab.active");
   await expect(tab).toHaveCount(1);
@@ -14,12 +12,19 @@ async function activeSessionId(page: Page) {
 
 /** Header New is deliberately invoked through the DOM: it is visually hidden on compact layouts. */
 async function clickHeaderNew(page: Page) {
-  await page.locator("#newSessionHeaderButton").evaluate((button: HTMLButtonElement) => button.click());
+  await page
+    .locator("#newSessionHeaderButton")
+    .evaluate((button: HTMLButtonElement) => button.click());
 }
 
 async function createNewSession(page: Page) {
   const before = await activeSessionId(page);
-  const created = page.waitForResponse((response) => response.url().endsWith("/api/sessions/new") && response.request().method() === "POST" && response.ok());
+  const created = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/sessions/new") &&
+      response.request().method() === "POST" &&
+      response.ok(),
+  );
   await clickHeaderNew(page);
   await created;
   await expect.poll(() => activeSessionId(page)).not.toBe(before);
@@ -28,7 +33,9 @@ async function createNewSession(page: Page) {
 
 async function openNewSessionSettings(page: Page) {
   await page.locator("#settingsButton").evaluate((button: HTMLButtonElement) => button.click());
-  await page.locator("#settingsNavNewSessions").evaluate((button: HTMLButtonElement) => button.click());
+  await page
+    .locator("#settingsNavNewSessions")
+    .evaluate((button: HTMLButtonElement) => button.click());
   const checkbox = page.locator("#settingPinNewSessionsCheckbox");
   await expect(checkbox).toBeVisible();
   return checkbox;
@@ -36,13 +43,20 @@ async function openNewSessionSettings(page: Page) {
 
 async function setPinNewSessions(page: Page, enabled: boolean) {
   const checkbox = await openNewSessionSettings(page);
-  if (await checkbox.isChecked() !== enabled) {
-    const saved = page.waitForResponse((response) => response.url().endsWith("/api/settings") && response.request().method() === "PATCH" && response.ok());
+  if ((await checkbox.isChecked()) !== enabled) {
+    const saved = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/settings") &&
+        response.request().method() === "PATCH" &&
+        response.ok(),
+    );
     await checkbox.click();
     await saved;
   }
   await expect(checkbox).toBeChecked({ checked: enabled });
-  await page.locator("#settingsCloseButton").evaluate((button: HTMLButtonElement) => button.click());
+  await page
+    .locator("#settingsCloseButton")
+    .evaluate((button: HTMLButtonElement) => button.click());
   await expect(page.locator("#settingsPanel")).toBeHidden();
 }
 
@@ -52,17 +66,26 @@ async function expectPinned(page: Page, sessionId: string, pinned = true) {
   else await expect(tab).not.toHaveClass(/\bpinned\b/);
 }
 
-async function expectLane(page: Page, appOrigin: string, sessionId: string, lane: "pinned" | undefined) {
-  await expect.poll(async () => {
-    const value = await (await page.request.get(`${appOrigin}/api/session-ui-state`)).json();
-    return value.sessionUiState.lanes.find((entry: { sessionId: string }) => entry.sessionId === sessionId)?.lane;
-  }).toBe(lane);
+async function expectLane(
+  page: Page,
+  appOrigin: string,
+  sessionId: string,
+  lane: "pinned" | undefined,
+) {
+  await expect
+    .poll(async () => {
+      const value = await (await page.request.get(`${appOrigin}/api/session-ui-state`)).json();
+      return value.sessionUiState.lanes.find(
+        (entry: { sessionId: string }) => entry.sessionId === sessionId,
+      )?.lane;
+    })
+    .toBe(lane);
 }
 
 // Original failure-path defaults restoration, through the owned normal API.
 // Fresh prepareSessionDefaults + the Page setup replace only mock/reset/goto.
 test.afterEach(async ({ sdkApp: app, page }) => {
-  const response = await page.request.patch(`${app.listenerReceipt.origin}/api/settings`, {
+  const response = await page.request.patch(`${app.origin}/api/settings`, {
     headers: app.mutationHeaders,
     data: { defaults: { pinNewSessions: false, model: null, thinkingLevel: null } },
   });
@@ -70,7 +93,10 @@ test.afterEach(async ({ sdkApp: app, page }) => {
   await response.dispose();
 });
 
-test("base-81eeabd6eada new-session-defaults:382-418 keeps working tabs pinned while an empty latest tab is reused until explicitly unpinned", async ({ sdkApp: app, page }) => {
+test("keeps working tabs pinned while an empty latest tab is reused until explicitly unpinned", async ({
+  sdkApp: app,
+  page,
+}) => {
   const fixture = await ScriptedProviderPage.openSessionDefaults(app, page, "sessionDefaultsReuse");
   await expect(page.locator("#connectionStatus")).toBeHidden();
   await setPinNewSessions(page, true);
@@ -105,7 +131,7 @@ test("base-81eeabd6eada new-session-defaults:382-418 keeps working tabs pinned w
 
   const c = await createNewSession(page);
   await expectPinned(page, a);
-  await expectLane(page, app.listenerReceipt.origin, b, undefined);
+  await expectLane(page, app.origin, b, undefined);
   await expectPinned(page, c);
   await fixture.drainAndVerify();
 });

@@ -1,51 +1,50 @@
 import type { Page } from "@playwright/test";
-import { plans,seededPlan } from "../fixtures/scriptedProviderControl.js";
-import { record,rows } from "../fixtures/scriptedProviderHostApp.js";
+import { plans, seededPlan } from "../fixtures/scriptedProviderControl.js";
+import { record, rows } from "../fixtures/scriptedProviderHostApp.js";
 import { ScriptedProviderPage } from "./helpers/scriptedProviderPage.js";
-import { expect,test } from "./helpers/scriptedProviderTest.js";
+import { expect, test } from "./helpers/scriptedProviderTest.js";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
 
-// Additive replacements; original tests remain. Shared openRoles owns the sole
-// startup root receipt, independent older allocation, both completed SDK seed
-// histories, immutable role names, original settings and revisioned pin setup.
-// Old body input is root ordinal2; no fake runtime clocks or visible-prefix gate.
-
-// Retained session-bar:1412–1423 / session-switch-runtime:9–17 helper.
-// The conditional force-close/catch is an ORIGINAL legacy drawer exception;
-// all actual Send, Stop, selection and tab actions remain unforced.
 async function switchToOlder(page: Page) {
   await page.locator("#sessionButton").click();
   await expect(page.locator("#sessionDrawer")).toBeVisible();
-  await page.locator(".sessionItem").filter({ hasText: "Older mock session" }).locator(".sessionItemNavBtn").click();
+  await page
+    .locator(".sessionItem")
+    .filter({ hasText: "Older mock session" })
+    .locator(".sessionItemNavBtn")
+    .click();
   await expect(page.locator("#statusTitle")).toHaveText("Older mock session");
-  if (await page.locator("#sessionDrawer").isVisible()) await page.locator("#sessionCloseButton").click({ force: true }).catch(() => undefined);
+  if (await page.locator("#sessionDrawer").isVisible())
+    await page
+      .locator("#sessionCloseButton")
+      .click({ force: true })
+      .catch(() => undefined);
   await expect(page.locator("#sessionDrawer")).toBeHidden();
 }
 
-// Original normal background helper: open THEN prompt, not a duplicate app.prompt.
-// Only the fixture-role ID becomes the immutable actual startup root ID captured
-// BEFORE allocating older or switching the active browser to older.
 async function promptCurrentInBackground(page: Page, currentId: string, message: string) {
-  await page.evaluate(async ({ promptMessage, sessionId }) => {
-    const headers: Record<string, string> = {
-      "content-type": "application/json",
-      "x-pi-web-client-id": "background-prompt-test",
-    };
-    const openRes = await fetch("/api/sessions/open", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ sessionId, cwd: "." }),
-    });
-    await openRes.json();
-    await fetch("/api/prompt", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ sessionId, message: promptMessage }),
-    });
-  }, { promptMessage: message, sessionId: currentId });
+  await page.evaluate(
+    async ({ promptMessage, sessionId }) => {
+      const headers: Record<string, string> = {
+        "content-type": "application/json",
+        "x-pi-web-client-id": "background-prompt-test",
+      };
+      const openRes = await fetch("/api/sessions/open", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ sessionId, cwd: "." }),
+      });
+      await openRes.json();
+      await fetch("/api/prompt", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ sessionId, message: promptMessage }),
+      });
+    },
+    { promptMessage: message, sessionId: currentId },
+  );
 }
 
-/** Supplemental SDK accounting only; invoked AFTER every original body oracle. */
 async function finishRoles(
   roles: Awaited<ReturnType<typeof ScriptedProviderPage.openRoles>>,
   outcome: "done" | "aborted",
@@ -59,51 +58,84 @@ async function finishRoles(
   await app.idle(older.sessionId, true);
   expect(app.control.has(current.sessionId, 2, "context")).toBe(true);
   expect(current.sessionId).not.toBe(older.sessionId);
-  expect(app.control.attempts().map(item => ({ sessionId: item.sessionId, admitted: item.admitted, outcome: item.outcome })))
-    .toEqual([
-      { sessionId: current.sessionId, admitted: 1, outcome: "done" },
-      { sessionId: older.sessionId, admitted: 1, outcome: "done" },
-      { sessionId: current.sessionId, admitted: 2, outcome },
-    ]);
+  expect(
+    app.control.attempts().map((item) => ({
+      sessionId: item.sessionId,
+      admitted: item.admitted,
+      outcome: item.outcome,
+    })),
+  ).toEqual([
+    { sessionId: current.sessionId, admitted: 1, outcome: "done" },
+    { sessionId: older.sessionId, admitted: 1, outcome: "done" },
+    { sessionId: current.sessionId, admitted: 2, outcome },
+  ]);
   const currentMessages = rows((await app.messages(current.sessionId)).messages);
   const olderMessages = rows((await app.messages(older.sessionId)).messages);
-  expect(currentMessages.filter(message => message.role === "user").map(message => message.text))
-    .toEqual([seeded.seedInput, seeded.bodyInput]);
-  expect(olderMessages.filter(message => message.role === "user").map(message => message.text))
-    .toEqual([plans.routingOlder.input]);
-  expect(olderMessages.filter(message => message.role === "assistant").map(message => message.text))
-    .toEqual([plans.routingOlder.final]);
-  const assistants = currentMessages.filter(message => message.role === "assistant");
+  expect(
+    currentMessages.filter((message) => message.role === "user").map((message) => message.text),
+  ).toEqual([seeded.seedInput, seeded.bodyInput]);
+  expect(
+    olderMessages.filter((message) => message.role === "user").map((message) => message.text),
+  ).toEqual([plans.routingOlder.input]);
+  expect(
+    olderMessages.filter((message) => message.role === "assistant").map((message) => message.text),
+  ).toEqual([plans.routingOlder.final]);
+  const assistants = currentMessages.filter((message) => message.role === "assistant");
   if (outcome === "done") {
-    expect(assistants.map(message => message.text)).toEqual([seeded.seedFinal, seeded.bodyFinal]);
-    expect(record(assistants.at(-1)?.raw).content).toEqual([{ type: "text", text: seeded.bodyFinal }]);
+    expect(assistants.map((message) => message.text)).toEqual([seeded.seedFinal, seeded.bodyFinal]);
+    expect(record(assistants.at(-1)?.raw).content).toEqual([
+      { type: "text", text: seeded.bodyFinal },
+    ]);
   } else {
     // Held BEFORE final text: no body final may appear after cleanup cancellation.
     expect(app.control.has(current.sessionId, 2, "done")).toBe(false);
     expect(assistants[0]?.text).toBe(seeded.seedFinal);
-    expect(assistants.some(message => record(message.raw).stopReason === "aborted")).toBe(true);
+    expect(assistants.some((message) => record(message.raw).stopReason === "aborted")).toBe(true);
     for (const assistant of assistants) {
-      expect(rows(record(assistant.raw).content).some(block => typeof block.text === "string" && block.text.includes(seeded.bodyFinal))).toBe(false);
+      expect(
+        rows(record(assistant.raw).content).some(
+          (block) => typeof block.text === "string" && block.text.includes(seeded.bodyFinal),
+        ),
+      ).toBe(false);
     }
   }
 }
 
-test("base-05bbe5d10a86 session-bar:1443-1466 running class appears on a background session without opening the drawer", async ({ sdkApp: app, page }) => {
-  const roles = await ScriptedProviderPage.openRoles(app, page, "slowBackground", "reset-only", "both");
+test("running class appears on a background session without opening the drawer", async ({
+  sdkApp: app,
+  page,
+}) => {
+  const roles = await ScriptedProviderPage.openRoles(
+    app,
+    page,
+    "slowBackground",
+    "reset-only",
+    "both",
+  );
   const { current } = roles;
 
   await switchToOlder(page);
   const currentTab = page.locator(".sessionBarTab").filter({ hasText: "Current mock session" });
-  await seedSessionUiState(page, {
-    sessionUnreadStates: [{ sessionId: current.sessionId, unreadAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" }],
-  }, { ownedOrigin: app.listenerReceipt.origin, mutationHeaders: app.mutationHeaders });
+  await seedSessionUiState(
+    page,
+    {
+      sessionUnreadStates: [
+        {
+          sessionId: current.sessionId,
+          unreadAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    },
+    { ownedOrigin: app.origin, mutationHeaders: app.mutationHeaders },
+  );
   await expect(currentTab).toHaveClass(/\bunread\b/);
 
   await promptCurrentInBackground(page, current.sessionId, "slow background task");
 
   await expect(currentTab).toHaveClass(/\brunning\b/, { timeout: 4000 });
   await expect(currentTab).not.toHaveClass(/\bunread\b/);
-  // Preserve the original 6000ms observer START before causal wait/release.
+
   await Promise.all([
     expect(currentTab).not.toHaveClass(/\brunning\b/, { timeout: 6000 }),
     (async () => {
@@ -116,10 +148,19 @@ test("base-05bbe5d10a86 session-bar:1443-1466 running class appears on a backgro
   await finishRoles(roles, "done");
 });
 
-test("base-58db17fcd2ed session-switch-runtime:44-56 switching into a streaming session synchronizes the composer runtime", async ({ sdkApp: app, page }) => {
-  const roles = await ScriptedProviderPage.openRoles(app, page, "quietBackground", "reset-only", "both");
+test("switching into a streaming session synchronizes the composer runtime", async ({
+  sdkApp: app,
+  page,
+}) => {
+  const roles = await ScriptedProviderPage.openRoles(
+    app,
+    page,
+    "quietBackground",
+    "reset-only",
+    "both",
+  );
   const { current } = roles;
-  // Exact original session-switch hook observer, after pinning/navigation.
+
   await expect(page.locator("#connectionStatus")).toBeHidden();
 
   await switchToOlder(page);
@@ -134,8 +175,12 @@ test("base-58db17fcd2ed session-switch-runtime:44-56 switching into a streaming 
   await expect(page.locator("#stopButton")).toBeVisible();
   await expect(page.locator("#runtimeStatus")).toContainText("Running");
 
-  // Presentation-only cleanup AFTER every old oracle, not UI Stop-click proof.
+  // Presentation-only cleanup AFTER every UI oracle, not UI Stop-click proof.
   await app.control.waitMarker(current.sessionId, 2, "held");
-  expect(await app.abort(current.sessionId)).toMatchObject({ ok: true, idle: true, pendingMessageCount: 0 });
+  expect(await app.abort(current.sessionId)).toMatchObject({
+    ok: true,
+    idle: true,
+    pendingMessageCount: 0,
+  });
   await finishRoles(roles, "aborted");
 });

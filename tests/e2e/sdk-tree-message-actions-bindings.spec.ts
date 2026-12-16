@@ -1,9 +1,13 @@
-import type { Locator,Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { ScriptedProviderPage } from "./helpers/scriptedProviderPage.js";
-import { expect,test } from "./helpers/scriptedProviderTest.js";
+import { expect, test } from "./helpers/scriptedProviderTest.js";
 
-// Original device branches and the 650ms native pointer hold are preserved.
-async function clickMessageAction(page: Page, message: Locator, buttonName: string, menuLabel: string) {
+async function clickMessageAction(
+  page: Page,
+  message: Locator,
+  buttonName: string,
+  menuLabel: string,
+) {
   const width = page.viewportSize()?.width || 0;
   if (width <= 700) {
     await message.scrollIntoViewIfNeeded();
@@ -28,44 +32,57 @@ async function clickMessageAction(page: Page, message: Locator, buttonName: stri
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
-    document.addEventListener("click", (event) => {
-      const target = event.target;
-      if (!(target instanceof HTMLElement)) return;
-      const hiddenInlineAction = target.closest<HTMLButtonElement>(".messageActionButton");
-      if (!hiddenInlineAction || hiddenInlineAction.getClientRects().length > 0) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    }, true);
+    document.addEventListener(
+      "click",
+      (event) => {
+        const target = event.target;
+        if (!(target instanceof HTMLElement)) return;
+        const hiddenInlineAction = target.closest<HTMLButtonElement>(".messageActionButton");
+        if (!hiddenInlineAction || hiddenInlineAction.getClientRects().length > 0) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      },
+      true,
+    );
   });
-  // openMessageActions performs the exact original markdown settings patch and
-  // genuine settled SDK seed before navigation, replacing mock/reset only.
 });
 
 test.describe("message actions", () => {
-  test("base-f6f13dee9d5d message-actions:72-90 edits and reruns user messages via tree navigation", async ({ sdkApp: app, page }) => {
+  test("edits and reruns user messages via tree navigation", async ({ sdkApp: app, page }) => {
     const { binding } = await ScriptedProviderPage.openMessageActions(app, page, "messageRerun");
 
-    const user = page.locator(".message.user", { hasText: "Can you add image attachments?" }).first();
+    const user = page
+      .locator(".message.user", { hasText: "Can you add image attachments?" })
+      .first();
     await clickMessageAction(page, user, "Edit message from here", "Edit");
 
     await expect(page.locator("#prompt")).toHaveValue("Can you add image attachments?");
-    await expect(page.locator(".message.system", { hasText: "Loaded an earlier prompt" })).toBeVisible();
+    await expect(
+      page.locator(".message.system", { hasText: "Loaded an earlier prompt" }),
+    ).toBeVisible();
 
     // Restore the captured actual seed-assistant position through the public
     // SDK tree API on this SAME session; no injected history or guessed IDs.
     await app.resetMessageActions(binding);
     await page.reload();
 
-    const rerunUser = page.locator(".message.user", { hasText: "Can you add image attachments?" }).first();
+    const rerunUser = page
+      .locator(".message.user", { hasText: "Can you add image attachments?" })
+      .first();
     await clickMessageAction(page, rerunUser, "Rerun message from here", "Rerun");
 
-    await expect(page.locator(".message.user", { hasText: "Can you add image attachments?" })).toHaveCount(1);
+    await expect(
+      page.locator(".message.user", { hasText: "Can you add image attachments?" }),
+    ).toHaveCount(1);
     await expect(page.locator(".message.assistant", { hasText: "Mock response" })).toBeVisible();
 
     await app.messageActionsDrain(binding, "rerun");
   });
 
-  test("base-7a6341d0a4ea message-actions:91-104 continues from an assistant message by moving the active tree position", async ({ sdkApp: app, page }) => {
+  test("continues from an assistant message by moving the active tree position", async ({
+    sdkApp: app,
+    page,
+  }) => {
     const { binding } = await ScriptedProviderPage.openMessageActions(app, page, "messageContinue");
 
     await page.locator("#prompt").fill("branch followup");
@@ -73,8 +90,15 @@ test.describe("message actions", () => {
     await expect(page.locator(".message.user", { hasText: "branch followup" })).toBeVisible();
     await expect(page.locator(".message.assistant", { hasText: "Mock response" })).toBeVisible();
 
-    const firstAssistant = page.locator(".message.assistant", { hasText: "Image attachment support" }).first();
-    await clickMessageAction(page, firstAssistant, "Continue from this assistant message", "Continue");
+    const firstAssistant = page
+      .locator(".message.assistant", { hasText: "Image attachment support" })
+      .first();
+    await clickMessageAction(
+      page,
+      firstAssistant,
+      "Continue from this assistant message",
+      "Continue",
+    );
 
     await expect(page.locator(".message.user", { hasText: "branch followup" })).toHaveCount(0);
 

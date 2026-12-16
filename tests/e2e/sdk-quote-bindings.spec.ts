@@ -1,8 +1,7 @@
 import type { Page } from "@playwright/test";
 import { ScriptedProviderPage } from "./helpers/scriptedProviderPage.js";
-import { expect,test } from "./helpers/scriptedProviderTest.js";
+import { expect, test } from "./helpers/scriptedProviderTest.js";
 
-// Original quote-replies selection helper: legacy synthetic DOM selection, not fake SDK events.
 async function selectAssistantExcerpt(page: Page, text: string) {
   const paragraph = page.locator(".message.assistant .body p").filter({ hasText: text }).first();
   await paragraph.scrollIntoViewIfNeeded();
@@ -29,7 +28,10 @@ async function selectAssistantExcerpt(page: Page, text: string) {
   }, text);
 }
 
-test("base-b5957b806151 quote-replies:579-650 links questions to multiple assistant responses and sends structured quote pairs", async ({ sdkApp: app, page }) => {
+test("links questions to multiple assistant responses and sends structured quote pairs", async ({
+  sdkApp: app,
+  page,
+}) => {
   const history = await ScriptedProviderPage.openQuotes(app, page, "quotePairs");
   await page.locator("#prompt").fill("Create another response");
   await page.locator("#primaryButton").click();
@@ -60,46 +62,71 @@ test("base-b5957b806151 quote-replies:579-650 links questions to multiple assist
 
   await selectAssistantExcerpt(page, "Mock response");
   await page.getByRole("button", { name: "Reply", exact: true }).click();
-  await page.getByRole("textbox", { name: "Question for quote 2" }).fill("What should happen next?");
+  await page
+    .getByRole("textbox", { name: "Question for quote 2" })
+    .fill("What should happen next?");
   await page.getByRole("button", { name: "Confirm question" }).click();
 
   await expect(page.locator(".quoteFootnote:visible")).toHaveCount(0);
   await expect(page.locator(".quoteReplySummaryButton")).toContainText("2 linked replies");
   await page.locator(".quoteReplyPin").first().click();
-  await expect(page.locator(".quoteFootnoteQuestion").first()).toHaveText("How should this behave on mobile?");
+  await expect(page.locator(".quoteFootnoteQuestion").first()).toHaveText(
+    "How should this behave on mobile?",
+  );
 
-  const promptRequest = page.waitForRequest((request) => request.url().endsWith("/api/prompt") && request.method() === "POST");
+  const promptRequest = page.waitForRequest(
+    (request) => request.url().endsWith("/api/prompt") && request.method() === "POST",
+  );
   await page.locator("#prompt").fill("Keep the answer concise.");
   await page.locator("#primaryButton").click();
   const payload = (await promptRequest).postDataJSON();
 
   expect(payload.message).toBe("Keep the answer concise.");
-  expect(payload.attachments).toEqual(expect.arrayContaining([
-    expect.objectContaining({
-      type: "quote-reply",
-      label: "Excerpt 1",
-      quote: "Image attachment support",
-      question: "How should this behave on mobile?",
-      source: expect.objectContaining({ messageId: expect.any(String), startOffset: expect.any(Number), endOffset: expect.any(Number) }),
-    }),
-    expect.objectContaining({
-      type: "quote-reply",
-      label: "Excerpt 2",
-      quote: "Mock response",
-      question: "What should happen next?",
-      source: expect.objectContaining({ messageId: expect.any(String), startOffset: expect.any(Number), endOffset: expect.any(Number) }),
-    }),
-  ]));
-  await expect(page.locator(".message.user .submittedQuoteDetails").last()).toContainText("2 linked excerpts");
+  expect(payload.attachments).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        type: "quote-reply",
+        label: "Excerpt 1",
+        quote: "Image attachment support",
+        question: "How should this behave on mobile?",
+        source: expect.objectContaining({
+          messageId: expect.any(String),
+          startOffset: expect.any(Number),
+          endOffset: expect.any(Number),
+        }),
+      }),
+      expect.objectContaining({
+        type: "quote-reply",
+        label: "Excerpt 2",
+        quote: "Mock response",
+        question: "What should happen next?",
+        source: expect.objectContaining({
+          messageId: expect.any(String),
+          startOffset: expect.any(Number),
+          endOffset: expect.any(Number),
+        }),
+      }),
+    ]),
+  );
+  await expect(page.locator(".message.user .submittedQuoteDetails").last()).toContainText(
+    "2 linked excerpts",
+  );
   await expect(page.locator(".quoteReplySummaryButton")).toBeHidden();
 
   await page.reload();
-  await expect(page.locator(".message.user .submittedQuoteDetails").last()).toContainText("2 linked excerpts");
+  await expect(page.locator(".message.user .submittedQuoteDetails").last()).toContainText(
+    "2 linked excerpts",
+  );
   await expect(page.locator(".quoteReplyMark")).toHaveCount(2);
   await expect(page.locator(".quoteReplyPin.submitted")).toHaveCount(2);
-  await page.locator(".quoteReplyMark").first().evaluate((mark) => mark.scrollIntoView({ block: "center" }));
+  await page
+    .locator(".quoteReplyMark")
+    .first()
+    .evaluate((mark) => mark.scrollIntoView({ block: "center" }));
   await page.locator(".quoteReplyPin.submitted").first().click();
-  await expect(page.locator(".quoteFootnote.open .quoteFootnoteQuestion")).toHaveText("How should this behave on mobile?");
+  await expect(page.locator(".quoteFootnote.open .quoteFootnoteQuestion")).toHaveText(
+    "How should this behave on mobile?",
+  );
 
   await history.drainAndVerify();
 });

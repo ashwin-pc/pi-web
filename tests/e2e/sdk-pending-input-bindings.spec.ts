@@ -1,8 +1,10 @@
 import { ScriptedProviderPage } from "./helpers/scriptedProviderPage.js";
-import { expect,test } from "./helpers/scriptedProviderTest.js";
+import { expect, test } from "./helpers/scriptedProviderTest.js";
 
-// Additive real-SDK replacements. Original cases remain; canonical fixture owns client/app cleanup.
-test("base-8feba965974a send-stop:148-164 holds steering above the composer until it enters session history", async ({ sdkApp: app, page }) => {
+test("holds steering above the composer until it enters session history", async ({
+  sdkApp: app,
+  page,
+}) => {
   const { binding } = await ScriptedProviderPage.open(app, page, "queueSteer", "stop");
   await page.locator("#prompt").fill("slow queue demo");
   await page.locator("#primaryButton").click();
@@ -17,12 +19,13 @@ test("base-8feba965974a send-stop:148-164 holds steering above the composer unti
   await page.locator("#prompt").fill("steer it this way");
   await page.locator("#primaryButton").click();
 
-  const pending = page.locator('.pendingMessage[data-mode="steer"]', { hasText: "steer it this way" });
+  const pending = page.locator('.pendingMessage[data-mode="steer"]', {
+    hasText: "steer it this way",
+  });
   await expect(pending).toBeVisible();
   await expect(pending).toHaveAttribute("aria-label", "Steering: steer it this way");
   await expect(page.locator(".message.user", { hasText: "steer it this way" })).toHaveCount(0);
 
-  // Start the original terminal observer before synchronous admission verification/release.
   await Promise.all([
     expect(pending).toHaveCount(0, { timeout: 5000 }),
     (async () => {
@@ -32,13 +35,12 @@ test("base-8feba965974a send-stop:148-164 holds steering above the composer unti
   ]);
   await expect(page.locator(".message.user", { hasText: "steer it this way" })).toBeVisible();
 
-  // Supplemental real SDK callbacks/context/queue drain only AFTER the six original oracles.
   const drain = await app.queueDrain(binding);
   expect(drain.requests).toBe(2);
   expect(drain.pendingMessageCount).toBe(0);
 });
 
-test("base-c8775bc9e0a8 send-stop:166-179 restores pending messages after a refresh", async ({ sdkApp: app, page }) => {
+test("restores pending messages after a refresh", async ({ sdkApp: app, page }) => {
   const { binding } = await ScriptedProviderPage.open(app, page, "queueRefresh", "stop");
   await page.locator("#prompt").fill("slow queue demo");
   await page.locator("#primaryButton").click();
@@ -52,13 +54,14 @@ test("base-c8775bc9e0a8 send-stop:166-179 restores pending messages after a refr
 
   await page.locator("#prompt").fill("keep this queued through refresh");
   await page.locator("#primaryButton").click();
-  const pending = page.locator('.pendingMessage[data-mode="steer"]', { hasText: "keep this queued through refresh" });
+  const pending = page.locator('.pendingMessage[data-mode="steer"]', {
+    hasText: "keep this queued through refresh",
+  });
   await expect(pending).toBeVisible();
 
   await page.reload();
   await expect(pending).toBeVisible();
 
-  // Same live session; gate was held through reload and ALL three original oracles.
   expect(new URL(page.url()).searchParams.get("sessionId")).toBe(binding.sessionId);
   app.requireQueueInputs(binding);
   app.control.release(binding.sessionId, 1, "model");
@@ -67,7 +70,7 @@ test("base-c8775bc9e0a8 send-stop:166-179 restores pending messages after a refr
   expect(drain.pendingMessageCount).toBe(0);
 });
 
-test("base-8c5e7b4bcf82 send-stop:181-200 holds follow-ups until the current run finishes", async ({ sdkApp: app, page }) => {
+test("holds follow-ups until the current run finishes", async ({ sdkApp: app, page }) => {
   const { binding } = await ScriptedProviderPage.open(app, page, "queueFollowUp", "stop");
   await page.locator("#prompt").focus();
   await page.locator("#queueToggle").click();
@@ -84,12 +87,13 @@ test("base-8c5e7b4bcf82 send-stop:181-200 holds follow-ups until the current run
   await page.locator("#prompt").fill("summarize after that");
   await page.locator("#primaryButton").click();
 
-  const pending = page.locator('.pendingMessage[data-mode="followUp"]', { hasText: "summarize after that" });
+  const pending = page.locator('.pendingMessage[data-mode="followUp"]', {
+    hasText: "summarize after that",
+  });
   await expect(pending).toBeVisible();
   await expect(pending).toHaveAttribute("aria-label", "Follow up: summarize after that");
   await expect(page.locator(".message.user", { hasText: "summarize after that" })).toHaveCount(0);
 
-  // Genuine continuation must complete within this SAME original Stop-hidden clock.
   await Promise.all([
     expect(page.locator("#stopButton")).toBeHidden({ timeout: 5000 }),
     (async () => {

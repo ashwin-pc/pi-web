@@ -1,10 +1,15 @@
 import { ScriptedProviderPage } from "./helpers/scriptedProviderPage.js";
-import { expect,test } from "./helpers/scriptedProviderTest.js";
+import { expect, test } from "./helpers/scriptedProviderTest.js";
 
-test("base-f3fcc39f8719 custom-messages:55-78 renders an extension custom message as a card that links to referenced sessions", async ({ sdkApp: app, page }) => {
-  await page.route("**/api/settings", route => route.request().method() === "GET"
-    ? route.fulfill({ json: { settings: { appearance: { density: "comfortable" } } } })
-    : route.continue());
+test("renders an extension custom message as a card that links to referenced sessions", async ({
+  sdkApp: app,
+  page,
+}) => {
+  await page.route("**/api/settings", (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({ json: { settings: { appearance: { density: "comfortable" } } } })
+      : route.continue(),
+  );
   const owner = await ScriptedProviderPage.open(app, page, "customMessageCard", "reset-only");
   await page.locator("#prompt").fill("slow live message kinds");
   await page.locator("#primaryButton").click();
@@ -25,6 +30,5 @@ test("base-f3fcc39f8719 custom-messages:55-78 renders an extension custom messag
   await expect(page.locator("#stopButton")).toBeHidden();
   await expect(card.locator(".customCardSessionChip")).toHaveCount(1);
 
-  // Only after ALL original oracles: genuine SDK cancellation/persistence.
   await app.customMessageDrain(owner.binding);
 });

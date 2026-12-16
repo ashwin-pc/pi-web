@@ -8,8 +8,6 @@
     "scripted-*.test.ts",
     "session-scripted-provider-*.test.ts",
     "session-sdk-*.test.ts",
-    "fixture-diagnostics.test.ts",
-    "supervisor-readiness-diagnostics.test.ts",
     "e2e/sdk-*.spec.ts"
   ],
   "exclude": []
