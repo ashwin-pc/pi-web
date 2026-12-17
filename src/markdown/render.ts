@@ -677,6 +677,11 @@ function attachArtifactOverflowControl(card: HTMLElement, content: HTMLElement) 
   return refresh;
 }
 
+function isLinkOnlyParagraph(paragraph: Element, link: HTMLAnchorElement) {
+  const label = link.textContent?.trim();
+  return Boolean(label) && paragraph.textContent?.trim() === label && paragraph.querySelectorAll("a, img").length === 1;
+}
+
 function enhanceArtifactLinks(root: ParentNode, sessionId = artifactActionSessionId()) {
   const links = root.querySelectorAll<HTMLAnchorElement>(
     'a[href^="/api/artifacts/"], a[href^="/api/session-artifacts/"]',
@@ -748,6 +753,8 @@ function enhanceArtifactLinks(root: ParentNode, sessionId = artifactActionSessio
 
     const container = link.closest("p") || link;
     container.insertAdjacentElement("afterend", card);
+    // The caption shows the link text, so a paragraph that holds nothing else would repeat it.
+    if (container !== link && isLinkOnlyParagraph(container, link)) container.classList.add("artifactPreviewSource");
 
     if (customPreview) {
       // Custom previews are sandboxed HTML too. Give their content the same

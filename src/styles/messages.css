@@ -382,47 +382,65 @@ body.artifactPreviewDocument {
   padding: 6px 8px;
 }
 .markdownBody a { color: var(--accent); }
+/* An artifact preview is a caption row on the chat background, then a frame
+   that holds only the content. */
 .artifactPreview {
+  --artifact-caption-height: 26px;
+  --artifact-frame-radius: 10px;
+  position: relative;
   width: 100%;
   margin: 10px 0 14px;
-  border: 1px solid color-mix(in srgb, #c7a86d 30%, var(--border));
-  border-radius: 12px;
-  background: var(--panel);
-  box-shadow: 0 8px 28px rgba(0,0,0,.22), inset 0 1px rgba(255,255,255,.025);
-  overflow: clip;
 }
-.artifactPreview--interactive {
+/* The frame is a ring laid over the content, starting below the caption. The
+   content and the "Show more" footer stay direct children and need no wrapper. */
+.artifactPreview::after {
+  content: "";
+  position: absolute;
+  z-index: 2;
+  inset: var(--artifact-caption-height) 0 0;
+  border: 1px solid var(--border);
+  border-radius: var(--artifact-frame-radius);
+  pointer-events: none;
+}
+.artifactPreview--interactive::after {
   border-color: color-mix(in srgb, var(--accent) 62%, var(--border));
-  box-shadow: 0 8px 28px rgba(0,0,0,.22), 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent);
 }
+.artifactPreview--minimized::after { display: none; }
+/* A paragraph that holds only the artifact link would repeat the caption below it. */
+.markdownBody p.artifactPreviewSource { display: none; }
 .artifactPreviewHeader {
   position: sticky;
   top: 0;
   z-index: 3;
   display: flex;
-  height: 29px;
-  min-height: 29px;
+  height: var(--artifact-caption-height);
+  min-height: var(--artifact-caption-height);
   align-items: center;
   gap: 8px;
-  padding: 0 12px;
-  border-bottom: 1px solid color-mix(in srgb, #c7a86d 35%, var(--border));
+  padding: 0 2px;
   box-sizing: border-box;
-  background-color: color-mix(in srgb, #171b25 84%, var(--panel));
-  background-image:
-    repeating-linear-gradient(
-      90deg,
-      color-mix(in srgb, white 6%, transparent) 0 1px,
-      transparent 1px 8px
-    ),
-    linear-gradient(
-      90deg,
-      color-mix(in srgb, #c7a86d 7%, transparent),
-      transparent 42%
-    );
   color: var(--muted);
-  font-size: 9px;
+  font-size: 11px;
   line-height: 1;
   cursor: pointer;
+}
+/* The caption is see-through at rest. While it is stuck to the top of the
+   transcript it needs a backing, or the preview would scroll through its text.
+   Browsers without scroll-state queries keep the backing at all times. */
+.artifactPreviewHeader::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: var(--message-bg, var(--bg));
+}
+@supports (container-type: scroll-state) {
+  .artifactPreviewHeader { container-type: scroll-state; }
+  .artifactPreviewHeader::before { opacity: 0; }
+  @container scroll-state(stuck: top) {
+    .artifactPreviewHeader::before { opacity: 1; }
+  }
 }
 .artifactPreviewDisclosure {
   display: grid;
@@ -448,12 +466,13 @@ body.artifactPreviewDocument {
 .artifactPreviewTitle {
   flex: 1 1 auto;
   min-width: 0;
-  color: var(--text);
-  font-weight: 600;
+  color: var(--muted);
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.artifactPreviewHeader:hover .artifactPreviewTitle { color: var(--text); }
 .artifactPreviewBuiltInActions, .artifactPreviewActions {
   display: inline-flex;
   flex: 0 0 auto;
@@ -466,11 +485,11 @@ body.artifactPreviewDocument {
   border: 0;
   padding: 0;
   background: none;
-  color: var(--accent);
+  color: var(--muted);
   font: inherit;
   cursor: pointer;
 }
-.artifactPreviewAction:hover { text-decoration: underline; }
+.artifactPreviewAction:hover { color: var(--accent); text-decoration: underline; }
 .artifactPreviewAction--icon {
   display: inline-grid;
   width: 24px;
@@ -481,8 +500,16 @@ body.artifactPreviewDocument {
 .artifactPreviewAction--icon svg { width: 14px; height: 14px; }
 .artifactPreviewAction--icon:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); text-decoration: none; }
 .artifactPreviewAction:disabled { color: var(--muted); cursor: wait; text-decoration: none; }
-.artifactPreviewActionResult { padding: 10px; border-bottom: 1px solid var(--border); }
-.artifactPreviewContent { padding: 12px; max-height: 70vh; overflow: clip; }
+.artifactPreviewActionResult {
+  padding: 10px;
+  border-bottom: 1px solid var(--border);
+  border-radius: var(--artifact-frame-radius) var(--artifact-frame-radius) 0 0;
+  background: var(--panel);
+}
+.artifactPreviewContent { padding: 12px; max-height: 70vh; overflow: clip; border-radius: var(--artifact-frame-radius); background: var(--panel); }
+/* Square off the corners that meet another part of the frame. */
+.artifactPreviewActionResult + .artifactPreviewContent { border-top-left-radius: 0; border-top-right-radius: 0; }
+.artifactPreview--overflowing > .artifactPreviewContent { border-bottom-right-radius: 0; border-bottom-left-radius: 0; }
 .artifactPreview--expanded > .artifactPreviewContent { max-height: none; }
 .artifactPreview--html .artifactPreviewContent { position: relative; padding: 0; }
 .artifactPreviewFrame { display: block; width: 100%; height: min(70vh, 720px); border: 0; background: #fff; border-radius: 0; pointer-events: none; }
@@ -520,7 +547,7 @@ body.artifactPreviewDocument {
   .artifactPreviewShield span { opacity: 1; }
   .artifactPreview--interactive .artifactPreviewShield span { opacity: 0; }
 }
-.artifactPreviewVideo { display: block; width: 100%; max-height: min(70vh, 720px); border-radius: 0 0 12px 12px; background: #000; }
+.artifactPreviewVideo { display: block; width: 100%; max-height: min(70vh, 720px); background: #000; }
 .artifactPreviewAudio { display: block; width: calc(100% - 24px); height: 42px; margin: 12px; }
 .artifactPreview--video .artifactPreviewContent { padding: 0; }
 .artifactPreview--error .artifactPreviewContent { color: #fecdd3; }
@@ -529,7 +556,9 @@ body.artifactPreviewDocument {
   z-index: 2;
   margin-top: -42px;
   padding-top: 30px;
+  border-radius: 0 0 var(--artifact-frame-radius) var(--artifact-frame-radius);
   background: linear-gradient(transparent, var(--panel) 30px);
+  overflow: clip;
 }
 .artifactPreviewExpandFooter[hidden] { display: none; }
 .artifactPreviewExpand {
@@ -538,7 +567,6 @@ body.artifactPreviewDocument {
   height: 29px;
   min-height: 29px;
   border: 0;
-  border-top: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
   background: var(--panel);
   color: var(--accent);
   padding: 0 12px;
@@ -546,16 +574,22 @@ body.artifactPreviewDocument {
 }
 .artifactPreview--expanded > .artifactPreviewExpandFooter { margin-top: 0; padding-top: 0; background: none; }
 .artifactPreview--minimized > :not(.artifactPreviewHeader) { display: none; }
-.artifactPreview--minimized .artifactPreviewHeader { border-bottom: 0; }
+/* The message's own hover actions sit in its bottom-right corner. A minimized
+   caption that ends the message stays clear of them, so its icons stay tappable. */
+.markdownBody > .artifactPreview--minimized:last-child { margin-bottom: 16px; }
 @media (max-width: 700px) {
+  /* Phones: the frame runs edge to edge and the caption lines up with the message text. */
   .message.assistant > .body > .artifactPreview {
+    --artifact-frame-radius: 0px;
     width: auto;
     margin-right: calc(-1 * var(--message-inline-padding));
     margin-left: calc(-1 * var(--message-inline-padding));
+  }
+  .message.assistant > .body > .artifactPreview::after {
     border-right: 0;
     border-left: 0;
-    border-radius: 0;
   }
+  .message.assistant > .body > .artifactPreview > .artifactPreviewHeader { padding: 0 var(--message-inline-padding); }
 }
 .markdownBody img {
   display: block;

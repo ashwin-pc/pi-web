@@ -2017,6 +2017,44 @@ test.describe("image rendering", () => {
     await expect(expand).toHaveText("⌄ Show more");
   });
 
+  test("shows the artifact title as a caption above a frame that holds only the content", async ({ page }) => {
+    await page.locator("#prompt").fill("show markdown artifact");
+    await page.locator("#promptForm").evaluate((form: HTMLFormElement) => form.requestSubmit());
+
+    const preview = page.locator(".artifactPreview--markdown").last();
+    const header = preview.locator(".artifactPreviewHeader");
+    await expect(preview.locator(".artifactPreviewContent h1")).toHaveText("Artifact report");
+    await expect(preview.locator(".artifactPreviewTitle")).toHaveText("Artifact report");
+
+    // No title bar: nothing is painted behind the caption and no line closes it off.
+    const chrome = await header.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { background: style.backgroundColor, image: style.backgroundImage, line: style.borderBottomWidth };
+    });
+    expect(chrome).toEqual({ background: "rgba(0, 0, 0, 0)", image: "none", line: "0px" });
+
+    // The frame starts where the caption ends.
+    const geometry = await preview.evaluate((card) => {
+      const cardRect = card.getBoundingClientRect();
+      const headerRect = card.querySelector(".artifactPreviewHeader")!.getBoundingClientRect();
+      const frame = getComputedStyle(card, "::after");
+      return { frameTop: cardRect.top + parseFloat(frame.top), headerBottom: headerRect.bottom, frameLine: frame.borderTopWidth };
+    });
+    expect(Math.abs(geometry.frameTop - geometry.headerBottom)).toBeLessThanOrEqual(1);
+    expect(geometry.frameLine).toBe("1px");
+
+    // The caption already names the artifact, so a paragraph holding only its link is not shown twice.
+    const lonelyLink = page.locator(".message.assistant").last().locator('a[href="/api/session-artifacts/mock-current/report.md"]');
+    await expect(lonelyLink).toHaveCount(1);
+    await expect(lonelyLink).toBeHidden();
+
+    await page.locator("#prompt").fill("show inline markdown artifact");
+    await page.locator("#promptForm").evaluate((form: HTMLFormElement) => form.requestSubmit());
+    const inlineMessage = page.locator(".message.assistant", { hasText: "has the details." }).last();
+    await expect(inlineMessage.locator(".artifactPreviewTitle")).toHaveText("Artifact report");
+    await expect(inlineMessage.locator("p > a", { hasText: "Artifact report" })).toBeVisible();
+  });
+
   test("minimizes an artifact to its compact sticky header", async ({ page }) => {
     await page.locator("#prompt").fill("show markdown artifact");
     await page.locator("#promptForm").evaluate((form: HTMLFormElement) => form.requestSubmit());
@@ -2028,6 +2066,7 @@ test.describe("image rendering", () => {
     await expect(preview).toHaveClass(/artifactPreview--minimized/);
     await expect(disclosure).toHaveAttribute("aria-expanded", "false");
     await expect(preview.locator(".artifactPreviewContent")).toBeHidden();
+    expect(await preview.evaluate((card) => getComputedStyle(card, "::after").display)).toBe("none");
 
     await preview.locator(".artifactPreviewTitle").click();
     await expect(preview).not.toHaveClass(/artifactPreview--minimized/);

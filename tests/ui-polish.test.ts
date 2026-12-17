@@ -242,13 +242,18 @@ describe("connected transcript and header styling", () => {
     expect(entryAnimationTs).toContain('card.classList.add("toolCard--stateChanging")');
   });
 
-  it("frames artifacts with compact sticky chrome and no nested vertical scroller", () => {
-    expect(messagesCss).toContain("border: 1px solid color-mix(in srgb, #c7a86d 30%, var(--border));");
-    expect(messagesCss).toContain("overflow: clip;");
-    expect(messagesCss).toContain("position: sticky;\n  top: 0;\n  z-index: 3;");
-    expect(messagesCss).toContain("height: 29px;\n  min-height: 29px;");
-    expect(messagesCss).toContain(".artifactPreviewContent { padding: 12px; max-height: 70vh; overflow: clip; }");
-    expect(messagesCss).toContain("repeating-linear-gradient(\n      90deg,");
+  it("captions artifacts with a compact sticky row outside the frame and no nested vertical scroller", () => {
+    const headerRule = messagesCss.slice(messagesCss.indexOf(".artifactPreviewHeader {"), messagesCss.indexOf(".artifactPreviewHeader::before {"));
+    expect(headerRule).toContain("position: sticky;\n  top: 0;\n  z-index: 3;");
+    expect(headerRule).toContain("height: var(--artifact-caption-height);\n  min-height: var(--artifact-caption-height);");
+    expect(headerRule).not.toContain("border-bottom");
+    expect(headerRule).not.toContain("background");
+    expect(messagesCss).toContain("--artifact-caption-height: 26px;");
+    // The frame starts below the caption, and the caption is backed only while stuck.
+    expect(messagesCss).toContain("inset: var(--artifact-caption-height) 0 0;");
+    expect(messagesCss).toContain("@container scroll-state(stuck: top) {");
+    expect(messagesCss).toContain(".artifactPreviewContent { padding: 12px; max-height: 70vh; overflow: clip;");
+    expect(messagesCss).toContain(".markdownBody p.artifactPreviewSource { display: none; }");
   });
 
   it("moves transcript fades outside the scroller and keeps phone previews flush", () => {
