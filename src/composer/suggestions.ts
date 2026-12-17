@@ -30,12 +30,6 @@ export function createComposerSuggestions(options: {
   }
   function cancel() { for (const pull of pulls.values()) pull.abort(); pulls.clear(); }
   function forget() { dismissed.delete(sessionId); save(); undoVisible = false; clearTimeout(undoTimer); chosen = undefined; }
-  function edges() {
-    const row = section.querySelector<HTMLElement>(".composerSuggestionChips");
-    if (!row) return;
-    section.classList.toggle("fadeStart", row.scrollLeft > 1);
-    section.classList.toggle("fadeEnd", row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
-  }
   function render() {
     const focused = document.activeElement;
     const restoreFocus = focused instanceof HTMLElement && section.contains(focused);
@@ -72,7 +66,7 @@ export function createComposerSuggestions(options: {
       const close = document.createElement("button"); close.type = "button"; close.className = "composerSuggestionsClose";
       close.textContent = "×"; close.setAttribute("aria-label", "Hide suggestions"); close.onclick = dismiss;
       close.dataset.suggestionFocus = "close";
-      row.addEventListener("scroll", edges); section.append(row, close);
+      section.append(row, close);
     }
     if (restoreFocus && visible) {
       const buttons = [...section.querySelectorAll<HTMLButtonElement>("button")];
@@ -86,7 +80,6 @@ export function createComposerSuggestions(options: {
     if (loaded) section.dataset.ready = "true"; else delete section.dataset.ready;
     requestAnimationFrame(() => {
       section.querySelector<HTMLElement>('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
-      edges();
       if (following) transcript.scrollTop = transcript.scrollHeight;
     });
   }
@@ -143,7 +136,7 @@ export function createComposerSuggestions(options: {
   section.addEventListener("pointercancel", () => { swipe = undefined; });
   section.addEventListener("click", event => { if (suppressClick) { event.preventDefault(); event.stopImmediatePropagation(); suppressClick = false; } }, true);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) render(); });
-  const resize = new ResizeObserver(() => { section.querySelector<HTMLElement>('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" }); edges(); });
+  const resize = new ResizeObserver(() => { section.querySelector<HTMLElement>('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" }); });
   resize.observe(section);
   return {
     refresh: render,

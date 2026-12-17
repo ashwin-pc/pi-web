@@ -218,7 +218,33 @@ test("touch downward drag dismisses only after threshold and never selects", asy
   }
 });
 
-test("long labels fit the viewport and selected trailing chip loses its fade", async ({ page }) => {
+test("short suggestion and adjacent close stay compact in every density without masks", async ({ page }) => {
+  await page.goto("/");
+  await expect(chips(page)).toHaveText(["Catch me up"]);
+  for (const density of ["minimal", "compact", "comfortable"]) {
+    await page.locator("html").evaluate((element, value) => { element.dataset.density = value; }, density);
+    const geometry = await strip(page).evaluate(element => {
+      const chip = element.querySelector(".composerSuggestionChip")!.getBoundingClientRect();
+      const close = element.querySelector(".composerSuggestionsClose")!.getBoundingClientRect();
+      const row = element.querySelector(".composerSuggestionChips")!;
+      return {
+        chipHeight: chip.height, closeHeight: close.height,
+        gap: close.left - chip.right, rowWidth: row.getBoundingClientRect().width, chipWidth: chip.width,
+        mask: getComputedStyle(row).maskImage,
+        overflow: document.documentElement.scrollWidth > innerWidth,
+      };
+    });
+    const expectedHeight = density === "comfortable" ? 28 : 24;
+    expect(geometry.chipHeight).toBe(expectedHeight);
+    expect(geometry.closeHeight).toBe(expectedHeight);
+    expect(geometry.gap).toBeCloseTo(8, 0);
+    expect(geometry.rowWidth).toBeCloseTo(geometry.chipWidth, 0);
+    expect(geometry.mask).toBe("none");
+    expect(geometry.overflow).toBe(false);
+  }
+});
+
+test("long labels scroll without masks or page overflow and keep close reachable", async ({ page }) => {
   await page.request.post("/api/mock/state", { data: { webContributions: [contribution("a"), contribution("b")] } });
   await page.route("**/api/web-contributions/invoke", route => {
     const { key } = route.request().postDataJSON();
@@ -226,14 +252,31 @@ test("long labels fit the viewport and selected trailing chip loses its fade", a
   });
   await page.goto("/");
   await expect(chips(page)).toHaveCount(5);
+  const row = strip(page).locator(".composerSuggestionChips");
+  await expect.poll(() => row.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+  for (const end of [false, true, false]) {
+    await row.evaluate((element, atEnd) => { element.scrollLeft = atEnd ? element.scrollWidth : 0; }, end);
+    expect(await row.evaluate(element => getComputedStyle(element).maskImage)).toBe("none");
+    expect(await row.evaluate(element => element.scrollLeft > 0)).toBe(end);
+    await expect(strip(page).getByRole("button", { name: "Hide suggestions" })).toBeInViewport();
+  }
   await chips(page).last().click();
-  await expect(strip(page)).not.toHaveClass(/fadeEnd/);
   const geometry = await strip(page).evaluate(element => {
-    const row = element.getBoundingClientRect();
+    const section = element.getBoundingClientRect();
+    const row = element.querySelector(".composerSuggestionChips")!.getBoundingClientRect();
     const last = element.querySelector('[aria-pressed="true"]')!.getBoundingClientRect();
     const close = element.querySelector(".composerSuggestionsClose")!.getBoundingClientRect();
-    return { height: row.height, fits: last.left >= row.left - 1 && last.right <= close.left + 1, overflow: document.documentElement.scrollWidth > innerWidth };
+    return {
+      height: section.height,
+      fits: last.left >= row.left - 1 && last.right <= row.right + 1,
+      closeFits: close.left >= row.right && close.right <= section.right + 1,
+      overflow: document.documentElement.scrollWidth > innerWidth,
+      mask: getComputedStyle(element.querySelector(".composerSuggestionChips")!).maskImage,
+    };
   });
   expect(geometry.height).toBeLessThanOrEqual(34);
-  expect(geometry.fits).toBe(true); expect(geometry.overflow).toBe(false);
+  expect(geometry.fits).toBe(true);
+  expect(geometry.closeFits).toBe(true);
+  expect(geometry.overflow).toBe(false);
+  expect(geometry.mask).toBe("none");
 });
