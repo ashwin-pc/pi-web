@@ -489,6 +489,7 @@ body.artifactPreviewDocument {
   font: inherit;
   cursor: pointer;
 }
+a.artifactPreviewAction { color: var(--muted); text-decoration: none; }
 .artifactPreviewAction:hover { color: var(--accent); text-decoration: underline; }
 .artifactPreviewAction--icon {
   display: inline-grid;

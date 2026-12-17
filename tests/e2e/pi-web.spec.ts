@@ -1906,7 +1906,7 @@ test.describe("image rendering", () => {
     await expect(preview.locator(".artifactPreviewContent strong")).toHaveText("markdown");
     await expect(preview.locator(".artifactPreviewContent pre code")).toContainText("const preview = true;");
     await expect(page.locator(".artifactPreview--markdown")).toHaveCount(1);
-    await expect(page.locator('a[href="/api/session-artifacts/mock-current/report.md"]')).toHaveCount(1);
+    await expect(page.locator('p > a[href="/api/session-artifacts/mock-current/report.md"]')).toHaveCount(1);
     await expect(preview.locator('.artifactPreviewContent a[href="/api/artifacts/report.md"]')).toHaveText("Self reference");
     await expect.poll(() => artifactRequests.length).toBeGreaterThan(0);
   });
@@ -2044,9 +2044,14 @@ test.describe("image rendering", () => {
     expect(geometry.frameLine).toBe("1px");
 
     // The caption already names the artifact, so a paragraph holding only its link is not shown twice.
-    const lonelyLink = page.locator(".message.assistant").last().locator('a[href="/api/session-artifacts/mock-current/report.md"]');
+    const lonelyLink = page.locator(".message.assistant").last().locator('p > a[href="/api/session-artifacts/mock-current/report.md"]');
     await expect(lonelyLink).toHaveCount(1);
     await expect(lonelyLink).toBeHidden();
+    // The caption keeps a real link, so opening in a new tab and copying the address still work.
+    const newTab = preview.getByRole("link", { name: "Open in new tab" });
+    await expect(newTab).toBeVisible();
+    await expect(newTab).toHaveAttribute("href", "/api/session-artifacts/mock-current/report.md");
+    await expect(newTab).toHaveAttribute("target", "_blank");
 
     await page.locator("#prompt").fill("show inline markdown artifact");
     await page.locator("#promptForm").evaluate((form: HTMLFormElement) => form.requestSubmit());
