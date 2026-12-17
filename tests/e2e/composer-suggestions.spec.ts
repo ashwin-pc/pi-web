@@ -53,6 +53,30 @@ test("absent sources have no layout row", async ({ page }) => {
   expect(await strip(page).evaluate(element => element.getBoundingClientRect().height)).toBe(0);
 });
 
+test("hidden strip rerenders do not repin a growing transcript", async ({ page }) => {
+  await recentTranscript(page);
+  await page.goto("/");
+  await expect(strip(page)).toHaveAttribute("data-ready", "true");
+  await expect(strip(page)).toBeHidden();
+  const scrollTop = await page.evaluate(async () => {
+    // Flush startup frames, then recreate a short transcript growing in the
+    // same frame as a no-op strip render (for example a metadata refresh).
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+    const transcript = document.querySelector<HTMLElement>("#messages")!;
+    transcript.scrollTop = 0;
+    document.querySelector<HTMLTextAreaElement>("#prompt")!
+      .dispatchEvent(new Event("input", { bubbles: true }));
+    const content = document.createElement("div");
+    content.style.height = `${transcript.clientHeight * 3}px`;
+    content.style.flex = "none";
+    transcript.append(content);
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+    return { top: transcript.scrollTop, overflows: transcript.scrollHeight > transcript.clientHeight };
+  });
+  expect(scrollTop.overflows).toBe(true);
+  expect(scrollTop.top).toBe(0);
+});
+
 test("empty sources have no layout row", async ({ page }) => {
   await page.request.post("/api/mock/state", { data: { webContributions: [contribution("empty")] } });
   let pulls = 0;

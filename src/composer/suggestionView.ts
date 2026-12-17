@@ -28,6 +28,8 @@ export function createSuggestionView(options: {
     const focused = document.activeElement;
     const restoreFocus = focused instanceof HTMLElement && section.contains(focused);
     const focusKey = restoreFocus ? focused.dataset.suggestionFocus : undefined;
+    const wasVisible = !section.hidden;
+    const visibilityChanged = wasVisible !== visible;
     const following = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 48;
     section.hidden = !visible;
     section.inert = !conversation;
@@ -79,7 +81,9 @@ export function createSuggestionView(options: {
     if (loaded) section.dataset.ready = "true"; else delete section.dataset.ready;
     requestAnimationFrame(() => {
       section.querySelector<HTMLElement>('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
-      if (following) transcript.scrollTop = transcript.scrollHeight;
+      // Only compensate for a row entering/leaving layout. Background metadata
+      // renders of an already-hidden strip must not move a growing transcript.
+      if (visibilityChanged && following) transcript.scrollTop = transcript.scrollHeight;
     });
   }
   section.addEventListener("keydown", event => {

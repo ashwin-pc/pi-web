@@ -730,6 +730,7 @@ test.describe("visual regression", () => {
     await expect(page.locator(".toolCard.toolCard--success", { hasText: "read" })).toBeVisible();
     await expect(page.locator(".toolCard.toolCard--success", { hasText: "edit" })).toBeVisible();
     await expect(page.locator(".message.assistant .imageFrame")).toBeVisible();
+    await expect(page.locator("#stopButton")).toBeHidden();
     if (testInfo.project.name === "mobile") await scrollMessagesToBottom(page);
 
     // Desktop showcases the full editing control; mobile showcases the compact
@@ -749,6 +750,11 @@ test.describe("visual regression", () => {
     await page.locator("#prompt").blur();
     await page.locator(".actionLauncherToggle").click();
     await expect(page.locator(".actionLauncher")).toHaveClass(/open/);
+    if (testInfo.project.name === "desktop") {
+      // The maintained desktop scene starts at the transcript top. Do not let
+      // streaming/reconciliation timing choose between its top and its end.
+      await page.locator("#messages").evaluate(element => { element.scrollTop = 0; });
+    }
     await expect(page).toHaveScreenshot(`hero-showcase-${testInfo.project.name}.png`, {
       fullPage: true,
       animations: "disabled",
