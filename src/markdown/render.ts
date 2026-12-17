@@ -1,6 +1,6 @@
 import hljs from "highlight.js/lib/common";
 import { marked } from "marked";
-import { Check, Copy, createElement, Download, MessageCircle, PanelRightOpen } from "lucide";
+import { Check, Copy, createElement, Download, ExternalLink, MessageCircle, PanelRightOpen } from "lucide";
 import { attachImageActions } from "../components/imageActions.js";
 import { attachDiagramViewer } from "../components/diagramViewer.js";
 import { artifactMatches } from "../../server/shared/artifactMatching.js";
@@ -677,6 +677,11 @@ function attachArtifactOverflowControl(card: HTMLElement, content: HTMLElement) 
   return refresh;
 }
 
+function isLinkOnlyParagraph(paragraph: Element, link: HTMLAnchorElement) {
+  const label = link.textContent?.trim();
+  return Boolean(label) && paragraph.textContent?.trim() === label && paragraph.querySelectorAll("a, img").length === 1;
+}
+
 function enhanceArtifactLinks(root: ParentNode, sessionId = artifactActionSessionId()) {
   const links = root.querySelectorAll<HTMLAnchorElement>(
     'a[href^="/api/artifacts/"], a[href^="/api/session-artifacts/"]',
@@ -702,6 +707,16 @@ function enhanceArtifactLinks(root: ParentNode, sessionId = artifactActionSessio
     const title = document.createElement("span");
     title.className = "artifactPreviewTitle";
     title.textContent = displayName;
+    // A real link, so the artifact keeps its native routes (new tab, copy link
+    // address, long-press) even when the paragraph that held its link is hidden.
+    const newTab = document.createElement("a");
+    newTab.className = "artifactPreviewAction artifactPreviewAction--icon";
+    newTab.href = artifactUrl;
+    newTab.target = "_blank";
+    newTab.rel = "noopener noreferrer";
+    newTab.title = "Open in new tab";
+    newTab.setAttribute("aria-label", newTab.title);
+    newTab.append(createElement(ExternalLink, { "aria-hidden": "true" }));
     const open = document.createElement("button");
     open.type = "button";
     open.className = "artifactPreviewAction artifactPreviewAction--icon";
@@ -732,7 +747,7 @@ function enhanceArtifactLinks(root: ParentNode, sessionId = artifactActionSessio
     });
     const builtInActions = document.createElement("span");
     builtInActions.className = "artifactPreviewBuiltInActions";
-    builtInActions.append(open, download);
+    builtInActions.append(newTab, open, download);
     header.append(title, builtInActions);
     const content = document.createElement("div");
     content.className = "artifactPreviewContent";
@@ -748,6 +763,8 @@ function enhanceArtifactLinks(root: ParentNode, sessionId = artifactActionSessio
 
     const container = link.closest("p") || link;
     container.insertAdjacentElement("afterend", card);
+    // The caption shows the link text, so a paragraph that holds nothing else would repeat it.
+    if (container !== link && isLinkOnlyParagraph(container, link)) container.classList.add("artifactPreviewSource");
 
     if (customPreview) {
       // Custom previews are sandboxed HTML too. Give their content the same
