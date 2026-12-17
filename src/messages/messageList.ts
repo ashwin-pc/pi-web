@@ -264,11 +264,19 @@ export function createMessageList(options: {
   if (composerEl && "ResizeObserver" in window) {
     const jumpOffsetObserver = new ResizeObserver(updateJumpButtonOffset);
     jumpOffsetObserver.observe(composerEl);
-    for (const id of ["waitingSessions", "composerSuggestions"]) {
-      const node = document.getElementById(id);
-      if (node) jumpOffsetObserver.observe(node);
-    }
-    new MutationObserver(updateJumpButtonOffset).observe(composerEl.parentElement!, { childList: true, attributes: true, subtree: true, attributeFilter: ["hidden"] });
+    const observeDockRows = () => {
+      for (const id of ["waitingSessions", "composerSuggestions"]) {
+        const node = document.getElementById(id);
+        if (node) jumpOffsetObserver.observe(node);
+      }
+    };
+    observeDockRows();
+    // Dock rows can be created after the transcript. Observe their sizes, not
+    // transcript/editor mutations throughout the app's entire subtree.
+    new MutationObserver(() => {
+      observeDockRows();
+      updateJumpButtonOffset();
+    }).observe(composerEl.parentElement!, { childList: true });
     const attachmentsEl = composerEl.querySelector<HTMLElement>(".attachments");
     if (attachmentsEl) jumpOffsetObserver.observe(attachmentsEl);
   }

@@ -34,17 +34,31 @@ function parseSuggestion(text: string): View {
 }
 
 export default function suggestedReplyExtension(pi: PiWebExtensionAPI) {
-  // Cache promises too: overlapping pulls must not cause duplicate model calls.
-  const cache = new Map<string | null, Promise<View>>();
-  const controllers = new Set<AbortController>();
+  // Retain only the current leaf, including in-flight and empty results.
+  let cache: { leaf: string | null; work: Promise<View> } | undefined;
+  let controller: AbortController | undefined;
+  let revision = 0;
+  let settingsRevision = 0;
   let registered = false;
 
+  function invalidate(settingsChanged = true) {
+    revision += 1;
+    if (settingsChanged) settingsRevision += 1;
+    cache = undefined;
+    controller?.abort();
+    controller = undefined;
+  }
+
   async function suggest(ctx: PiWebExtensionContext): Promise<View> {
+    const readRevision = settingsRevision;
     const { values } = await ctx.ui.web.getSettings(SETTINGS_ID);
-    if (values.suggestReply !== true) return { suggestions: [] };
+    // A settings read can finish after a change or shutdown. Never start stale work.
+    if (!registered || readRevision !== settingsRevision || values.suggestReply !== true) return { suggestions: [] };
     const leaf = ctx.sessionManager.getLeafId();
-    const cached = cache.get(leaf);
-    if (cached) return cached;
+    if (cache?.leaf !== leaf) invalidate(false);
+    const workRevision = revision;
+    const current = (view: View): View => registered && workRevision === revision ? view : { suggestions: [] };
+    if (cache) return current(await cache.work);
 
     const messages = buildSessionContext(ctx.sessionManager.getBranch()).messages;
     const last = messages.at(-1);
@@ -62,21 +76,21 @@ export default function suggestedReplyExtension(pi: PiWebExtensionAPI) {
     if (!model) return { suggestions: [] };
 
     const work = (async (): Promise<View> => {
-      const controller = new AbortController();
-      controllers.add(controller);
+      const activeController = new AbortController();
+      controller = activeController;
       let timeout: ReturnType<typeof setTimeout> | undefined;
       try {
         // Race as well as abort so even a non-cooperating provider cannot hold up a pull.
         const expired = new Promise<View>((resolve) => {
-          controller.signal.addEventListener("abort", () => resolve({ suggestions: [] }), { once: true });
-          timeout = setTimeout(() => controller.abort(), 30_000);
+          activeController.signal.addEventListener("abort", () => resolve({ suggestions: [] }), { once: true });
+          timeout = setTimeout(() => activeController.abort(), 30_000);
         });
         const response = async (): Promise<View> => {
           const result = await ctx.modelRegistry.streamSimple(model, {
             systemPrompt: SYSTEM_PROMPT,
             messages: [{ role: "user", content: transcript, timestamp: Date.now() }],
-          }, { maxTokens: 300, signal: controller.signal }).result();
-          if (controller.signal.aborted || result.stopReason === "error" || result.stopReason === "aborted") return { suggestions: [] };
+          }, { maxTokens: 300, signal: activeController.signal }).result();
+          if (activeController.signal.aborted || result.stopReason === "error" || result.stopReason === "aborted") return { suggestions: [] };
           return parseSuggestion(textContent(result));
         };
         return await Promise.race([response(), expired]);
@@ -84,16 +98,16 @@ export default function suggestedReplyExtension(pi: PiWebExtensionAPI) {
         return { suggestions: [] };
       } finally {
         clearTimeout(timeout);
-        controllers.delete(controller);
+        if (controller === activeController) controller = undefined;
       }
     })();
-    cache.set(leaf, work);
-    return work;
+    cache = { leaf, work };
+    return current(await work);
   }
 
   pi.on("session_start", async (_event, ctx) => {
     if (!ctx.ui.web?.capabilities.slots.includes("composer-suggestion")) return;
-    cache.clear();
+    invalidate();
     await ctx.ui.web.registerSettings({
       id: SETTINGS_ID,
       title: "Suggested reply",
@@ -102,7 +116,10 @@ export default function suggestedReplyExtension(pi: PiWebExtensionAPI) {
         { key: "suggestReply", type: "toggle", default: false, label: "Suggest a reply when a session opens" },
         { key: "model", type: "select", optionsSource: "models", default: "", label: "Model for suggestions" },
       ],
-      onChange: () => ctx.ui.web.update(KEY),
+      onChange: () => {
+        invalidate();
+        if (registered) ctx.ui.web.update(KEY);
+      },
     });
     ctx.ui.web.contribute(KEY, {
       slot: "composer-suggestion",
@@ -114,8 +131,7 @@ export default function suggestedReplyExtension(pi: PiWebExtensionAPI) {
   });
 
   pi.on("session_shutdown", (_event, ctx) => {
-    for (const controller of controllers) controller.abort();
-    cache.clear();
+    invalidate();
     if (registered) ctx.ui.web.contribute(KEY, undefined);
     registered = false;
   });

@@ -42,10 +42,17 @@ export default function recommendedAddonsExtension(pi: any, cwd: string) {
     slot: "composer-suggestion",
     kind: "rendered",
     title: "Suggested reply preview",
-    render: async () => ({ suggestions: [{
-      label: "Review accessibility",
-      prompt: "Review accessibility before we share the launch brief. Summarize any issues and the next steps.",
-    }] }),
+    render: async () => {
+      const last = ctx.sessionManager.getBranch().filter((entry: any) => entry.type === "message").at(-1)?.message;
+      // Keep this deterministic reply fixture out of unrelated add-on scenes.
+      const offered = last?.role === "assistant"
+        && typeof last.content === "string"
+        && last.content.includes("check accessibility before we share it");
+      return { suggestions: offered ? [{
+        label: "Review accessibility",
+        prompt: "Review accessibility before we share the launch brief. Summarize any issues and the next steps.",
+      }] : [] };
+    },
   }));
   pi.on("agent_end", (_event: unknown, ctx: any) => ctx.ui.web.update("website-suggested-reply-preview"));
   artifactReference(pi);

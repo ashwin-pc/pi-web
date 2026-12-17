@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { catchUpPrompt } from "../../src/composer/suggestionLogic.js";
+const suggestedPrompt = "Inspect the next open task and suggest a small next step.";
+const suggestedLabel = "Next step";
 
 const strip = (page: Page) => page.locator("#composerSuggestions");
 const chips = (page: Page) => strip(page).locator(".composerSuggestionChip");
@@ -10,23 +11,24 @@ async function update(page: Page, key: string) {
 async function recentTranscript(page: Page) {
   await page.route("**/api/messages**", route => route.fulfill({ json: { ok: true, messages: [{ entryId: "recent", role: "assistant", text: "Ready.", timestamp: Date.now() }] } }));
 }
+async function offerSuggestion(page: Page) {
+  await page.request.post("/api/mock/state", { data: { webContributions: [contribution("fixture")] } });
+  await page.route("**/api/web-contributions/invoke", route => route.fulfill({ json: {
+    ok: true, suggestions: [{ label: suggestedLabel, prompt: suggestedPrompt }],
+  } }));
+}
 test.beforeEach(async ({ page }) => {
   await page.request.post("/api/mock/reset");
-  await page.request.patch("/api/settings", { data: { composer: { catchUpAfterHours: 4 } } });
-});
-test.afterEach(async ({ page }) => {
-  // Settings outlive mock resets and are shared by every spec on this server.
-  // Fixed-date mock transcripts must not show chips in unrelated tests.
-  await page.request.patch("/api/settings", { data: { composer: { catchUpAfterHours: 0 } } });
 });
 
-test("catch-up fills, never sends, hides for custom input, and remembers dismissal", async ({ page }) => {
+test("a contributed prompt fills, never sends, hides for custom input, and remembers dismissal", async ({ page }) => {
+  await offerSuggestion(page);
   let sent = 0;
   page.on("request", request => { if (new URL(request.url()).pathname === "/api/prompt") sent++; });
   await page.goto("/");
-  await expect(chips(page)).toHaveText(["Catch me up"]);
+  await expect(chips(page)).toHaveText([suggestedLabel]);
   await chips(page).click();
-  await expect(page.locator("#prompt")).toHaveValue(catchUpPrompt);
+  await expect(page.locator("#prompt")).toHaveValue(suggestedPrompt);
   await expect(chips(page)).toHaveAttribute("aria-pressed", "true");
   expect(sent).toBe(0);
   await page.locator("#prompt").fill("My own prompt");
@@ -36,14 +38,14 @@ test("catch-up fills, never sends, hides for custom input, and remembers dismiss
   await strip(page).getByRole("button", { name: "Hide suggestions" }).click();
   await expect(strip(page)).toContainText("Hidden until this session changes");
   await strip(page).getByRole("button", { name: "Undo" }).click();
-  await expect(chips(page)).toHaveText(["Catch me up"]);
+  await expect(chips(page)).toHaveText([suggestedLabel]);
   await strip(page).getByRole("button", { name: "Hide suggestions" }).click();
   await page.reload();
   await expect(strip(page)).toHaveAttribute("data-ready", "true");
   await expect(strip(page)).toBeHidden();
 });
 
-test("recent transcript has no layout row", async ({ page }) => {
+test("absent sources have no layout row", async ({ page }) => {
   await recentTranscript(page);
   await page.goto("/");
   await expect(strip(page)).toHaveAttribute("data-ready", "true");
@@ -51,15 +53,17 @@ test("recent transcript has no layout row", async ({ page }) => {
   expect(await strip(page).evaluate(element => element.getBoundingClientRect().height)).toBe(0);
 });
 
-test("duration preference hides and restores catch-up without reload", async ({ page }) => {
+test("empty sources have no layout row", async ({ page }) => {
+  await page.request.post("/api/mock/state", { data: { webContributions: [contribution("empty")] } });
+  let pulls = 0;
+  await page.route("**/api/web-contributions/invoke", route => {
+    pulls++;
+    return route.fulfill({ json: { ok: true, suggestions: [] } });
+  });
   await page.goto("/");
-  await expect(chips(page)).toHaveText(["Catch me up"]);
-  await page.locator("#settingsButton").evaluate((button: HTMLButtonElement) => button.click());
-  await page.locator("#settingsNavComposer").click();
-  await page.locator("#settingCatchUpAfterHoursSelect").selectOption("0");
+  await expect.poll(() => pulls).toBe(1);
   await expect(strip(page)).toBeHidden();
-  await page.locator("#settingCatchUpAfterHoursSelect").selectOption("24");
-  await expect(chips(page)).toHaveText(["Catch me up"]);
+  expect(await strip(page).evaluate(element => element.getBoundingClientRect().height)).toBe(0);
 });
 
 test("sources are ordered, capped per source, and pulled once", async ({ page }) => {
@@ -72,7 +76,7 @@ test("sources are ordered, capped per source, and pulled once", async ({ page })
     return route.fulfill({ json: { ok: true, suggestions: labels.map(label => ({ label, prompt: label })) } });
   });
   await page.goto("/");
-  await expect(chips(page)).toHaveText(["Catch me up", "First", "Second", "Third"]);
+  await expect(chips(page)).toHaveText(["First", "Second", "Third"]);
   expect(pulls.sort()).toEqual(["empty", "one", "two"]);
 });
 
@@ -157,9 +161,10 @@ test("aborted compaction does not suppress a later unobserved transcript change"
 
 test("keyboard selection and Escape dismissal preserve usable focus", async ({ page }) => {
   test.skip(test.info().project.name === "mobile", "Touch avoids keyboard focus");
+  await offerSuggestion(page);
   await page.goto("/");
   await chips(page).focus(); await page.keyboard.press("Enter");
-  await expect(page.locator("#prompt")).toHaveValue(catchUpPrompt);
+  await expect(page.locator("#prompt")).toHaveValue(suggestedPrompt);
   await chips(page).focus(); await page.keyboard.press("Escape");
   await expect(strip(page).getByRole("button", { name: "Undo" })).toBeFocused();
 });
@@ -203,6 +208,7 @@ test("source updates preserve strip focus by prompt and keep Escape usable", asy
 });
 
 test("touch downward drag dismisses only after threshold and never selects", async ({ page }) => {
+  await offerSuggestion(page);
   await page.goto("/");
   await expect(chips(page)).toBeVisible();
   for (const distance of [12, 40]) {
@@ -219,8 +225,9 @@ test("touch downward drag dismisses only after threshold and never selects", asy
 });
 
 test("short suggestion and adjacent close stay compact in every density without masks", async ({ page }) => {
+  await offerSuggestion(page);
   await page.goto("/");
-  await expect(chips(page)).toHaveText(["Catch me up"]);
+  await expect(chips(page)).toHaveText([suggestedLabel]);
   for (const density of ["minimal", "compact", "comfortable"]) {
     await page.locator("html").evaluate((element, value) => { element.dataset.density = value; }, density);
     const geometry = await strip(page).evaluate(element => {
@@ -245,13 +252,13 @@ test("short suggestion and adjacent close stay compact in every density without 
 });
 
 test("long labels scroll without masks or page overflow and keep close reachable", async ({ page }) => {
-  await page.request.post("/api/mock/state", { data: { webContributions: [contribution("a"), contribution("b")] } });
+  await page.request.post("/api/mock/state", { data: { webContributions: [contribution("a"), contribution("b"), contribution("c")] } });
   await page.route("**/api/web-contributions/invoke", route => {
     const { key } = route.request().postDataJSON();
     return route.fulfill({ json: { ok: true, suggestions: [1, 2].map(n => ({ label: `${key}${n} ${"long label ".repeat(8)}`, prompt: `${key}${n}` })) } });
   });
   await page.goto("/");
-  await expect(chips(page)).toHaveCount(5);
+  await expect(chips(page)).toHaveCount(6);
   const row = strip(page).locator(".composerSuggestionChips");
   await expect.poll(() => row.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
   for (const end of [false, true, false]) {

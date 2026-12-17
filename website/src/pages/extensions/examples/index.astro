@@ -11,6 +11,10 @@ import { addonVisualStories, orchestrationVisualStory } from '../../../data/visu
 
 const base = import.meta.env.BASE_URL;
 const docs = 'https://github.com/ashwin-pc/pi-web/blob/main/docs/pi-web-extensions.md';
+const recommendedWithStories = recommendedExamples.map((example) => ({
+  example,
+  story: addonVisualStories.find((story) => story.source?.endsWith(`/${example.file}`)),
+}));
 ---
 
 <BaseLayout title="Add-ons and extension source" description="Choose recommended pi-web add-ons, adapt a source template, or inspect experimental orchestration.">
@@ -27,9 +31,9 @@ const docs = 'https://github.com/ashwin-pc/pi-web/blob/main/docs/pi-web-extensio
 
   <Section id="recommended" eyebrow="Recommended add-ons" title="A richer-than-minimal setup." intro="These optional extensions cover broadly useful workflows. They are not core pi-web and are not installed automatically; inspect the source, copy the file from a checkout, then reload.">
     <div class="addon-story-list">
-      {recommendedExamples.map((example, index) => (
+      {recommendedWithStories.map(({ example, story }, index) => (
         <div class="addon-story-pair">
-          <CapabilityStory story={addonVisualStories[index]} reverse={index % 2 === 1} />
+          {story && <CapabilityStory story={story} reverse={index % 2 === 1} />}
           <ExampleCard example={example} />
         </div>
       ))}

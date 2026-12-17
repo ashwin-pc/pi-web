@@ -200,9 +200,31 @@ The browser receives metadata only (`version`, `key`, `slot`, `kind`, `title`, o
 
 Every source is pulled once when a loaded, idle session is shown. `update(key)` pulls that source again (deferred until idle during a run); registering later pulls once and withdrawing removes its chips. Starting a turn drops every chip and cancels in-flight browser pulls. Stopping pulls only sources invalidated during that turn, not all sources automatically. A transcript changed outside the tab is evaluated as a newly shown session. Extensions that need ongoing suggestions should call `update()` when their own state changes.
 
-Core orders built-in chips first, then contributions in registration order, with two per contribution and six total, truncating from the end without filtering or rewriting. The strip hides while a user-written draft exists, and supports close, Escape and downward-swipe dismissal until the session's newest entry changes. The built-in **Catch me up** chip uses `composer.catchUpAfterHours` (default 4, 0 disables, finite numeric hours from 0 to 8760, fractions rounded); Preferences → Composer changes it immediately. Older settings files default to 4; older clients ignore the additive field and slot.
+Core is a generic, source-only host: it provides no default chips, staleness policy, timers, or `composer.catchUpAfterHours` setting. Contributions appear in registration order, with two per contribution and six total, truncating from the end without filtering or rewriting. The strip hides while a user-written draft exists, and supports close, Escape and downward-swipe dismissal until the session's newest entry changes.
 
-The [Suggested reply example](../examples/pi-web-extensions/suggested-reply.ts) demonstrates an opt-in, cached model-backed suggestion.
+#### Opt-in Recap and Suggested reply examples
+
+The [Recap example](../examples/pi-web-extensions/recap.ts) offers **Catch me up** after the current transcript's newest visible message becomes stale. Installing the extension opts in; no source is enabled automatically. It does not call a model, including after turns: choosing the chip only fills the draft with a short recap request, which you can edit and send yourself. This is a composer chip, not the former model-backed Recap header action.
+
+Install from the repository root for one project:
+
+```sh
+mkdir -p .pi/web/extensions
+cp examples/pi-web-extensions/recap.ts .pi/web/extensions/recap.ts
+```
+
+Or install globally:
+
+```sh
+mkdir -p ~/.pi/web/extensions
+cp examples/pi-web-extensions/recap.ts ~/.pi/web/extensions/recap.ts
+```
+
+Run `/reload` or restart pi-web after installation. Project-local installation requires workspace trust. Remove the installed file and reload to uninstall.
+
+**Preferences → Extensions → Recap** owns `recap.settings.catchUpAfterHours`: default **4 hours**, **0 = Never**, maximum **8760 hours**, with fractional values rounded to whole hours. Changes apply immediately to every live registration. Recap reads the current branch through public SDK transcript helpers; empty sessions and messages with unusable timestamps never qualify. Its own bounded, non-process-blocking timer refreshes a session left open at the staleness crossing, and turn completion, branch navigation and compaction recompute it. Shutdown clears the timer. No host timer or global composer preference is involved. Previous `composer.catchUpAfterHours` values do not migrate into this independent opt-in setting.
+
+The separate [Suggested reply example](../examples/pi-web-extensions/suggested-reply.ts) demonstrates an opt-in, cached model-backed suggestion. Install it independently using the same directories, then enable its own **Suggested reply** extension setting and optionally select a model. It remains distinct from Recap and does not automatically generate replies after every turn.
 
 ### Composer audio capture
 
@@ -305,7 +327,7 @@ Clear an action by passing `undefined`:
 ctx.ui.web.setHeaderAction("recap", undefined);
 ```
 
-For prompt-chip output rather than a header action, see the [Suggested reply example](../examples/pi-web-extensions/suggested-reply.ts).
+For prompt-chip output rather than a header action, see the [Recap](../examples/pi-web-extensions/recap.ts) and [Suggested reply](../examples/pi-web-extensions/suggested-reply.ts) examples.
 
 ## FAB and right-panel API
 

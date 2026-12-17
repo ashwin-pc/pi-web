@@ -781,7 +781,6 @@ settings = createSettings({
   saveBucketPreference: (patch, order) => sessions.saveBucketPreference(patch, order),
   canEditBucketPreference: () => sessions.canEditUiState(),
   onSystemInfoVisibilityChange: active => systemInfo?.setActive(active),
-  onComposerSuggestionsChange: () => composerSuggestions?.refresh(),
   onAppearanceChange: () => {
     activeWorkerDock?.refresh();
     messages.reconcileActivity();
@@ -893,7 +892,7 @@ composer = createComposer({
 
 composerSuggestions = createComposerSuggestions({
   form: elements.formEl, prompt: elements.promptEl, transcript: elements.messagesEl,
-  headers: api.headers, getHours: () => state.settings.composer.catchUpAfterHours ?? 4,
+  headers: api.headers,
 });
 
 conversationTree = createConversationTree({

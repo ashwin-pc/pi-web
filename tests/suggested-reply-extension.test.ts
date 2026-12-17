@@ -33,6 +33,10 @@ function harness(slots = ["composer-suggestion"]) {
     setAnswer: (next: string) => { answer = next; },
     start: () => handlers.get("session_start")!({}, ctx),
     stop: () => handlers.get("session_shutdown")!({}, ctx),
+    changeSettings: (next: Record<string, unknown>) => {
+      Object.assign(values, next);
+      return (web.registerSettings.mock.calls[0][0] as any).onChange(values, { sessionId: "session" });
+    },
     pull: () => web.contribute.mock.calls.find((call) => call[1])![1].render({ action: "suggest" }),
   };
 }
@@ -81,7 +85,7 @@ describe("Suggested reply example", () => {
     expect(h.streamSimple).not.toHaveBeenCalled();
   });
 
-  it("caches one call per leaf, including concurrent pulls and no-chip results", async () => {
+  it("caches only the current leaf, including concurrent pulls and no-chip results", async () => {
     const h = harness(); await h.start(); h.values.suggestReply = true;
     const expected = { suggestions: [{ label: "Add tests", prompt: "Yes, please add tests." }] };
     expect(await Promise.all([h.pull(), h.pull()])).toEqual([expected, expected]);
@@ -90,10 +94,73 @@ describe("Suggested reply example", () => {
     expect(await h.pull()).toEqual({ suggestions: [] });
     expect(await h.pull()).toEqual({ suggestions: [] });
     expect(h.streamSimple).toHaveBeenCalledTimes(2);
-    h.setLeaf("leaf-1"); expect(await h.pull()).toEqual(expected);
-    expect(h.streamSimple).toHaveBeenCalledTimes(2);
+    h.setLeaf("leaf-1"); h.setAnswer('{"label":"Add tests","prompt":"Yes, please add tests."}');
+    expect(await h.pull()).toEqual(expected);
+    expect(h.streamSimple).toHaveBeenCalledTimes(3);
     h.values.suggestReply = false;
     expect(await h.pull()).toEqual({ suggestions: [] });
+  });
+
+  it("invalidates cached chips and empty results when settings change on the same leaf", async () => {
+    const h = harness(); await h.start(); h.changeSettings({ suggestReply: true });
+    await h.pull();
+    h.changeSettings({ suggestReply: false });
+    expect(await h.pull()).toEqual({ suggestions: [] });
+    expect(h.streamSimple).toHaveBeenCalledTimes(1);
+    h.setAnswer('{"none":true}');
+    h.changeSettings({ suggestReply: true });
+    expect(await h.pull()).toEqual({ suggestions: [] });
+    expect(h.streamSimple).toHaveBeenCalledTimes(2);
+    const selected = { provider: "custom", id: "new" };
+    h.ctx.modelRegistry.find.mockReturnValue(selected);
+    h.setAnswer('{"label":"Proceed","prompt":"Please proceed."}');
+    h.changeSettings({ model: "custom:new" });
+    expect(await Promise.all([h.pull(), h.pull()])).toEqual([
+      { suggestions: [{ label: "Proceed", prompt: "Please proceed." }] },
+      { suggestions: [{ label: "Proceed", prompt: "Please proceed." }] },
+    ]);
+    expect(h.streamSimple).toHaveBeenCalledTimes(3);
+    expect(h.streamSimple.mock.calls[2][0]).toBe(selected);
+    expect(h.web.update).toHaveBeenCalledTimes(4);
+  });
+
+  it.each(["settings", "shutdown"])("ignores a settings read completed after %s", async (change) => {
+    const h = harness(); await h.start(); h.values.suggestReply = true;
+    let finish!: (result: any) => void;
+    h.web.getSettings.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const pending = h.pull();
+    if (change === "shutdown") h.stop();
+    else h.changeSettings({ model: "custom:new" });
+    finish({ values: { suggestReply: true, model: "" } });
+    expect(await pending).toEqual({ suggestions: [] });
+    expect(h.streamSimple).not.toHaveBeenCalled();
+  });
+
+  it.each(["model", "toggle", "leaf"])("aborts stale work after a %s change without replacing the new cache", async (change) => {
+    vi.useFakeTimers();
+    const h = harness(); await h.start(); h.values.suggestReply = true;
+    let finish!: (result: any) => void;
+    h.streamSimple.mockReturnValueOnce({ result: () => new Promise((resolve) => { finish = resolve; }) } as any);
+    const pending = h.pull();
+    await vi.advanceTimersByTimeAsync(0);
+    const signal = (h.streamSimple.mock.calls[0] as any)[2].signal;
+    if (change === "leaf") h.setLeaf("new-leaf");
+    else if (change === "model") h.changeSettings({ model: "custom:new" });
+    else {
+      h.changeSettings({ suggestReply: false });
+      expect(await h.pull()).toEqual({ suggestions: [] });
+      h.changeSettings({ suggestReply: true });
+    }
+    h.setAnswer('{"label":"New reply","prompt":"Use the new settings."}');
+    const expected = { suggestions: [{ label: "New reply", prompt: "Use the new settings." }] };
+    expect(await h.pull()).toEqual(expected);
+    expect(signal.aborted).toBe(true);
+    expect(await pending).toEqual({ suggestions: [] });
+    finish({ content: [{ type: "text", text: '{"label":"Stale","prompt":"Old reply"}' }], stopReason: "stop" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await h.pull()).toEqual(expected);
+    expect(h.streamSimple).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("sends exactly the specified system prompt and six bounded text-only messages", async () => {
@@ -150,6 +217,9 @@ Otherwise answer with only this JSON and nothing else:
     expect(await h.pull()).toEqual({ suggestions: [] });
     expect(await h.pull()).toEqual({ suggestions: [] });
     expect(h.streamSimple).toHaveBeenCalledTimes(1);
+    h.changeSettings({ model: "custom:retry" });
+    expect(await h.pull()).toEqual({ suggestions: [] });
+    expect(h.streamSimple).toHaveBeenCalledTimes(2);
   });
 
   it("cancels outstanding work and timers on shutdown", async () => {
@@ -178,6 +248,12 @@ Otherwise answer with only this JSON and nothing else:
     expect(signal.aborted).toBe(true);
     expect(await h.pull()).toEqual({ suggestions: [] });
     expect(h.streamSimple).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+    h.changeSettings({ model: "custom:retry" });
+    const retry = h.pull();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await retry).toEqual({ suggestions: [] });
+    expect(h.streamSimple).toHaveBeenCalledTimes(2);
     expect(vi.getTimerCount()).toBe(0);
   });
 });

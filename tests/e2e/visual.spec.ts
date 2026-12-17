@@ -598,6 +598,13 @@ test.describe("visual regression", () => {
         await expect(footer.locator('[aria-label="dirty (~1 ?1)"]')).toContainText("● (~1 ?1)");
       }
       await expect(page).toHaveScreenshot(`addon-${scene}-${project}.png`, { fullPage: true, animations: "disabled", scale: project === "mobile" ? "device" : "css" });
+      if (scene === "suggested-reply") {
+        // Publish current native captures even when a small styling change is
+        // within comparison tolerance, so website assets can be refreshed.
+        const capture = testInfo.outputPath(`addon-${scene}-${project}-current.png`);
+        await page.screenshot({ path: capture, fullPage: true, animations: "disabled", scale: project === "mobile" ? "device" : "css" });
+        await testInfo.attach("Current suggested reply", { path: capture, contentType: "image/png" });
+      }
       await page.unrouteAll({ behavior: "ignoreErrors" });
     }
   });

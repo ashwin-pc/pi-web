@@ -66,9 +66,6 @@ function normalizeSettings(value: unknown): PiWebSettings {
   const composer = isRecord(value.composer) ? value.composer : undefined;
   if (composer?.queueMode === "steer" || composer?.queueMode === "followUp") settings.composer.queueMode = composer.queueMode;
   if (typeof composer?.expanded === "boolean") settings.composer.expanded = composer.expanded;
-  if (typeof composer?.catchUpAfterHours === "number" && Number.isFinite(composer.catchUpAfterHours) && composer.catchUpAfterHours >= 0 && composer.catchUpAfterHours <= 8760) {
-    settings.composer.catchUpAfterHours = Math.round(composer.catchUpAfterHours);
-  }
 
   const defaults = isRecord(value.defaults) ? value.defaults : undefined;
   const model = isRecord(defaults?.model) ? defaults.model : undefined;
@@ -124,48 +121,10 @@ export function createSettings(options: {
   /** Called after an applied settings response changes the UI density. */
   onAppearanceChange?: (density: PiWebSettings["appearance"]["density"]) => void;
   onSystemInfoVisibilityChange?: (active: boolean) => void;
-  onComposerSuggestionsChange?: () => void;
 }): SettingsController {
   const { state, elements, api, rightPanels, addMessage, saveBucketPreference, canEditBucketPreference, onAppearanceChange, onSystemInfoVisibilityChange } = options;
   const expandedStorageKey = "pi-web-composer-expanded";
   let hasAppliedSettings = false;
-  let catchUpSelect: HTMLSelectElement | undefined;
-
-  function syncCatchUpSelect(hours: number) {
-    if (!catchUpSelect) return;
-    const choices: Array<[number, string]> = [[0, "Never"], [1, "1 hour away"], [4, "4 hours away"], [12, "12 hours away"], [24, "1 day away"], [72, "3 days away"]];
-    if (!choices.some(([value]) => value === hours)) choices.push([hours, `${hours} hours away`]);
-    catchUpSelect.replaceChildren(...choices.map(([value, label]) => new Option(label, String(value))));
-    catchUpSelect.value = String(hours);
-  }
-
-  function initComposerSuggestions() {
-    const page = elements.settingsPanel.querySelector<HTMLElement>("#settingsPageComposer");
-    if (!page) return;
-    const section = document.createElement("section");
-    section.className = "settingsSection";
-    const heading = document.createElement("h4");
-    heading.textContent = "Suggestions";
-    const label = document.createElement("label");
-    label.className = "settingsField";
-    const text = document.createElement("span");
-    text.textContent = "Suggest “Catch me up” after";
-    catchUpSelect = document.createElement("select");
-    catchUpSelect.id = "settingCatchUpAfterHoursSelect";
-    label.append(text, catchUpSelect);
-    const hint = document.createElement("p");
-    hint.className = "settingsHint";
-    hint.textContent = "Choosing a chip only fills the composer. Hide chips with their close button or Escape.";
-    section.append(heading, label, hint);
-    page.append(section);
-    syncCatchUpSelect(state.settings.composer.catchUpAfterHours);
-    catchUpSelect.addEventListener("change", () => {
-      patchSettings({ composer: { catchUpAfterHours: Number(catchUpSelect!.value) } }).catch((error) => {
-        syncCatchUpSelect(state.settings.composer.catchUpAfterHours);
-        setSettingsStatus(error instanceof Error ? error.message : String(error), true);
-      });
-    });
-  }
   let settingsPanelHandle: RightPanelHandle | undefined;
   let extSettings: ExtensionSettingsController | undefined;
   let settingsShell: SettingsShellController | undefined;
@@ -299,7 +258,6 @@ export function createSettings(options: {
 
   function applySettings(rawSettings: PiWebSettings, { applySavedIdentity = true } = {}) {
     const previousDensity = state.settings.appearance.density;
-    const previousCatchUpAfterHours = state.settings.composer.catchUpAfterHours;
     const settings = normalizeSettings(rawSettings);
     const storedExpanded = (() => {
       try {
@@ -329,8 +287,6 @@ export function createSettings(options: {
     syncAccentControls(accentColor);
     elements.settingQueueModeSelect.value = settings.composer.queueMode;
     elements.settingComposerExpandedCheckbox.checked = settings.composer.expanded;
-    syncCatchUpSelect(settings.composer.catchUpAfterHours);
-    if (previousCatchUpAfterHours !== settings.composer.catchUpAfterHours) options.onComposerSuggestionsChange?.();
     elements.settingDefaultBucketColorSelect.value = settings.defaults.sessionBucketColor || "";
     elements.settingPinNewSessionsCheckbox.checked = settings.defaults.pinNewSessions === true;
     elements.settingModelDefaultsValue.textContent = settingsLabel(settings);
@@ -786,7 +742,6 @@ export function createSettings(options: {
     populateBucketColorSelect(elements.settingDefaultBucketColorSelect, state);
     settingsShell = createSettingsShell(elements.settingsPanel, pageId => onSystemInfoVisibilityChange?.(pageId === "overview"));
     identitySettings = createIdentitySettings(elements.settingsPanel, api, value => applySettings(value as PiWebSettings), message => setSettingsStatus(message, true), message => setSettingsStatus(message, false));
-    initComposerSuggestions();
     settingsShell.init();
     document.addEventListener("pi-web-bucket-labels-changed", () => {
       if (!elements.settingsPanel.hidden && !elements.settingsPanel.contains(document.activeElement)) renderBucketNames();
