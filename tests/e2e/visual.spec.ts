@@ -180,7 +180,7 @@ async function prepareRecommendedAddons(page: import("@playwright/test").Page, p
   await page.locator(".modelPickerChoice").filter({ hasText: "anthropic/claude-sonnet-4" }).click();
   await page.mouse.click(5, 5);
   await expect(page.locator("#modelSettingsButton")).toContainText("Claude Sonnet 4");
-  await expect(page.locator('#headerActions .webHeaderActionButton[title="Session recap preview"]')).toBeVisible();
+  await expect(page.locator('#composerSuggestions')).toHaveAttribute('data-ready', 'true');
   await expect(page.locator('.webFooterEntry[data-footer-key="local-git-footer"]')).toContainText("main");
   await page.addStyleTag({ content: "*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}.messageTimestamp{visibility:hidden!important}" });
   return activeSessionId;
@@ -528,22 +528,24 @@ test.describe("visual regression", () => {
   test("focused recommended add-ons", async ({ page }, testInfo) => {
     test.skip(testInfo.project.name === "tablet", "Website captures use desktop and mobile");
     const project = testInfo.project.name;
-    for (const scene of ["artifact-reference", "notepad", "github", "recap", "git-footer"] as const) {
+    for (const scene of ["artifact-reference", "notepad", "github", "suggested-reply", "git-footer"] as const) {
       const sessionId = await prepareRecommendedAddons(page, project);
       if (scene === "notepad") await openLauncherAction(page, "Notepad");
       if (scene === "github") {
         await mockGitApi(page); await openLauncherAction(page, "Session details"); await page.locator("#sessionInfoGit").click(); await page.locator(".gitExtensionTab", { hasText: "GitHub" }).click();
       }
-      if (scene === "recap") {
-        await sendPrompt(page, "Summarize the launch decision.");
+      if (scene === "suggested-reply") {
+        await sendPrompt(page, "Help me prepare the launch brief.");
         await expect(page.locator("#stopButton")).toBeHidden();
+        // Suggested reply is offered when a session is opened. The mock runner
+        // does not execute extension agent_end handlers, so reopen it here.
+        await page.reload();
+        await page.addStyleTag({ content: "*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}.messageTimestamp{visibility:hidden!important}" });
         await page.locator("#modelSettingsButton").click();
         await page.locator(".modelPickerChoice").filter({ hasText: "anthropic/claude-sonnet-4" }).click();
         await expect(page.locator("#modelSettingsPopover")).toBeHidden();
         await expect(page.locator("#modelSettingsButton")).toContainText("Claude Sonnet 4");
-        await page.locator('#headerActions .webHeaderActionButton[title="Session recap preview"]').click();
-        await expect(page.locator(".webHeaderActionPopoverBody")).toBeVisible({ timeout: 8_000 });
-        await expect(page.locator(".webHeaderActionPopoverBody")).toContainText("faster handoffs");
+        await expect(page.locator('#composerSuggestions').getByRole('button', { name: 'Review accessibility', exact: true })).toBeVisible();
       }
       if (scene === "artifact-reference") {
         const accepted = page.waitForResponse((response) => response.url().endsWith("/api/prompt") && response.request().method() === "POST");
@@ -596,6 +598,13 @@ test.describe("visual regression", () => {
         await expect(footer.locator('[aria-label="dirty (~1 ?1)"]')).toContainText("● (~1 ?1)");
       }
       await expect(page).toHaveScreenshot(`addon-${scene}-${project}.png`, { fullPage: true, animations: "disabled", scale: project === "mobile" ? "device" : "css" });
+      if (scene === "suggested-reply") {
+        // Publish current native captures even when a small styling change is
+        // within comparison tolerance, so website assets can be refreshed.
+        const capture = testInfo.outputPath(`addon-${scene}-${project}-current.png`);
+        await page.screenshot({ path: capture, fullPage: true, animations: "disabled", scale: project === "mobile" ? "device" : "css" });
+        await testInfo.attach("Current suggested reply", { path: capture, contentType: "image/png" });
+      }
       await page.unrouteAll({ behavior: "ignoreErrors" });
     }
   });
@@ -721,6 +730,7 @@ test.describe("visual regression", () => {
     await expect(page.locator(".toolCard.toolCard--success", { hasText: "read" })).toBeVisible();
     await expect(page.locator(".toolCard.toolCard--success", { hasText: "edit" })).toBeVisible();
     await expect(page.locator(".message.assistant .imageFrame")).toBeVisible();
+    await expect(page.locator("#stopButton")).toBeHidden();
     if (testInfo.project.name === "mobile") await scrollMessagesToBottom(page);
 
     // Desktop showcases the full editing control; mobile showcases the compact
@@ -740,6 +750,11 @@ test.describe("visual regression", () => {
     await page.locator("#prompt").blur();
     await page.locator(".actionLauncherToggle").click();
     await expect(page.locator(".actionLauncher")).toHaveClass(/open/);
+    if (testInfo.project.name === "desktop") {
+      // The maintained desktop scene starts at the transcript top. Do not let
+      // streaming/reconciliation timing choose between its top and its end.
+      await page.locator("#messages").evaluate(element => { element.scrollTop = 0; });
+    }
     await expect(page).toHaveScreenshot(`hero-showcase-${testInfo.project.name}.png`, {
       fullPage: true,
       animations: "disabled",

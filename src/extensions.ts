@@ -60,6 +60,10 @@ export type PiWebContributionEvent = {
   capture?: PiWebCaptureResult;
 };
 
+export type PiWebComposerSuggestionView = {
+  suggestions?: Array<{ label: string; prompt: string }>;
+};
+
 export type PiWebContributionView = {
   title?: string;
   html?: string;
@@ -91,6 +95,13 @@ export type PiWebContribution =
       derive?: PiWebArtifactDerive;
       connect?: PiWebArtifactConnect;
       render: (event?: PiWebContributionEvent) => PiWebArtifactPreviewView | Promise<PiWebArtifactPreviewView>;
+    }
+  | {
+      slot: "composer-suggestion";
+      kind: "rendered";
+      title: string;
+      label?: string;
+      render: (event?: PiWebContributionEvent) => PiWebComposerSuggestionView | void | Promise<PiWebComposerSuggestionView | void>;
     }
   | {
       slot: "header-action" | "artifact-action" | "git-tab" | "panel" | "system-info";

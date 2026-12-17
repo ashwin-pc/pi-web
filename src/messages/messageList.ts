@@ -74,6 +74,7 @@ export type MessageList = {
     clearActiveToolCards: () => void;
     isStreaming?: boolean;
     updateEmptyCwdChooser?: () => void;
+    onTranscriptLoaded?: (sessionId: string, messages: MessageDto[]) => void;
     onTranscriptRuntimeState?: (state: TranscriptRuntimeState) => void;
   }) => Promise<void>;
   /** Show what an extension said outside the conversation. Safe to call again for the same notice. */
@@ -245,9 +246,14 @@ export function createMessageList(options: {
     const composerRect = composerEl.getBoundingClientRect();
     const attachmentsEl = composerEl.querySelector<HTMLElement>(".attachments:not(:empty)");
     const attachmentsRect = attachmentsEl?.getBoundingClientRect();
-    const obstructionTop = attachmentsRect && attachmentsRect.height > 0
+    const dockTops = ["waitingSessions", "composerSuggestions"].flatMap(id => {
+      const node = document.getElementById(id);
+      const rect = node?.getBoundingClientRect();
+      return rect && rect.height > 0 ? [rect.top] : [];
+    });
+    const obstructionTop = Math.min(...dockTops, attachmentsRect && attachmentsRect.height > 0
       ? Math.min(composerRect.top, attachmentsRect.top)
-      : composerRect.top;
+      : composerRect.top);
     const bottom = Math.max(jumpButtonGap, window.innerHeight - obstructionTop + jumpButtonGap);
     jumpButton.style.setProperty("--jump-to-latest-bottom", `${Math.ceil(bottom)}px`);
   }
@@ -258,6 +264,19 @@ export function createMessageList(options: {
   if (composerEl && "ResizeObserver" in window) {
     const jumpOffsetObserver = new ResizeObserver(updateJumpButtonOffset);
     jumpOffsetObserver.observe(composerEl);
+    const observeDockRows = () => {
+      for (const id of ["waitingSessions", "composerSuggestions"]) {
+        const node = document.getElementById(id);
+        if (node) jumpOffsetObserver.observe(node);
+      }
+    };
+    observeDockRows();
+    // Dock rows can be created after the transcript. Observe their sizes, not
+    // transcript/editor mutations throughout the app's entire subtree.
+    new MutationObserver(() => {
+      observeDockRows();
+      updateJumpButtonOffset();
+    }).observe(composerEl.parentElement!, { childList: true });
     const attachmentsEl = composerEl.querySelector<HTMLElement>(".attachments");
     if (attachmentsEl) jumpOffsetObserver.observe(attachmentsEl);
   }
@@ -1318,7 +1337,7 @@ export function createMessageList(options: {
     }
   }
 
-  async function refreshMessages({ sessionId, headers, addToolHistoryCard, addPendingToolCard, addRuntimeErrorCard, clearActiveToolCards, isStreaming: historyIsStreaming, updateEmptyCwdChooser, onTranscriptRuntimeState }: {
+  async function refreshMessages({ sessionId, headers, addToolHistoryCard, addPendingToolCard, addRuntimeErrorCard, clearActiveToolCards, isStreaming: historyIsStreaming, updateEmptyCwdChooser, onTranscriptRuntimeState, onTranscriptLoaded }: {
     sessionId: string;
     headers: ApiHeaders;
     addToolHistoryCard: AddToolHistoryCard;
@@ -1327,6 +1346,7 @@ export function createMessageList(options: {
     clearActiveToolCards: () => void;
     isStreaming?: boolean;
     updateEmptyCwdChooser?: () => void;
+    onTranscriptLoaded?: (sessionId: string, messages: MessageDto[]) => void;
     onTranscriptRuntimeState?: (state: TranscriptRuntimeState) => void;
   }) {
     const refreshId = ++refreshSerial;
@@ -1451,6 +1471,7 @@ export function createMessageList(options: {
         showJumpButtonIfAwayFromBottom();
       }
       onTranscriptRuntimeState?.(runtimeState);
+      onTranscriptLoaded?.(sessionId, allMessages);
       updateEmptyCwdChooser?.();
     } finally {
       bulkRendering = false;

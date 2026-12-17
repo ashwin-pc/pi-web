@@ -38,14 +38,23 @@ export default function recommendedAddonsExtension(pi: any, cwd: string) {
   };
 
   globalNotepad(pi);
-  pi.on("session_start", (_event: unknown, ctx: any) => ctx.ui.web.contribute("website-recap-preview", {
-    slot: "header-action",
+  pi.on("session_start", (_event: unknown, ctx: any) => ctx.ui.web.contribute("website-suggested-reply-preview", {
+    slot: "composer-suggestion",
     kind: "rendered",
-    icon: "scroll-text",
-    title: "Session recap preview",
-    label: "Recap",
-    render: async () => ({ markdown: "**Launch direction:** faster handoffs, grounded in customer evidence.\n\n**Now:** final accessibility review before sharing." }),
+    title: "Suggested reply preview",
+    render: async () => {
+      const last = ctx.sessionManager.getBranch().filter((entry: any) => entry.type === "message").at(-1)?.message;
+      // Keep this deterministic reply fixture out of unrelated add-on scenes.
+      const offered = last?.role === "assistant"
+        && typeof last.content === "string"
+        && last.content.includes("check accessibility before we share it");
+      return { suggestions: offered ? [{
+        label: "Review accessibility",
+        prompt: "Review accessibility before we share the launch brief. Summarize any issues and the next steps.",
+      }] : [] };
+    },
   }));
+  pi.on("agent_end", (_event: unknown, ctx: any) => ctx.ui.web.update("website-suggested-reply-preview"));
   artifactReference(pi);
   githubRepoPanel(pi);
   createGitFooterExtension({

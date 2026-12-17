@@ -167,7 +167,7 @@ ctx.ui.web.contribute("worker-status", {
 });
 ```
 
-Rendered contributions receive the shared `{ action, payload, fields, context }` event envelope. Static contributions currently support the `footer` and `fab` slots; rendered contributions support `header-action`, `artifact-action`, `artifact-preview`, `git-tab`, and `panel`.
+Rendered contributions receive the shared `{ action, payload, fields, context }` event envelope. Static contributions currently support the `footer` and `fab` slots; rendered contributions support `header-action`, `artifact-action`, `artifact-preview`, `git-tab`, `panel`, `system-info`, and `composer-suggestion`.
 
 Independently distributed extensions should inspect `ctx.ui.web.capabilities` before using newer facilities. It reports the additive runtime contract: `apiVersion`, `slots`, `kinds`, and `effects`.
 
@@ -179,6 +179,52 @@ ctx.ui.web.update("worker-status");
 ```
 
 The typed `setFooter`, `setHeaderAction`, `setArtifactAction`, `setGitTab`, `setPanel`, and `setFabAction` methods remain supported convenience wrappers over this registry.
+
+### Composer suggestions
+
+A `composer-suggestion` / `rendered` contribution offers up to two prompt chips above the composer. Choosing one replaces the draft; it never sends. Check `ctx.ui.web.capabilities.slots` before registering on older hosts.
+
+```ts
+ctx.ui.web.contribute("acme.next-step", {
+  slot: "composer-suggestion",
+  kind: "rendered",
+  title: "Next step",
+  render: async () => ({
+    suggestions: [{ label: "Review the patch", prompt: "Review the patch and suggest any missing tests." }],
+  }),
+});
+pi.on("agent_end", (_event, ctx) => ctx.ui.web.update("acme.next-step"));
+```
+
+The browser receives metadata only (`version`, `key`, `slot`, `kind`, `title`, optional `label`) and pulls with `POST /api/web-contributions/invoke`, body `{ sessionId, slot: "composer-suggestion", key, event: { action: "suggest" } }`. Core calls `render({ action: "suggest" })` and responds `{ ok: true, suggestions: [{ label, prompt }] }`. Labels have whitespace folded, controls removed, are trimmed and capped at 48 characters. Prompts retain line breaks and tabs, remove other controls, are trimmed and capped at 8,000 characters. Entries missing either string are dropped; at most two valid entries remain. Returning nothing or an empty list removes the chips. Handler failures log a server warning and return an empty list, not a UI error; unknown keys return 404. HTML and effects are not supported in this slot.
+
+Every source is pulled once when a loaded, idle session is shown. `update(key)` pulls that source again (deferred until idle during a run); registering later pulls once and withdrawing removes its chips. Starting a turn drops every chip and cancels in-flight browser pulls. Stopping pulls only sources invalidated during that turn, not all sources automatically. A transcript changed outside the tab is evaluated as a newly shown session. Extensions that need ongoing suggestions should call `update()` when their own state changes.
+
+Core is a generic, source-only host: it provides no default chips, staleness policy, timers, or `composer.catchUpAfterHours` setting. Contributions appear in registration order, with two per contribution and six total, truncating from the end without filtering or rewriting. The strip hides while a user-written draft exists, and supports close, Escape and downward-swipe dismissal until the session's newest entry changes.
+
+#### Opt-in Recap and Suggested reply examples
+
+The [Recap example](../examples/pi-web-extensions/recap.ts) offers **Catch me up** after the current transcript's newest visible message becomes stale. Installing the extension opts in; no source is enabled automatically. It does not call a model, including after turns: choosing the chip only fills the draft with a short recap request, which you can edit and send yourself. This is a composer chip, not the former model-backed Recap header action.
+
+Install from the repository root for one project:
+
+```sh
+mkdir -p .pi/web/extensions
+cp examples/pi-web-extensions/recap.ts .pi/web/extensions/recap.ts
+```
+
+Or install globally:
+
+```sh
+mkdir -p ~/.pi/web/extensions
+cp examples/pi-web-extensions/recap.ts ~/.pi/web/extensions/recap.ts
+```
+
+Run `/reload` or restart pi-web after installation. Project-local installation requires workspace trust. Remove the installed file and reload to uninstall.
+
+**Preferences → Extensions → Recap** owns `recap.settings.catchUpAfterHours`: default **4 hours**, **0 = Never**, maximum **8760 hours**, with fractional values rounded to whole hours. Changes apply immediately to every live registration. Recap reads the current branch through public SDK transcript helpers; empty sessions and messages with unusable timestamps never qualify. Its own bounded, non-process-blocking timer refreshes a session left open at the staleness crossing, and turn completion, branch navigation and compaction recompute it. Shutdown clears the timer. No host timer or global composer preference is involved. Previous `composer.catchUpAfterHours` values do not migrate into this independent opt-in setting.
+
+The separate [Suggested reply example](../examples/pi-web-extensions/suggested-reply.ts) demonstrates an opt-in, cached model-backed suggestion. Install it independently using the same directories, then enable its own **Suggested reply** extension setting and optionally select a model. It remains distinct from Recap and does not automatically generate replies after every turn.
 
 ### Composer audio capture
 
@@ -281,7 +327,7 @@ Clear an action by passing `undefined`:
 ctx.ui.web.setHeaderAction("recap", undefined);
 ```
 
-The repo includes a recap example at [`examples/pi-web-extensions/recap.ts`](../examples/pi-web-extensions/recap.ts).
+For prompt-chip output rather than a header action, see the [Recap](../examples/pi-web-extensions/recap.ts) and [Suggested reply](../examples/pi-web-extensions/suggested-reply.ts) examples.
 
 ## FAB and right-panel API
 

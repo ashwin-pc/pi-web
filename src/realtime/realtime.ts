@@ -58,7 +58,7 @@ export function createRealtime(options: {
   tools: ToolCards;
   conversationTree?: ConversationTreeController;
   sessionState: SessionStateController;
-  refreshMessages: () => Promise<void>;
+  refreshMessages: (options?: { afterObservedRun?: boolean }) => Promise<void>;
   refreshState: () => Promise<void>;
   updateWebContribution?: (key: string, sessionId: string) => void;
   applySettlementDependencies?: (sessionId: unknown, childIds: readonly unknown[]) => boolean;
@@ -575,13 +575,13 @@ export function createRealtime(options: {
     rememberIncompleteResponse(transcriptState.incomplete || null);
   }
 
-  async function reconcileOpenConversation() {
+  async function reconcileOpenConversation(afterObservedRun = false) {
     const sessionId = state.currentSessionId;
     const navigation = sessions.navigationGeneration();
     const ownsNavigation = () => navigation === sessions.navigationGeneration() && state.currentSessionId === sessionId;
     if (!sessionId) return;
     try {
-      await refreshMessages();
+      await refreshMessages({ afterObservedRun });
       if (!ownsNavigation()) return;
       retryErrorCard = null;
       restoreTerminalFailureCard();
@@ -693,7 +693,7 @@ export function createRealtime(options: {
         messages.resetStreamingAssistant();
         messages.endStreamFollow();
         tools.clearActiveToolCards();
-        if (!isReplay) void reconcileOpenConversation();
+        if (!isReplay) void reconcileOpenConversation(true);
         if (!isReplay && conversationTree?.isOpen()) conversationTree.refreshTree().catch(() => undefined);
         status.refreshSessionTitle();
         break;
@@ -725,7 +725,7 @@ export function createRealtime(options: {
         compactionMessage = null;
         if (event.result) {
           if (!isReplay) {
-            void reconcileOpenConversation();
+            void reconcileOpenConversation(true);
           }
           if (!isReplay && conversationTree?.isOpen()) conversationTree.refreshTree().catch(() => undefined);
           status.refreshSessionTitle();
