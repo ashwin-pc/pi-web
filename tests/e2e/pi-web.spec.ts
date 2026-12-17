@@ -2052,6 +2052,9 @@ test.describe("image rendering", () => {
     await expect(newTab).toBeVisible();
     await expect(newTab).toHaveAttribute("href", "/api/session-artifacts/mock-current/report.md");
     await expect(newTab).toHaveAttribute("target", "_blank");
+    // A long-press on the icon lands on its SVG. It must reach the link, not open the message's own menu.
+    const claimedByMessage = await newTab.locator("svg").evaluate((icon) => !icon.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+    expect(claimedByMessage).toBe(false);
 
     await page.locator("#prompt").fill("show inline markdown artifact");
     await page.locator("#promptForm").evaluate((form: HTMLFormElement) => form.requestSubmit());

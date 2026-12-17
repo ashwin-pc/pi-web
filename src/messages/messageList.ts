@@ -552,7 +552,8 @@ export function createMessageList(options: {
   }
 
   function isInteractiveMessageTarget(target: EventTarget | null) {
-    return target instanceof HTMLElement && Boolean(target.closest("button, a, input, textarea, select, summary, .imageFrame, .imageActions, .messageActions, .messageActionMenu"));
+    // Element, not HTMLElement: a press on an icon lands on its SVG path.
+    return target instanceof Element && Boolean(target.closest("button, a, input, textarea, select, summary, .imageFrame, .imageActions, .messageActions, .messageActionMenu"));
   }
 
   function hasTextSelectionInMessage(messageEl: HTMLElement) {
