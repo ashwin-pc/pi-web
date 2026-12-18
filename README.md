@@ -264,6 +264,7 @@ Open the configured HTTPS origin. On a new installation, follow the random, shor
 - `PI_WEB_AUTH_RP_ID` - WebAuthn RP ID, defaults to origin hostname
 - `PI_WEB_AUTH_TRUSTED_HEADER` - verified proxy identity header; requires a restricted backend
 - `PI_WEB_AUTH_STORE` - authentication database path (default `~/.pi/agent/web/auth.json`); independent dev/production instances must use different paths, otherwise policy and revocation changes are shared live
+- `PI_WEB_ALLOWED_HOSTS` - extra hostnames (comma-separated; a leading dot allows subdomains) that may receive open-policy access, trusted-header identity and Vite development requests. IP addresses, `localhost`, the `PI_WEB_AUTH_ORIGIN` hostname and this machine's hostname are always allowed; `*` disables the check. See [development server security](docs/dev-server-security.md)
 - `PI_WEB_AUTH_PROXY_PEERS` - exact socket IPs trusted to supply one strictly parsed `X-Forwarded-Host` and a sanitized single-IP `X-Forwarded-For`; the proxy must overwrite caller headers and backend access must be restricted (unset by default)
 - `PI_WEB_CWD` - project directory Pi should operate in, default current directory
 - `PI_WEB_NO_SESSION=1` - use in-memory sessions only
@@ -278,9 +279,9 @@ The app is TypeScript end-to-end:
 - `supervisor.ts` is a small stable dev supervisor that owns the public port and restarts the app server safely
 - `server.ts` is the restartable Pi API/WebSocket server, run directly with `tsx`
 - `src/main.ts` bootstraps the modular Vite frontend with HMR; see [docs/frontend-architecture.md](docs/frontend-architecture.md)
-- in dev, `server.ts` embeds Vite middleware while `supervisor.ts` proxies API, WebSocket, and HMR traffic
+- in dev, `server.ts` embeds Vite middleware while `supervisor.ts` proxies API, WebSocket, and HMR traffic; Vite has no listener of its own, only authenticated requests reach it, and production never loads it ([development server security](docs/dev-server-security.md))
 - `AGENTS.md` provides normal project-specific pi instructions when the target cwd is this repo
 
 ## Security
 
-This app can drive Pi tools such as `bash`, `write`, and `edit`. Restrict network access and use authenticated access over HTTPS. Human logins share revocable browser sessions; named API tokens are separate machine credentials. See [security design, recovery, and migration](docs/passkey-auth.md).
+This app can drive Pi tools such as `bash`, `write`, and `edit`. Restrict network access and use authenticated access over HTTPS. Human logins share revocable browser sessions; named API tokens are separate machine credentials. See [security design, recovery, and migration](docs/passkey-auth.md). Keep development servers (`npm run dev`) on loopback and read [development server security](docs/dev-server-security.md) for the Vite threat model, hostname policy and the blast radius of a compromised process.

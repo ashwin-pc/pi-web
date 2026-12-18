@@ -180,15 +180,15 @@ describe("supervisor authentication boundary", () => {
         : { ok: false },
     } as any;
     const viteHmrServer = createServer();
-    const viteUpgrades = new AuthenticatedViteUpgrades(authKernel, origin, viteHmrServer);
+    const allowAllHosts = { allows: () => true };
+    const viteUpgrades = new AuthenticatedViteUpgrades(authKernel, origin, viteHmrServer, allowAllHosts);
     let vite: ViteDevServer | undefined;
     const publicServer = createServer((req, res) => {
       if (!vite) {
         res.writeHead(503).end();
         return;
       }
-      const pathname = new URL(req.url || "/", origin).pathname;
-      void serveAuthenticatedViteRequest(vite, authKernel, "/does-not-exist", req, res, pathname);
+      void serveAuthenticatedViteRequest(vite, authKernel, { publicDir: "/does-not-exist", hostPolicy: allowAllHosts, contentType: () => undefined }, req, res);
     });
     publicServer.on("upgrade", (req, socket, head) => viteUpgrades.handle(req, socket, head));
 

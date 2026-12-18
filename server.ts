@@ -3,7 +3,7 @@ import { createReadStream, existsSync, statSync } from "node:fs";
 import { mkdir, writeFile, unlink, rm } from "node:fs/promises";
 import { avatarDirectory, commitAvatarGeneration, exportAvatarPackage, exportAvatarZip, identityManifest, publicIdentityAssets, readAvatar, readAvatarBody, readAvatarPackageBody, storeAvatar, storeAvatarPackage } from "./server/appIdentity.js";
 import { extname, isAbsolute, join, relative, resolve } from "node:path";
-import { createServer as createViteServer, type ViteDevServer } from "vite";
+import type { ViteDevServer } from "vite";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
 import { getAgentDir, ModelRuntime } from "@earendil-works/pi-coding-agent";
@@ -56,6 +56,8 @@ import { handlePasswordLogin, passwordLoginPage } from "./server/auth/password.j
 import { handlePublicDeviceGrant, handleSecurityRoute } from "./server/auth/security.js";
 import { AuthenticatedViteUpgrades, serveAuthenticatedViteRequest } from "./server/auth/devAccess.js";
 import { initializeSupervisorPeerContext } from "./server/auth/supervisorPeer.js";
+import { createHostPolicy, hostNotAllowedMessage, viteAllowedHosts } from "./server/auth/hostPolicy.js";
+import { isLoopbackAddress } from "./server/auth/ip.js";
 
 const artifactDerivations = new ArtifactDerivations();
 
@@ -77,10 +79,11 @@ const authMode = authConfig.mode;
 const authUrl = new URL(process.env.PI_WEB_AUTH_ORIGIN || process.env.PI_WEB_AUTH_INTERNAL_ORIGIN || `http://localhost:${port}`);
 const authOrigin = authUrl.origin;
 const reportOriginRejection = createOriginRejectionReporter(process.env.PI_WEB_AUTH_ORIGIN);
+const hostPolicy = createHostPolicy(process.env);
 // Runtimes can initialize before the HTTP server is constructed or listening.
 let extensionHttpServer: ReturnType<typeof createServer> | undefined;
 const extensionHttp = new ExtensionHttpRegistry({ origin: () => extensionHttpOrigin(extensionHttpServer?.address() ?? null), readBody });
-const authKernel = new AuthKernel(authMode, authStore, (req) => secureSessionCookies(process.env.PI_WEB_AUTH_ORIGIN, host, process.env.PI_WEB_AUTH_PROXY_PEERS, req?.headers.host), authConfig.trustedHeader, authConfig.policy, authConfig.methods, (req) => extensionHttp.authenticate(req), authConfig.explicitOpenPolicy);
+const authKernel = new AuthKernel(authMode, authStore, (req) => secureSessionCookies(process.env.PI_WEB_AUTH_ORIGIN, host, process.env.PI_WEB_AUTH_PROXY_PEERS, req?.headers.host), authConfig.trustedHeader, authConfig.policy, authConfig.methods, (req) => extensionHttp.authenticate(req), authConfig.explicitOpenPolicy, hostPolicy);
 const passkeyConfig = { rpID: process.env.PI_WEB_AUTH_RP_ID || authUrl.hostname, rpName: "pi-web", origin: authUrl.origin };
 await authKernel.startupDiagnostics();
 const setupLink = await initializeAuth(authKernel, authOrigin, !!(process.env.PI_WEB_AUTH_MODE || process.env.PI_WEB_AUTH_POLICY || process.env.PI_WEB_AUTH_METHODS));
@@ -113,6 +116,8 @@ const contentTypes: Record<string, string> = {
   ".markdown": "text/markdown; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".apng": "image/apng",
+  ".ico": "image/x-icon",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".gif": "image/gif",
@@ -717,7 +722,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         return sendJson(res, 200, { ok: true });
       }
       const auth = extensionAuth || await authKernel.gate(req);
-      if (!auth.ok) return unauthorized(res);
+      if (!auth.ok) return auth.hostRejected ? sendJson(res, 403, { ok: false, error: hostNotAllowedMessage }) : unauthorized(res);
       if (auth.via === "external" && method === "GET" && url.pathname === "/api/state" && req.headers["x-pi-web-client-id"]) {
         await authKernel.establishSession(res, auth.identity, auth.via, req);
       }
@@ -1615,7 +1620,11 @@ const server = createServer(withAccessLog(async (req, res, url) => {
     }
 
     if (viteDevServer) {
-      await serveAuthenticatedViteRequest(viteDevServer, authKernel, publicDir, req, res, url.pathname);
+      await serveAuthenticatedViteRequest(viteDevServer, authKernel, {
+        publicDir,
+        hostPolicy,
+        contentType: (extension) => contentTypes[extension],
+      }, req, res);
       return;
     }
 
@@ -1632,7 +1641,7 @@ const webSocketRevocation = new WebSocketRevocation(authStore, authKernel);
 // Vite owns this non-listening server and may replace its upgrade listener on
 // restart. The public server always keeps the stable authenticated listener.
 const viteHmrServer = createServer();
-const viteUpgrades = new AuthenticatedViteUpgrades(authKernel, authOrigin, viteHmrServer);
+const viteUpgrades = new AuthenticatedViteUpgrades(authKernel, authOrigin, viteHmrServer, hostPolicy);
 const applicationUpgradeListener = (req: IncomingMessage, socket: import("node:net").Socket, head: Buffer) => {
   let url: URL;
   try {
@@ -1699,13 +1708,21 @@ wss.on("connection", async (ws, req, urlParam?: URL) => {
 });
 
 if (isDev) {
+  // Production never loads Vite: the import happens only in explicit dev mode.
+  const { createServer: createViteServer } = await import("vite");
   viteDevServer = await createViteServer({
     appType: "spa",
     server: {
+      // No listener of its own: every request and HMR upgrade reaches Vite
+      // through the authenticated pi-web server above.
       middlewareMode: true,
       hmr: { server: viteHmrServer },
+      allowedHosts: viteAllowedHosts(hostPolicy),
     },
   });
+  if (!isLoopbackAddress(host) && host !== "localhost") {
+    console.warn(`Development mode is listening on ${host}. Vite's dev middleware stays behind pi-web authentication, but prefer HOST=127.0.0.1 with an HTTPS proxy such as Tailscale Serve.`);
+  }
 }
 
 startEventLoopTelemetry();

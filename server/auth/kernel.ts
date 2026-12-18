@@ -12,6 +12,7 @@ import {
   tunnelSocketIdentityEnabled,
 } from "./supervisorPeer.js";
 import { isLoopbackAddress } from "./ip.js";
+import type { HostPolicy } from "./hostPolicy.js";
 import {
   mkdir,
   readFile,
@@ -282,7 +283,7 @@ export type GateResult =
       sessionHash?: string;
       revocationEpoch?: number;
     }
-  | { ok: false; status?: 401 | 403 };
+  | { ok: false; status?: 401 | 403; hostRejected?: true };
 
 export type WsTicket = {
   identity: Identity;
@@ -401,6 +402,12 @@ export class AuthKernel {
     methods?: HumanAuthMethod[],
     private readonly extensionResolver?: (req: IncomingMessage) => Promise<GateResult>,
     private readonly explicitOpenPolicy = false,
+    /**
+     * Hostnames allowed to receive open-policy or trusted-header identity.
+     * Cookie sessions and Bearer tokens are not ambient across hostnames, so
+     * they do not depend on it. The server and supervisor always pass one.
+     */
+    private readonly ambientHostPolicy?: Pick<HostPolicy, "allows">,
   ) {
     this.configuredPolicy =
       policy || (mode === "none" ? "open" : "authenticated");
@@ -491,6 +498,9 @@ export class AuthKernel {
           revocationEpoch,
         };
     }
+    // A DNS-rebinding page is same-origin with its own hostname, so it can send
+    // the trusted header and needs no credential under the open policy.
+    const ambientHostAllowed = this.ambientHostPolicy?.allows(req.headers.host) ?? true;
     if (
       methods.has("external") &&
       this.trustedHeader &&
@@ -500,22 +510,24 @@ export class AuthKernel {
     ) {
       const value = req.headers[this.trustedHeader.toLowerCase()];
       const user = (Array.isArray(value) ? value[0] : value)?.trim();
-      if (user)
+      if (user) {
+        if (!ambientHostAllowed) return { ok: false, status: 403, hostRejected: true };
         return {
           ok: true,
           identity: { id: `external:${user}`, displayName: user },
           via: "external",
           revocationEpoch,
         };
+      }
     }
-    return policy === "open"
-      ? {
-          ok: true,
-          identity: { id: "none" },
-          via: "open",
-          revocationEpoch,
-        }
-      : { ok: false };
+    if (policy !== "open") return { ok: false };
+    if (!ambientHostAllowed) return { ok: false, status: 403, hostRejected: true };
+    return {
+      ok: true,
+      identity: { id: "none" },
+      via: "open",
+      revocationEpoch,
+    };
   }
   async establishSession(
     res: ServerResponse,

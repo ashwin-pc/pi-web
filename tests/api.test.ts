@@ -1792,6 +1792,9 @@ describe("session cookie transport security", () => {
         PI_WEB_AUTH_MODE: "external",
         PI_WEB_AUTH_POLICY: "authenticated",
         PI_WEB_AUTH_TRUSTED_HEADER: "x-test-user",
+        // Trusted-header identity needs an allowed hostname (DNS rebinding
+        // defence). This case tests cookie flags, not hostname policy.
+        ...(requestHost === "pi.example.test" ? { PI_WEB_ALLOWED_HOSTS: "pi.example.test" } : {}),
         ...(proxyPeers ? { PI_WEB_AUTH_PROXY_PEERS: proxyPeers } : {}),
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -1811,6 +1814,11 @@ describe("session cookie transport security", () => {
       }, 15_000);
       const response = await rawGet(port, "/api/state", headers);
       expect(response.status).toBe(200);
+      if (requestHost) {
+        const rebinding = await rawGet(port, "/api/state", { ...headers, host: "attacker.example" });
+        expect(rebinding.status).toBe(403);
+        expect(rebinding.headers["set-cookie"]).toBeUndefined();
+      }
       const setCookie = response.headers["set-cookie"]?.join("; ") || "";
       expect(setCookie).toContain("pi_web_session=");
       if (secure) expect(setCookie).toMatch(/;\s*Secure(?:;|$)/i);

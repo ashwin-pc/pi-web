@@ -2,6 +2,8 @@
 
 ## Upgrade actions
 
+- **Security: update now if you run `npm run dev`.** pi-web now locks Vite 7.3.8, fixing CVE-2026-140097 (GHSA-p4f5-76q4-ffq7), a remote code execution bug in Vite's development server that is being exploited in the wild. Run `npm ci` in every pi-web checkout and worktree. Production `pi-web` never started Vite's development server, and it now never loads Vite at all. See [development server security](../dev-server-security.md).
+- Open-policy access, trusted-header identity and Vite development requests now require an allowed hostname, which blocks DNS-rebinding pages. IP addresses, `localhost`, the `PI_WEB_AUTH_ORIGIN` hostname and this machine's hostname work without changes. If you reach pi-web through another name with one of those, add it to `PI_WEB_ALLOWED_HOSTS` (comma-separated; `.example.net` allows subdomains). Session cookies and API tokens are not affected.
 - If you open pi-web through a hostname, set `PI_WEB_AUTH_ORIGIN` to the exact public origin, including a nonstandard port; HTTPS is strongly recommended. Automatic matching-Host trust is limited to canonical `localhost` and IP-literal addresses. Rejected browser mutations and WebSocket upgrades return a remediation message and log the required setting once. pi-web supports one exact public origin because browser sessions and WebAuthn credentials share one relying-party origin.
 - pi-web now bundles Pi 1.10.0 (previously 0.87.1). Saved sessions, settings and extensions keep working; check these if they apply to you:
   - **Azure OpenAI:** Pi renamed the `azure-openai-responses` provider to `azure`. Rename that key in Pi's `auth.json` (or sign in again), `models.json` and `settings.json`. Then pick the default model again in pi-web's settings.

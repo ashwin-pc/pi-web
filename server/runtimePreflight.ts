@@ -11,7 +11,7 @@ export const supervisorDependencyFiles = [
   "supervisor.ts", "server/runtimePreflight.ts", "src/webHome.ts",
   "server/shared/httpProxy.ts", "server/shared/upgradeProxy.ts", "server/shared/webHome.ts",
   "server/tunnelSocket.ts",
-  ...["kernel", "config", "admission", "origin", "proxy", "supervisorPeer", "ip", "passwordWork", "storeLock"]
+  ...["kernel", "config", "admission", "origin", "proxy", "supervisorPeer", "ip", "passwordWork", "storeLock", "hostPolicy"]
     .map(name => `server/auth/${name}.ts`),
 ];
 
