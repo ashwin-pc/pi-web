@@ -177,6 +177,12 @@ test.describe("panel resize handle", () => {
         await expect(touchPage.locator(".sessionActionsMenu")).toBeVisible();
         await touchPage.keyboard.press("Escape");
 
+        // A chat control that reaches into the zone wins over it: a tap on the covered part still works.
+        const menuButton = (await touchPage.locator("#sessionButton").boundingBox())!;
+        expect(menuButton.x - border, "the menu button starts inside the touch zone").toBeLessThan(leftZone.end);
+        await touchPage.touchscreen.tap(menuButton.x + 2, menuButton.y + menuButton.height / 2);
+        await expect(drawer).toBeHidden();
+
         await openLauncherAction(touchPage, "File explorer");
         const panel = touchPage.locator("#filesPanel");
         await expect(rightHandle(touchPage)).toBeVisible();

@@ -6,6 +6,9 @@
  *
  * The element itself is the grab zone. Keep it narrow and on the separation
  * line: anything wider steals clicks and text selections from its neighbours.
+ * Where the zone still lies over a control, such as a button that reaches the
+ * edge of the chat, the control wins: the handle stays dark there and passes
+ * the click on.
  */
 
 export type ResizeHandleState = "rest" | "hover" | "drag" | "focus";
@@ -39,6 +42,12 @@ export type ResizeHandleController = {
  */
 export const resizeHoverIntentMs = 80;
 
+const controlSelector = [
+  "a[href]", "button", "input", "select", "textarea", "summary", "label",
+  '[role="button"]', '[role="tab"]', '[role="menuitem"]', '[role="option"]', '[role="checkbox"]', '[role="switch"]',
+  '[contenteditable=""]', '[contenteditable="true"]',
+].join(",");
+
 function matchesFocusVisible(element: HTMLElement) {
   try {
     return element.matches(":focus-visible");
@@ -51,6 +60,7 @@ export function attachResizeHandle(element: HTMLElement, options: ResizeHandleOp
   let state: ResizeHandleState = "rest";
   let hoverTimer: number | undefined;
   let dragging = false;
+  let yieldedTo: HTMLElement | undefined;
 
   const grip = document.createElement("span");
   grip.className = "resizeHandleGrip";
@@ -82,15 +92,30 @@ export function attachResizeHandle(element: HTMLElement, options: ResizeHandleOp
     return target instanceof Element && target !== element && Boolean(options.isOwnControl?.(target));
   }
 
+  /** A control the zone lies over at this point. The handle's own content does not count. */
+  function controlBeneath(event: MouseEvent) {
+    const beneath = document.elementsFromPoint(event.clientX, event.clientY).find((candidate) => !element.contains(candidate));
+    return beneath?.closest<HTMLElement>(controlSelector) ?? undefined;
+  }
+
   /** The spotlight and the readout follow the pointer along the line. */
   function trackPointer(event: PointerEvent) {
     element.style.setProperty("--resize-y", `${Math.round(event.clientY - element.getBoundingClientRect().top)}px`);
   }
 
   function armHover(event: PointerEvent) {
+    if (dragging) return;
+    // Over a control the handle looks like the control, not like a handle.
+    const control = isOwnControl(event.target) ? undefined : controlBeneath(event);
+    element.style.cursor = control ? getComputedStyle(control).cursor : "";
+    if (control) {
+      clearHoverTimer();
+      if (state === "hover") setState(idleState());
+      return;
+    }
+    if (hoverTimer !== undefined || state === "hover") return;
     // A button already held means a text selection or another drag is passing
     // through. Touch has no hover; a touch lights the handle when it presses.
-    if (dragging || hoverTimer !== undefined || state === "hover") return;
     if (event.pointerType === "touch" || event.buttons !== 0 || isOwnControl(event.target)) return;
     hoverTimer = window.setTimeout(() => {
       hoverTimer = undefined;
@@ -121,6 +146,8 @@ export function attachResizeHandle(element: HTMLElement, options: ResizeHandleOp
 
   element.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 || dragging || isOwnControl(event.target)) return;
+    yieldedTo = controlBeneath(event);
+    if (yieldedTo) return;
     const drag = options.start(event);
     if (!drag) return;
     event.preventDefault();
@@ -167,8 +194,16 @@ export function attachResizeHandle(element: HTMLElement, options: ResizeHandleOp
     window.addEventListener("pointercancel", onEnd);
   });
 
+  // The press landed on a control under the zone: hand it the click it was meant to get.
+  element.addEventListener("click", (event) => {
+    const control = yieldedTo;
+    yieldedTo = undefined;
+    if (!control || isOwnControl(event.target) || controlBeneath(event) !== control) return;
+    control.click();
+  });
+
   element.addEventListener("dblclick", (event) => {
-    if (isOwnControl(event.target)) return;
+    if (isOwnControl(event.target) || controlBeneath(event)) return;
     options.activate?.();
   });
 
