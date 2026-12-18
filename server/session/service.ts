@@ -54,6 +54,7 @@ import {
   isIncompleteToolResultMessage,
   projectCommittedMessage,
   sessionDisplayName,
+  liveSessionTitle,
   textFromContent,
   toolCallName,
   sessionStats,
@@ -116,6 +117,8 @@ type LiveSessionEntry = {
 
 type ViewerLease = {
   sessionKey: string;
+  /** When this client opened the session it is viewing now. */
+  since: number;
   lastAcceptedSeq?: number;
   sockets: Set<symbol>;
   releaseTimer?: ReturnType<typeof setTimeout>;
@@ -960,13 +963,14 @@ export class LocalSessionService implements SessionService {
     if (validSeq !== undefined && lease?.lastAcceptedSeq !== undefined && validSeq < lease.lastAcceptedSeq) return;
     this.clearTimer(lease?.releaseTimer);
     if (!lease) {
-      lease = { sessionKey: key, sockets: new Set() };
+      lease = { sessionKey: key, since: Date.now(), sockets: new Set() };
       this.viewerLeases.set(clientId, lease);
     } else if (lease.sessionKey !== key) {
       const previousKey = lease.sessionKey;
       this.liveSessions.get(previousKey)?.viewerClientIds.delete(clientId);
       this.scheduleLiveSessionCleanup(previousKey);
       lease.sessionKey = key;
+      lease.since = Date.now();
     }
     if (validSeq !== undefined) lease.lastAcceptedSeq = validSeq;
     entry.viewerClientIds.add(clientId);
@@ -1006,6 +1010,13 @@ export class LocalSessionService implements SessionService {
       entry.viewerClientIds.delete(clientId);
       this.scheduleLiveSessionCleanup(lease.sessionKey);
     }
+  }
+
+  /** Resolve only an existing viewer lease; presence is tracked separately. */
+  viewerSession(clientId: string): { id: string; title: string; since: number } | null {
+    const lease = this.viewerLeases.get(clientId);
+    const value = lease && this.liveSessions.get(lease.sessionKey)?.session;
+    return value && lease ? { id: value.sessionId, title: liveSessionTitle(value), since: lease.since } : null;
   }
 
   lifecycleSnapshot() {
