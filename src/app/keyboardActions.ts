@@ -214,7 +214,8 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       mod: true,
       shift: true,
       allowInEditable: true,
-      when: () => inConversation() && !elements.thinkingSelectEl.disabled && thinkingLevels().length > 1,
+      // The select is hidden for a session whose harness has no reasoning levels.
+      when: () => inConversation() && !elements.thinkingSelectEl.hidden && !elements.thinkingSelectEl.disabled && thinkingLevels().length > 1,
       run: cycleThinkingLevel,
     },
     {
@@ -387,7 +388,8 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       key: "t",
       description: "Conversation tree",
       group: shortcutGroups.panels,
-      when: () => inConversation(),
+      // Hidden for a session whose harness has no tree; the key and the search follow the button.
+      when: () => inConversation() && !elements.conversationTreeButton.hidden,
       run: () => elements.conversationTreeButton.click(),
     },
     {

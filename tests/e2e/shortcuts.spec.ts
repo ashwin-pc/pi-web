@@ -311,12 +311,16 @@ test.describe("keyboard shortcuts", () => {
   test("ctrl/cmd+enter sends a ready prompt when the composer is not focused", async ({ page }) => {
     const prompt = page.locator("#prompt");
     const sent = page.locator(".message.user").filter({ hasText: "Sent without focus" });
-    const userMessages = await page.locator(".message.user").count();
+    const prompts: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST" && new URL(request.url()).pathname === "/api/prompt") prompts.push(request.postData() || "");
+    });
 
     // Nothing to send: the key is left alone.
     await prompt.blur();
     await page.keyboard.press("Control+Enter");
-    await expect(page.locator(".message.user")).toHaveCount(userMessages);
+    await expect(page.locator("#primaryButton")).toBeDisabled();
+    expect(prompts).toEqual([]);
 
     await prompt.fill("Sent without focus");
     await prompt.blur();
@@ -324,6 +328,7 @@ test.describe("keyboard shortcuts", () => {
     await page.keyboard.press("Control+Enter");
     await expect(sent).toHaveCount(1);
     await expect(prompt).toHaveValue("");
+    expect(prompts).toHaveLength(1);
   });
 
   test("ctrl/cmd+enter sends rather than activating a focused control", async ({ page }) => {
