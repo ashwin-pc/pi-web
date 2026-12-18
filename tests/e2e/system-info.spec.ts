@@ -61,7 +61,8 @@ test("system entry exposes extension failures with icon and text", async ({ page
   await expect(systemEntry.locator(".systemStatusIcon svg")).toHaveCount(1);
 });
 
-test("renders an interactive system-info contribution and reports invocation failures", async ({ page }) => {
+for (const delayedBootstrap of [false, true]) {
+test(`renders an interactive system-info contribution and reports invocation failures${delayedBootstrap ? " during bootstrap refresh overlap" : ""}`, async ({ page }) => {
   await page.request.post("/api/mock/state", { data: {
     webContributions: [{ version: 1, key: "runtime-tools", slot: "system-info", kind: "rendered", title: "Runtime tools", label: "Tools" }],
   } });
@@ -80,26 +81,62 @@ test("renders an interactive system-info contribution and reports invocation fai
     } });
   });
 
+  let releaseBootstrap = () => {};
+  if (delayedBootstrap) {
+    const bootstrapReleased = new Promise<void>(resolve => { releaseBootstrap = resolve; });
+    let systemInfoReads = 0;
+    await page.route("**/api/system-info", async route => {
+      const isBootstrap = ++systemInfoReads === 1;
+      const response = await route.fetch();
+      if (isBootstrap) await bootstrapReleased;
+      await route.fulfill({ response });
+    });
+  }
+
+  try {
   await page.goto("/");
   await openSessionDrawerFooterAction(page, "System");
   const panel = page.locator("#systemInfoPanel");
   if (!await panel.isVisible()) await page.locator("#settingsNavOverview").click();
   await expect(panel.getByRole("heading", { name: "Runtime tools" })).toBeVisible();
   await expect(panel.getByRole("button", { name: "Run probe" })).toBeVisible();
-  expect(invocations[0]).toMatchObject({ sessionId: "mock-current", slot: "system-info", key: "runtime-tools" });
+  if (delayedBootstrap) {
+    // Let the trigger refresh render first, then complete the real startup fetch.
+    // Both refreshes legitimately invoke the contribution without an action event.
+    await expect.poll(() => invocations.filter(input => !input.event).length).toBe(1);
+    releaseBootstrap();
+    await expect.poll(() => invocations.filter(input => !input.event).length).toBe(2);
+    await expect(panel.locator(".systemInfoExtensionBody")).not.toHaveAttribute("aria-busy", "true");
+  }
+  expect(invocations.some(input => !input.event)).toBe(true);
 
   await panel.locator('input[name="query"]').fill("disk usage");
   await panel.getByRole("button", { name: "Run probe" }).click();
-  await expect.poll(() => invocations.length).toBe(2);
-  expect(invocations[1]).toMatchObject({
+  await expect.poll(() => invocations.filter(input => input.event?.action === "run").length).toBe(1);
+  const runInvocation = {
     sessionId: "mock-current", slot: "system-info", key: "runtime-tools",
     event: { action: "run", payload: { depth: 2 }, fields: { query: "disk usage", scope: ["host", "process"] } },
-  });
+  };
+  expect(invocations.filter(input => input.event)).toEqual([runInvocation]);
 
   await panel.getByRole("button", { name: "Fail probe" }).click();
   await expect(panel.locator(".systemInfoError")).toHaveText("Probe failed");
   await expect(panel.locator(".systemInfoExtensionBody")).not.toHaveAttribute("aria-busy", "true");
+  // Assert the complete ordered action sequence: no duplicates or unexpected actions.
+  expect(invocations.filter(input => input.event)).toEqual([
+    runInvocation,
+    { sessionId: "mock-current", slot: "system-info", key: "runtime-tools", event: { action: "explode" } },
+  ]);
+  // Include passive invocations that arrived after the initial render as well.
+  for (const input of invocations.filter(input => !input.event)) {
+    expect(input).toEqual({ sessionId: "mock-current", slot: "system-info", key: "runtime-tools" });
+  }
+  } finally {
+    // Resolve even if navigation or an assertion failed while the response was held.
+    releaseBootstrap();
+  }
 });
+}
 
 test("settings lives in the drawer and the FAB contains session actions only", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop");
