@@ -54,8 +54,8 @@ export function normalizeContributionShortcuts(value: unknown): ContributionShor
 }
 
 /** Identity of a key combination, for spotting two declarations of the same keys. */
-export function contributionShortcutId(shortcut: { key?: string; mod?: boolean; shift?: boolean | "any"; alt?: boolean }) {
-  return `${shortcut.mod ? "mod+" : ""}${shortcut.alt ? "alt+" : ""}${shortcut.shift === true ? "shift+" : ""}${(shortcut.key || "").toLowerCase()}`;
+export function contributionShortcutId(shortcut: { key?: string; mod?: boolean; shift?: boolean; alt?: boolean }) {
+  return `${shortcut.mod ? "mod+" : ""}${shortcut.alt ? "alt+" : ""}${shortcut.shift ? "shift+" : ""}${(shortcut.key || "").toLowerCase()}`;
 }
 
 /** Read shortcuts from a published contribution without trusting its shape. */

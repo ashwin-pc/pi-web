@@ -215,7 +215,7 @@ The shape is `{ key, mod?, shift? }`: one shortcut, or a list of up to four.
 | `{ key: "n" }` | A single key. It acts only while no text field has focus and no menu or dialog is open, and stops when the user turns single keys off in shortcut help. Declare a chord as well if the action should be reachable while typing. |
 | `{ key: "n", mod: true }` | `Ctrl+N`, or `Cmd+N` on macOS. Works while typing. |
 | `{ key: "n", mod: true, shift: true }` | Adds Shift. `shift` needs `mod`, and a letter or a function key. |
-| `{ key: "!" }`, `{ key: "<", mod: true }` | A symbol: declare the character itself. It matches whether or not the user's keyboard layout needs Shift to type it, so `shift` is not accepted with a symbol. |
+| `{ key: "!" }`, `{ key: "<", mod: true }`, `{ key: "1" }` | A symbol or a digit: declare the character itself. It matches whether or not the user's keyboard layout needs Shift to type it, as pi-web's own symbol and digit keys do, so `shift` is not accepted with one. |
 
 Validation happens when the contribution is registered, and an unusable value throws a `TypeError`:
 

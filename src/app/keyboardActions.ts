@@ -426,7 +426,6 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
     {
       id: "app.showKeyboardShortcuts.question",
       key: "?",
-      shift: "any",
       description: "Keyboard shortcuts",
       group: shortcutGroups.app,
       run: (event) => deps.shortcutHelp().toggle(Boolean(event)),

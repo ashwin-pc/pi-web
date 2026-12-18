@@ -25,14 +25,31 @@ describe("shortcut matching", () => {
     expect(matchesShortcut(overview, key("o", { ctrlKey: true }))).toBe(false);
   });
 
-  it("requires the declared Shift state unless the shortcut accepts either", () => {
-    // "?" is Shift+/ on a US layout and unshifted on others.
-    expect(matchesShortcut({ key: "?", shift: "any" }, key("?", { shiftKey: true }))).toBe(true);
-    expect(matchesShortcut({ key: "?", shift: "any" }, key("?"))).toBe(true);
+  it("matches a digit or a symbol in either Shift state, since layouts differ on which need Shift", () => {
+    // "?" is Shift+/ on a US keyboard and unshifted on others.
+    expect(matchesShortcut({ key: "?" }, key("?", { shiftKey: true }))).toBe(true);
+    expect(matchesShortcut({ key: "?" }, key("?"))).toBe(true);
+    // "." and the digits need Shift on French AZERTY.
     expect(matchesShortcut({ key: "." }, key("."))).toBe(true);
-    expect(matchesShortcut({ key: "." }, key(".", { shiftKey: true }))).toBe(false);
+    expect(matchesShortcut({ key: "." }, key(".", { shiftKey: true }))).toBe(true);
+    expect(matchesShortcut({ key: "2" }, key("2", { shiftKey: true }))).toBe(true);
+    // Shift on the same layout types another character, which is another key.
+    expect(matchesShortcut({ key: "." }, key(">", { shiftKey: true }))).toBe(false);
+    expect(matchesShortcut({ key: "2" }, key("@", { shiftKey: true }))).toBe(false);
+    // The other modifiers still count.
     expect(matchesShortcut({ key: ",", mod: true }, key(",", { metaKey: true }))).toBe(true);
     expect(matchesShortcut({ key: "," }, key(",", { metaKey: true }))).toBe(false);
+    expect(matchesShortcut({ key: "." }, key(".", { altKey: true }))).toBe(false);
+    // In a chord too: "<" is Ctrl+Shift+, on a US keyboard.
+    expect(matchesShortcut({ key: "<", mod: true }, key("<", { ctrlKey: true, shiftKey: true }))).toBe(true);
+    expect(matchesShortcut({ key: "<", mod: true }, key(",", { ctrlKey: true }))).toBe(false);
+  });
+
+  it("matches a named key with the declared Shift state exactly", () => {
+    expect(matchesShortcut({ key: "ArrowLeft", mod: true, shift: true }, key("ArrowLeft", { ctrlKey: true, shiftKey: true }))).toBe(true);
+    expect(matchesShortcut({ key: "ArrowLeft", mod: true, shift: true }, key("ArrowLeft", { ctrlKey: true }))).toBe(false);
+    expect(matchesShortcut({ key: "Escape" }, key("Escape", { shiftKey: true }))).toBe(false);
+    expect(matchesShortcut({ key: "F2" }, key("F2", { shiftKey: true }))).toBe(false);
   });
 
   it("never matches an action that has no key", () => {
@@ -55,23 +72,18 @@ describe("keys declared by extensions", () => {
     expect(contributedShortcutBinding({ key: "n", mod: true, shift: true })).toEqual({ key: "n", mod: true, shift: true, allowInEditable: true });
   });
 
-  it("matches a punctuation key whether or not the layout needs Shift to type it", () => {
+  it("matches a declared symbol like one of pi-web's own, and a declared letter exactly", () => {
     // "!" is Shift+1 on a US keyboard; the declaration cannot say so, and need not.
     const bang = contributedShortcutBinding({ key: "!" });
     expect(matchesShortcut(bang, key("!", { shiftKey: true }))).toBe(true);
     expect(matchesShortcut(bang, key("!"))).toBe(true);
     expect(matchesShortcut(bang, key("!", { ctrlKey: true, shiftKey: true }))).toBe(false);
     expect(shortcutKeys(bang, false)).toEqual(["!"]);
-    // A digit needs Shift on some layouts (AZERTY); the key it types is still "1".
-    expect(matchesShortcut(contributedShortcutBinding({ key: "1" }), key("1", { shiftKey: true }))).toBe(true);
-    // Letters keep the exact Shift state: Shift+N is not "n".
-    expect(matchesShortcut(contributedShortcutBinding({ key: "n" }), key("N", { shiftKey: true }))).toBe(false);
-    // The same holds in a chord: "<" is Ctrl+Shift+, on a US keyboard.
     const less = contributedShortcutBinding({ key: "<", mod: true });
     expect(matchesShortcut(less, key("<", { ctrlKey: true, shiftKey: true }))).toBe(true);
-    expect(matchesShortcut(less, key(",", { ctrlKey: true }))).toBe(false);
     expect(shortcutKeys(less, false)).toEqual(["Ctrl", "<"]);
     // For a letter, Shift is a modifier and must be declared.
+    expect(matchesShortcut(contributedShortcutBinding({ key: "n" }), key("N", { shiftKey: true }))).toBe(false);
     expect(matchesShortcut(contributedShortcutBinding({ key: "n", mod: true }), key("N", { ctrlKey: true, shiftKey: true }))).toBe(false);
     expect(matchesShortcut(contributedShortcutBinding({ key: "n", mod: true, shift: true }), key("N", { ctrlKey: true, shiftKey: true }))).toBe(true);
   });
@@ -87,7 +99,7 @@ describe("shortcut labels", () => {
     expect(shortcutKeys({ key: "ArrowLeft", mod: true, shift: true }, false)).toEqual(["Ctrl", "Shift", "←"]);
     expect(shortcutKeys({ key: "Escape" }, false)).toEqual(["Esc"]);
     expect(shortcutKeys({ key: "F2" }, false)).toEqual(["F2"]);
-    expect(shortcutKeys({ key: "?", shift: "any" }, false)).toEqual(["?"]);
+    expect(shortcutKeys({ key: "?" }, false)).toEqual(["?"]);
     expect(shortcutKeys({}, false)).toEqual([]);
   });
 });

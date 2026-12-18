@@ -33,8 +33,6 @@ describe("extension-declared shortcuts", () => {
     expect(contributionShortcutId({ key: "G" })).toBe(contributionShortcutId({ key: "g" }));
     expect(contributionShortcutId({ key: "k", mod: true })).toBe("mod+k");
     expect(contributionShortcutId({ key: "O", mod: true, shift: true })).toBe("mod+shift+o");
-    // "?" accepts either Shift state in core; it is still the "?" key.
-    expect(contributionShortcutId({ key: "?", shift: "any" })).toBe("?");
     expect(contributionShortcutId({ key: "n" })).not.toBe(contributionShortcutId({ key: "n", mod: true }));
   });
 });

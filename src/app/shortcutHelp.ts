@@ -65,7 +65,7 @@ export function attachShortcutHint(
   };
   apply();
   new MutationObserver(apply).observe(element, { attributes: true, attributeFilter: ["title"] });
-  const aria = [shortcut.mod ? "Control" : "", shortcut.alt ? "Alt" : "", shortcut.shift === true ? "Shift" : "", shortcut.key].filter(Boolean).join("+");
+  const aria = [shortcut.mod ? "Control" : "", shortcut.alt ? "Alt" : "", shortcut.shift ? "Shift" : "", shortcut.key].filter(Boolean).join("+");
   element.setAttribute("aria-keyshortcuts", aria);
 }
 

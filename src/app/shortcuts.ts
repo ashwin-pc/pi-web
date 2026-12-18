@@ -21,10 +21,10 @@ export type Shortcut = {
   scopes?: ShortcutScope[];
   mod?: boolean;
   /**
-   * "any" accepts the key with or without Shift, for a character such as "?"
-   * that needs Shift on some keyboard layouts and not on others.
+   * Shift as a modifier, for a letter or a named key. It is not consulted for
+   * a digit or a symbol: see `matchesShortcut`.
    */
-  shift?: boolean | "any";
+  shift?: boolean;
   alt?: boolean;
   allowInEditable?: boolean;
   /** Stay active while a modal dialog, the folder picker or fullscreen owns the screen. */
@@ -66,6 +66,21 @@ export function isSingleKeyShortcut(shortcut: Pick<Shortcut, "key" | "mod" | "al
   return Boolean(shortcut.key) && shortcut.key!.length === 1 && !shortcut.mod && !shortcut.alt;
 }
 
+/** One character that is not a letter: a digit or a symbol. */
+function isDigitOrSymbol(key: string) {
+  return [...key].length === 1 && key.toLowerCase() === key.toUpperCase();
+}
+
+/**
+ * Whether a key press is this shortcut's keys.
+ *
+ * A digit or a symbol matches in either Shift state, alone or in a chord. The
+ * character already says whether Shift was needed to type it, and that differs
+ * between keyboard layouts: "?" is Shift+/ on a US keyboard, and "." and the
+ * digits need Shift on French AZERTY. A different Shift state on the same
+ * layout types a different character, so nothing else can match by mistake.
+ * A letter or a named key matches the declared Shift state exactly.
+ */
 export function matchesShortcut(
   shortcut: Pick<Shortcut, "key" | "mod" | "shift" | "alt">,
   event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">,
@@ -73,7 +88,7 @@ export function matchesShortcut(
   if (!shortcut.key || event.key.toLowerCase() !== shortcut.key.toLowerCase()) return false;
   if (Boolean(shortcut.mod) !== (event.metaKey || event.ctrlKey)) return false;
   if (Boolean(shortcut.alt) !== event.altKey) return false;
-  if (shortcut.shift !== "any" && Boolean(shortcut.shift) !== event.shiftKey) return false;
+  if (!isDigitOrSymbol(shortcut.key) && Boolean(shortcut.shift) !== event.shiftKey) return false;
   return true;
 }
 
@@ -97,20 +112,16 @@ export type ShortcutEnvironment = {
 };
 
 /**
- * How a key that an extension declared is matched.
- * - A chord works while typing; a single key does not.
- * - A character that is not a letter accepts either Shift state, alone or in a
- *   chord, because the character already says whether Shift was needed to type
- *   it ("!" is Shift+1 on a US keyboard; a digit needs Shift on AZERTY).
- * - A letter or a function key matches the declared Shift state exactly:
- *   Shift+N is not the "n" key.
+ * The binding for a key that an extension declared: a chord works while
+ * typing, and a single key does not. The server only accepts `shift` with a
+ * letter or a function key, so a declared digit or symbol follows the same
+ * rule as pi-web's own (see `matchesShortcut`).
  */
 export function contributedShortcutBinding(shortcut: { key: string; mod?: boolean; shift?: boolean }): Pick<Shortcut, "key" | "mod" | "shift" | "allowInEditable"> {
-  const symbol = [...shortcut.key].length === 1 && shortcut.key.toLowerCase() === shortcut.key.toUpperCase();
   return {
     key: shortcut.key,
     ...(shortcut.mod ? { mod: true } : {}),
-    ...(symbol ? { shift: "any" as const } : shortcut.shift ? { shift: true } : {}),
+    ...(shortcut.shift ? { shift: true } : {}),
     allowInEditable: Boolean(shortcut.mod),
   };
 }
@@ -189,7 +200,7 @@ export function shortcutKeys(shortcut: Pick<Shortcut, "key" | "mod" | "shift" | 
   const keys: string[] = [];
   if (shortcut.mod) keys.push(mac ? "⌘" : "Ctrl");
   if (shortcut.alt) keys.push(mac ? "⌥" : "Alt");
-  if (shortcut.shift === true) keys.push(mac ? "⇧" : "Shift");
+  if (shortcut.shift) keys.push(mac ? "⇧" : "Shift");
   keys.push(namedKeys[shortcut.key.toLowerCase()] || (shortcut.key.length === 1 ? shortcut.key.toUpperCase() : shortcut.key));
   return keys;
 }

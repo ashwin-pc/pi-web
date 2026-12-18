@@ -15,6 +15,8 @@ Two ideas, kept separate: **most daily actions have a key**, and **every key is 
 - **Chords** (`Ctrl/Cmd+…`, `F2`) work while you type.
 - **Single keys** (`.`, `G`, `1`) act only while no text field has focus and no menu, popover or dialog is open. Shortcut help has a switch to turn them off.
 
+A digit or a symbol key (`.`, `/`, `?`, `1`) works whether or not your keyboard layout needs Shift to type it.
+
 No shortcut acts while a dialog, the folder picker or a fullscreen view owns the screen, except the two that open shortcut help and the action search.
 
 ## pi-web's own keys

@@ -505,6 +505,9 @@ test.describe("keyboard shortcuts", () => {
     await idle();
     await page.keyboard.press("3");
     await expect(page.locator("#statusTitle")).toHaveText("Current mock session");
+    // On a layout where digits need Shift (French AZERTY), the key still types "2".
+    await page.locator("#statusTitle").dispatchEvent("keydown", { key: "2", code: "Digit2", shiftKey: true, bubbles: true, cancelable: true });
+    await expect(page.locator("#statusTitle")).toHaveText("Older mock session");
   });
 
   test("F2 renames the session and model shortcuts work while typing", async ({ page }) => {
