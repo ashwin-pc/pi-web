@@ -75,6 +75,18 @@ test("signed-in devices show what each has on screen, in one line each, and can 
   await expect(rows.nth(2).getByRole("button", { name: "Older mock session", exact: true })).toBeVisible();
   await expect(linuxSignOut).toBeFocused();
 
+  // Connected is said in words, not only shown by colour, and the full title is in the link's tooltip.
+  await expect(rows.nth(1).locator(".deviceWho")).toContainText(", connected");
+  await expect(rows.nth(1).getByRole("button", { name: "Older mock session", exact: true })).toHaveAttribute("title", "Older mock session · open here");
+
+  // A device that disconnects while its session link has focus keeps focus in its row.
+  await rows.nth(2).getByRole("button", { name: "Older mock session", exact: true }).focus();
+  clients = clients.filter(entry => entry.clientId !== "linux-1");
+  await refreshConnected(page);
+  await expect(rows.nth(2).locator(".deviceStatus:visible")).toHaveText(/2h ago$/);
+  await expect(rows.nth(2).locator(".deviceWho")).toContainText(", not connected");
+  await expect(linuxSignOut).toBeFocused();
+
   // Sign out asks first, and Cancel changes nothing.
   await linuxSignOut.click();
   const dialog = page.getByRole("dialog");

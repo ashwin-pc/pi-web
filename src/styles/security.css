@@ -3,7 +3,7 @@
 .securityOverview[hidden], .securityDetail[hidden] { display: none; }
 .securityGroup { margin-top: 20px; }
 .securityGroup > h4 { display: flex; justify-content: space-between; gap: 8px; margin: 0 0 10px; font-size: 13px; letter-spacing: .01em; }
-.securityGroup > h4 > span { color: var(--muted); font-weight: 400; }
+.securityGroup > h4 > span { color: var(--muted); font-size: 12px; font-weight: 400; }
 .securityCard, .securitySection > .securityRow {
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -134,5 +134,8 @@
 .deviceSignOut svg { width: 14px; height: 14px; }
 .securitySettings button.deviceSignOut:hover:not(:disabled), .securitySettings button.deviceSignOut:focus-visible { background: color-mix(in srgb, var(--danger) 12%, transparent); }
 .securitySettings button.deviceSignOut[aria-busy="true"]::after { content: none; }
-/* On phone-width screens short labels drop their extra words, so the session title keeps the room. */
-@media (max-width: 640px) { .deviceWide { display: none; } }
+/* Read aloud, never shown. */
+.deviceSpoken { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* On phone-width screens short labels drop their extra words from view, so the session title keeps the room.
+   They stay in the text a screen reader hears. */
+@media (max-width: 640px) { .deviceWide { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }

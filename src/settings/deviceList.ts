@@ -120,11 +120,12 @@ export function createDeviceList(options: {
     const tag = node("span", "securityPill");
     const tagWide = node("span", "deviceWide");
     tag.append("this", tagWide);
-    who.append(name, tag);
+    // Connected is shown by colour and by what the second column holds; say it in words as well.
+    const state = node("span", "deviceSpoken");
+    who.append(name, tag, state);
     const status = node("span", "deviceStatus");
     const link = node("button", "deviceStatus deviceOpen");
     link.type = "button";
-    link.title = "Open this session here";
     let sessionId = "";
     link.addEventListener("click", () => { if (sessionId) options.openSession?.(sessionId); });
     element.append(icon, who, status, link);
@@ -139,13 +140,20 @@ export function createDeviceList(options: {
         tagWide.textContent = unit === "devices" ? " device" : " one";
         // Another device's session is a link that opens it here; everything else is plain text.
         const linked = Boolean(row.session && !row.session.here && options.openSession);
-        if (linked && link.hidden && document.activeElement === status) link.focus();
+        state.textContent = row.connected ? ", connected" : known ? ", not connected" : "";
+        // A link that turns into plain text must not take the keyboard focus away with it.
+        if (!linked && document.activeElement === link) {
+          if (signOut) signOut.focus();
+          else { status.tabIndex = -1; status.hidden = false; status.focus(); }
+        }
         link.hidden = !linked;
         status.hidden = linked;
         sessionId = row.session?.id ?? "";
         status.removeAttribute("title");
         if (linked) {
           link.textContent = row.session!.title;
+          // The row may cut a long title short; the tooltip carries all of it.
+          link.title = `${row.session!.title} · open here`;
         } else if (row.session) {
           status.textContent = row.session.title;
           status.title = row.session.title;
