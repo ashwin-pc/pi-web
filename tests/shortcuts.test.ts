@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { rankPaletteItems, type PaletteItem } from "../src/app/commandPalette.js";
 import {
-  isSingleKeyShortcut, matchesShortcut, matchScore, runShortcut, shortcutAvailability, shortcutHelpRows, shortcutKeys, shortcutLabel,
+  contributedShortcutBinding, isSingleKeyShortcut, matchesShortcut, matchScore, runShortcut, shortcutAvailability, shortcutHelpRows, shortcutKeys, shortcutLabel,
   type Shortcut,
 } from "../src/app/shortcuts.js";
 
@@ -46,6 +46,28 @@ describe("shortcut matching", () => {
     expect(isSingleKeyShortcut({ key: "F2" })).toBe(false);
     expect(isSingleKeyShortcut({ key: "Escape" })).toBe(false);
     expect(isSingleKeyShortcut({})).toBe(false);
+  });
+});
+
+describe("keys declared by extensions", () => {
+  it("lets a chord work while typing and keeps a single key out of text fields", () => {
+    expect(contributedShortcutBinding({ key: "n" })).toEqual({ key: "n", allowInEditable: false });
+    expect(contributedShortcutBinding({ key: "n", mod: true, shift: true })).toEqual({ key: "n", mod: true, shift: true, allowInEditable: true });
+  });
+
+  it("matches a punctuation key whether or not the layout needs Shift to type it", () => {
+    // "!" is Shift+1 on a US keyboard; the declaration cannot say so, and need not.
+    const bang = contributedShortcutBinding({ key: "!" });
+    expect(matchesShortcut(bang, key("!", { shiftKey: true }))).toBe(true);
+    expect(matchesShortcut(bang, key("!"))).toBe(true);
+    expect(matchesShortcut(bang, key("!", { ctrlKey: true, shiftKey: true }))).toBe(false);
+    expect(shortcutKeys(bang, false)).toEqual(["!"]);
+    // A digit needs Shift on some layouts (AZERTY); the key it types is still "1".
+    expect(matchesShortcut(contributedShortcutBinding({ key: "1" }), key("1", { shiftKey: true }))).toBe(true);
+    // Letters keep the exact Shift state: Shift+N is not "n".
+    expect(matchesShortcut(contributedShortcutBinding({ key: "n" }), key("N", { shiftKey: true }))).toBe(false);
+    // In a chord, Shift is a modifier and must be declared.
+    expect(matchesShortcut(contributedShortcutBinding({ key: ",", mod: true }), key(",", { ctrlKey: true, shiftKey: true }))).toBe(false);
   });
 });
 

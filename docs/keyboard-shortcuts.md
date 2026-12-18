@@ -73,6 +73,7 @@ The rules for `shortcut`:
 - `key` is one visible character (`"n"`, `","`) or `"F1"` to `"F12"`. Named keys such as Enter and Escape are not accepted.
 - `{ key: "n" }` is a single key: it acts only while no text field has focus, and stops when the user turns single keys off. Declare a chord as well if the action should be reachable while typing.
 - `{ key: "n", mod: true }` is `Ctrl+N`, or `Cmd+N` on macOS. `shift: true` adds Shift and needs `mod`.
+- For a single key that is not a letter, declare the character itself, such as `"!"` or `"?"`. It matches whether or not the user's keyboard layout needs Shift to type it.
 - An unusable value throws a `TypeError` when the contribution is registered.
 - **pi-web's own keys win.** A declared key that pi-web uses, or that an earlier contribution already took, is ignored, and the browser console says so. The contribution still works and is still listed in the action search.
 - The browser keeps a few chords for itself (for example `Ctrl/Cmd+N`, `T` and `W`); a page cannot take those.

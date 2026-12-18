@@ -114,7 +114,7 @@ test("a panel opens and closes with the key its extension declared, and is liste
   await page.request.post("/api/mock/state", { data: {
     webContributions: [
       // "g" is pi-web's key for Git, so only "n" and the chord are honoured.
-      { version: 1, key: "notes", slot: "panel", kind: "rendered", title: "Global notepad", label: "Notepad", icon: "notebook-pen", shortcuts: [{ key: "g" }, { key: "n" }, { key: "n", mod: true, shift: true }] },
+      { version: 1, key: "notes", slot: "panel", kind: "rendered", title: "Global notepad", label: "Notepad", icon: "notebook-pen", shortcuts: [{ key: "g" }, { key: "n" }, { key: "n", mod: true, shift: true }, { key: "!" }] },
       { version: 1, key: "quiet", slot: "panel", kind: "rendered", title: "No key", label: "Quiet", icon: "notebook-pen" },
       { version: 1, key: "notes-launcher", slot: "fab", kind: "static", title: "Global notepad", label: "Notepad", icon: "notebook-pen", opens: "notes" },
     ],
@@ -153,6 +153,14 @@ test("a panel opens and closes with the key its extension declared, and is liste
   await page.keyboard.press("Control+Shift+N");
   await expect(panel).toBeHidden();
 
+  // A character that needs Shift on this keyboard ("!" is Shift+1) works as declared.
+  await prompt.blur();
+  await page.keyboard.press("Shift+Digit1");
+  await expect(panel).toBeVisible();
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("Shift+Digit1");
+  await expect(panel).toBeHidden();
+
   // pi-web's own key was not taken over.
   await prompt.blur();
   await page.keyboard.press("g");
@@ -163,7 +171,7 @@ test("a panel opens and closes with the key its extension declared, and is liste
   await prompt.focus();
   await page.keyboard.press("Control+/");
   const row = page.locator(".shortcutHelp .shortcutHelpRow").filter({ hasText: "Notepad" });
-  await expect(row.locator(".shortcutKeys")).toHaveCount(2);
+  await expect(row.locator(".shortcutKeys")).toHaveCount(3);
   await expect(row.locator(".shortcutKeys").first().locator("kbd")).toHaveText(["N"]);
   await expect(page.locator(".shortcutHelp .shortcutHelpRow").filter({ hasText: "Quiet" })).toHaveCount(0);
 

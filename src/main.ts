@@ -17,7 +17,7 @@ import { iconElement, setIcon } from "./app/icons.js";
 import { createCommandPalette, type CommandPaletteController, type PaletteItem } from "./app/commandPalette.js";
 import { attachShortcutHint, createShortcutHelp, createSingleKeyPreference, keycaps, type ShortcutHelpController } from "./app/shortcutHelp.js";
 import {
-  defaultShortcutGroup, initKeyboardShortcuts, isEditableTarget, runShortcut, shortcutAvailability, shortcutKeys, shortcutLabel,
+  contributedShortcutBinding, defaultShortcutGroup, initKeyboardShortcuts, isEditableTarget, runShortcut, shortcutAvailability, shortcutKeys, shortcutLabel,
   type Shortcut, type ShortcutEnvironment, type ShortcutReference,
 } from "./app/shortcuts.js";
 import { createRightPanelManager } from "./layout/rightPanel.js";
@@ -1413,8 +1413,7 @@ const shortcutById = (id: string) => keyboardShortcuts.find((shortcut) => shortc
  */
 function extensionShortcuts(): Shortcut[] {
   if (extensionShortcutCache) return extensionShortcutCache;
-  // A single key cannot act while a field has focus; a chord can.
-  const binding = (shortcut?: ContributionShortcut) => shortcut ? { ...shortcut, allowInEditable: Boolean(shortcut.mod) } : {};
+  const binding = (shortcut?: ContributionShortcut) => shortcut ? contributedShortcutBinding(shortcut) : {};
   const orKeyless = (shortcuts: ContributionShortcut[]) => shortcuts.length ? shortcuts : [undefined];
   const finish: Shortcut[] = [];
   const actions: Shortcut[] = [];

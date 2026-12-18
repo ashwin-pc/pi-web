@@ -123,6 +123,8 @@ export function openFolderPicker(options: {
     search.addEventListener("input", draw); draw();
     // Keyboard path: type to filter, Enter takes the first match, arrows walk the results.
     search.addEventListener("keydown", (event) => {
+      // Enter and the arrows belong to an input method while it is composing.
+      if (event.isComposing || event.keyCode === 229) return;
       const first = body.querySelector<HTMLButtonElement>(savedFolderSelector);
       if (!first) return;
       if (event.key === "Enter" && search.value.trim()) { event.preventDefault(); first.click(); }

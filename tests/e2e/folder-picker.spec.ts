@@ -34,6 +34,10 @@ test.describe("folder picker", () => {
     await expect(search).toBeFocused();
 
     await search.fill("tests");
+    // Enter that confirms an input-method composition must not pick a folder.
+    await search.dispatchEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true });
+    await search.dispatchEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true, cancelable: true });
+    await expect(dialog).toBeVisible();
     const chosen = page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname === "/api/session/cwd");
     await page.keyboard.press("Enter");
     expect((await chosen).postDataJSON().cwd).toBe(`${root}/tests`);
