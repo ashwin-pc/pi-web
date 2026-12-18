@@ -25,12 +25,14 @@ export function renderCustomMessageReport(
   const data = options.data ?? customMessageReportData(message);
   if (!data) return undefined;
   const expanded = Boolean(options.expanded);
-  const source = data.badge && data.refs.length === 1 ? data.refs[0] : undefined;
+  const brief = data.layout === "brief";
+  const source = brief ? data.refs[0] : data.badge && data.refs.length === 1 ? data.refs[0] : undefined;
   const card = document.createElement("div");
   const typeClass = data.customType.replace(/[^a-zA-Z0-9_-]+/g, "-");
   const error = data.error || message.isError;
   card.className = `message custom customCard customMessageReport customMessageReport--${data.tone}${expanded ? "" : " collapsed"}${typeClass ? ` custom--${typeClass}` : ""}${error ? " error" : ""}`;
-  if (data.badge) card.classList.add("customMessageReport--badged");
+  if (brief) card.classList.add("customMessageReport--brief");
+  else if (data.badge) card.classList.add("customMessageReport--badged");
   card.dataset.sessionRefs = data.refs.map(ref => ref.sessionId).join(",");
   if (options.entryId) card.dataset.notificationKey = options.entryId;
 
@@ -47,7 +49,7 @@ export function renderCustomMessageReport(
   }
   const label = document.createElement("strong");
   label.className = "customMessageReportLabel";
-  label.textContent = data.badge || data.label;
+  label.textContent = brief ? data.label : data.badge || data.label;
   label.title = data.label;
   const preview = document.createElement("span");
   preview.className = "customMessageReportPreview";
@@ -59,9 +61,9 @@ export function renderCustomMessageReport(
     toggle.setAttribute("aria-label", `${nowExpanded ? "Hide" : "Show"} full ${data.label} report`);
     options.onExpandedChange?.(options.entryId, nowExpanded);
   });
-  if (data.badge) {
+  if (brief || data.badge) {
     toggle.replaceChildren();
-    header.append(toggle);
+    header.append(brief ? label : toggle);
     if (!options.readonly) preview.addEventListener("click", () => toggle.click());
   }
   if (source) {
@@ -70,14 +72,26 @@ export function renderCustomMessageReport(
     link.textContent = source.name || options.getSessionName?.(source.sessionId)?.slice(0, 60) || source.sessionId.slice(-8);
     header.append(link);
   }
-  if (data.badge) header.append(label, preview);
+  if (brief) header.append(toggle);
+  else if (data.badge) header.append(label, preview);
   else header.append(toggle);
   card.append(header);
+  if (brief) card.append(preview);
 
   const body = document.createElement("div");
   body.id = bodyId;
   body.className = "body customMessageReportBody";
   if (data.text) options.markdown.renderAssistantMarkdown(body, data.text);
+  if (brief && data.technical) {
+    const technical = document.createElement("details");
+    technical.className = "customMessageReportTechnical";
+    const summary = document.createElement("summary");
+    summary.textContent = "Technical details";
+    const text = document.createElement("pre");
+    text.textContent = data.technical;
+    technical.append(summary, text);
+    body.append(technical);
+  }
   if (data.refs.length) {
     const links = document.createElement("nav");
     links.className = "customMessageReportLinks";
