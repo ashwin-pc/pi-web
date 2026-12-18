@@ -23,14 +23,20 @@
 .filesPanel[data-files-scope="artifacts"] .filesPanelHeadingIconArtifact { display: block; }
 .filesPanelHeading h2 { margin: 0; color: var(--muted); font-size: 12px; font-weight: 700; line-height: 1; letter-spacing: .05em; text-transform: uppercase; }
 .filesPanelBody { display: grid; grid-template-columns: var(--files-tree-width) 7px minmax(0, 1fr); min-height: 0; }
-/* A collapsed tree keeps a 10px sliver, so the divider and its button stay clear of the panel's own resize handle on the border. */
-.filesPanel--treeCollapsed .filesPanelBody { grid-template-columns: 10px 7px minmax(0, 1fr); }
+/* A collapsed tree is a 16px rail that holds the expand button, so the button covers neither the
+   editor's line numbers nor the screen edge. In split-pane layouts it also keeps a 5px sliver, to
+   stay clear of the panel's own resize handle on the border (styles/appLayout.css). */
+.filesPanel--treeCollapsed .filesPanelBody { grid-template-columns: 0 16px minmax(0, 1fr); }
+@media (min-width: 1025px) { .filesPanel--treeCollapsed .filesPanelBody { grid-template-columns: 5px 16px minmax(0, 1fr); } }
 .filesPanel--treeCollapsed .filesExplorer { visibility: hidden; padding: 0; }
-/* The shared resize handle (styles/resizeHandle.css) lights the line; this draws it at rest. */
-.filesTreeResize { --resize-line-x: 3px; position: relative; z-index: 3; background: linear-gradient(var(--border), var(--border)) var(--resize-line-x) 0 / 1px 100% no-repeat; }
-.filesTreeResize button { position: absolute; top: 50%; left: 50%; z-index: 2; display: grid; place-items: center; width: 16px; height: 34px; padding: 0; border: 1px solid var(--border); border-radius: 0 5px 5px 0; color: var(--muted); background: var(--panel); font-size: 16px; transform: translate(-50%, -50%); cursor: pointer; }
+/* The divider is the one line between the tree and the editor. The shared resize handle
+   (styles/resizeHandle.css) lights it; this draws it at rest, on the divider's first pixel. */
+.filesTreeResize { position: relative; z-index: 3; background: linear-gradient(var(--border), var(--border)) 0 0 / 1px 100% no-repeat; }
+.filesTreeResize button { position: absolute; top: 50%; left: .5px; z-index: 2; display: grid; place-items: center; width: 16px; height: 34px; padding: 0; border: 1px solid var(--border); border-radius: 0 5px 5px 0; color: var(--muted); background: var(--panel); font-size: 16px; transform: translate(-50%, -50%); cursor: pointer; }
 .filesTreeResize button:hover { color: var(--accent); }
-.filesExplorer { min-width: 0; overflow: auto; border-right: 1px solid var(--border); padding: 0 5px 18px; background: color-mix(in srgb, var(--panel) 97%, black); scrollbar-width: thin; }
+/* Collapsed, the button fills the rail on the right of the line instead of straddling it. */
+.filesPanel--treeCollapsed .filesTreeResize button { left: 8px; }
+.filesExplorer { min-width: 0; overflow: auto; padding: 0 5px 18px; background: color-mix(in srgb, var(--panel) 97%, black); scrollbar-width: thin; }
 .filesExplorerScopeBar { position: sticky; top: 0; left: 0; z-index: 4; min-width: 174px; padding: 7px 0 6px; background: linear-gradient(180deg, color-mix(in srgb, var(--panel) 98%, black) 0 82%, transparent); }
 .filesExplorerScope { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2px; padding: 2px; border: 1px solid color-mix(in srgb, var(--border) 86%, var(--text) 7%); border-radius: 9px; background: color-mix(in srgb, var(--bg) 78%, var(--panel)); box-shadow: inset 0 1px 0 rgba(255,255,255,.025), 0 5px 16px rgba(0,0,0,.16); }
 .fileExplorerScopeButton { position: relative; display: flex; align-items: center; justify-content: center; gap: 5px; min-width: 0; height: 27px; min-height: 27px; padding: 0 6px; border: 1px solid transparent; border-radius: 6px; color: color-mix(in srgb, var(--muted) 90%, var(--text)); background: transparent; font-size: 10.5px; font-weight: 650; line-height: 1; letter-spacing: .01em; transition: color .14s ease, border-color .14s ease, background .14s ease, box-shadow .14s ease; }

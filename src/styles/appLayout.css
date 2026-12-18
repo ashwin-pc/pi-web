@@ -140,11 +140,12 @@
     border-bottom: 0;
   }
 
-  /* The grab zone straddles the panel's 1px border: 2px on the left of the
-     line, where a neighbour's scrollbar ends, and 5px on the right, short of
-     the first character or control. See layout/resizeHandle.ts. */
+  /* The grab zone is the panel's 1px border plus 5px on its right, which stops
+     short of the first character or control there. It never reaches left of
+     the line: that is where a scrollbar, or a control at the end of a row,
+     ends. See layout/resizeHandle.ts. */
   .appPanelResizeHandle {
-    --resize-zone-before: 2px;
+    --resize-zone-before: 0px;
     --resize-zone-after: 5px;
     --resize-line-x: var(--resize-zone-before);
     position: fixed;
@@ -169,10 +170,15 @@
     right: calc(min(var(--app-side-right-active-width), 100vw) - 1px - var(--resize-zone-after));
   }
 
+  /* A finger needs more room. Take it from the chat's own 14px margin, never
+     from inside the panel, where it would cover the panel's controls. */
   @media (pointer: coarse) {
-    .appPanelResizeHandle {
-      --resize-zone-before: 12px;
-      --resize-zone-after: 12px;
+    .appPanelResizeHandle--left {
+      --resize-zone-after: 13px;
+    }
+
+    .appPanelResizeHandle--right {
+      --resize-zone-before: 13px;
     }
   }
 

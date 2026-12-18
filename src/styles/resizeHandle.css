@@ -16,7 +16,7 @@
 }
 
 .resizeHandle {
-  --resize-line-x: 2px;
+  --resize-line-x: 0px;
   --resize-y: 50%;
   --resize-spot: 0px;
   --resize-spot-transition: --resize-spot .42s cubic-bezier(.2, .8, .2, 1);

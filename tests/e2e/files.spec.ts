@@ -312,7 +312,9 @@ test("desktop tree can be resized and collapsed", async ({ page }, testInfo) => 
   expect((await explorer.boundingBox())!.width).toBeGreaterThan(before + 40);
   await page.locator("#filesTreeCollapse").click();
   await expect(page.locator("#filesPanel")).toHaveClass(/filesPanel--treeCollapsed/);
-  expect((await explorer.boundingBox())!.width).toBeLessThanOrEqual(1);
+  // Collapsed, the tree is hidden; a 5px sliver keeps its divider clear of the panel's resize handle.
+  await expect(explorer).toBeHidden();
+  expect((await explorer.boundingBox())!.width).toBeLessThanOrEqual(5);
   await page.locator("#filesTreeCollapse").click();
   await expect(page.locator("#filesPanel")).not.toHaveClass(/filesPanel--treeCollapsed/);
 });
