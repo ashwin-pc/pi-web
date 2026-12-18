@@ -13,6 +13,33 @@ async function openPicker(page: import("@playwright/test").Page) {
 }
 
 test.describe("folder picker", () => {
+  test("search then Enter takes the first match, and arrows walk the saved folders", async ({ page }) => {
+    const root = process.cwd();
+    await seedSessionUiState(page, { favoriteFolders: [`${root}/src`, `${root}/tests`] });
+    await openPicker(page);
+    const dialog = page.getByRole("dialog", { name: "Folder" });
+    const search = page.getByRole("searchbox", { name: "Search saved folders" });
+    await search.focus();
+
+    // Enter on an empty search must not silently pick a folder.
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeVisible();
+
+    await page.keyboard.press("ArrowDown");
+    await expect(dialog.getByRole("button", { name: "Use src", exact: true })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(dialog.getByRole("button", { name: "Use tests", exact: true })).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowUp");
+    await expect(search).toBeFocused();
+
+    await search.fill("tests");
+    const chosen = page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname === "/api/session/cwd");
+    await page.keyboard.press("Enter");
+    expect((await chosen).postDataJSON().cwd).toBe(`${root}/tests`);
+    await expect(dialog).toHaveCount(0);
+  });
+
   test("supports keyboard browse, favorites, recents, and successful selection", async ({ page }) => {
     await seedSessionUiState(page, { favoriteFolders: [] });
     const trigger = await openPicker(page);

@@ -140,7 +140,16 @@ PI_WEB_CWD="$HOME/projects/example-app" npm run dev
 
 The session UI is built for small screens first, then scales up to desktop. Session lanes keep active work **Pinned**, paused work **Parked**, and useful references in **Bookmarks**. The dedicated lane drawer supports notes, bucket markers, stale parked-session badges, and drag-and-drop ordering within or across lanes, while pinned sessions remain immediately available in the tab bar.
 
-Right-click a session—or long-press it on touch devices—to open the Inspector Card and change its lane, bucket, or optional note. Keyboard shortcuts cover pinning (`Ctrl/Cmd+Shift+P`), parking (`Ctrl/Cmd+Shift+K`), bookmarking (`Ctrl/Cmd+Shift+B`), and cycling through the focused lane (`Ctrl/Cmd+Shift+←/→`).
+Right-click a session—or long-press it on touch devices—to open the Inspector Card and change its lane, bucket, or optional note. Keyboard shortcuts cover pinning (`Ctrl/Cmd+Shift+P`), parking (`Ctrl/Cmd+Shift+K`), bookmarking (`Ctrl/Cmd+Shift+B`), and moving through the focused lane (`Ctrl/Cmd+Shift+←/→`, `[` and `]`, or `1`–`9`).
+
+### Keyboard first
+
+Most daily actions have a key, and every key is easy to find:
+
+- **`Ctrl/Cmd+K` searches every action and session.** Type a few letters and press Enter to run an action or jump to a session by name. Each action shows its shortcut, so the palette teaches the keys as you use it.
+- **`?` (or `Ctrl/Cmd+/`) lists every shortcut**, grouped and filterable. Tooltips on buttons show the same keys, and the new-session view shows the ones that matter before the first prompt. On touch screens the same search is in the launcher menu, or press and hold the launcher.
+- **Chords work while you type**: send from anywhere with `Ctrl/Cmd+Enter`, stop a response with `Ctrl/Cmd+.`, dictate with `Ctrl/Cmd+,`, start a session in another folder with `Ctrl/Cmd+Shift+D`, attach files with `Ctrl/Cmd+U`, choose a model with `Ctrl/Cmd+Shift+M`, and cycle the reasoning level with `Ctrl/Cmd+Shift+L`.
+- **Single keys work while you read**: `.` comments on selected text or focuses the composer, `,` dictates a comment on selected text or into the composer, `/` starts a slash command, and `G`, `F`, `T`, `I` and `O` open Git, Files, the conversation tree, session details and the session overview. Single keys never act while a text field has focus, and can be turned off in shortcut help.
 
 ### Cross-session references
 

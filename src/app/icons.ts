@@ -1,4 +1,4 @@
-import { ArrowLeft, Bell, Bookmark, Brain, Check, CheckCircle, ChevronRight, Copy, CornerDownRight, createElement, Flag, FolderTree, Funnel, GitBranch, GitFork, Hourglass, Info, KeyRound, LayoutGrid, LoaderCircle, Maximize2, Mic, Minimize2, Menu, MessageCircle, MoreVertical, NotebookPen, Paperclip, Pin, RotateCcw, Route, ScrollText, SendHorizontal, Server, Settings, Square, SquarePen, Star, Trash2, TriangleAlert, WifiOff, X } from "lucide";
+import { ArrowLeft, Bell, Bookmark, Brain, Check, CheckCircle, ChevronRight, Copy, CornerDownRight, createElement, Flag, FolderTree, Funnel, GitBranch, GitFork, Hourglass, Info, Keyboard, KeyRound, LayoutGrid, LoaderCircle, Maximize2, Mic, Minimize2, Menu, MessageCircle, MoreVertical, NotebookPen, Paperclip, Pin, RotateCcw, Route, ScrollText, Search, SendHorizontal, Server, Settings, Square, SquarePen, Star, Trash2, TriangleAlert, WifiOff, X } from "lucide";
 
 const iconNodes = {
   "arrow-left": ArrowLeft,
@@ -18,6 +18,7 @@ const iconNodes = {
   info: Info,
   hourglass: Hourglass,
   "key-round": KeyRound,
+  keyboard: Keyboard,
   "loader-circle": LoaderCircle,
   "layout-grid": LayoutGrid,
   menu: Menu,
@@ -30,6 +31,7 @@ const iconNodes = {
   "rotate-ccw": RotateCcw,
   route: Route,
   "scroll-text": ScrollText,
+  search: Search,
   "send-horizontal": SendHorizontal,
   server: Server,
   settings: Settings,

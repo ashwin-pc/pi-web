@@ -14,6 +14,9 @@ type ExtensionLauncherAction = {
   opens: string;
 };
 
+/** How long the launcher must be held before release opens the action search. */
+const holdMs = 450;
+
 /** FAB entries are explicit launcher registrations; each must reference a panel. */
 function normalizeExtensionActions(value: unknown): ExtensionLauncherAction[] {
   if (!Array.isArray(value)) return [];
@@ -34,6 +37,8 @@ function normalizeExtensionActions(value: unknown): ExtensionLauncherAction[] {
 
 export type ActionLauncherController = {
   setExtensionActions(value: unknown): void;
+  /** Keys to show in an action's tooltip, by built-in action label. */
+  setShortcutHints(hints: Record<string, string>): void;
 };
 
 export function initActionLauncher(
@@ -42,6 +47,8 @@ export function initActionLauncher(
     onSessionDetails?: () => void;
     onExtensionAction?: (opensPanelKey: string) => void;
     onComposerBlurred?: () => void;
+    /** Opens the action search; also what pressing and holding the launcher does. */
+    onSearchActions?: () => void;
   } = {},
 ): ActionLauncherController {
   const root = document.createElement("div");
@@ -59,8 +66,10 @@ export function initActionLauncher(
     { label: "File explorer", icon: "folder-tree", run: () => elements.filesButton.click() },
     { label: "Conversation tree", icon: "git-fork", run: () => elements.conversationTreeButton.click() },
     { label: "New session", icon: "square-pen", run: () => elements.newSessionHeaderButton.click() },
+    ...(options.onSearchActions ? [{ label: "Search actions", icon: "search" as const, run: () => options.onSearchActions!() }] : []),
   ];
   let extensionActions: ExtensionLauncherAction[] = [];
+  let shortcutHints: Record<string, string> = {};
   let menuHideTimer: number | undefined;
 
   function setOpen(open: boolean) {
@@ -97,7 +106,7 @@ export function initActionLauncher(
       button.className = "actionLauncherItem";
       button.type = "button";
       button.setAttribute("role", "menuitem");
-      button.title = action.label;
+      button.title = shortcutHints[action.label] ? `${action.label} (${shortcutHints[action.label]})` : action.label;
       button.append(iconElement(action.icon));
       const label = document.createElement("span");
       label.textContent = action.label;
@@ -154,7 +163,56 @@ export function initActionLauncher(
   // Keep the launcher from putting the composer into its focus-within state.
   // Keyboard activation still works; focus is returned to the page after toggling.
   toggle.addEventListener("pointerdown", (event) => event.preventDefault());
+
+  // Press and hold opens the action search directly. The launcher swells while
+  // the hold is counted and the search opens on release, so sliding off the
+  // launcher cancels. A tap still opens the menu, whose "Search actions" item
+  // is the visible route to the same place.
+  let holdTimer: number | undefined;
+  let held = false;
+  const endHold = () => {
+    if (holdTimer !== undefined) window.clearTimeout(holdTimer);
+    holdTimer = undefined;
+    root.classList.remove("holding", "held");
+  };
+  if (options.onSearchActions) {
+    toggle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      endHold();
+      held = false;
+      root.classList.add("holding");
+      holdTimer = window.setTimeout(() => {
+        held = true;
+        root.classList.add("held");
+        navigator.vibrate?.(10);
+      }, holdMs);
+    });
+    toggle.addEventListener("pointerup", () => {
+      const fire = held;
+      endHold();
+      if (!fire) return;
+      setOpen(false);
+      options.onSearchActions!();
+    });
+    // Touch pointers stay captured by the launcher, so leaving it is measured, not signalled.
+    toggle.addEventListener("pointermove", (event) => {
+      if (holdTimer === undefined && !held) return;
+      const box = toggle.getBoundingClientRect();
+      const slack = 16;
+      if (event.clientX < box.left - slack || event.clientX > box.right + slack || event.clientY < box.top - slack || event.clientY > box.bottom + slack) {
+        endHold();
+        held = false;
+      }
+    });
+    toggle.addEventListener("pointerleave", () => { endHold(); held = false; });
+    toggle.addEventListener("pointercancel", () => { endHold(); held = false; });
+    // A long press on touch otherwise raises the image context menu.
+    toggle.addEventListener("contextmenu", (event) => event.preventDefault());
+  }
+
   toggle.addEventListener("click", () => {
+    // The click that ends a completed hold already opened the search.
+    if (held) { held = false; return; }
     setOpen(!root.classList.contains("open"));
     elements.promptEl.blur();
     toggle.blur();
@@ -178,6 +236,10 @@ export function initActionLauncher(
   return {
     setExtensionActions(value) {
       extensionActions = normalizeExtensionActions(value);
+      renderActions();
+    },
+    setShortcutHints(hints) {
+      shortcutHints = hints;
       renderActions();
     },
   };

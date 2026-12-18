@@ -923,3 +923,80 @@ test("cancel while transcribing aborts the request and ignores a late result", a
   await expect(prompt).toHaveValue("keep this draft");
   await expect(page.locator(".message.system.error", { hasText: "late transcript" })).toHaveCount(0);
 });
+
+test.describe("dictation keyboard shortcuts", () => {
+  // Keyboard shortcuts are a hardware-keyboard feature; one viewport covers them.
+  test.beforeEach(({ hasTouch }) => { test.skip(Boolean(hasTouch), "hardware keyboard shortcuts"); });
+
+  async function routeTranscript(page: Page, text: string) {
+    await page.route("**/api/web-captures?**", fulfillUpload);
+    await page.route("**/api/web-contributions/invoke", (route) => route.fulfill({
+      json: { effects: [{ type: "insert-composer-text", text }] },
+    }));
+  }
+
+  /** Start recording with `key`, and return once this recording has audio to transcribe. */
+  async function recordWith(page: Page, key: string, button: ReturnType<Page["locator"]>) {
+    const before = await page.evaluate(() => (window as any).__captureHarness.dataEvents as number);
+    await page.keyboard.press(key);
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(() => page.evaluate(() => (window as any).__captureHarness.dataEvents), { timeout: 5_000 }).toBeGreaterThan(before);
+  }
+
+  test("comma dictates a comment on the selected text, and comma again finishes it", async ({ page }) => {
+    await routeTranscript(page, "Why is this enabled?");
+    await page.locator("#prompt").blur();
+    await selectCommentExcerpt(page, "Image attachment");
+    await expect(page.getByRole("button", { name: `Record comment: ${contribution.title}` })).toHaveAttribute("title", `Record comment: ${contribution.title} (,)`);
+
+    const note = page.locator(".quoteFootnote");
+    await recordWith(page, ",", note.locator(".composerCaptureButton"));
+    await expect(note).toHaveCount(1);
+    // Recording into the comment leaves the composer alone.
+    await expect(page.locator("#prompt")).toHaveValue("");
+
+    await page.keyboard.press(",");
+    await expect(note.locator("textarea")).toHaveValue("Why is this enabled?");
+    await expect(page.locator(".quoteFootnote")).toHaveCount(1);
+  });
+
+  test("comma with nothing selected dictates into the composer; Escape cancels a recording", async ({ page }) => {
+    await routeTranscript(page, "Dictated prompt");
+    const prompt = page.locator("#prompt");
+    await prompt.blur();
+    const capture = page.locator("#promptForm .composerCaptureButton");
+    await expect(capture).toHaveAttribute("title", /\((Ctrl\+,|⌘,)\)$/);
+
+    await page.keyboard.press(",");
+    await expect(capture).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".composerCaptureStatus")).toHaveCount(0);
+    await expect(prompt).toHaveValue("");
+
+    await recordWith(page, ",", capture);
+    await page.keyboard.press(",");
+    await expect(prompt).toHaveValue("Dictated prompt");
+  });
+
+  test("ctrl/cmd+comma dictates while typing, into the composer or the comment being edited", async ({ page }) => {
+    await routeTranscript(page, " spoken");
+    const prompt = page.locator("#prompt");
+    await prompt.fill("typed");
+    await prompt.focus();
+    // A bare comma is still just a comma while typing.
+    await page.keyboard.press(",");
+    await expect(prompt).toHaveValue("typed,");
+    await expect(page.locator(".composerCaptureStatus")).toHaveCount(0);
+
+    await recordWith(page, "Control+,", page.locator("#promptForm .composerCaptureButton"));
+    await page.keyboard.press("Control+,");
+    await expect(prompt).toHaveValue("typed, spoken");
+
+    const note = await openCaptureComment(page, "Image attachment", false);
+    await expect(note.locator("textarea")).toBeFocused();
+    await recordWith(page, "Control+,", note.locator(".composerCaptureButton"));
+    await page.keyboard.press("Control+,");
+    await expect(note.locator("textarea")).toHaveValue(" spoken");
+    await expect(prompt).toHaveValue("typed, spoken");
+  });
+});

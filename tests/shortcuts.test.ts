@@ -1,0 +1,159 @@
+import { describe, expect, it, vi } from "vitest";
+import { rankPaletteItems, type PaletteItem } from "../src/app/commandPalette.js";
+import {
+  isSingleKeyShortcut, matchesShortcut, matchScore, runShortcut, shortcutAvailability, shortcutHelpRows, shortcutKeys, shortcutLabel,
+  type Shortcut,
+} from "../src/app/shortcuts.js";
+
+function key(key: string, modifiers: Partial<Record<"metaKey" | "ctrlKey" | "shiftKey" | "altKey", boolean>> = {}) {
+  return { key, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...modifiers };
+}
+
+describe("shortcut matching", () => {
+  it("matches letters without regard to case, but only with the declared modifiers", () => {
+    const pin = { key: "p", mod: true, shift: true };
+    expect(matchesShortcut(pin, key("P", { ctrlKey: true, shiftKey: true }))).toBe(true);
+    expect(matchesShortcut(pin, key("P", { metaKey: true, shiftKey: true }))).toBe(true);
+    expect(matchesShortcut(pin, key("p", { ctrlKey: true }))).toBe(false);
+    expect(matchesShortcut(pin, key("P", { ctrlKey: true, shiftKey: true, altKey: true }))).toBe(false);
+  });
+
+  it("keeps a bare letter apart from its shifted and modified forms", () => {
+    const overview = { key: "o" };
+    expect(matchesShortcut(overview, key("o"))).toBe(true);
+    expect(matchesShortcut(overview, key("O", { shiftKey: true }))).toBe(false);
+    expect(matchesShortcut(overview, key("o", { ctrlKey: true }))).toBe(false);
+  });
+
+  it("requires the declared Shift state unless the shortcut accepts either", () => {
+    // "?" is Shift+/ on a US layout and unshifted on others.
+    expect(matchesShortcut({ key: "?", shift: "any" }, key("?", { shiftKey: true }))).toBe(true);
+    expect(matchesShortcut({ key: "?", shift: "any" }, key("?"))).toBe(true);
+    expect(matchesShortcut({ key: "." }, key("."))).toBe(true);
+    expect(matchesShortcut({ key: "." }, key(".", { shiftKey: true }))).toBe(false);
+    expect(matchesShortcut({ key: ",", mod: true }, key(",", { metaKey: true }))).toBe(true);
+    expect(matchesShortcut({ key: "," }, key(",", { metaKey: true }))).toBe(false);
+  });
+
+  it("never matches an action that has no key", () => {
+    expect(matchesShortcut({}, key("Enter"))).toBe(false);
+  });
+
+  it("recognises single-character shortcuts, which the user can turn off", () => {
+    expect(isSingleKeyShortcut({ key: "." })).toBe(true);
+    expect(isSingleKeyShortcut({ key: "g" })).toBe(true);
+    expect(isSingleKeyShortcut({ key: ",", mod: true })).toBe(false);
+    expect(isSingleKeyShortcut({ key: "F2" })).toBe(false);
+    expect(isSingleKeyShortcut({ key: "Escape" })).toBe(false);
+    expect(isSingleKeyShortcut({})).toBe(false);
+  });
+});
+
+describe("shortcut labels", () => {
+  it("names keys for each platform", () => {
+    const newSession = { key: "o", mod: true, shift: true };
+    expect(shortcutKeys(newSession, true)).toEqual(["⌘", "⇧", "O"]);
+    expect(shortcutKeys(newSession, false)).toEqual(["Ctrl", "Shift", "O"]);
+    expect(shortcutLabel(newSession, true)).toBe("⌘⇧O");
+    expect(shortcutLabel(newSession, false)).toBe("Ctrl+Shift+O");
+    expect(shortcutKeys({ key: "ArrowLeft", mod: true, shift: true }, false)).toEqual(["Ctrl", "Shift", "←"]);
+    expect(shortcutKeys({ key: "Escape" }, false)).toEqual(["Esc"]);
+    expect(shortcutKeys({ key: "F2" }, false)).toEqual(["F2"]);
+    expect(shortcutKeys({ key: "?", shift: "any" }, false)).toEqual(["?"]);
+    expect(shortcutKeys({}, false)).toEqual([]);
+  });
+});
+
+describe("shortcut help rows", () => {
+  const run = () => undefined;
+
+  it("lists one row per action with every key that runs it, and skips hidden or keyless entries", () => {
+    const rows = shortcutHelpRows([
+      { id: "stop.composer", key: "Escape", description: "Stop response", group: "Composer", note: "in composer", run },
+      { id: "hidden", key: "1", run },
+      { id: "stop", key: ".", mod: true, description: "Stop response", group: "Composer", run },
+      { id: "palette-only", description: "Copy session link", group: "Sessions", run },
+      { id: "git", key: "g", description: "Git", run },
+    ], [{ description: "Close panel or dialog", group: "App", keys: ["Esc"] }], false);
+    expect(rows).toEqual([
+      { description: "Stop response", group: "Composer", bindings: [{ keys: ["Esc"], note: "in composer" }, { keys: ["Ctrl", "."] }] },
+      { description: "Git", group: "General", bindings: [{ keys: ["G"] }] },
+      { description: "Close panel or dialog", group: "App", bindings: [{ keys: ["Esc"] }] },
+    ]);
+  });
+
+  it("does not repeat a key registered twice for the same action", () => {
+    const rows = shortcutHelpRows([
+      { id: "a", key: ",", description: "Dictate", group: "Composer", run },
+      { id: "b", key: ",", description: "Dictate", group: "Composer", run },
+    ], [], false);
+    expect(rows[0].bindings).toEqual([{ keys: [","] }]);
+  });
+});
+
+describe("shortcut availability", () => {
+  const shortcut = (overrides: Partial<Shortcut> = {}): Shortcut => ({ id: "test", key: "g", run: vi.fn(), ...overrides });
+
+  it("requires an active scope and a passing condition", () => {
+    expect(shortcutAvailability(shortcut(), {})).toMatchObject({ scope: "global" });
+    expect(shortcutAvailability(shortcut({ scope: "composer" }), {})).toBeUndefined();
+    expect(shortcutAvailability(shortcut({ scope: "composer" }), { getScopes: () => ["composer"] })).toMatchObject({ scope: "composer" });
+    expect(shortcutAvailability(shortcut({ when: () => false }), {})).toBeUndefined();
+  });
+
+  it("is blocked by a modal surface unless the shortcut opts in", () => {
+    const environment = { isOverlayOpen: () => true };
+    expect(shortcutAvailability(shortcut(), environment)).toBeUndefined();
+    expect(shortcutAvailability(shortcut({ allowInOverlay: true }), environment)).toBeDefined();
+  });
+
+  it("runs an available action without a keyboard event and reports an unavailable one", () => {
+    const available = shortcut();
+    expect(runShortcut(available, {})).toBe(true);
+    expect(available.run).toHaveBeenCalledWith(undefined, expect.objectContaining({ scope: "global" }));
+    const unavailable = shortcut({ when: () => false });
+    expect(runShortcut(unavailable, {})).toBe(false);
+    expect(unavailable.run).not.toHaveBeenCalled();
+  });
+
+  it("routes a failed action to the error handler", async () => {
+    const onError = vi.fn();
+    const failure = new Error("nope");
+    runShortcut(shortcut({ run: () => Promise.reject(failure) }), { onError });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onError).toHaveBeenCalledWith(failure);
+  });
+});
+
+describe("search ranking", () => {
+  it("requires every word and prefers matches at the start of the text or of a word", () => {
+    expect(matchScore("New session", "")).toBeGreaterThan(0);
+    expect(matchScore("New session", "git")).toBe(0);
+    expect(matchScore("New session in another folder", "new folder")).toBeGreaterThan(0);
+    expect(matchScore("New session in another folder", "new zebra")).toBe(0);
+    expect(matchScore("Git", "git")).toBeGreaterThan(matchScore("Digital notes", "git"));
+    expect(matchScore("Toggle sessions drawer", "sess")).toBeGreaterThan(matchScore("Reassess", "sess"));
+  });
+
+  const item = (id: string, title: string, extra: Partial<PaletteItem> = {}): PaletteItem => ({ id, title, group: "Sessions", run: () => undefined, ...extra });
+
+  it("with no query, lists actions in order with unavailable ones last and no sessions", () => {
+    const actions = [item("a", "Rename session", { disabled: true }), item("b", "New session"), item("c", "Git")];
+    expect(rankPaletteItems(actions, [item("s", "Fix the drawer")], "").map(({ id }) => id)).toEqual(["b", "c", "a"]);
+  });
+
+  it("with a query, ranks actions and sessions together, title matches first and unavailable last", () => {
+    const actions = [
+      item("drawer", "Toggle sessions drawer"),
+      item("rename", "Rename session", { disabled: true }),
+      item("git", "Git", { group: "Panels" }),
+    ];
+    const sessions = [item("s1", "Session drawer polish", { group: "Go to session", detail: "pi-web" })];
+    expect(rankPaletteItems(actions, sessions, "session").map(({ id }) => id)).toEqual(["s1", "drawer", "rename"]);
+    // A group or folder match finds the item, but ranks below a title match.
+    expect(rankPaletteItems(actions, sessions, "pi-web").map(({ id }) => id)).toEqual(["s1"]);
+    expect(rankPaletteItems(actions, sessions, "panels").map(({ id }) => id)).toEqual(["git"]);
+    expect(rankPaletteItems(actions, sessions, "zzz")).toEqual([]);
+  });
+});

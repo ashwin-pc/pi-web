@@ -40,6 +40,18 @@ export type SessionsController = {
   openAdjacentPinnedSession: (direction: -1 | 1) => Promise<void>;
   moveCurrentSessionToLane: (lane: SessionLaneId) => void;
   focusedLaneSessionCount: () => number;
+  /** Open the session at a 0-based position in the focused lane, as shown in the session bar. */
+  openLaneSessionAt: (index: number) => Promise<void>;
+  /** Open the session overview for the focused lane; a no-op when it is already showing. */
+  openOverview: () => void;
+  /**
+   * Choose the working directory for a new session. Opens the folder picker on
+   * the landing view, starting a new session first when one is not showing.
+   * `typing` says a hardware keyboard asked, so the picker's search takes focus.
+   */
+  changeNewSessionFolder: (typing?: boolean) => Promise<void>;
+  /** Known sessions, most recently modified first, for the quick switcher. */
+  sessionChoices: () => Array<{ id: string; title: string; cwd: string; current: boolean; running: boolean }>;
   updateSessionRuntime: (sessionId: string, runtime: SessionInfo["runtime"]) => void;
   updateSessionName: (sessionId: string, name: string) => void;
   removeSession: (sessionId: string) => void;
@@ -497,10 +509,11 @@ export function createSessions(options: {
     }
   }
 
-  function openFolderPicker(startPath: string) {
+  function openFolderPicker(startPath: string, typing = false) {
     blurActiveEditableOnMobile();
     showFolderPicker({
       startPath,
+      typing,
       getBookmarks: () => state.favoriteFolders,
       setBookmarks: (favoriteFolders) => {
         if (!uiSync.ready) return;
@@ -1643,6 +1656,32 @@ export function createSessions(options: {
   }
 
   function focusedLaneSessionCount() { return sessionsInLane(focusedLane).length; }
+
+  async function openLaneSessionAt(index: number) {
+    const target = sessionsInLane(focusedLane)[index];
+    if (!target || target.sessionId === state.currentSessionId) return;
+    const cached = cachedSessions.find((item) => item.id === target.sessionId);
+    await openSessionTab(target.sessionId, cached?.cwd || target.cwd || state.currentCwd || "");
+  }
+
+  async function changeNewSessionFolder(typing = false) {
+    if (elements.emptyCwdChooserEl.hidden) await startNewSession();
+    // Another navigation may have won while the new session was being prepared.
+    if (elements.emptyCwdChooserEl.hidden) return;
+    openFolderPicker(state.currentCwd, typing);
+  }
+
+  function sessionChoices() {
+    return [...cachedSessions]
+      .sort((a, b) => (b.modified || "").localeCompare(a.modified || ""))
+      .map((session) => ({
+        id: session.id,
+        title: sessionTitle(session),
+        cwd: session.cwd || "",
+        current: session.id === state.currentSessionId,
+        running: Boolean(session.runtime?.isRunning),
+      }));
+  }
 
   function updateCurrentSessionPinButton() {
     if (!currentSessionPinButton) return;
@@ -3046,5 +3085,9 @@ export function createSessions(options: {
     openAdjacentPinnedSession,
     moveCurrentSessionToLane,
     focusedLaneSessionCount,
+    openLaneSessionAt,
+    openOverview: openLaneDrawer,
+    changeNewSessionFolder,
+    sessionChoices,
   };
 }

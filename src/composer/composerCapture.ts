@@ -50,7 +50,29 @@ type CaptureOperation = {
 // Permission waits and transcription still own capture, not just live tracks.
 // Compare operation identities when releasing so late completions cannot evict
 // a newer capture (including a newer operation on the same controller).
-let activeCapture: { operation: CaptureOperation; cancel: () => void } | undefined;
+let activeCapture: { operation: CaptureOperation; cancel: () => void; stop: () => void } | undefined;
+
+let captureShortcutHint = "";
+
+/** Show the dictation shortcut in the tooltip of every capture button. */
+export function setCaptureShortcutHint(label: string) {
+  captureShortcutHint = label ? ` (${label})` : "";
+}
+
+/** The one capture in progress across the composer and every comment editor. */
+export function activeCapturePhase(): CaptureOperation["phase"] | undefined {
+  return activeCapture?.operation.phase;
+}
+
+/** Finish the recording in progress and transcribe it. */
+export function finishActiveCapture() {
+  activeCapture?.stop();
+}
+
+/** Discard the capture in progress, whichever editor owns it. */
+export function cancelActiveCapture() {
+  activeCapture?.cancel();
+}
 
 function releaseCapture(op: CaptureOperation) {
   if (activeCapture?.operation === op) activeCapture = undefined;
@@ -203,7 +225,7 @@ export function createComposerCapture(options: {
       abort: new AbortController(), phase: "permission", chunks: [], bytes: 0, startedAt: 0,
     };
     operation = op;
-    activeCapture = { operation: op, cancel };
+    activeCapture = { operation: op, cancel, stop: () => stopRecording(op) };
     visual.setPhase("permission");
     render();
     let stream: MediaStream | undefined;
@@ -300,8 +322,9 @@ export function createComposerCapture(options: {
       const recording = own && operation?.phase === "recording";
       button.classList.toggle("recording", recording);
       button.disabled = Boolean(operation && !recording);
-      button.title = recording ? `Stop ${descriptor.label || descriptor.title}` : descriptor.title;
-      button.setAttribute("aria-label", button.title);
+      const label = recording ? `Stop ${descriptor.label || descriptor.title}` : descriptor.title;
+      button.title = `${label}${captureShortcutHint}`;
+      button.setAttribute("aria-label", label);
       button.setAttribute("aria-pressed", String(recording));
       const icon = descriptor.icon && isIconName(descriptor.icon) ? descriptor.icon : "mic";
       button.append(iconElement(recording ? "square" : icon));
@@ -358,6 +381,9 @@ export function createComposerCapture(options: {
       render();
     },
     start,
+    /** Start the first registered capture, as the keyboard shortcut does. */
+    startDefault: () => { if (descriptors[0] && !operation) void start(descriptors[0]); },
+    hasContributions: () => descriptors.length > 0,
     cancel,
     isActive: () => Boolean(operation),
     destroy() {
