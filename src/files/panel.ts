@@ -5,6 +5,7 @@ import { bracketMatching } from "@codemirror/language";
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { vscodeDark } from "@uiw/codemirror-theme-vscode/esm/dark.js";
 import type { RightPanelManager } from "../layout/rightPanel.js";
+import { attachResizeHandle } from "../layout/resizeHandle.js";
 import { iconElement } from "../app/icons.js";
 import { initArtifactBrowser } from "./artifactBrowser.js";
 import { revealImageOpener } from "../components/imageActions.js";
@@ -422,23 +423,35 @@ export function initFilesPanel(options: {
     treeCollapse.title = collapsed ? "Expand file tree" : "Collapse file tree";
   }
   treeCollapse.addEventListener("click", (event) => { event.stopPropagation(); setTreeCollapsed(!panel.classList.contains("filesPanel--treeCollapsed")); });
-  treeResize.addEventListener("pointerdown", (event) => {
-    if (event.target === treeCollapse || window.matchMedia("(max-width: 640px)").matches) return;
-    event.preventDefault(); treeResize.setPointerCapture(event.pointerId); setTreeCollapsed(false);
-    const body = treeResize.parentElement!;
-    const update = (move: PointerEvent) => {
-      const left = body.getBoundingClientRect().left;
-      const max = Math.max(150, body.getBoundingClientRect().width - 180);
-      const width = Math.max(0, Math.min(max, move.clientX - left));
-      if (width < 80) setTreeCollapsed(true);
-      else { setTreeCollapsed(false); panel.style.setProperty("--files-tree-width", `${Math.max(150, width)}px`); }
-    };
-    const finish = (up: PointerEvent) => {
-      treeResize.releasePointerCapture(up.pointerId); treeResize.removeEventListener("pointermove", update); treeResize.removeEventListener("pointerup", finish); treeResize.removeEventListener("pointercancel", finish);
-      const width = parseFloat(getComputedStyle(panel).getPropertyValue("--files-tree-width"));
-      if (!panel.classList.contains("filesPanel--treeCollapsed") && width) try { localStorage.setItem(treeWidthStorageKey, String(width)); } catch { /* Ignore unavailable storage. */ }
-    };
-    treeResize.addEventListener("pointermove", update); treeResize.addEventListener("pointerup", finish); treeResize.addEventListener("pointercancel", finish);
+  const treeBody = treeResize.parentElement!;
+  const maxTreeWidth = () => Math.max(150, treeBody.getBoundingClientRect().width - 180);
+  function storeTreeWidth() {
+    const width = parseFloat(getComputedStyle(panel).getPropertyValue("--files-tree-width"));
+    if (!panel.classList.contains("filesPanel--treeCollapsed") && width) try { localStorage.setItem(treeWidthStorageKey, String(width)); } catch { /* Ignore unavailable storage. */ }
+  }
+  attachResizeHandle(treeResize, {
+    isOwnControl: (target) => treeCollapse.contains(target),
+    start: () => {
+      if (window.matchMedia("(max-width: 640px)").matches) return undefined;
+      setTreeCollapsed(false);
+      return {
+        move(move) {
+          const width = Math.max(0, Math.min(maxTreeWidth(), move.clientX - treeBody.getBoundingClientRect().left));
+          if (width < 80) { setTreeCollapsed(true); return "Collapse"; }
+          const next = Math.round(Math.max(150, width));
+          setTreeCollapsed(false); panel.style.setProperty("--files-tree-width", `${next}px`);
+          return `${next}px`;
+        },
+        end: storeTreeWidth,
+      };
+    },
+    nudge: (direction, large) => {
+      if (panel.classList.contains("filesPanel--treeCollapsed")) { if (direction > 0) setTreeCollapsed(false); return; }
+      const width = treeResize.getBoundingClientRect().left - treeBody.getBoundingClientRect().left;
+      const next = Math.round(Math.max(150, Math.min(maxTreeWidth(), width + direction * (large ? 64 : 16))));
+      panel.style.setProperty("--files-tree-width", `${next}px`);
+      storeTreeWidth();
+    },
   });
   fontSlider.addEventListener("input", () => applyEditorFontSize(Number(fontSlider.value)));
   fontSlider.addEventListener("change", () => applyEditorFontSize(Number(fontSlider.value), true));

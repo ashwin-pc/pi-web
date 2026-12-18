@@ -1,4 +1,5 @@
 import { blurActiveEditableOnMobile } from "../app/focus.js";
+import { attachResizeHandle, type ResizeHandleDrag } from "./resizeHandle.js";
 import { panelPaneModeQuery } from "./responsive.js";
 
 export type AppPanelSide = "left" | "right";
@@ -52,7 +53,6 @@ type RegisteredPanel = AppPanelRegistration & {
   currentWidth?: string;
   widthBeforeMaximize?: string;
   maximized?: boolean;
-  resizeHandle: HTMLDivElement;
 };
 
 // Width determines whether panels share the screen. The visual viewport height
@@ -64,6 +64,8 @@ const minChatWidth = 360;
 const maximizeDragThreshold = 0.78;
 const closeDragThreshold = 0.18;
 const dragEdgeThreshold = 48;
+const keyboardResizeStep = 16;
+const keyboardResizeLargeStep = 64;
 const panelHistoryStateKey = "piWebPanels";
 
 type PanelHistoryState = Record<string, unknown> & { [panelHistoryStateKey]?: string[] };
@@ -129,6 +131,59 @@ export function createAppPanelManager(): AppPanelManager {
   const paneMode = window.matchMedia(panelPaneModeQuery);
   const multiSideMode = window.matchMedia(multiSideQuery);
 
+  // One handle per side, shared by every panel that opens there. It lives on
+  // the body, not inside the panel, so a panel that clips its own overflow
+  // cannot clip its handle.
+  const resizeHandles: Partial<Record<AppPanelSide, HTMLDivElement>> = {};
+
+  function resizeHandleFor(side: AppPanelSide) {
+    const existing = resizeHandles[side];
+    if (existing) return existing;
+    const handle = document.createElement("div");
+    // The readout sits on the chat side of the line.
+    handle.className = `appPanelResizeHandle appPanelResizeHandle--${side}${side === "right" ? " resizeHandle--readoutBefore" : ""}`;
+    handle.setAttribute("role", "separator");
+    handle.setAttribute("aria-orientation", "vertical");
+    handle.setAttribute("aria-label", `Resize ${side} panel`);
+    handle.title = "Resize panel. Drag to the screen edge to maximize.";
+    handle.hidden = true;
+    attachResizeHandle(handle, {
+      start: (event) => {
+        const registration = active[side];
+        return registration ? beginResize(registration, event) : undefined;
+      },
+      nudge: (direction, large) => {
+        const registration = active[side];
+        if (registration) nudgeWidth(registration, direction, large);
+      },
+      activate: () => {
+        const registration = active[side];
+        if (registration && paneMode.matches) togglePanelMaximized(registration);
+      },
+    });
+    document.body.append(handle);
+    resizeHandles[side] = handle;
+    return handle;
+  }
+
+  function syncResizeHandle(side: AppPanelSide, registration?: RegisteredPanel) {
+    const handle = resizeHandles[side];
+    if (!handle) return;
+    handle.hidden = !registration;
+    if (!registration) return;
+    if (registration.panel.id) handle.setAttribute("aria-controls", registration.panel.id);
+    else handle.removeAttribute("aria-controls");
+    // The configured width, not the measured one: the panel may still be animating toward it.
+    const configured = /^(\d+(?:\.\d+)?)px$/.exec(panelWidth(registration));
+    const width = Math.round(registration.maximized || !configured
+      ? registration.panel.getBoundingClientRect().width
+      : Math.min(Number(configured[1]), window.innerWidth));
+    handle.setAttribute("aria-valuenow", String(width));
+    handle.setAttribute("aria-valuemin", String(registration.minWidth ?? defaultMinWidth));
+    handle.setAttribute("aria-valuemax", String(Math.round(clampWidth(registration, Number.POSITIVE_INFINITY))));
+    handle.setAttribute("aria-valuetext", registration.maximized ? "Maximized" : `${width} pixels`);
+  }
+
   function setBodyPanelState(side: AppPanelSide, registration?: RegisteredPanel) {
     const className = side === "left" ? "appLeftPanelOpen" : "appRightPanelOpen";
     const dataName = side === "left" ? "leftPanel" : "rightPanel";
@@ -143,6 +198,7 @@ export function createAppPanelManager(): AppPanelManager {
       document.body.style.removeProperty(widthProperty);
     }
     document.body.classList.toggle("appPanelOpen", Boolean(active.left || active.right));
+    syncResizeHandle(side, registration);
   }
 
   function setTriggerState(registration: RegisteredPanel, open: boolean) {
@@ -160,6 +216,7 @@ export function createAppPanelManager(): AppPanelManager {
     registration.maximized = maximized;
     registration.panel.classList.toggle("appSidePanel--maximized", maximized);
     document.body.classList.toggle(registration.side === "left" ? "appLeftPanelMaximized" : "appRightPanelMaximized", maximized);
+    syncResizeHandle(registration.side, active[registration.side]);
   }
 
   function togglePanelMaximized(registration: RegisteredPanel) {
@@ -268,76 +325,75 @@ export function createAppPanelManager(): AppPanelManager {
     return Math.min(Math.max(desired, 0), window.innerWidth);
   }
 
-  function beginResize(registration: RegisteredPanel, event: PointerEvent) {
-    if (!paneMode.matches || registration.panel.hidden) return;
-    event.preventDefault();
-    registration.resizeHandle.setPointerCapture?.(event.pointerId);
+  function beginResize(registration: RegisteredPanel, event: PointerEvent): ResizeHandleDrag | undefined {
+    if (!paneMode.matches || registration.panel.hidden) return undefined;
     const startX = event.clientX;
     const startWidth = registration.panel.getBoundingClientRect().width;
     let lastDesired = startWidth;
     let lastClientX = startX;
     document.body.classList.add("appPanelResizing");
 
-    const updatePreview = (desired: number, clientX: number) => {
-      lastDesired = desired;
-      lastClientX = clientX;
-      setPanelMaximized(registration, false);
-      registration.currentWidth = `${Math.round(previewDragWidth(desired))}px`;
-      registration.panel.classList.toggle("appSidePanel--closePreview", shouldCloseFromDrag(registration, desired, clientX));
-      registration.panel.classList.toggle("appSidePanel--maximizePreview", shouldMaximizeFromDrag(registration, desired, clientX));
-      setBodyPanelState(registration.side, registration);
+    return {
+      move(moveEvent) {
+        const delta = moveEvent.clientX - startX;
+        const desired = registration.side === "left" ? startWidth + delta : startWidth - delta;
+        lastDesired = desired;
+        lastClientX = moveEvent.clientX;
+        const willClose = shouldCloseFromDrag(registration, desired, moveEvent.clientX);
+        const willMaximize = shouldMaximizeFromDrag(registration, desired, moveEvent.clientX);
+        setPanelMaximized(registration, false);
+        registration.currentWidth = `${Math.round(previewDragWidth(desired))}px`;
+        registration.panel.classList.toggle("appSidePanel--closePreview", willClose);
+        registration.panel.classList.toggle("appSidePanel--maximizePreview", willMaximize);
+        setBodyPanelState(registration.side, registration);
+        // Say what releasing here will do: the preview is not clamped, and close wins over maximize.
+        if (willClose) return "Close";
+        if (willMaximize) return "Maximize";
+        return `${Math.round(clampWidth(registration, desired))}px`;
+      },
+      end() {
+        registration.panel.classList.remove("appSidePanel--closePreview", "appSidePanel--maximizePreview");
+        document.body.classList.remove("appPanelResizing");
+
+        if (shouldCloseFromDrag(registration, lastDesired, lastClientX)) {
+          closeRegistrationFromUi(registration);
+          return;
+        }
+
+        if (shouldMaximizeFromDrag(registration, lastDesired, lastClientX)) {
+          setPanelMaximized(registration, true);
+          return;
+        }
+
+        setPanelMaximized(registration, false);
+        commitWidth(registration, lastDesired);
+      },
     };
+  }
 
-    const onMove = (moveEvent: PointerEvent) => {
-      const delta = moveEvent.clientX - startX;
-      const desired = registration.side === "left" ? startWidth + delta : startWidth - delta;
-      updatePreview(desired, moveEvent.clientX);
-    };
+  function commitWidth(registration: RegisteredPanel, desired: number) {
+    const nextWidth = `${Math.round(clampWidth(registration, desired))}px`;
+    registration.currentWidth = nextWidth;
+    storeWidth(registration.id, nextWidth);
+    setBodyPanelState(registration.side, registration);
+  }
 
-    const finishDrag = (upEvent: PointerEvent) => {
-      registration.resizeHandle.releasePointerCapture?.(upEvent.pointerId);
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", finishDrag);
-      window.removeEventListener("pointercancel", finishDrag);
-      registration.panel.classList.remove("appSidePanel--closePreview", "appSidePanel--maximizePreview");
-      document.body.classList.remove("appPanelResizing");
-
-      if (shouldCloseFromDrag(registration, lastDesired, lastClientX)) {
-        closeRegistrationFromUi(registration);
-        return;
-      }
-
-      if (shouldMaximizeFromDrag(registration, lastDesired, lastClientX)) {
-        setPanelMaximized(registration, true);
-        return;
-      }
-
-      setPanelMaximized(registration, false);
-      const nextWidth = `${Math.round(clampWidth(registration, lastDesired))}px`;
-      registration.currentWidth = nextWidth;
-      storeWidth(registration.id, nextWidth);
-      setBodyPanelState(registration.side, registration);
-    };
-
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", finishDrag);
-    window.addEventListener("pointercancel", finishDrag);
+  /** Arrow keys on the focused handle move the edge the way the arrow points. */
+  function nudgeWidth(registration: RegisteredPanel, direction: -1 | 1, large: boolean) {
+    if (!paneMode.matches || registration.panel.hidden) return;
+    const step = (large ? keyboardResizeLargeStep : keyboardResizeStep) * direction;
+    const width = registration.panel.getBoundingClientRect().width;
+    setPanelMaximized(registration, false);
+    commitWidth(registration, registration.side === "left" ? width + step : width - step);
   }
 
   function register(registration: AppPanelRegistration): AppPanelHandle {
     const side = registration.side || "right";
-    const resizeHandle = document.createElement("div");
-    resizeHandle.className = "appPanelResizeHandle";
-    resizeHandle.setAttribute("role", "separator");
-    resizeHandle.setAttribute("aria-orientation", "vertical");
-    resizeHandle.title = "Resize panel. Drag to the screen edge to maximize.";
-
     const registered: RegisteredPanel = {
       ...registration,
       side,
       activeClass: registration.activeClass || "active",
       currentWidth: readStoredWidth(registration.id),
-      resizeHandle,
     };
     registrations.set(registered.id, registered);
 
@@ -348,9 +404,7 @@ export function createAppPanelManager(): AppPanelManager {
     registered.backdrop?.classList.add("appRightPanelBackdrop");
     registered.trigger?.setAttribute("aria-expanded", String(!registered.panel.hidden));
     if (registered.panel.id) registered.trigger?.setAttribute("aria-controls", registered.panel.id);
-    resizeHandle.addEventListener("pointerdown", (event) => beginResize(registered, event));
-    resizeHandle.addEventListener("dblclick", () => togglePanelMaximized(registered));
-    registered.panel.append(resizeHandle);
+    resizeHandleFor(side);
 
     const handle: AppPanelHandle = {
       id: registered.id,

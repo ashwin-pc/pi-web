@@ -23,11 +23,11 @@
 .filesPanel[data-files-scope="artifacts"] .filesPanelHeadingIconArtifact { display: block; }
 .filesPanelHeading h2 { margin: 0; color: var(--muted); font-size: 12px; font-weight: 700; line-height: 1; letter-spacing: .05em; text-transform: uppercase; }
 .filesPanelBody { display: grid; grid-template-columns: var(--files-tree-width) 7px minmax(0, 1fr); min-height: 0; }
-.filesPanel--treeCollapsed .filesPanelBody { grid-template-columns: 0 7px minmax(0, 1fr); }
+/* A collapsed tree keeps a 10px sliver, so the divider and its button stay clear of the panel's own resize handle on the border. */
+.filesPanel--treeCollapsed .filesPanelBody { grid-template-columns: 10px 7px minmax(0, 1fr); }
 .filesPanel--treeCollapsed .filesExplorer { visibility: hidden; padding: 0; }
-.filesTreeResize { position: relative; z-index: 3; cursor: col-resize; touch-action: none; background: transparent; }
-.filesTreeResize::before { content: ""; position: absolute; inset: 0 auto 0 3px; width: 1px; background: var(--border); transition: background .12s ease; }
-.filesTreeResize:hover::before { background: color-mix(in srgb, var(--accent) 65%, var(--border)); }
+/* The shared resize handle (styles/resizeHandle.css) lights the line; this draws it at rest. */
+.filesTreeResize { --resize-line-x: 3px; position: relative; z-index: 3; background: linear-gradient(var(--border), var(--border)) var(--resize-line-x) 0 / 1px 100% no-repeat; }
 .filesTreeResize button { position: absolute; top: 50%; left: 50%; z-index: 2; display: grid; place-items: center; width: 16px; height: 34px; padding: 0; border: 1px solid var(--border); border-radius: 0 5px 5px 0; color: var(--muted); background: var(--panel); font-size: 16px; transform: translate(-50%, -50%); cursor: pointer; }
 .filesTreeResize button:hover { color: var(--accent); }
 .filesExplorer { min-width: 0; overflow: auto; border-right: 1px solid var(--border); padding: 0 5px 18px; background: color-mix(in srgb, var(--panel) 97%, black); scrollbar-width: thin; }
