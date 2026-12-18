@@ -68,6 +68,13 @@
     drop-shadow(0 0 10px color-mix(in srgb, var(--accent) 24%, transparent));
 }
 .actionLauncher.open .actionLauncherToggle { transform: rotate(-8deg) scale(1.04); }
+/* Press and hold: swell while the hold is counted, glow once release will open the search. */
+.actionLauncher.holding .actionLauncherToggle { transform: scale(1.14); transition-duration: .45s; }
+.actionLauncher.held .actionLauncherToggle img {
+  filter:
+    drop-shadow(0 12px 16px rgba(0, 0, 0, .5))
+    drop-shadow(0 0 14px color-mix(in srgb, var(--accent) 70%, transparent));
+}
 
 .actionLauncherMenu { position: absolute; inset: 0; pointer-events: none; }
 .actionLauncherItem {

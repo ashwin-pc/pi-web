@@ -18,6 +18,8 @@ const contribution = {
   label: "Dictation",
   icon: "mic",
   capture: { media: "audio", maxSeconds: 10, maxBytes: 25_000_000, mimeTypes: ["audio/webm"], registrationId: "00000000-0000-4000-8000-000000000001" },
+  // The keys are the extension's: declared on its contribution, not known to core.
+  shortcuts: [{ key: "," }, { key: ",", mod: true }],
 };
 
 async function installAudioCaptureHarness(page: Page) {
@@ -82,7 +84,7 @@ async function installAudioCaptureHarness(page: Page) {
   });
 }
 
-async function prepare(page: Page) {
+async function prepare(page: Page, contributions: unknown[] = [contribution]) {
   await page.request.post("/api/mock/reset");
   await page.routeWebSocket("**/ws**", () => {
     // Keep each test on its routed REST snapshot; replayed global mock events can
@@ -91,7 +93,7 @@ async function prepare(page: Page) {
   await page.route("**/api/state**", async (route) => {
     const response = await route.fetch();
     const state = await response.json();
-    state.webContributions = [contribution];
+    state.webContributions = contributions;
     await route.fulfill({ response, json: state });
   });
   await installAudioCaptureHarness(page);
@@ -922,4 +924,130 @@ test("cancel while transcribing aborts the request and ignores a late result", a
   await page.waitForTimeout(100);
   await expect(prompt).toHaveValue("keep this draft");
   await expect(page.locator(".message.system.error", { hasText: "late transcript" })).toHaveCount(0);
+});
+
+test.describe("dictation keyboard shortcuts", () => {
+  // Keyboard shortcuts are a hardware-keyboard feature; one viewport covers them.
+  test.beforeEach(({ hasTouch }) => { test.skip(Boolean(hasTouch), "hardware keyboard shortcuts"); });
+
+  async function routeTranscript(page: Page, text: string) {
+    await page.route("**/api/web-captures?**", fulfillUpload);
+    await page.route("**/api/web-contributions/invoke", (route) => route.fulfill({
+      json: { effects: [{ type: "insert-composer-text", text }] },
+    }));
+  }
+
+  /** Start recording with `key`, and return once this recording has audio to transcribe. */
+  async function recordWith(page: Page, key: string, button: ReturnType<Page["locator"]>) {
+    const before = await page.evaluate(() => (window as any).__captureHarness.dataEvents as number);
+    await page.keyboard.press(key);
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(() => page.evaluate(() => (window as any).__captureHarness.dataEvents), { timeout: 5_000 }).toBeGreaterThan(before);
+  }
+
+  test("comma dictates a comment on the selected text, and comma again finishes it", async ({ page }) => {
+    await routeTranscript(page, "Why is this enabled?");
+    await page.locator("#prompt").blur();
+    await selectCommentExcerpt(page, "Image attachment");
+    await expect(page.getByRole("button", { name: `Record comment: ${contribution.title}` })).toHaveAttribute("title", `Record comment: ${contribution.title} (,)`);
+
+    const note = page.locator(".quoteFootnote");
+    await recordWith(page, ",", note.locator(".composerCaptureButton"));
+    await expect(note).toHaveCount(1);
+    // Recording into the comment leaves the composer alone.
+    await expect(page.locator("#prompt")).toHaveValue("");
+
+    await page.keyboard.press(",");
+    await expect(note.locator("textarea")).toHaveValue("Why is this enabled?");
+    await expect(page.locator(".quoteFootnote")).toHaveCount(1);
+  });
+
+  test("comma with nothing selected dictates into the composer; Escape cancels a recording", async ({ page }) => {
+    await routeTranscript(page, "Dictated prompt");
+    const prompt = page.locator("#prompt");
+    await prompt.blur();
+    const capture = page.locator("#promptForm .composerCaptureButton");
+    await expect(capture).toHaveAttribute("title", /\((Ctrl\+,|⌘,)\)$/);
+
+    await page.keyboard.press(",");
+    await expect(capture).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".composerCaptureStatus")).toHaveCount(0);
+    await expect(prompt).toHaveValue("");
+
+    await recordWith(page, ",", capture);
+    await page.keyboard.press(",");
+    await expect(prompt).toHaveValue("Dictated prompt");
+  });
+
+  test("ctrl/cmd+comma dictates while typing, into the composer or the comment being edited", async ({ page }) => {
+    await routeTranscript(page, " spoken");
+    const prompt = page.locator("#prompt");
+    await prompt.fill("typed");
+    await prompt.focus();
+    // A bare comma is still just a comma while typing.
+    await page.keyboard.press(",");
+    await expect(prompt).toHaveValue("typed,");
+    await expect(page.locator(".composerCaptureStatus")).toHaveCount(0);
+
+    await recordWith(page, "Control+,", page.locator("#promptForm .composerCaptureButton"));
+    await page.keyboard.press("Control+,");
+    await expect(prompt).toHaveValue("typed, spoken");
+
+    const note = await openCaptureComment(page, "Image attachment", false);
+    await expect(note.locator("textarea")).toBeFocused();
+    await recordWith(page, "Control+,", note.locator(".composerCaptureButton"));
+    await page.keyboard.press("Control+,");
+    await expect(note.locator("textarea")).toHaveValue(" spoken");
+    await expect(prompt).toHaveValue("typed, spoken");
+  });
+
+  test("shortcut help lists the keys the capture declared, under the capture's own name", async ({ page }) => {
+    await page.locator("#prompt").focus();
+    await page.keyboard.press("Control+/");
+    const help = page.locator(".shortcutHelp");
+    const row = (text: string) => help.locator(".shortcutHelpRow").filter({ hasText: text });
+    await expect(row(`${contribution.label} (again to finish)`).locator("kbd").first()).toHaveText(",");
+    await expect(row(`${contribution.label} on selection`).locator(".shortcutKeys")).toHaveCount(2);
+    // Only the chord can be pressed from inside a comment editor.
+    await expect(row(`${contribution.label} into open comment`).locator(".shortcutKeys")).toHaveCount(1);
+    await expect(row("Cancel recording")).toHaveCount(1);
+  });
+
+  test("a capture that declares no key has none, and a key that pi-web uses is not taken over", async ({ page }) => {
+    const { shortcuts: _declared, ...keyless } = contribution;
+    await prepare(page, [
+      keyless,
+      // "." is pi-web's own (focus the composer); only the free key is honoured.
+      // A long name is shortened so the words that tell the actions apart stay readable.
+      { ...contribution, key: "test.second", title: "Second recorder", label: "Second recorder with a very long descriptive name", capture: { ...contribution.capture, registrationId: "00000000-0000-4000-8000-000000000002" }, shortcuts: [{ key: "." }, { key: ";" }] },
+    ]);
+    const prompt = page.locator("#prompt");
+    const first = page.getByRole("button", { name: contribution.title, exact: true });
+    const second = page.getByRole("button", { name: "Second recorder", exact: true });
+    await expect(first).toHaveAttribute("title", contribution.title);
+    await expect(second).toHaveAttribute("title", "Second recorder (;)");
+
+    await prompt.blur();
+    await page.keyboard.press(",");
+    await expect(page.locator(".composerCaptureStatus")).toHaveCount(0);
+    await page.keyboard.press(".");
+    await expect(prompt).toBeFocused();
+    await expect(page.locator(".composerCaptureStatus")).toHaveCount(0);
+
+    await prompt.blur();
+    await page.keyboard.press(";");
+    await expect(page.locator("#promptForm .composerCaptureButton.recording")).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".composerCaptureStatus")).toHaveCount(0);
+
+    await page.keyboard.press("Control+/");
+    await expect(page.locator(".shortcutHelp .shortcutHelpRow").filter({ hasText: "(again to finish)" })).toHaveText(/^Second recorder with a… \(again to finish\)/);
+    await page.keyboard.press("Control+/");
+
+    // A capture without a key is still offered by the action search.
+    await page.keyboard.press("Control+K");
+    await page.locator(".commandPaletteInput").fill("again to finish");
+    await expect(page.locator(".commandPalette").getByRole("option", { name: /\(again to finish\)/ })).toHaveCount(2);
+  });
 });

@@ -476,6 +476,18 @@ describe("bundled extension path discovery", () => {
     expect(bridge.captureRegistration(session, "voice.input", registrationId)).toEqual({
       key: "voice.input", registrationId, policy: { media: "audio", maxSeconds: 30, maxBytes: 2_000_000, mimeTypes: ["audio/webm"] },
     });
+
+    // A contribution carries its own keys; they are validated and published with it.
+    const capture = { media: "audio" as const };
+    ui.web.contribute("voice.keys", { slot: "composer-input", kind: "capture", title: "Dictate", capture, shortcut: [{ key: "," }, { key: ",", mod: true }], invoke: () => ({}) });
+    ui.web.setPanel("notes", { title: "Notes", shortcut: { key: "N" }, render: () => ({}) });
+    const published = bridge.entries(session).webContributions as any[];
+    expect(published.find((entry) => entry.key === "voice.keys").shortcuts).toEqual([{ key: "," }, { key: ",", mod: true }]);
+    expect(published.find((entry) => entry.key === "notes").shortcuts).toEqual([{ key: "n" }]);
+    expect(() => ui.web.contribute("voice.bad", { slot: "composer-input", kind: "capture", title: "Bad", capture, shortcut: { key: "Enter" }, invoke: () => ({}) })).toThrow(TypeError);
+    expect(published.some((entry) => entry.key === "voice.bad")).toBe(false);
+    ui.web.contribute("voice.keys", undefined);
+    ui.web.setPanel("notes", undefined);
     await expect(bridge.invokeContribution(session, { slot: "composer-input", key: "voice.input", event: { captureId: "owned-id", capture: { path: "/attacker" } } }))
       .resolves.toEqual({ label: "Dictate", effects: [{ type: "insert-composer-text", text: "transcript", placement: "selection" }] });
     expect(received).toEqual({ path: "/private/capture", mimeType: "audio/webm", size: 42, durationMs: 900 });

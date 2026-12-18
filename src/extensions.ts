@@ -74,6 +74,27 @@ export type PiWebContributionView = {
   effects?: PiWebEffect[];
 };
 
+/**
+ * A keyboard shortcut an extension declares for its own contribution, so the
+ * key lives with the extension and core needs no change. Honoured for `panel`
+ * (opens or closes the panel) and `composer-input` capture (starts the capture
+ * on selected assistant text, in the comment being edited, or in the composer;
+ * the same key finishes a recording).
+ *
+ * - `{ key: "n" }`: a single key. It only acts while no text field has focus,
+ *   and the user can turn single keys off.
+ * - `{ key: "n", mod: true }`: Ctrl+N, or Command+N on macOS. Works while typing.
+ *   `shift: true` adds Shift; it needs `mod`, and a letter or function key.
+ * - `key` is one visible character or "F1" to "F12". For a symbol or a digit,
+ *   declare the character itself ("!" or "<"); it matches whether or not the
+ *   user's keyboard needs Shift to type it.
+ *
+ * A key that pi-web itself uses is ignored, as is a key an earlier contribution
+ * already took. Shortcut help and the action search list whatever is in effect.
+ * Full contract: docs/pi-web-extensions.md, "Keyboard shortcuts".
+ */
+export type PiWebShortcut = { key: string; mod?: boolean; shift?: boolean };
+
 export type PiWebContribution =
   | { slot: "footer"; kind: "static"; view: PiWebFooter }
   | { slot: "fab"; kind: "static"; title: string; label?: string; icon?: string; opens: string }
@@ -84,6 +105,8 @@ export type PiWebContribution =
       label?: string;
       icon?: string;
       capture: { media: "audio"; maxSeconds?: number; maxBytes?: number; mimeTypes?: string[] };
+      /** Keys that start this capture; see {@link PiWebShortcut}. Up to four. */
+      shortcut?: PiWebShortcut | PiWebShortcut[];
       invoke: (event: { capture: PiWebCaptureResult; signal: AbortSignal }) => PiWebContributionView | Promise<PiWebContributionView>;
     }
   | {
@@ -110,6 +133,8 @@ export type PiWebContribution =
       label?: string;
       icon?: string;
       match?: { kinds?: PiWebArtifactContext["kind"][]; extensions?: string[] };
+      /** `panel` only: keys that open or close the panel; see {@link PiWebShortcut}. Up to four. */
+      shortcut?: PiWebShortcut | PiWebShortcut[];
       render: (event?: PiWebContributionEvent) => PiWebContributionView | Promise<PiWebContributionView>;
     };
 
@@ -254,6 +279,8 @@ export type PiWebPanel = {
   label?: string;
   /** lucide icon name; unsupported names fall back to square-pen. */
   icon?: string;
+  /** Keys that open or close this panel; see {@link PiWebShortcut}. Ignored for system-info sections. */
+  shortcut?: PiWebShortcut | PiWebShortcut[];
   render: (event?: PiWebPanelEvent) => Promise<PiWebPanelView> | PiWebPanelView;
 };
 

@@ -93,7 +93,9 @@ test("period replies to a live selection without waiting for the toolbar", async
 
 test("period shortcut ignores editable targets, composition, repeats and modifiers", async ({ page }) => {
   await page.goto("/");
-  for (const options of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { shiftKey: true }, { isComposing: true }, { repeat: true }, { keyCode: 229 }]) {
+  // Shift is not in this list: "." needs Shift on some keyboard layouts (French
+  // AZERTY), and on the others Shift+. types ">" and so is a different key.
+  for (const options of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { isComposing: true }, { repeat: true }, { keyCode: 229 }]) {
     await selectAssistantExcerpt(page, "Image attachment support");
     await page.locator("body").dispatchEvent("keydown", { key: ".", ...options });
     await expect(page.locator(".quoteFootnote")).toHaveCount(0);
@@ -114,6 +116,14 @@ test("period shortcut ignores editable targets, composition, repeats and modifie
   await page.evaluate(() => getSelection()?.removeAllRanges());
   await page.keyboard.press(".");
   await expect(page.locator(".quoteFootnote")).toHaveCount(0);
+});
+
+test("period replies on a keyboard layout that needs Shift to type it", async ({ page }) => {
+  await page.goto("/");
+  await page.locator("#prompt").blur();
+  await selectAssistantExcerpt(page, "Image attachment support");
+  await page.locator("body").dispatchEvent("keydown", { key: ".", shiftKey: true, bubbles: true, cancelable: true });
+  await expect(page.getByRole("textbox", { name: "Question for quote 1" })).toBeVisible();
 });
 
 test("keeps one reply action tethered to the highlighted text and dismisses it with Escape", async ({ page }) => {

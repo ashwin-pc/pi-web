@@ -303,6 +303,9 @@ export default function dictation(pi: PiWebExtensionAPI) {
         title: "Dictate",
         label: "Dictate",
         icon: "mic",
+        // "," while reading (a comment on selected text, or the composer) and
+        // Ctrl/Cmd+"," while typing. An older pi-web ignores this field.
+        shortcut: [{ key: "," }, { key: ",", mod: true }],
         capture: {
           media: "audio",
           maxSeconds,

@@ -318,6 +318,8 @@ export function createStatusBar(options: {
     elements.statusTitleEl.addEventListener("click", beginRenameSessionTitle);
     elements.statusTitleEl.addEventListener("keydown", (event) => {
       if (event.target !== elements.statusTitleEl || (event.key !== "Enter" && event.key !== " ")) return;
+      // A chord such as Ctrl+Enter (send) is not an activation of this control.
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
       event.preventDefault();
       beginRenameSessionTitle();
     });

@@ -1,6 +1,6 @@
 import type { ApiClient } from "../app/api.js";
 import { iconElement, isIconName } from "../app/icons.js";
-import type { ComposerCaptureDescriptor } from "../composer/composerCapture.js";
+import { captureShortcutHint, type ComposerCaptureDescriptor } from "../composer/composerCapture.js";
 import { createQuoteReplyCapture } from "./quoteReplyCapture.js";
 import { createQuoteReplyPositioning } from "./quoteReplyPositioning.js";
 import { readQuoteSelection, type PendingSelection } from "./quoteSelection.js";
@@ -33,6 +33,16 @@ export type QuoteRepliesController = {
   hasDrafts: () => boolean;
   hasReplyableSelection: () => boolean;
   replyToSelection: () => void;
+  /** Whether a dictation contribution is registered for comments. */
+  canDictate: () => boolean;
+  /** Open a comment on the selected text and record into it with the capture registered under `key`. */
+  dictateSelection: (key: string) => void;
+  /** The comment editor that has focus can start a recording. */
+  canDictateFocusedComment: () => boolean;
+  /** Record into the comment editor that has focus with the capture registered under `key`. */
+  dictateFocusedComment: (key: string) => void;
+  /** Show the key for Reply in the selection toolbar's tooltip. */
+  setShortcutHints: (hints: { reply?: string }) => void;
   prepareSubmission: (overallInstruction: string) => QuoteReplySubmission | undefined;
   commitSubmission: (submission: QuoteReplySubmission) => void;
   checkpoint: () => { restore: () => void };
@@ -307,6 +317,8 @@ export function createQuoteReplies(options: {
       updateSummary();
     });
     input.addEventListener("keydown", (event) => {
+      // Ctrl/Cmd+Enter is the send chord and Alt+Enter is not ours either.
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
         event.preventDefault();
         saveReference(reference);
@@ -479,6 +491,13 @@ export function createQuoteReplies(options: {
     }
   }
 
+  /** The unsent comment whose editor currently has keyboard focus. */
+  function focusedDraftReference() {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLTextAreaElement)) return undefined;
+    return references.find((reference) => !reference.submitted && reference.note.contains(active) && !captures.get(reference)?.isActive());
+  }
+
   function createReference(selection = pending, dictate = false) {
     if (!selection) return;
     const id = nextId++;
@@ -649,8 +668,10 @@ export function createQuoteReplies(options: {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "quoteSelectionReply quoteSelectionDictate";
-        button.title = `Record comment: ${descriptor.title}`;
-        button.setAttribute("aria-label", button.title);
+        const label = `Record comment: ${descriptor.title}`;
+        button.dataset.label = label;
+        button.title = `${label}${captureShortcutHint(descriptor, "single")}`;
+        button.setAttribute("aria-label", label);
         button.append(iconElement(descriptor.icon && isIconName(descriptor.icon) ? descriptor.icon : "mic"));
         button.addEventListener("click", () => {
           const reference = createReference(pending, true);
@@ -664,6 +685,22 @@ export function createQuoteReplies(options: {
     replyToSelection() {
       const selection = readQuoteSelection(messagesEl);
       if (selection) transitionEditor(() => createReference(selection));
+    },
+    setShortcutHints(hints) {
+      reply.title = `Reply to selected text${hints.reply ? ` (${hints.reply})` : ""}`;
+    },
+    canDictate: () => captureContributions.length > 0,
+    dictateSelection(key) {
+      const selection = readQuoteSelection(messagesEl);
+      const descriptor = captureContributions.find((candidate) => candidate.key === key);
+      if (!selection || !descriptor) return;
+      const reference = createReference(selection, true);
+      if (reference) void captures.get(reference)?.start(descriptor);
+    },
+    canDictateFocusedComment: () => Boolean(captureContributions.length && focusedDraftReference()),
+    dictateFocusedComment(key) {
+      const reference = focusedDraftReference();
+      if (reference) captures.get(reference)?.startKey(key);
     },
     hasDrafts: () => draftReferences().length > 0,
     prepareSubmission(overallInstruction) {

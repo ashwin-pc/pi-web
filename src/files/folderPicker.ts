@@ -10,6 +10,7 @@ export type FolderPickerApi = {
 const recentFoldersKey = "pi-web-recent-folders";
 const recentLimit = 8;
 let closeActiveFolderPicker: (() => void) | undefined;
+const savedFolderSelector = ".folderPickerTile:not([disabled]), .folderPickerSavedRow:not([disabled])";
 type RecentFolder = { path: string; usedAt: string };
 
 export function readRecentFolders(storage: Pick<Storage, "getItem"> = localStorage): RecentFolder[] {
@@ -47,6 +48,8 @@ export function openFolderPicker(options: {
   getBookmarks: () => string[];
   setBookmarks: (paths: string[]) => void;
   onClose?: () => void;
+  /** A hardware keyboard opened the picker: focus the search even on a touch screen. */
+  typing?: boolean;
 }) {
   closeActiveFolderPicker?.();
   const restoreFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
@@ -118,7 +121,16 @@ export function openFolderPicker(options: {
       if (!recents.length) { const empty = document.createElement("p"); empty.className = "folderPickerEmpty"; empty.textContent = query ? "No saved folders found." : "No recent folders."; recentRows.append(empty); }
     };
     search.addEventListener("input", draw); draw();
-    if (!window.matchMedia("(max-width: 640px), (pointer: coarse)").matches) requestAnimationFrame(() => search.focus());
+    // Keyboard path: type to filter, Enter takes the first match, arrows walk the results.
+    search.addEventListener("keydown", (event) => {
+      // Enter and the arrows belong to an input method while it is composing.
+      if (event.isComposing || event.keyCode === 229) return;
+      const first = body.querySelector<HTMLButtonElement>(savedFolderSelector);
+      if (!first) return;
+      if (event.key === "Enter" && search.value.trim()) { event.preventDefault(); first.click(); }
+      else if (event.key === "ArrowDown") { event.preventDefault(); first.focus(); }
+    });
+    if (options.typing || !window.matchMedia("(max-width: 640px), (pointer: coarse)").matches) requestAnimationFrame(() => search.focus());
   }
   function renderBreadcrumbs(container: HTMLElement) {
     const parts = current.split("/").filter(Boolean); const paths = ["/", ...parts.map((_, index) => `/${parts.slice(0, index + 1).join("/")}`)];
@@ -174,6 +186,10 @@ export function openFolderPicker(options: {
   function render() { mode === "quick" ? renderQuick() : renderBrowse(); }
   function onKeyDown(event: KeyboardEvent) {
     if (event.key === "Escape" && !editing && !modal.querySelector(".folderPickerCreateRow") && !selecting) { event.preventDefault(); event.stopPropagation(); close(); return; }
+    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && document.activeElement instanceof HTMLElement && document.activeElement.matches(savedFolderSelector)) {
+      const saved = Array.from(modal.querySelectorAll<HTMLElement>(savedFolderSelector)); const next = saved[saved.indexOf(document.activeElement) + (event.key === "ArrowDown" ? 1 : -1)];
+      event.preventDefault(); (next || (event.key === "ArrowUp" ? modal.querySelector<HTMLElement>(".folderPickerSearch input") : undefined))?.focus(); return;
+    }
     if (event.key !== "Tab") return; const focusable = Array.from(modal.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])')); if (!focusable.length) return; const first = focusable[0], last = focusable.at(-1)!; if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
   }
   document.addEventListener("keydown", onKeyDown, true); closeButton.addEventListener("click", () => close()); backdrop.addEventListener("click", (event) => { if (event.target === backdrop) close(); }); render();

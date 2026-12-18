@@ -2,6 +2,16 @@
 
 A pi-web-only audio-input action that records in the browser, transcribes through an extension-owned local runtime, and inserts text at the originating editor's selection. It is available in the main composer, linked quote-comment editors, and beside **Reply** on the assistant-text selection toolbar. Comment dictation leaves the main composer draft untouched and keeps the comment editable until explicitly confirmed; on touch devices, tap the transcript to open the keyboard. The shared [`composer-input` capture contract](../../../docs/pi-web-extensions.md#composer-audio-capture) has no per-surface opt-out or editor-kind discriminator. Core pi-web remains model-agnostic: it owns authenticated capture and temporary-file lifetime; this example owns models, Python dependencies, runtime checks, and inference. Transcription runs on the server, not a hosted transcription service. **Optional Photon uses an extension-owned telemetry-blocking shim:** unmodified Kestrel 0.8.0 sends mandatory usage telemetry to `api.moondream.ai` with no supported opt-out. This extension disables that reporter only for audited package versions/source hashes and refuses inference if verification fails. Model downloads still use the network; this is not a claim of network-private or offline operation. See Privacy before selecting it.
 
+## Keyboard
+
+The extension declares its own keys in its `composer-input` contribution (`shortcut` in `index.ts`); pi-web needs no change to add or move them.
+
+| Key | What it does |
+| --- | --- |
+| `,` | While no text field has focus: record a comment on the selected assistant text, or record into the composer when nothing is selected. Press again to finish. |
+| `Ctrl/Cmd+,` | The same while typing, including into the comment being edited. |
+| `Esc` | Cancel the recording (a pi-web key, shared by every capture). |
+
 ## Platform support
 
 | Family | Runtime | macOS Apple Silicon | macOS Intel | Linux | Windows | Default model |

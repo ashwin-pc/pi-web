@@ -1,6 +1,8 @@
 import type { ApiClient } from "../app/api.js";
 import { blurActiveEditableOnMobile } from "../app/focus.js";
 import { iconElement, isIconName } from "../app/icons.js";
+import { shortcutLabel } from "../app/shortcuts.js";
+import type { ContributionShortcut } from "../../server/shared/contributionShortcuts.js";
 import { createComposerCaptureRenderer } from "./composerCaptureRenderer.js";
 
 export type ComposerCaptureDescriptor = {
@@ -12,7 +14,19 @@ export type ComposerCaptureDescriptor = {
   label?: string;
   icon?: string;
   capture: { media: "audio"; maxSeconds: number; maxBytes: number; mimeTypes?: string[]; registrationId: string };
+  /** Keys the extension declared for this capture that are in effect. */
+  shortcuts?: ContributionShortcut[];
 };
+
+/**
+ * The key to show on a capture control. An editor's own button prefers the
+ * chord, because a single key only types while the editor has focus.
+ */
+export function captureShortcutHint(descriptor: Pick<ComposerCaptureDescriptor, "shortcuts">, prefer: "chord" | "single") {
+  const shortcuts = descriptor.shortcuts || [];
+  const shortcut = shortcuts.find((candidate) => Boolean(candidate.mod) === (prefer === "chord")) || shortcuts[0];
+  return shortcut ? ` (${shortcutLabel(shortcut)})` : "";
+}
 
 export type EditorSnapshot = { sessionId: string; revision: number; selectionStart: number; selectionEnd: number };
 
@@ -50,7 +64,22 @@ type CaptureOperation = {
 // Permission waits and transcription still own capture, not just live tracks.
 // Compare operation identities when releasing so late completions cannot evict
 // a newer capture (including a newer operation on the same controller).
-let activeCapture: { operation: CaptureOperation; cancel: () => void } | undefined;
+let activeCapture: { operation: CaptureOperation; cancel: () => void; stop: () => void } | undefined;
+
+/** The one capture in progress across the composer and every comment editor. */
+export function activeCapturePhase(): CaptureOperation["phase"] | undefined {
+  return activeCapture?.operation.phase;
+}
+
+/** Finish the recording in progress and transcribe it. */
+export function finishActiveCapture() {
+  activeCapture?.stop();
+}
+
+/** Discard the capture in progress, whichever editor owns it. */
+export function cancelActiveCapture() {
+  activeCapture?.cancel();
+}
 
 function releaseCapture(op: CaptureOperation) {
   if (activeCapture?.operation === op) activeCapture = undefined;
@@ -203,7 +232,7 @@ export function createComposerCapture(options: {
       abort: new AbortController(), phase: "permission", chunks: [], bytes: 0, startedAt: 0,
     };
     operation = op;
-    activeCapture = { operation: op, cancel };
+    activeCapture = { operation: op, cancel, stop: () => stopRecording(op) };
     visual.setPhase("permission");
     render();
     let stream: MediaStream | undefined;
@@ -300,8 +329,9 @@ export function createComposerCapture(options: {
       const recording = own && operation?.phase === "recording";
       button.classList.toggle("recording", recording);
       button.disabled = Boolean(operation && !recording);
-      button.title = recording ? `Stop ${descriptor.label || descriptor.title}` : descriptor.title;
-      button.setAttribute("aria-label", button.title);
+      const label = recording ? `Stop ${descriptor.label || descriptor.title}` : descriptor.title;
+      button.title = `${label}${captureShortcutHint(descriptor, "chord")}`;
+      button.setAttribute("aria-label", label);
       button.setAttribute("aria-pressed", String(recording));
       const icon = descriptor.icon && isIconName(descriptor.icon) ? descriptor.icon : "mic";
       button.append(iconElement(recording ? "square" : icon));
@@ -350,14 +380,20 @@ export function createComposerCapture(options: {
 
   return {
     setContributions(next: ComposerCaptureDescriptor[], sessionId: string) {
-      const identity = JSON.stringify(next.map(({ key, capture }) => [key, capture]));
-      const previous = JSON.stringify(descriptors.map(({ key, capture }) => [key, capture]));
+      const identity = JSON.stringify(next.map(({ key, capture, shortcuts }) => [key, capture, shortcuts]));
+      const previous = JSON.stringify(descriptors.map(({ key, capture, shortcuts }) => [key, capture, shortcuts]));
       if (identity === previous && (!operation || operation.snapshot.sessionId === sessionId)) return;
       cancel();
       descriptors = next;
       render();
     },
     start,
+    /** Start the capture registered under `key`, as its keyboard shortcut does. */
+    startKey: (key: string) => {
+      const descriptor = descriptors.find((candidate) => candidate.key === key);
+      if (descriptor && !operation) void start(descriptor);
+    },
+    hasContributions: () => descriptors.length > 0,
     cancel,
     isActive: () => Boolean(operation),
     destroy() {
