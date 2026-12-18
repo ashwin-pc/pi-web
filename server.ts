@@ -35,6 +35,7 @@ import { SessionActivity } from "./server/session/activity.js";
 import { createHostSessionEventHandler, decorateHostMessages, decorateHostSessionState, resolveWebSocketHelloSession, type DecoratedSessionState, type WireSessionState } from "./server/session/hostEvents.js";
 import { SessionSettlementTracker } from "./server/session/settlement.js";
 import { RealtimeHub, SessionUnreadTracker } from "./server/realtime.js";
+import { ConnectedClients } from "./server/connectedClients.js";
 import { createPushNotificationService } from "./server/pushNotifications.js";
 import { LocalSessionService, SessionServiceError } from "./server/session/service.js";
 import { maxReferenceTail, parseReferenceTail } from "./server/shared/sessionReference.js";
@@ -58,8 +59,10 @@ import { AuthenticatedViteUpgrades, serveAuthenticatedViteRequest } from "./serv
 import { initializeSupervisorPeerContext } from "./server/auth/supervisorPeer.js";
 import { createHostPolicy, hostNotAllowedMessage, viteAllowedHosts } from "./server/auth/hostPolicy.js";
 import { isLoopbackAddress } from "./server/auth/ip.js";
+import { hashSecret, type WsTicket } from "./server/auth/kernel.js";
 
 const artifactDerivations = new ArtifactDerivations();
+const connectedClients = new ConnectedClients();
 
 initializeSupervisorPeerContext(process.env);
 
@@ -740,6 +743,9 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         broadcast,
       })) return;
       if (method === "POST" && url.pathname === "/api/ws-ticket") return sendJson(res, 201, { ticket: authKernel.mintWsTicket(auth), expiresIn: 30 });
+      if (method === "GET" && url.pathname === "/api/connected-clients") {
+        return sendJson(res, 200, { ok: true, clients: connectedClients.snapshot(clientIdFromRequest(req), id => sessionService.viewerSession(id)) });
+      }
 
       if (method === "GET" && url.pathname.startsWith("/api/session-artifacts/")) {
         return await serveArtifact(req, res, true);
@@ -1668,7 +1674,8 @@ const applicationUpgradeListener = (req: IncomingMessage, socket: import("node:n
     const identity = ticket.identity;
     if (!(await webSocketRevocation.validForUpgrade(ticket))) { socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n"); socket.destroy(); return; }
     if (isAmbientBrowserAuth(ticket.via) && !trustedOrigin(req, authOrigin)) { reportOriginRejection(req); socket.write(`HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nConnection: close\r\nContent-Length: ${Buffer.byteLength(originFailureHint)}\r\n\r\n${originFailureHint}`); socket.destroy(); return; }
-    (req as IncomingMessage & { authIdentity?: typeof identity }).authIdentity = identity;
+    (req as IncomingMessage & { authIdentity?: typeof identity; authTicket?: WsTicket }).authIdentity = identity;
+    (req as IncomingMessage & { authTicket?: WsTicket }).authTicket = ticket;
     wss.handleUpgrade(req, socket, head, (ws) => { webSocketRevocation.enroll(ws, ticket); wss.emit("connection", ws, req, url); });
   })().catch(() => socket.destroy());
 };
@@ -1682,7 +1689,17 @@ wss.on("connection", async (ws, req, urlParam?: URL) => {
   ws.on("close", () => logWebSocket(url.pathname, "close", performance.now() - wsStart));
   const lastSeq = Number(url.searchParams.get("lastSeq") || 0);
   const latestSeq = realtimeHub.attach(realtimeWs, lastSeq);
-  const identity = (req as IncomingMessage & { authIdentity?: { id: string } }).authIdentity;
+  const authenticated = req as IncomingMessage & { authIdentity?: WsTicket["identity"]; authTicket?: WsTicket };
+  const identity = authenticated.authIdentity;
+  const ticket = authenticated.authTicket;
+  const clientId = cleanClientId(url.searchParams.get("clientId") || "");
+  connectedClients.attach(realtimeWs, {
+    clientId,
+    // The same public ids the Security page already lists, so it can group connections under a sign-in or token.
+    ...(ticket?.via === "session" && ticket.sessionHash ? { loginId: hashSecret(ticket.sessionHash) } : {}),
+    ...(ticket?.via === "token" && identity?.id.startsWith("token:") ? { tokenId: identity.id.slice("token:".length) } : {}),
+    userAgent: String(req.headers["user-agent"] || "").slice(0, 200),
+  });
   const artifactBridgeSocket = identity ? realtimeHub.bindTarget(realtimeWs, identity.id) : undefined;
 
   const requestedSessionId = url.searchParams.get("sessionId") || session.sessionId;
@@ -1693,7 +1710,8 @@ wss.on("connection", async (ws, req, urlParam?: URL) => {
     realtimeWs.close(1011, "Could not open requested session");
     return;
   }
-  const clientId = cleanClientId(url.searchParams.get("clientId") || "");
+  // The socket can close while resolving a session. Do not recreate a stale lease.
+  if (realtimeWs.readyState !== realtimeWs.OPEN) return;
   if (clientId) {
     sessionService.acquireViewer((targetSession || session).sessionId, clientId, parseViewerSeq(url.searchParams.get("viewerSeq")));
     bindViewerSocket(clientId, realtimeWs);

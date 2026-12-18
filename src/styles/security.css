@@ -67,3 +67,72 @@
 @media (max-width: 360px) {
   .securityRow { gap: 8px; padding: 12px; }
 }
+
+/* Devices: a flat table, one line per signed-in browser.
+   icon | device | what it has on screen, or when it was last here | sign out.
+   Every row shares the same columns, so the second column lines up down the list.
+   The first and last columns include the card's side padding, so row dividers run edge to edge. */
+.deviceTable {
+  display: grid;
+  grid-template-columns: 30px minmax(0, max-content) minmax(0, 1fr) 34px;
+  column-gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.deviceTable[hidden], .securityRow[hidden] { display: none; }
+.deviceTable.noActions { grid-template-columns: 30px minmax(0, max-content) minmax(0, 1fr); }
+.deviceTable.noActions .deviceStatus { margin-right: 14px; }
+.deviceItem {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  min-height: 36px;
+  font-size: 13px;
+}
+.deviceItem + .deviceItem { border-top: 1px solid var(--border); }
+.deviceIcon { justify-self: end; display: grid; place-items: center; width: 16px; height: 16px; color: color-mix(in srgb, var(--muted) 60%, transparent); }
+.deviceIcon svg { width: 15px; height: 15px; }
+.deviceItem.connected .deviceIcon { color: var(--accent); }
+.deviceWho { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.deviceName { min-width: 0; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.deviceItem:not(.connected) .deviceName { color: var(--muted); }
+.deviceWho .securityPill { flex: 0 0 auto; }
+.deviceStatus { min-width: 0; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.deviceItem.connected .deviceStatus { color: var(--text); }
+/* Another device's session is a link: it opens that session here. */
+.securitySettings .deviceItem button.deviceOpen {
+  justify-self: start;
+  max-width: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--accent);
+  font-weight: 400;
+  line-height: 36px;
+  text-align: left;
+}
+.securitySettings .deviceItem button.deviceOpen:hover { text-decoration: underline; }
+.securitySettings .deviceItem button.deviceOpen:focus-visible { outline-offset: -2px; }
+/* Destructive, so it is red like the page's other sign-out controls. It stays an icon with no border, so a column of them does not shout. */
+.securitySettings button.deviceSignOut {
+  justify-self: start;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  min-height: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--danger);
+}
+.deviceSignOut svg { width: 14px; height: 14px; }
+.securitySettings button.deviceSignOut:hover:not(:disabled), .securitySettings button.deviceSignOut:focus-visible { background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.securitySettings button.deviceSignOut[aria-busy="true"]::after { content: none; }
+/* On phone-width screens short labels drop their extra words, so the session title keeps the room. */
+@media (max-width: 640px) { .deviceWide { display: none; } }

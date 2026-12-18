@@ -983,7 +983,9 @@ describe("LocalSessionService standalone lifecycle", () => {
   it("orders viewer acquisitions per client and retains legacy acquisitions", async () => {
     const { service, initial } = await fixtureService();
     const second = await service.create(undefined);
+    expect(service.viewerSession("client")).toBeNull();
     service.acquireViewer(initial.sessionId, "client", 20);
+    expect(service.viewerSession("client")).toEqual({ id: initial.sessionId, title: expect.any(String), since: expect.any(Number) });
     const connection = service.connectViewer("client")!;
     const snapshot = () => service.lifecycleSnapshot().liveSessions;
     service.acquireViewer(second.sessionId, "client", 19);
@@ -992,6 +994,7 @@ describe("LocalSessionService standalone lifecycle", () => {
       expect.objectContaining({ sessionId: second.sessionId, viewerLeases: 0 }),
     ]));
     service.acquireViewer(second.sessionId, "client", 21);
+    expect(service.viewerSession("client")?.id).toBe(second.sessionId);
     expect(snapshot()).toEqual(expect.arrayContaining([
       expect.objectContaining({ sessionId: initial.sessionId, viewerLeases: 0 }),
       expect.objectContaining({ sessionId: second.sessionId, viewerLeases: 1 }),
@@ -1003,6 +1006,8 @@ describe("LocalSessionService standalone lifecycle", () => {
     expect(snapshot().find((entry) => entry.sessionId === initial.sessionId)?.viewerLeases).toBe(2);
     service.disconnectViewer(connection);
     service.releaseViewer("other-client");
+    expect(service.viewerSession("client")).toBeNull();
+    expect(service.viewerSession("other-client")).toBeNull();
   });
 
   it("does not let an obsolete acquisition extend the viewer release timer", async () => {

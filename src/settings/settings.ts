@@ -121,8 +121,10 @@ export function createSettings(options: {
   /** Called after an applied settings response changes the UI density. */
   onAppearanceChange?: (density: PiWebSettings["appearance"]["density"]) => void;
   onSystemInfoVisibilityChange?: (active: boolean) => void;
+  /** Opens a session in this window and leaves Settings. */
+  onOpenSession?: (sessionId: string) => void;
 }): SettingsController {
-  const { state, elements, api, rightPanels, addMessage, saveBucketPreference, canEditBucketPreference, onAppearanceChange, onSystemInfoVisibilityChange } = options;
+  const { state, elements, api, rightPanels, addMessage, saveBucketPreference, canEditBucketPreference, onAppearanceChange, onSystemInfoVisibilityChange, onOpenSession } = options;
   const expandedStorageKey = "pi-web-composer-expanded";
   let hasAppliedSettings = false;
   let settingsPanelHandle: RightPanelHandle | undefined;
@@ -740,13 +742,16 @@ export function createSettings(options: {
 
   function init() {
     populateBucketColorSelect(elements.settingDefaultBucketColorSelect, state);
-    settingsShell = createSettingsShell(elements.settingsPanel, pageId => onSystemInfoVisibilityChange?.(pageId === "overview"));
+    settingsShell = createSettingsShell(elements.settingsPanel, pageId => {
+      onSystemInfoVisibilityChange?.(pageId === "overview");
+      securitySettings?.setActive(pageId === "access");
+    });
     identitySettings = createIdentitySettings(elements.settingsPanel, api, value => applySettings(value as PiWebSettings), message => setSettingsStatus(message, true), message => setSettingsStatus(message, false));
     settingsShell.init();
     document.addEventListener("pi-web-bucket-labels-changed", () => {
       if (!elements.settingsPanel.hidden && !elements.settingsPanel.contains(document.activeElement)) renderBucketNames();
     });
-    securitySettings = createSecuritySettings({ container: elements.securitySettings, api, setStatus: setSettingsStatus });
+    securitySettings = createSecuritySettings({ container: elements.securitySettings, api, setStatus: setSettingsStatus, openSession: onOpenSession });
     const restartContainer = elements.settingsPanel.querySelector<HTMLElement>("#settingsPageServer");
     const restartNavButton = elements.settingsPanel.querySelector<HTMLButtonElement>("#settingsNavServer");
     if (!restartContainer || !restartNavButton) throw new Error("Missing restart settings page");

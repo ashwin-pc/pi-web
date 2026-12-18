@@ -782,6 +782,10 @@ settings = createSettings({
   saveBucketPreference: (patch, order) => sessions.saveBucketPreference(patch, order),
   canEditBucketPreference: () => sessions.canEditUiState(),
   onSystemInfoVisibilityChange: active => systemInfo?.setActive(active),
+  onOpenSession: id => {
+    elements.settingsCloseButton.click();
+    void sessions.openSessionById(id);
+  },
   onAppearanceChange: () => {
     activeWorkerDock?.refresh();
     messages.reconcileActivity();
