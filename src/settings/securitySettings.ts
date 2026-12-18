@@ -1,4 +1,7 @@
 import type { ApiClient } from "../app/api.js";
+import type { ConnectedClient } from "../../server/connectedClients.js";
+import { setIcon } from "../app/icons.js";
+import { createDeviceList, deviceCountLabel, deviceListModel, type DeviceSignIn } from "./deviceList.js";
 import { createQrSvg } from "../token/qr.js";
 import { confirmSecurityAction } from "./securityDialog.js";
 
@@ -42,6 +45,8 @@ type Options = {
   container: HTMLElement;
   api: ApiClient;
   setStatus: (message: string, error?: boolean) => void;
+  /** Opens a session in this window, for a session another device has on screen. */
+  openSession?: (sessionId: string) => void;
 };
 const decode = (value: string) =>
   Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), (c) =>
@@ -63,8 +68,16 @@ const encode = (value: ArrayBuffer) =>
     .replace(/\//g, "_")
     .replace(/=+$/, "");
 
-export function createSecuritySettings({ container, api, setStatus }: Options) {
+/** How often the open Security page asks who is connected. */
+const CONNECTED_REFRESH_MS = 12_000;
+
+export function createSecuritySettings({ container, api, setStatus, openSession }: Options) {
   let current: SecurityState | undefined;
+  // Who is connected right now. Undefined until the server has answered, or when it could not.
+  let clients: ConnectedClient[] | undefined;
+  let applyConnected: (() => void) | undefined;
+  let active = false;
+  let connectedTimer: ReturnType<typeof setInterval> | undefined;
   let activeView = "overview";
   const panels = new Map<string, HTMLElement>();
   const feedback = document.createElement("p");
@@ -164,13 +177,6 @@ export function createSecuritySettings({ container, api, setStatus }: Options) {
   function date(value: number) {
     return new Date(value).toLocaleString();
   }
-  function deviceName(agent?: string) {
-    if (!agent) return "Unknown browser";
-    const device = /iPhone/i.test(agent) ? "iPhone" : /iPad/i.test(agent) ? "iPad" : /Android/i.test(agent) ? "Android" : /Macintosh|Mac OS/i.test(agent) ? "Mac" : /Windows/i.test(agent) ? "Windows" : /Linux/i.test(agent) ? "Linux" : "Device";
-    const browser = /Edg\//.test(agent) ? "Edge" : /Firefox|FxiOS/.test(agent) ? "Firefox" : /Chrome|CriOS/.test(agent) ? "Chrome" : /Safari/.test(agent) ? "Safari" : "Browser";
-    return `${device} · ${browser}`;
-  }
-
   function render(state: SecurityState) {
     current = state;
     container.replaceChildren();
@@ -297,50 +303,6 @@ export function createSecuritySettings({ container, api, setStatus }: Options) {
         }),
       );
       container.append(keys);
-    }
-
-    if (
-      (state.policy || (state.mode === "none" ? "open" : "authenticated")) ===
-      "authenticated"
-    ) {
-      const devices = section(
-        "Devices & sessions",
-        "Every human login becomes a revocable session. API tokens are listed separately.",
-      );
-      for (const session of state.sessions)
-        devices.append(
-          row(
-            deviceName(session.device),
-            `${session.current ? "This device · " : ""}${session.method || "unknown"} · Last seen ${date(session.lastSeenAt)}`,
-            button(
-              "Sign out",
-              async () => {
-                if (!await confirmAction(`Sign out ${session.current ? "this device" : deviceName(session.device)}?`, "This ends its session. It must sign in again to reconnect.", "Sign out")) return;
-                await request(`/api/auth/sessions/${session.id}`, {
-                  method: "DELETE",
-                });
-                if (session.current) signedOut();
-                else await refresh();
-              },
-              true,
-            ),
-          ),
-        );
-      if (!state.sessions.length)
-        devices.append(
-          row(
-            "No active devices",
-            "Sign in from a browser to create a session.",
-          ),
-        );
-      for (const [index, session] of state.sessions.entries()) {
-        if (!session.current) continue;
-        const pill = document.createElement("span");
-        pill.className = "securityPill";
-        pill.textContent = "THIS DEVICE";
-        devices.querySelectorAll(".securityRow")[index]?.querySelector("div")?.append(pill);
-      }
-      container.append(devices);
     }
 
     if (state.policy === "authenticated") {
@@ -572,24 +534,51 @@ export function createSecuritySettings({ container, api, setStatus }: Options) {
       if (enabled.has("external")) card.append(row("Trusted proxy", "External sign-in enabled", openButton("Manage", "Sign-in methods")));
       methods.append(card);
     }
-    const devices = panels.get("Devices & sessions");
-    if (devices) {
-      const groupEl = group("Devices & sessions", state.sessions.length);
-      const card = document.createElement("div");
-      card.className = "securityCard";
-      card.append(...devices.querySelectorAll(".securityRow"));
-      groupEl.append(card);
-      if (panels.has("Add device")) {
-        const connect = openButton("＋ Connect a device", "Add device");
-        connect.className = "securityWide";
-        groupEl.append(connect);
-      }
+    // One line per signed-in browser: which device, what it has on screen (or when it was last here), and Sign out.
+    const deviceGroup = group("Devices", 0);
+    const deviceCount = deviceGroup.querySelector<HTMLElement>("h4 > span")!;
+    const deviceHeading = deviceGroup.querySelector("h4")!.firstChild!;
+    const signOutButton = (signIn: DeviceSignIn, name: string) => {
+      const control = button("", async () => {
+        if (!await confirmAction(`Sign out ${name}?`, "This ends its session. It must sign in again to reconnect.", "Sign out")) return;
+        await request(`/api/auth/sessions/${signIn.id}`, { method: "DELETE" });
+        if (signIn.current) signedOut();
+        else await refresh();
+      }, true);
+      control.classList.add("deviceSignOut");
+      control.title = "Sign out";
+      control.setAttribute("aria-label", `Sign out ${name}`);
+      setIcon(control, "log-out");
+      return control;
+    };
+    const deviceList = createDeviceList({ signOutButton, openSession });
+    const noDevices = row("No active devices", "Sign in from a browser to create a session.");
+    noDevices.classList.add("securityCard");
+    deviceGroup.append(deviceList.element, noDevices);
+    if (panels.has("Add device")) {
+      const connect = openButton("＋ Connect a device", "Add device");
+      connect.className = "securityWide";
+      deviceGroup.append(connect);
     }
     const automation = group("Automation");
     const tokenLink = openButton("Manage", "API tokens");
-    const tokenRow = row("API tokens", `${state.apiTokens.filter(token => token.expiresAt > Date.now()).length} active`, tokenLink);
+    const activeTokens = state.apiTokens.filter(token => token.expiresAt > Date.now()).length;
+    const tokenRow = row("API tokens", `${activeTokens} active`, tokenLink);
     tokenRow.classList.add("securityCard");
+    const tokenSummary = tokenRow.querySelector("small")!;
     automation.append(tokenRow);
+    applyConnected = () => {
+      const model = deviceListModel(state.sessions, clients);
+      deviceList.update(model);
+      deviceHeading.textContent = model.unit === "devices" || !model.rows.length ? "Devices" : "Connected now";
+      deviceCount.textContent = model.rows.length ? deviceCountLabel(model) : "";
+      deviceList.element.hidden = !model.rows.length;
+      noDevices.hidden = model.rows.length > 0 || state.policy !== "authenticated";
+      // With sign-in off and nobody known to be connected there is nothing to list.
+      deviceGroup.hidden = !model.rows.length && state.policy !== "authenticated";
+      tokenSummary.textContent = `${activeTokens} active${model.connectedTokens ? ` · ${model.connectedTokens} connected` : ""}`;
+    };
+    applyConnected();
     const safety = group("Account safety");
     if (state.sessions.length) {
       const revoke = button("Sign out all devices", async () => {
@@ -629,11 +618,42 @@ export function createSecuritySettings({ container, api, setStatus }: Options) {
     container.replaceChildren(feedback, overview, detail, reauth, reauthHint);
     showView(activeView);
   }
+  // Who is connected is extra information: the page must still work when it cannot be read.
+  async function readConnected() {
+    try {
+      const data = await request<{ clients?: ConnectedClient[] }>("/api/connected-clients");
+      return Array.isArray(data.clients) ? data.clients : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  let connectedGeneration = 0;
+  async function refreshConnected() {
+    if (!active || !current || document.visibilityState === "hidden") return;
+    const generation = ++connectedGeneration;
+    const next = await readConnected();
+    // A full refresh or a newer poll that started meanwhile owns the list.
+    if (generation !== connectedGeneration) return;
+    clients = next;
+    applyConnected?.();
+  }
+  function setActive(value: boolean) {
+    if (active === value) return;
+    active = value;
+    connectedGeneration++;
+    if (connectedTimer) clearInterval(connectedTimer);
+    connectedTimer = active ? setInterval(() => void refreshConnected(), CONNECTED_REFRESH_MS) : undefined;
+    // The page may have been loaded a while before it came on screen.
+    if (active) void refreshConnected();
+  }
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") void refreshConnected(); });
   async function refresh(renderResult = true) {
     container.setAttribute("aria-busy", "true");
     if (!current) { feedback.textContent = "Loading security…"; container.replaceChildren(feedback); }
     try {
-      const state = await request<SecurityState>("/api/auth/security");
+      const generation = ++connectedGeneration;
+      const [state, connected] = await Promise.all([request<SecurityState>("/api/auth/security"), readConnected()]);
+      if (generation === connectedGeneration) clients = connected;
       if (!current) feedback.textContent = "";
       if (renderResult) {
         const restoreFocus = container.contains(document.activeElement);
@@ -653,9 +673,13 @@ export function createSecuritySettings({ container, api, setStatus }: Options) {
   }
   return {
     refresh,
+    /** Keeps the connected state fresh while the Security page is on screen. */
+    setActive,
     reset: () => {
       activeView = "overview";
       current = undefined;
+      clients = undefined;
+      applyConnected = undefined;
       panels.clear();
       feedback.textContent = "";
       container.replaceChildren(feedback);
