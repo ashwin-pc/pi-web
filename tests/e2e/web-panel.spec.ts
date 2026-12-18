@@ -109,3 +109,67 @@ test("opens an extension panel from chat and the FAB, then submits its form", as
   await expect(panel).toBeVisible();
   await expect(page.locator(".webHeaderActionPopoverBody")).toContainText("Panel opened from the header.");
 });
+
+test("a panel opens and closes with the key its extension declared, and is listed in shortcut help and search", async ({ page }) => {
+  await page.request.post("/api/mock/state", { data: {
+    webContributions: [
+      // "g" is pi-web's key for Git, so only "n" and the chord are honoured.
+      { version: 1, key: "notes", slot: "panel", kind: "rendered", title: "Global notepad", label: "Notepad", icon: "notebook-pen", shortcuts: [{ key: "g" }, { key: "n" }, { key: "n", mod: true, shift: true }] },
+      { version: 1, key: "quiet", slot: "panel", kind: "rendered", title: "No key", label: "Quiet", icon: "notebook-pen" },
+      { version: 1, key: "notes-launcher", slot: "fab", kind: "static", title: "Global notepad", label: "Notepad", icon: "notebook-pen", opens: "notes" },
+    ],
+  } });
+  await page.route("**/api/web-contributions/invoke", (route) => route.fulfill({ json: { ok: true, title: "Global notepad", html: "<p>Notes</p>" } }));
+  const stateLoaded = page.waitForResponse((response) => response.url().includes("/api/state") && response.ok());
+  await page.goto("/");
+  await stateLoaded;
+  const prompt = page.locator("#prompt");
+  const panel = page.locator("#webExtensionPanel");
+
+  // The launcher entry for the panel shows the key.
+  await prompt.blur();
+  await page.locator(".actionLauncherToggle").click();
+  await expect(page.locator(".actionLauncherItem", { hasText: "Notepad" })).toHaveAttribute("title", "Notepad (N)");
+  await page.keyboard.press("Escape");
+
+  // The single key: not while typing, and it toggles.
+  await prompt.focus();
+  await page.keyboard.press("n");
+  await expect(prompt).toHaveValue("n");
+  await expect(panel).toBeHidden();
+  await prompt.fill("");
+  await prompt.blur();
+  await page.keyboard.press("n");
+  await expect(panel).toBeVisible();
+  await expect(panel.locator("h2")).toHaveText("Global notepad");
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("n");
+  await expect(panel).toBeHidden();
+
+  // The chord works while typing.
+  await prompt.focus();
+  await page.keyboard.press("Control+Shift+N");
+  await expect(panel).toBeVisible();
+  await page.keyboard.press("Control+Shift+N");
+  await expect(panel).toBeHidden();
+
+  // pi-web's own key was not taken over.
+  await prompt.blur();
+  await page.keyboard.press("g");
+  await expect(page.locator("#gitPanel")).toBeVisible();
+  await expect(panel).toBeHidden();
+  await page.keyboard.press("Escape");
+
+  await prompt.focus();
+  await page.keyboard.press("Control+/");
+  const row = page.locator(".shortcutHelp .shortcutHelpRow").filter({ hasText: "Notepad" });
+  await expect(row.locator(".shortcutKeys")).toHaveCount(2);
+  await expect(row.locator(".shortcutKeys").first().locator("kbd")).toHaveText(["N"]);
+  await expect(page.locator(".shortcutHelp .shortcutHelpRow").filter({ hasText: "Quiet" })).toHaveCount(0);
+
+  // A panel without a key is still in the action search.
+  await page.keyboard.press("Control+K");
+  await page.locator(".commandPaletteInput").fill("quiet");
+  await page.locator(".commandPalette").getByRole("option", { name: /^Quiet/ }).click();
+  await expect(panel).toBeVisible();
+});

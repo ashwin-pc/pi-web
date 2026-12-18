@@ -55,13 +55,15 @@ test.describe("keyboard shortcuts", () => {
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("heading", { level: 2 })).toHaveText("Keyboard shortcuts");
     await expect(dialog.getByRole("heading", { level: 3 })).toHaveText(["Composer", "Comments", "Sessions", "Panels", "App"]);
-    await expect(dialog.locator(".shortcutHelpRow")).toHaveCount(32);
+    // Recording keys belong to a dictation extension; without one, none are listed.
+    await expect(dialog.locator(".shortcutHelpRow")).toHaveCount(28);
+    await expect(dialog).not.toContainText("Cancel recording");
     await expect(dialog).toContainText("Comment on selection");
     await expect(dialog).toContainText("Pin or unpin session");
     await expect(dialog).toContainText("Park session");
     await expect(dialog).toContainText("Bookmark session");
     await expect(dialog.locator(".shortcutHelpRow").filter({ hasText: "Focus composer" }).locator("kbd").last()).toHaveText(".");
-    await expect(dialog).toContainText("New session in folder");
+    await expect(dialog).toContainText("Change folder of a new session");
     const previous = dialog.locator(".shortcutHelpRow").filter({ hasText: "Previous session in lane" });
     const next = dialog.locator(".shortcutHelpRow").filter({ hasText: "Next session in lane" });
     // Every key that runs an action is listed on its one row.
@@ -82,9 +84,9 @@ test.describe("keyboard shortcuts", () => {
     const filter = dialog.getByRole("searchbox", { name: "Filter shortcuts" });
     await expect(filter).toBeFocused();
 
-    await page.keyboard.type("dictat");
-    await expect(dialog.locator(".shortcutHelpRow:visible")).toHaveText([/^Dictate \(again to finish\)/, /^Cancel dictation/, /^Dictate on selection/, /^Dictate into open comment/]);
-    await expect(dialog.getByRole("heading", { level: 3 }).filter({ visible: true })).toHaveText(["Composer", "Comments"]);
+    await page.keyboard.type("comment");
+    await expect(dialog.locator(".shortcutHelpRow:visible")).toHaveText([/^Comment on selection/, /^Save open comment/]);
+    await expect(dialog.getByRole("heading", { level: 3 }).filter({ visible: true })).toHaveText(["Comments"]);
 
     await filter.fill("F2");
     await expect(dialog.locator(".shortcutHelpRow:visible")).toHaveText([/^Rename session/]);
@@ -93,7 +95,7 @@ test.describe("keyboard shortcuts", () => {
     await expect(dialog.locator(".shortcutHelpEmpty")).toBeVisible();
 
     await filter.fill("");
-    await expect(dialog.locator(".shortcutHelpRow:visible")).toHaveCount(32);
+    await expect(dialog.locator(".shortcutHelpRow:visible")).toHaveCount(28);
     const overflow = await dialog.evaluate((element) => {
       const rect = element.getBoundingClientRect();
       const clipped = Array.from(element.querySelectorAll<HTMLElement>("header > *, footer > *, .shortcutHelpKeys"))
@@ -383,25 +385,26 @@ test.describe("keyboard shortcuts", () => {
     await expect(page.locator("#stopButton")).toBeHidden({ timeout: 3000 });
   });
 
-  test("ctrl/cmd+shift+d picks the folder for a new session from anywhere", async ({ page }) => {
+  test("ctrl/cmd+d opens the folder picker on a new session, and only there", async ({ page }) => {
+    const picker = page.getByRole("dialog", { name: "Folder" });
     await expect(page.locator("#statusTitle")).toHaveText("Current mock session");
     await page.locator("#prompt").focus();
 
-    // From an existing session: start a new one, then open the folder picker.
-    await page.keyboard.press("Control+Shift+D");
-    const picker = page.getByRole("dialog", { name: "Folder" });
-    await expect(picker).toBeVisible();
+    // Not a new session: the key is not ours and nothing changes.
+    await page.keyboard.press("Control+D");
+    await expect(picker).toHaveCount(0);
+    await expect(page.locator("#statusTitle")).toHaveText("Current mock session");
+
+    await page.keyboard.press("Control+Shift+O");
     await expect(page.locator("#statusTitle")).toHaveText("New session");
+    await expect(page.getByRole("button", { name: "Change working directory" })).toHaveAttribute("title", /\((Ctrl\+D|⌘D)\)$/);
+    await page.keyboard.press("Control+D");
+    await expect(picker).toBeVisible();
     // A key opened it, so typing filters at once, on touch screens too.
     await expect(page.getByRole("searchbox", { name: "Search saved folders" })).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(picker).toHaveCount(0);
-
-    // On the landing view: only the picker.
-    await page.keyboard.press("Control+Shift+D");
-    await expect(picker).toBeVisible();
     await expect(page.locator("#statusTitle")).toHaveText("New session");
-    await expect(page.getByRole("button", { name: "Change working directory" })).toHaveAttribute("title", /\((Ctrl\+Shift\+D|⌘⇧D)\)$/);
   });
 
   test("single keys open panels, the overview and a slash command, but never while typing", async ({ page }) => {

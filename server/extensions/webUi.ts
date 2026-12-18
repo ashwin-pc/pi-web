@@ -6,6 +6,7 @@ import type { createSettingsStore } from "../settings.js";
 import type { AudioCapturePolicy, ValidatedAudioCapture } from "./captureStore.js";
 import { MAX_CAPTURE_BYTES, MAX_CAPTURE_SECONDS } from "./captureStore.js";
 import { HttpError } from "../shared/httpError.js";
+import { normalizeContributionShortcuts } from "../shared/contributionShortcuts.js";
 import { ExtensionRevisionConflictError, isValidExtensionOwnerId } from "../settings.js";
 import { canonicalSchemaKey, defaultSettingsValues, validateSettingsValues } from "../extensionSettings.js";
 
@@ -512,6 +513,9 @@ function webContributionEntries(value: any) {
     if ((entry.slot === "artifact-action" || entry.slot === "artifact-preview") && !artifactFilterCanMatch(entry.source)) return [];
     const descriptor = contributionPolicies[entry.slot].descriptor(entry as never);
     if (entry.slot === "fab" && !(descriptor as { opens?: string }).opens) return [];
+    // Validated when the contribution was registered; only these slots have an action a key can run.
+    const shortcuts = entry.slot === "panel" || entry.slot === "composer-input"
+      ? normalizeContributionShortcuts((entry.source as { shortcut?: unknown }).shortcut) : [];
     return [{
       version: entry.version,
       key: entry.key,
@@ -521,6 +525,7 @@ function webContributionEntries(value: any) {
       ...(source && "label" in source ? { label: cleanHeaderActionText(source.label, 80) } : {}),
       ...(entry.slot !== "composer-suggestion" && source && "icon" in source ? { icon: cleanIcon(source.icon) } : {}),
       ...descriptor,
+      ...(shortcuts.length ? { shortcuts } : {}),
     }];
   });
 }
@@ -567,6 +572,8 @@ function normalizedPublicContribution(key: string, spec: PiWebContribution): Web
     if (!cleanContributionKey(spec.opens)) throw new TypeError("FAB contribution requires a valid panel key in opens");
     return { version: 1, key, slot: "fab", kind: "static", source: spec };
   }
+  // Reject an unusable key when it is declared, not each time the contribution is published.
+  if (spec.slot === "panel" || spec.slot === "composer-input") normalizeContributionShortcuts((spec as { shortcut?: unknown }).shortcut);
   if (spec.slot === "composer-input" && spec.kind === "capture" && typeof spec.invoke === "function") {
     return { version: 1, key, slot: "composer-input", kind: "capture", source: spec, policy: normalizeAudioCapturePolicy(spec.capture), registrationId: randomUUID() };
   }

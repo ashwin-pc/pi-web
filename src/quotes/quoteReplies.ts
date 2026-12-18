@@ -1,6 +1,6 @@
 import type { ApiClient } from "../app/api.js";
 import { iconElement, isIconName } from "../app/icons.js";
-import type { ComposerCaptureDescriptor } from "../composer/composerCapture.js";
+import { captureShortcutHint, type ComposerCaptureDescriptor } from "../composer/composerCapture.js";
 import { createQuoteReplyCapture } from "./quoteReplyCapture.js";
 import { createQuoteReplyPositioning } from "./quoteReplyPositioning.js";
 import { readQuoteSelection, type PendingSelection } from "./quoteSelection.js";
@@ -35,14 +35,14 @@ export type QuoteRepliesController = {
   replyToSelection: () => void;
   /** Whether a dictation contribution is registered for comments. */
   canDictate: () => boolean;
-  /** Open a comment on the selected text and start recording into it. */
-  dictateSelection: () => void;
+  /** Open a comment on the selected text and record into it with the capture registered under `key`. */
+  dictateSelection: (key: string) => void;
   /** The comment editor that has focus can start a recording. */
   canDictateFocusedComment: () => boolean;
-  /** Start recording into the comment editor that has focus. */
-  dictateFocusedComment: () => void;
-  /** Show the keys for Reply and Record comment in the selection toolbar's tooltips. */
-  setShortcutHints: (hints: { reply?: string; dictate?: string }) => void;
+  /** Record into the comment editor that has focus with the capture registered under `key`. */
+  dictateFocusedComment: (key: string) => void;
+  /** Show the key for Reply in the selection toolbar's tooltip. */
+  setShortcutHints: (hints: { reply?: string }) => void;
   prepareSubmission: (overallInstruction: string) => QuoteReplySubmission | undefined;
   commitSubmission: (submission: QuoteReplySubmission) => void;
   checkpoint: () => { restore: () => void };
@@ -68,7 +68,6 @@ export function createQuoteReplies(options: {
   const editorRevisions = new WeakMap<QuoteReference, number>();
   const positioning = createQuoteReplyPositioning(messagesEl, () => references);
   let pending: PendingSelection | undefined;
-  let dictateShortcutHint = "";
   let nextId = 1;
   let settleTimer = 0;
   const persistedReplies = new Map<string, Map<string, AttachedImage>>();
@@ -671,7 +670,7 @@ export function createQuoteReplies(options: {
         button.className = "quoteSelectionReply quoteSelectionDictate";
         const label = `Record comment: ${descriptor.title}`;
         button.dataset.label = label;
-        button.title = `${label}${dictateShortcutHint}`;
+        button.title = `${label}${captureShortcutHint(descriptor, "single")}`;
         button.setAttribute("aria-label", label);
         button.append(iconElement(descriptor.icon && isIconName(descriptor.icon) ? descriptor.icon : "mic"));
         button.addEventListener("click", () => {
@@ -689,21 +688,19 @@ export function createQuoteReplies(options: {
     },
     setShortcutHints(hints) {
       reply.title = `Reply to selected text${hints.reply ? ` (${hints.reply})` : ""}`;
-      dictateShortcutHint = hints.dictate ? ` (${hints.dictate})` : "";
-      for (const button of voiceActions.querySelectorAll<HTMLButtonElement>("button")) button.title = `${button.dataset.label || ""}${dictateShortcutHint}`;
     },
     canDictate: () => captureContributions.length > 0,
-    dictateSelection() {
+    dictateSelection(key) {
       const selection = readQuoteSelection(messagesEl);
-      const descriptor = captureContributions[0];
+      const descriptor = captureContributions.find((candidate) => candidate.key === key);
       if (!selection || !descriptor) return;
       const reference = createReference(selection, true);
       if (reference) void captures.get(reference)?.start(descriptor);
     },
     canDictateFocusedComment: () => Boolean(captureContributions.length && focusedDraftReference()),
-    dictateFocusedComment() {
+    dictateFocusedComment(key) {
       const reference = focusedDraftReference();
-      if (reference) captures.get(reference)?.startDefault();
+      if (reference) captures.get(reference)?.startKey(key);
     },
     hasDrafts: () => draftReferences().length > 0,
     prepareSubmission(overallInstruction) {

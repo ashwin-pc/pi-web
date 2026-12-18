@@ -1,12 +1,15 @@
 import { iconElement, isIconName } from "../app/icons.js";
 import type { PiWebPanelEvent } from "../extensions.js";
 import type { RightPanelHandle, RightPanelManager } from "../layout/rightPanel.js";
+import { readContributionShortcuts, type ContributionShortcut } from "../../server/shared/contributionShortcuts.js";
 
-type WebPanelEntry = {
+export type WebPanelEntry = {
   key: string;
   title: string;
   label: string;
   icon: string;
+  /** Keys the extension declared for opening this panel. */
+  shortcuts: ContributionShortcut[];
 };
 
 type WebPanelView = {
@@ -18,6 +21,8 @@ export type WebPanelsController = {
   setPanels(value: unknown, sessionId: string): void;
   entries(): WebPanelEntry[];
   open(key: string, initialEvent?: PiWebPanelEvent): void;
+  /** Open the panel, or close it when it is the one showing; what a panel's shortcut does. */
+  toggle(key: string): void;
   update(key: string): void;
   isOpen(): boolean;
 };
@@ -34,7 +39,7 @@ function normalizePanels(value: unknown): WebPanelEntry[] {
     const title = typeof entry.title === "string" && entry.title.trim() ? entry.title.trim() : key;
     const label = typeof entry.label === "string" && entry.label.trim() ? entry.label.trim() : title;
     const icon = typeof entry.icon === "string" && isIconName(entry.icon) ? entry.icon : "square-pen";
-    return [{ key, title, label, icon }];
+    return [{ key, title, label, icon, shortcuts: readContributionShortcuts(entry.shortcuts) }];
   });
 }
 
@@ -222,6 +227,10 @@ export function createWebPanels(options: {
     },
     entries: () => [...panels],
     open,
+    toggle: (key) => {
+      if (panelHandle.isOpen() && activeKey === key) panelHandle.close(false);
+      else open(key);
+    },
     update: (key) => {
       if (key !== activeKey || !panelHandle.isOpen()) return;
       if (formControlIsFocused()) updatePending = true;

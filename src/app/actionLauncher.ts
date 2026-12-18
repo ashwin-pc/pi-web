@@ -2,6 +2,8 @@ import type { AppElements } from "./elements.js";
 import { iconElement, isIconName, type IconName } from "./icons.js";
 
 type LauncherAction = {
+  /** Shortcut shown in the tooltip; built-in actions are looked up by label instead. */
+  hint?: string;
   label: string;
   icon: IconName;
   run: () => void;
@@ -39,6 +41,8 @@ export type ActionLauncherController = {
   setExtensionActions(value: unknown): void;
   /** Keys to show in an action's tooltip, by built-in action label. */
   setShortcutHints(hints: Record<string, string>): void;
+  /** Keys to show for extension entries, by the key of the panel each one opens. */
+  setExtensionShortcutHints(hints: Record<string, string>): void;
 };
 
 export function initActionLauncher(
@@ -70,6 +74,7 @@ export function initActionLauncher(
   ];
   let extensionActions: ExtensionLauncherAction[] = [];
   let shortcutHints: Record<string, string> = {};
+  let extensionShortcutHints: Record<string, string> = {};
   let menuHideTimer: number | undefined;
 
   function setOpen(open: boolean) {
@@ -96,6 +101,7 @@ export function initActionLauncher(
     const actions: LauncherAction[] = [
       ...builtInActions,
       ...extensionActions.map((action) => ({
+        hint: extensionShortcutHints[action.opens],
         label: action.label,
         icon: action.icon,
         run: () => options.onExtensionAction?.(action.opens),
@@ -106,7 +112,8 @@ export function initActionLauncher(
       button.className = "actionLauncherItem";
       button.type = "button";
       button.setAttribute("role", "menuitem");
-      button.title = shortcutHints[action.label] ? `${action.label} (${shortcutHints[action.label]})` : action.label;
+      const hint = "hint" in action ? action.hint : shortcutHints[action.label];
+      button.title = hint ? `${action.label} (${hint})` : action.label;
       button.append(iconElement(action.icon));
       const label = document.createElement("span");
       label.textContent = action.label;
@@ -240,6 +247,11 @@ export function initActionLauncher(
     },
     setShortcutHints(hints) {
       shortcutHints = hints;
+      renderActions();
+    },
+    setExtensionShortcutHints(hints) {
+      if (JSON.stringify(hints) === JSON.stringify(extensionShortcutHints)) return;
+      extensionShortcutHints = hints;
       renderActions();
     },
   };

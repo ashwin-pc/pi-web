@@ -25,8 +25,8 @@ export type ComposerController = {
   setCaptureContributions: (contributions: ComposerCaptureDescriptor[]) => void;
   /** Whether a dictation contribution is registered for the composer. */
   canDictate: () => boolean;
-  /** Start recording into the composer with the first registered capture. */
-  startDictation: () => void;
+  /** Start recording into the composer with the capture registered under `key`. */
+  startDictation: (key: string) => void;
   /** Whether the Send button would accept a submission right now. */
   canSubmit: () => boolean;
   syncCompactState: () => void;
@@ -904,10 +904,10 @@ export function createComposer(options: {
     addContextAttachment,
     setCaptureContributions: (contributions) => composerCapture.setContributions(contributions, ownedSessionId),
     canDictate: () => composerCapture.hasContributions(),
-    startDictation: () => {
+    startDictation: (key) => {
       // The capture controls live in the footer, which a compact composer hides.
       applyCompactInactive(false);
-      composerCapture.startDefault();
+      composerCapture.startKey(key);
     },
     canSubmit: () => { updatePrimaryAction(); return !elements.primaryButton.disabled; },
     syncCompactState: updateCompactInactive,

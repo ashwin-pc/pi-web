@@ -18,6 +18,8 @@ const contribution = {
   label: "Dictation",
   icon: "mic",
   capture: { media: "audio", maxSeconds: 10, maxBytes: 25_000_000, mimeTypes: ["audio/webm"], registrationId: "00000000-0000-4000-8000-000000000001" },
+  // The keys are the extension's: declared on its contribution, not known to core.
+  shortcuts: [{ key: "," }, { key: ",", mod: true }],
 };
 
 async function installAudioCaptureHarness(page: Page) {
@@ -82,7 +84,7 @@ async function installAudioCaptureHarness(page: Page) {
   });
 }
 
-async function prepare(page: Page) {
+async function prepare(page: Page, contributions: unknown[] = [contribution]) {
   await page.request.post("/api/mock/reset");
   await page.routeWebSocket("**/ws**", () => {
     // Keep each test on its routed REST snapshot; replayed global mock events can
@@ -91,7 +93,7 @@ async function prepare(page: Page) {
   await page.route("**/api/state**", async (route) => {
     const response = await route.fetch();
     const state = await response.json();
-    state.webContributions = [contribution];
+    state.webContributions = contributions;
     await route.fulfill({ response, json: state });
   });
   await installAudioCaptureHarness(page);
@@ -998,5 +1000,54 @@ test.describe("dictation keyboard shortcuts", () => {
     await page.keyboard.press("Control+,");
     await expect(note.locator("textarea")).toHaveValue(" spoken");
     await expect(prompt).toHaveValue("typed, spoken");
+  });
+
+  test("shortcut help lists the keys the capture declared, under the capture's own name", async ({ page }) => {
+    await page.locator("#prompt").focus();
+    await page.keyboard.press("Control+/");
+    const help = page.locator(".shortcutHelp");
+    const row = (text: string) => help.locator(".shortcutHelpRow").filter({ hasText: text });
+    await expect(row(`${contribution.label} (again to finish)`).locator("kbd").first()).toHaveText(",");
+    await expect(row(`${contribution.label} on selection`).locator(".shortcutKeys")).toHaveCount(2);
+    // Only the chord can be pressed from inside a comment editor.
+    await expect(row(`${contribution.label} into open comment`).locator(".shortcutKeys")).toHaveCount(1);
+    await expect(row("Cancel recording")).toHaveCount(1);
+  });
+
+  test("a capture that declares no key has none, and a key that pi-web uses is not taken over", async ({ page }) => {
+    const { shortcuts: _declared, ...keyless } = contribution;
+    await prepare(page, [
+      keyless,
+      // "." is pi-web's own (focus the composer); only the free key is honoured.
+      // A long name is shortened so the words that tell the actions apart stay readable.
+      { ...contribution, key: "test.second", title: "Second recorder", label: "Second recorder with a very long descriptive name", capture: { ...contribution.capture, registrationId: "00000000-0000-4000-8000-000000000002" }, shortcuts: [{ key: "." }, { key: ";" }] },
+    ]);
+    const prompt = page.locator("#prompt");
+    const first = page.getByRole("button", { name: contribution.title, exact: true });
+    const second = page.getByRole("button", { name: "Second recorder", exact: true });
+    await expect(first).toHaveAttribute("title", contribution.title);
+    await expect(second).toHaveAttribute("title", "Second recorder (;)");
+
+    await prompt.blur();
+    await page.keyboard.press(",");
+    await expect(page.locator(".composerCaptureStatus")).toHaveCount(0);
+    await page.keyboard.press(".");
+    await expect(prompt).toBeFocused();
+    await expect(page.locator(".composerCaptureStatus")).toHaveCount(0);
+
+    await prompt.blur();
+    await page.keyboard.press(";");
+    await expect(page.locator("#promptForm .composerCaptureButton.recording")).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".composerCaptureStatus")).toHaveCount(0);
+
+    await page.keyboard.press("Control+/");
+    await expect(page.locator(".shortcutHelp .shortcutHelpRow").filter({ hasText: "(again to finish)" })).toHaveText(/^Second recorder with a… \(again to finish\)/);
+    await page.keyboard.press("Control+/");
+
+    // A capture without a key is still offered by the action search.
+    await page.keyboard.press("Control+K");
+    await page.locator(".commandPaletteInput").fill("again to finish");
+    await expect(page.locator(".commandPalette").getByRole("option", { name: /\(again to finish\)/ })).toHaveCount(2);
   });
 });

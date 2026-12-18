@@ -1,6 +1,8 @@
 import type { ApiClient } from "../app/api.js";
 import { blurActiveEditableOnMobile } from "../app/focus.js";
 import { iconElement, isIconName } from "../app/icons.js";
+import { shortcutLabel } from "../app/shortcuts.js";
+import type { ContributionShortcut } from "../../server/shared/contributionShortcuts.js";
 import { createComposerCaptureRenderer } from "./composerCaptureRenderer.js";
 
 export type ComposerCaptureDescriptor = {
@@ -12,7 +14,19 @@ export type ComposerCaptureDescriptor = {
   label?: string;
   icon?: string;
   capture: { media: "audio"; maxSeconds: number; maxBytes: number; mimeTypes?: string[]; registrationId: string };
+  /** Keys the extension declared for this capture that are in effect. */
+  shortcuts?: ContributionShortcut[];
 };
+
+/**
+ * The key to show on a capture control. An editor's own button prefers the
+ * chord, because a single key only types while the editor has focus.
+ */
+export function captureShortcutHint(descriptor: Pick<ComposerCaptureDescriptor, "shortcuts">, prefer: "chord" | "single") {
+  const shortcuts = descriptor.shortcuts || [];
+  const shortcut = shortcuts.find((candidate) => Boolean(candidate.mod) === (prefer === "chord")) || shortcuts[0];
+  return shortcut ? ` (${shortcutLabel(shortcut)})` : "";
+}
 
 export type EditorSnapshot = { sessionId: string; revision: number; selectionStart: number; selectionEnd: number };
 
@@ -51,13 +65,6 @@ type CaptureOperation = {
 // Compare operation identities when releasing so late completions cannot evict
 // a newer capture (including a newer operation on the same controller).
 let activeCapture: { operation: CaptureOperation; cancel: () => void; stop: () => void } | undefined;
-
-let captureShortcutHint = "";
-
-/** Show the dictation shortcut in the tooltip of every capture button. */
-export function setCaptureShortcutHint(label: string) {
-  captureShortcutHint = label ? ` (${label})` : "";
-}
 
 /** The one capture in progress across the composer and every comment editor. */
 export function activeCapturePhase(): CaptureOperation["phase"] | undefined {
@@ -323,7 +330,7 @@ export function createComposerCapture(options: {
       button.classList.toggle("recording", recording);
       button.disabled = Boolean(operation && !recording);
       const label = recording ? `Stop ${descriptor.label || descriptor.title}` : descriptor.title;
-      button.title = `${label}${captureShortcutHint}`;
+      button.title = `${label}${captureShortcutHint(descriptor, "chord")}`;
       button.setAttribute("aria-label", label);
       button.setAttribute("aria-pressed", String(recording));
       const icon = descriptor.icon && isIconName(descriptor.icon) ? descriptor.icon : "mic";
@@ -373,16 +380,19 @@ export function createComposerCapture(options: {
 
   return {
     setContributions(next: ComposerCaptureDescriptor[], sessionId: string) {
-      const identity = JSON.stringify(next.map(({ key, capture }) => [key, capture]));
-      const previous = JSON.stringify(descriptors.map(({ key, capture }) => [key, capture]));
+      const identity = JSON.stringify(next.map(({ key, capture, shortcuts }) => [key, capture, shortcuts]));
+      const previous = JSON.stringify(descriptors.map(({ key, capture, shortcuts }) => [key, capture, shortcuts]));
       if (identity === previous && (!operation || operation.snapshot.sessionId === sessionId)) return;
       cancel();
       descriptors = next;
       render();
     },
     start,
-    /** Start the first registered capture, as the keyboard shortcut does. */
-    startDefault: () => { if (descriptors[0] && !operation) void start(descriptors[0]); },
+    /** Start the capture registered under `key`, as its keyboard shortcut does. */
+    startKey: (key: string) => {
+      const descriptor = descriptors.find((candidate) => candidate.key === key);
+      if (descriptor && !operation) void start(descriptor);
+    },
     hasContributions: () => descriptors.length > 0,
     cancel,
     isActive: () => Boolean(operation),

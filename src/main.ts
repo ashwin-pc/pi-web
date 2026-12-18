@@ -21,7 +21,7 @@ import {
   type Shortcut, type ShortcutEnvironment, type ShortcutReference,
 } from "./app/shortcuts.js";
 import { createRightPanelManager } from "./layout/rightPanel.js";
-import { sessionDrawerAutoCloseQuery } from "./layout/responsive.js";
+import { panelOverlayModeQuery, sessionDrawerAutoCloseQuery } from "./layout/responsive.js";
 import {
   absoluteSessionCitationHref,
   createAppState,
@@ -56,7 +56,8 @@ import {
 } from "./app/sessionState.js";
 import { createComposerSuggestions } from "./composer/suggestions.js";
 import { createComposer, type ComposerController } from "./composer/composer.js";
-import { activeCapturePhase, cancelActiveCapture, finishActiveCapture, setCaptureShortcutHint, type ComposerCaptureDescriptor } from "./composer/composerCapture.js";
+import { activeCapturePhase, cancelActiveCapture, finishActiveCapture, type ComposerCaptureDescriptor } from "./composer/composerCapture.js";
+import { contributionShortcutId, readContributionShortcuts, type ContributionShortcut } from "../server/shared/contributionShortcuts.js";
 import { initActionLauncher, type ActionLauncherController } from "./app/actionLauncher.js";
 import { createContextMeter, type ContextMeterController } from "./composer/contextMeter.js";
 import { createActiveWorkerDock, type ActiveWorkerDockController } from "./composer/activeWorkerDock.js";
@@ -119,6 +120,40 @@ const rightPanels = createRightPanelManager();
 const api = createApiClient(state);
 configureArtifactPreviewActions({ headers: api.headers, getSessionId: panelSessionReference });
 configureArtifactPreviews({ headers: api.headers, getSessionId: panelSessionReference });
+
+/**
+ * Shortcuts that extensions declared for their own contributions, for the
+ * active session. Core's keys win: `coreShortcutIds` is filled once core's
+ * shortcuts are defined, and a declared key that is already taken is dropped.
+ */
+const coreShortcutIds = new Set<string>();
+let contributedCaptures: ComposerCaptureDescriptor[] = [];
+let contributedPanels: Array<{ key: string; shortcuts?: unknown }> = [];
+let captureDescriptors: ComposerCaptureDescriptor[] = [];
+let panelShortcuts = new Map<string, ContributionShortcut[]>();
+let extensionShortcutCache: Shortcut[] | undefined;
+function claimContributionShortcuts(declared: unknown, taken: Set<string>, owner: string) {
+  return readContributionShortcuts(declared).filter((shortcut) => {
+    const id = contributionShortcutId(shortcut);
+    if (taken.has(id)) {
+      console.warn(`pi-web: shortcut ${id} declared by ${owner} is already in use and was ignored.`);
+      return false;
+    }
+    taken.add(id);
+    return true;
+  });
+}
+/** One pass over captures, then panels, decides which declared keys are in effect. */
+function resolveExtensionShortcuts() {
+  const taken = new Set(coreShortcutIds);
+  captureDescriptors = contributedCaptures.map((entry) => ({ ...entry, shortcuts: claimContributionShortcuts(entry.shortcuts, taken, entry.key) }));
+  panelShortcuts = new Map(contributedPanels.map((entry) => [entry.key.trim(), claimContributionShortcuts(entry.shortcuts, taken, entry.key)]));
+  extensionShortcutCache = undefined;
+  composer?.setCaptureContributions(captureDescriptors);
+  quoteReplies?.setCaptureContributions(captureDescriptors);
+  actionLauncher?.setExtensionShortcutHints(Object.fromEntries([...panelShortcuts]
+    .flatMap(([key, shortcuts]) => shortcuts[0] ? [[key, shortcutLabel(shortcuts[0])]] : [])));
+}
 
 let messages: MessageList;
 let composer: ComposerController;
@@ -481,13 +516,13 @@ function renderActiveSessionMetadata() {
   setArtifactPreviews(inSlot("artifact-preview"));
   gitPanel?.setExtensionTabs(inSlot("git-tab"));
   webPanels?.setPanels(inSlot("panel"), state.currentSessionId);
-  actionLauncher?.setExtensionActions(inSlot("fab"));
-  systemInfo?.setExtensionContributions(inSlot("system-info"), state.currentSessionId);
-  const captureContributions = inSlot("composer-input").filter((entry): entry is ComposerCaptureDescriptor =>
+  contributedCaptures = inSlot("composer-input").filter((entry): entry is ComposerCaptureDescriptor =>
     entry.kind === "capture" && entry.capture?.media === "audio" && typeof entry.capture.registrationId === "string" && typeof entry.key === "string",
   );
-  composer?.setCaptureContributions(captureContributions);
-  quoteReplies.setCaptureContributions(captureContributions);
+  contributedPanels = inSlot("panel").filter((entry) => typeof entry.key === "string") as Array<{ key: string; shortcuts?: unknown }>;
+  actionLauncher?.setExtensionActions(inSlot("fab"));
+  systemInfo?.setExtensionContributions(inSlot("system-info"), state.currentSessionId);
+  resolveExtensionShortcuts();
   statusBar?.setStatusTitle(view?.name?.trim() || view?.title?.trim() || "New session");
   elements.statusPathEl.textContent = state.currentCwd;
   elements.conversationTreeButton.hidden = view?.capabilities?.tree === false;
@@ -994,26 +1029,15 @@ function startSlashCommand() {
 /** Where the drawer or a panel covers the conversation, clear it so the composer is in view. */
 function revealComposer() {
   if (!elements.sessionDrawer.hidden && window.matchMedia(sessionDrawerAutoCloseQuery).matches) sessions.setSessionDrawerOpen(false);
-  for (let remaining = 2; remaining > 0 && rightPanels.isOverlay() && rightPanels.activeId(); remaining -= 1) rightPanels.closeActive();
+  const panelsCoverConversation = () => window.matchMedia(panelOverlayModeQuery).matches;
+  for (let remaining = 2; remaining > 0 && panelsCoverConversation() && rightPanels.activeId(); remaining -= 1) rightPanels.closeActive();
 }
 const singleKeys = createSingleKeyPreference();
 let shortcutHelp: ShortcutHelpController;
 let commandPalette: CommandPaletteController;
 const groups = { composer: "Composer", comments: "Comments", sessions: "Sessions", panels: "Panels", app: "App" };
-const dictationKeys: Array<Pick<Shortcut, "key" | "mod" | "allowInEditable">> = [
-  { key: "," },
-  { key: ",", mod: true, allowInEditable: true },
-];
 const paletteKey = { key: "k", mod: true } as const;
 const keyboardShortcuts: Shortcut[] = [
-  // Dictation in progress owns its keys before anything below can start another.
-  ...dictationKeys.map((binding, index): Shortcut => ({
-    id: `capture.finish.${index}`,
-    ...binding,
-    when: () => activeCapturePhase() === "recording",
-    run: () => finishActiveCapture(),
-  })),
-
   // Composer
   {
     id: "composer.focus",
@@ -1041,22 +1065,16 @@ const keyboardShortcuts: Shortcut[] = [
     when: ({ event }) => inConversation() && focusAllowsComposerAction(event) && composer.canSubmit(),
     run: () => elements.formEl.requestSubmit(),
   },
-  ...dictationKeys.map((binding, index): Shortcut => ({
-    id: `composer.dictate.${index}`,
-    ...binding,
-    description: "Dictate (again to finish)",
-    group: groups.composer,
-    when: ({ event }) => canDictateIntoComposer(event),
-    run: () => { revealComposer(); composer.startDictation(); },
-  })),
   {
     id: "capture.cancel",
     key: "Escape",
-    description: "Cancel dictation",
+    description: "Cancel recording",
     group: groups.composer,
     scopes: ["composer", "global"],
     allowInEditable: true,
     palette: false,
+    // Recording is an extension's feature; without one there is nothing to cancel.
+    listed: () => captureDescriptors.length > 0,
     when: () => Boolean(activeCapturePhase()),
     run: () => cancelActiveCapture(),
   },
@@ -1154,24 +1172,6 @@ const keyboardShortcuts: Shortcut[] = [
     when: () => quoteReplies.hasReplyableSelection(),
     run: () => quoteReplies.replyToSelection(),
   },
-  ...dictationKeys.map((binding, index): Shortcut => ({
-    id: `quote.dictate.${index}`,
-    ...binding,
-    description: "Dictate on selection",
-    group: groups.comments,
-    when: canDictateSelection,
-    run: () => quoteReplies.dictateSelection(),
-  })),
-  {
-    id: "quote.dictateFocused",
-    key: ",",
-    description: "Dictate into open comment",
-    group: groups.comments,
-    mod: true,
-    allowInEditable: true,
-    when: () => !canDictateSelection() && canDictateFocusedComment(),
-    run: () => quoteReplies.dictateFocusedComment(),
-  },
 
   // Sessions
   {
@@ -1187,11 +1187,11 @@ const keyboardShortcuts: Shortcut[] = [
   {
     id: "sessions.changeFolder",
     key: "d",
-    description: "New session in folder",
+    description: "Change folder of a new session",
     group: groups.sessions,
     mod: true,
-    shift: true,
     allowInEditable: true,
+    when: () => !elements.emptyCwdChooserEl.hidden,
     run: (event) => sessions.changeNewSessionFolder(Boolean(event)),
   },
   {
@@ -1403,13 +1403,79 @@ const shortcutEnvironment: ShortcutEnvironment = {
     && elements.modelSettingsPopover.hidden && elements.contextMeterPopoverEl.hidden,
   onError: showSystemError,
 };
+for (const shortcut of keyboardShortcuts) if (shortcut.key) coreShortcutIds.add(contributionShortcutId(shortcut));
 const shortcutById = (id: string) => keyboardShortcuts.find((shortcut) => shortcut.id === id);
+
+/**
+ * Shortcuts for the active session's extension contributions. The extension
+ * chooses the keys; what a key does is fixed by the kind of contribution.
+ * A contribution with no declared key is still listed in the action search.
+ */
+function extensionShortcuts(): Shortcut[] {
+  if (extensionShortcutCache) return extensionShortcutCache;
+  // A single key cannot act while a field has focus; a chord can.
+  const binding = (shortcut?: ContributionShortcut) => shortcut ? { ...shortcut, allowInEditable: Boolean(shortcut.mod) } : {};
+  const orKeyless = (shortcuts: ContributionShortcut[]) => shortcuts.length ? shortcuts : [undefined];
+  const finish: Shortcut[] = [];
+  const actions: Shortcut[] = [];
+  for (const capture of captureDescriptors) {
+    const shortcuts = capture.shortcuts || [];
+    // The words after the name tell the three actions apart, so a long name gives way to them.
+    const fullName = (capture.label || capture.title).trim();
+    const name = fullName.length > 24 ? `${fullName.slice(0, 23).trimEnd()}…` : fullName;
+    // A recording in progress owns these keys before they can start another.
+    shortcuts.forEach((shortcut, index) => finish.push({
+      id: `capture.finish:${capture.key}:${index}`,
+      ...binding(shortcut),
+      when: () => activeCapturePhase() === "recording",
+      run: () => finishActiveCapture(),
+    }));
+    orKeyless(shortcuts).forEach((shortcut, index) => actions.push({
+      id: `capture.composer:${capture.key}:${index}`,
+      ...binding(shortcut),
+      description: `${name} (again to finish)`,
+      group: groups.composer,
+      when: ({ event }) => canDictateIntoComposer(event),
+      run: () => { revealComposer(); composer.startDictation(capture.key); },
+    }, {
+      id: `capture.selection:${capture.key}:${index}`,
+      ...binding(shortcut),
+      description: `${name} on selection`,
+      group: groups.comments,
+      when: canDictateSelection,
+      run: () => quoteReplies.dictateSelection(capture.key),
+    }));
+    // Only a chord can be pressed from inside the comment editor.
+    orKeyless(shortcuts.filter((shortcut) => shortcut.mod)).forEach((shortcut, index) => actions.push({
+      id: `capture.comment:${capture.key}:${index}`,
+      ...binding(shortcut),
+      description: `${name} into open comment`,
+      group: groups.comments,
+      when: () => !canDictateSelection() && canDictateFocusedComment(),
+      run: () => quoteReplies.dictateFocusedComment(capture.key),
+    }));
+  }
+  for (const panel of webPanels.entries()) {
+    orKeyless(panelShortcuts.get(panel.key) || []).forEach((shortcut, index) => actions.push({
+      id: `panel:${panel.key}:${index}`,
+      ...binding(shortcut),
+      description: panel.label,
+      group: groups.panels,
+      when: () => inConversation(),
+      run: () => webPanels.toggle(panel.key),
+    }));
+  }
+  extensionShortcutCache = [...finish, ...actions];
+  return extensionShortcutCache;
+}
+/** Core's shortcuts first, so a core key can never be taken over. */
+const allShortcuts = () => [...keyboardShortcuts, ...extensionShortcuts()];
 
 /** One palette entry per described action, listing every key that runs it. */
 function paletteActions(): PaletteItem[] {
   const items = new Map<string, PaletteItem & { candidates: Shortcut[] }>();
-  for (const shortcut of keyboardShortcuts) {
-    if (!shortcut.description || shortcut.palette === false) continue;
+  for (const shortcut of allShortcuts()) {
+    if (!shortcut.description || shortcut.palette === false || shortcut.listed?.() === false) continue;
     const group = shortcut.group || defaultShortcutGroup;
     const id = `${group}\n${shortcut.description}`;
     const available = Boolean(shortcutAvailability(shortcut, shortcutEnvironment));
@@ -1426,11 +1492,7 @@ function paletteActions(): PaletteItem[] {
     // Try shortcuts that are available now first; state may still change before the run.
     if (available) { item.candidates.unshift(shortcut); item.disabled = false; } else item.candidates.push(shortcut);
   }
-  const panels: PaletteItem[] = webPanels.entries().map((panel) => ({
-    id: `panel:${panel.key}`, title: panel.label, group: groups.panels, disabled: !inConversation(),
-    run: () => webPanels.open(panel.key),
-  }));
-  return [...items.values(), ...panels];
+  return [...items.values()];
 }
 function paletteSessions(): PaletteItem[] {
   return sessions.sessionChoices().filter((session) => !session.current).map((session) => ({
@@ -1448,13 +1510,15 @@ commandPalette = createCommandPalette({
   refreshSearchItems: () => sessions.refreshSessions(),
   touchHint: "Tip: press and hold the launcher to open this search.",
 });
-shortcutHelp = createShortcutHelp(keyboardShortcuts, {
+shortcutHelp = createShortcutHelp(allShortcuts, {
   references: shortcutReferences,
   singleKeys,
   openPalette: () => commandPalette.open(),
   paletteShortcut: paletteKey,
 });
-initKeyboardShortcuts(keyboardShortcuts, shortcutEnvironment);
+initKeyboardShortcuts(allShortcuts, shortcutEnvironment);
+// Contributions restored before core's keys were known are resolved again.
+resolveExtensionShortcuts();
 
 // Discovery: the keys appear where the action already lives.
 attachShortcutHint(elements.sessionButton, shortcutById("sessions.toggleDrawer"));
@@ -1477,8 +1541,7 @@ actionLauncher.setShortcutHints({
   "New session": shortcutLabel(shortcutById("sessions.new")!),
   "Search actions": shortcutLabel(paletteKey),
 });
-quoteReplies.setShortcutHints({ reply: shortcutLabel(shortcutById("quote.reply")!), dictate: shortcutLabel(dictationKeys[0]) });
-setCaptureShortcutHint(shortcutLabel(dictationKeys[1]));
+quoteReplies.setShortcutHints({ reply: shortcutLabel(shortcutById("quote.reply")!) });
 {
   const shortcutsButton = document.createElement("button");
   shortcutsButton.type = "button";

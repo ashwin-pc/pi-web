@@ -73,7 +73,7 @@ function isSingleKeyRow(row: ShortcutHelpRow) {
   return row.bindings.every((binding) => binding.keys.length === 1 && binding.keys[0].length === 1);
 }
 
-export function createShortcutHelp(shortcuts: Shortcut[], options: {
+export function createShortcutHelp(source: Shortcut[] | (() => Shortcut[]), options: {
   references?: ShortcutReference[];
   singleKeys?: SingleKeyPreference;
   /** Opens the command palette; shown as a footer action. */
@@ -113,47 +113,52 @@ export function createShortcutHelp(shortcuts: Shortcut[], options: {
   empty.textContent = "No shortcut matches.";
   empty.hidden = true;
 
-  const rows = shortcutHelpRows(shortcuts, options.references);
   const groups = new Map<string, { section: HTMLElement; rows: Array<{ row: ShortcutHelpRow; element: HTMLElement }> }>();
-  for (const row of rows) {
-    let group = groups.get(row.group);
-    if (!group) {
-      const section = document.createElement("section");
-      section.className = "shortcutHelpGroup";
-      const heading = document.createElement("h3");
-      heading.textContent = row.group;
-      section.append(heading);
-      columns.append(section);
-      group = { section, rows: [] };
-      groups.set(row.group, group);
+  /** Rebuilt each time help opens: extensions add and remove shortcuts with their contributions. */
+  function renderRows() {
+    groups.clear();
+    columns.replaceChildren();
+    const rows = shortcutHelpRows(typeof source === "function" ? source() : source, options.references);
+    for (const row of rows) {
+      let group = groups.get(row.group);
+      if (!group) {
+        const section = document.createElement("section");
+        section.className = "shortcutHelpGroup";
+        const heading = document.createElement("h3");
+        heading.textContent = row.group;
+        section.append(heading);
+        columns.append(section);
+        group = { section, rows: [] };
+        groups.set(row.group, group);
+      }
+      const element = document.createElement("div");
+      element.className = "shortcutHelpRow";
+      element.classList.toggle("singleKey", isSingleKeyRow(row));
+      const label = document.createElement("span");
+      label.className = "shortcutHelpLabel";
+      label.textContent = row.description;
+      const keys = document.createElement("span");
+      keys.className = "shortcutHelpKeys";
+      keys.setAttribute("aria-label", row.bindings.map((binding) => `${binding.keys.join(" plus ")}${binding.note ? ` ${binding.note}` : ""}`).join(", or "));
+      row.bindings.forEach((binding, index) => {
+        if (index) {
+          const or = document.createElement("span");
+          or.className = "shortcutHelpOr";
+          or.textContent = "or";
+          keys.append(or);
+        }
+        keys.append(keycaps(binding.keys));
+        if (binding.note) {
+          const note = document.createElement("span");
+          note.className = "shortcutHelpNote";
+          note.textContent = binding.note;
+          keys.append(note);
+        }
+      });
+      element.append(label, keys);
+      group.section.append(element);
+      group.rows.push({ row, element });
     }
-    const element = document.createElement("div");
-    element.className = "shortcutHelpRow";
-    element.classList.toggle("singleKey", isSingleKeyRow(row));
-    const label = document.createElement("span");
-    label.className = "shortcutHelpLabel";
-    label.textContent = row.description;
-    const keys = document.createElement("span");
-    keys.className = "shortcutHelpKeys";
-    keys.setAttribute("aria-label", row.bindings.map((binding) => `${binding.keys.join(" plus ")}${binding.note ? ` ${binding.note}` : ""}`).join(", or "));
-    row.bindings.forEach((binding, index) => {
-      if (index) {
-        const or = document.createElement("span");
-        or.className = "shortcutHelpOr";
-        or.textContent = "or";
-        keys.append(or);
-      }
-      keys.append(keycaps(binding.keys));
-      if (binding.note) {
-        const note = document.createElement("span");
-        note.className = "shortcutHelpNote";
-        note.textContent = binding.note;
-        keys.append(note);
-      }
-    });
-    element.append(label, keys);
-    group.section.append(element);
-    group.rows.push({ row, element });
   }
 
   const footer = document.createElement("footer");
@@ -227,6 +232,7 @@ export function createShortcutHelp(shortcuts: Shortcut[], options: {
   const open = (typing = false) => {
     restoreFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     filter.value = "";
+    renderRows();
     applyFilter();
     dialog.showModal();
     list.scrollTop = 0;

@@ -45,11 +45,10 @@ export type SessionsController = {
   /** Open the session overview for the focused lane; a no-op when it is already showing. */
   openOverview: () => void;
   /**
-   * Choose the working directory for a new session. Opens the folder picker on
-   * the landing view, starting a new session first when one is not showing.
+   * Open the folder picker for the new session on screen; does nothing elsewhere.
    * `typing` says a hardware keyboard asked, so the picker's search takes focus.
    */
-  changeNewSessionFolder: (typing?: boolean) => Promise<void>;
+  changeNewSessionFolder: (typing?: boolean) => void;
   /** Known sessions, most recently modified first, for the quick switcher. */
   sessionChoices: () => Array<{ id: string; title: string; cwd: string; current: boolean; running: boolean }>;
   updateSessionRuntime: (sessionId: string, runtime: SessionInfo["runtime"]) => void;
@@ -1664,9 +1663,7 @@ export function createSessions(options: {
     await openSessionTab(target.sessionId, cached?.cwd || target.cwd || state.currentCwd || "");
   }
 
-  async function changeNewSessionFolder(typing = false) {
-    if (elements.emptyCwdChooserEl.hidden) await startNewSession();
-    // Another navigation may have won while the new session was being prepared.
+  function changeNewSessionFolder(typing = false) {
     if (elements.emptyCwdChooserEl.hidden) return;
     openFolderPicker(state.currentCwd, typing);
   }

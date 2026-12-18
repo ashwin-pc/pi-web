@@ -32,6 +32,12 @@ export type Shortcut = {
   repeat?: boolean;
   /** Set false to keep a described shortcut out of the command palette. */
   palette?: boolean;
+  /**
+   * Return false to leave the action out of shortcut help and the command
+   * palette, for a feature that is not installed (as opposed to one that
+   * merely cannot run right now).
+   */
+  listed?: () => boolean;
   when?: (context: ShortcutContext) => boolean;
   run: (event: KeyboardEvent | undefined, context: ShortcutContext) => void | Promise<void>;
 };
@@ -101,9 +107,14 @@ export function shortcutAvailability(shortcut: Shortcut, environment: ShortcutEn
   return context;
 }
 
-export function initKeyboardShortcuts(shortcuts: Shortcut[], environment: ShortcutEnvironment = {}) {
+/**
+ * `shortcuts` may be a function, read on every key press, so that keys declared
+ * by extensions can come and go with their contributions.
+ */
+export function initKeyboardShortcuts(source: Shortcut[] | (() => Shortcut[]), environment: ShortcutEnvironment = {}) {
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    const shortcuts = typeof source === "function" ? source() : source;
 
     const inEditable = isEditableTarget(event.target);
     const overlayOpen = Boolean(environment.isOverlayOpen?.());
@@ -191,7 +202,7 @@ export function shortcutHelpRows(shortcuts: Shortcut[], references: ShortcutRefe
     if (!row.bindings.some((binding) => binding.keys.join(" ") === keys.join(" "))) row.bindings.push({ keys, ...(note ? { note } : {}) });
   };
   for (const shortcut of shortcuts) {
-    if (!shortcut.description || !shortcut.key) continue;
+    if (!shortcut.description || !shortcut.key || shortcut.listed?.() === false) continue;
     add(shortcut.description, shortcut.group || defaultShortcutGroup, shortcutKeys(shortcut, mac), shortcut.note);
   }
   for (const reference of references) add(reference.description, reference.group, reference.keys, reference.note);

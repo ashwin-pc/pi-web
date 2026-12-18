@@ -146,10 +146,13 @@ Right-click a session—or long-press it on touch devices—to open the Inspecto
 
 Most daily actions have a key, and every key is easy to find:
 
-- **`Ctrl/Cmd+K` searches every action and session.** Type a few letters and press Enter to run an action or jump to a session by name. Each action shows its shortcut, so the palette teaches the keys as you use it.
-- **`?` (or `Ctrl/Cmd+/`) lists every shortcut**, grouped and filterable. Tooltips on buttons show the same keys, and the new-session view shows the ones that matter before the first prompt. On touch screens the same search is in the launcher menu, or press and hold the launcher.
-- **Chords work while you type**: send from anywhere with `Ctrl/Cmd+Enter`, stop a response with `Ctrl/Cmd+.`, dictate with `Ctrl/Cmd+,`, start a session in another folder with `Ctrl/Cmd+Shift+D`, attach files with `Ctrl/Cmd+U`, choose a model with `Ctrl/Cmd+Shift+M`, and cycle the reasoning level with `Ctrl/Cmd+Shift+L`.
-- **Single keys work while you read**: `.` comments on selected text or focuses the composer, `,` dictates a comment on selected text or into the composer, `/` starts a slash command, and `G`, `F`, `T`, `I` and `O` open Git, Files, the conversation tree, session details and the session overview. Single keys never act while a text field has focus, and can be turned off in shortcut help.
+- **`Ctrl/Cmd+K` searches every action and session.** Type a few letters and press Enter to run an action or jump to a session by name. Each action shows its shortcut, so the search teaches the keys as you use it. On touch screens the same search is in the launcher menu, or press and hold the launcher.
+- **`?` (or `Ctrl/Cmd+/`) lists every shortcut**, grouped and filterable. Button tooltips show the same keys.
+- **Chords work while you type**: send from anywhere with `Ctrl/Cmd+Enter`, stop a response with `Ctrl/Cmd+.`, change the folder of a new session with `Ctrl/Cmd+D`, attach files with `Ctrl/Cmd+U`, choose a model with `Ctrl/Cmd+Shift+M`.
+- **Single keys work while you read**: `.` comments on selected text or focuses the composer, `/` starts a slash command, and `G`, `F`, `T`, `I` and `O` open Git, Files, the conversation tree, session details and the session overview. Single keys never act while a text field has focus, and can be turned off in shortcut help.
+- **Extensions bring their own keys.** A panel or a dictation extension declares its shortcut on its contribution; pi-web lists it in shortcut help and the search without any change to core.
+
+The full list and the extension contract are in [docs/keyboard-shortcuts.md](docs/keyboard-shortcuts.md).
 
 ### Cross-session references
 
