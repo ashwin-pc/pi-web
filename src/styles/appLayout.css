@@ -140,64 +140,46 @@
     border-bottom: 0;
   }
 
+  /* The grab zone is the panel's 1px border plus 5px on its right, which stops
+     short of the first character or control there. It never reaches left of
+     the line: that is where a scrollbar, or a control at the end of a row,
+     ends. See layout/resizeHandle.ts. */
   .appPanelResizeHandle {
-    --app-panel-resize-width: 18px;
-    position: absolute;
+    --resize-zone-before: 0px;
+    --resize-zone-after: 5px;
+    --resize-line-x: var(--resize-zone-before);
+    position: fixed;
     top: 0;
-    bottom: 0;
-    z-index: 5;
+    z-index: 32;
     display: block;
-    width: var(--app-panel-resize-width);
-    touch-action: none;
+    width: calc(var(--resize-zone-before) + 1px + var(--resize-zone-after));
+    height: var(--app-height);
+    transition: var(--resize-spot-transition), left .16s ease, right .16s ease;
   }
 
-  .appSidePanel--left > .appPanelResizeHandle {
-    right: calc(-1 * var(--app-panel-resize-width));
-    cursor: col-resize;
+  .appPanelResizeHandle[hidden] {
+    display: none;
   }
 
-  .appSidePanel--right > .appPanelResizeHandle {
-    left: calc(-1 * var(--app-panel-resize-width));
-    cursor: col-resize;
+  /* Mirror the panel widths below, so the line in the zone is the panel border. */
+  .appPanelResizeHandle--left {
+    left: calc(min(var(--app-side-left-active-width), 100vw) - 1px - var(--resize-zone-before));
   }
 
-  .appPanelResizeHandle::after {
-    content: "";
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    width: 1px;
-    background: transparent;
-    transition: background .12s ease;
+  .appPanelResizeHandle--right {
+    right: calc(min(var(--app-side-right-active-width), 100vw) - 1px - var(--resize-zone-after));
   }
 
-  .appSidePanel--left > .appPanelResizeHandle::after { right: 0; }
-  .appSidePanel--right > .appPanelResizeHandle::after { left: 0; }
-
-  .appPanelResizeHandle:hover::after,
-  .appPanelResizeHandle:focus-visible::after,
-  body.appPanelResizing .appPanelResizeHandle::after {
-    background: color-mix(in srgb, var(--accent) 55%, transparent);
-  }
-
+  /* A finger needs more room. Take it from the chat's own 14px margin, never
+     from inside the panel, where it would cover the panel's controls. */
   @media (pointer: coarse) {
-    .appPanelResizeHandle {
-      --app-panel-resize-width: 34px;
+    .appPanelResizeHandle--left {
+      --resize-zone-after: 13px;
     }
 
-    .appPanelResizeHandle::before {
-      content: "";
-      position: absolute;
-      top: 50%;
-      width: 4px;
-      height: 46px;
-      border-radius: 999px;
-      background: color-mix(in srgb, var(--accent) 30%, transparent);
-      transform: translateY(-50%);
+    .appPanelResizeHandle--right {
+      --resize-zone-before: 13px;
     }
-
-    .appSidePanel--left > .appPanelResizeHandle::before { right: 7px; }
-    .appSidePanel--right > .appPanelResizeHandle::before { left: 7px; }
   }
 
   .appSidePanel.appSidePanel--maximized {
@@ -210,21 +192,38 @@
     box-shadow: none;
   }
 
-  .appSidePanel--left.appSidePanel--maximized > .appPanelResizeHandle {
+  /* A maximized panel keeps its handle on the far screen edge, above the panel. */
+  body.appLeftPanelMaximized .appPanelResizeHandle--left {
     right: 0;
+    left: auto;
+    z-index: 61;
+    --resize-line-x: calc(100% - 1px);
   }
 
-  .appSidePanel--right.appSidePanel--maximized > .appPanelResizeHandle {
+  body.appRightPanelMaximized .appPanelResizeHandle--right {
+    right: auto;
     left: 0;
+    z-index: 61;
+    --resize-line-x: 0px;
   }
 
-  body.appPanelResizing {
-    cursor: col-resize;
-    user-select: none;
+  /* On the far screen edge the readout has to point back into the screen. */
+  body.appLeftPanelMaximized .appPanelResizeHandle--left > .resizeHandleReadout {
+    right: 10px;
+    left: auto;
+  }
+
+  body.appRightPanelMaximized .appPanelResizeHandle--right > .resizeHandleReadout {
+    right: auto;
+    left: 11px;
   }
 
   body.appPanelResizing .appSidePanel {
     transition: none;
+  }
+
+  body.appPanelResizing .appPanelResizeHandle {
+    transition: var(--resize-spot-transition);
   }
 }
 
@@ -242,8 +241,8 @@
     border-left: 0;
   }
 
-  .settingsPanel.appSidePanel--right > .appPanelResizeHandle,
-  .systemInfoPanel.appSidePanel--right > .appPanelResizeHandle {
+  body[data-right-panel="settings"] .appPanelResizeHandle--right,
+  body[data-right-panel="system-info"] .appPanelResizeHandle--right {
     display: none;
   }
 }

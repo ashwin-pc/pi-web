@@ -1,0 +1,141 @@
+/*
+ * The look of the shared resize handle (layout/resizeHandle.ts): a spotlight.
+ * A pool of accent light follows the pointer along the separation line; on
+ * press it floods the whole line, and it drains back on release.
+ *
+ * The handle element is the grab zone. Whoever places it sets its width and
+ * --resize-line-x, the offset of the 1px separation line inside the zone. The
+ * light is drawn by pseudo-elements that never take pointer events, so the
+ * glow can be wider than the zone without making the zone any wider.
+ */
+
+@property --resize-spot {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+.resizeHandle {
+  --resize-line-x: 0px;
+  --resize-y: 50%;
+  --resize-spot: 0px;
+  --resize-spot-transition: --resize-spot .42s cubic-bezier(.2, .8, .2, 1);
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+  transition: var(--resize-spot-transition);
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* The line. */
+.resizeHandle::before,
+/* Its halo. */
+.resizeHandle::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .2s ease;
+}
+
+.resizeHandle::before {
+  left: var(--resize-line-x);
+  width: 1px;
+  background: radial-gradient(
+    circle var(--resize-spot) at 50% var(--resize-y),
+    var(--accent),
+    color-mix(in srgb, var(--accent) 0%, transparent)
+  );
+}
+
+.resizeHandle::after {
+  left: calc(var(--resize-line-x) - 12px);
+  width: 25px;
+  background: radial-gradient(
+    ellipse 12px var(--resize-spot) at 50% var(--resize-y),
+    color-mix(in srgb, var(--accent) 26%, transparent),
+    transparent
+  );
+}
+
+.resizeHandle:not([data-resize-state="rest"])::before,
+.resizeHandle:not([data-resize-state="rest"])::after {
+  opacity: 1;
+}
+
+.resizeHandle[data-resize-state="hover"] { --resize-spot: 110px; }
+.resizeHandle[data-resize-state="drag"],
+.resizeHandle[data-resize-state="focus"] { --resize-spot: 300vh; }
+
+/* Keyboard focus is a steady bar, not a pool of light: it has no pointer to follow. */
+.resizeHandle[data-resize-state="focus"]::before {
+  background: var(--accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+/* Width readout, shown beside the pointer while dragging. */
+.resizeHandleReadout {
+  position: absolute;
+  top: max(4px, calc(var(--resize-y) - 30px));
+  left: calc(var(--resize-line-x) + 11px);
+  z-index: 1;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel-2);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .7);
+  color: var(--text);
+  padding: 1px 6px;
+  font: 600 10.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: resizeHandleReadoutIn .2s cubic-bezier(.34, 1.56, .64, 1);
+}
+
+.resizeHandleReadout[hidden] { display: none; }
+
+/* Put the readout on the left of the line, for an edge whose right side is the panel. */
+.resizeHandle--readoutBefore > .resizeHandleReadout {
+  right: calc(100% - var(--resize-line-x) + 10px);
+  left: auto;
+}
+
+@keyframes resizeHandleReadoutIn {
+  from { opacity: 0; transform: translateY(4px) scale(.94); }
+}
+
+/* Touch has no hover to reveal the handle, so it shows a faint grip at rest. */
+.resizeHandleGrip { display: none; }
+
+@media (pointer: coarse) {
+  .resizeHandleGrip {
+    position: absolute;
+    top: 50%;
+    left: calc(var(--resize-line-x) - 1.5px);
+    display: block;
+    width: 4px;
+    height: 46px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--accent) 30%, transparent);
+    transform: translateY(-50%);
+    pointer-events: none;
+    transition: opacity .2s ease;
+  }
+
+  .resizeHandle[data-resize-state="drag"] > .resizeHandleGrip { opacity: 0; }
+}
+
+body.resizeHandleDragging {
+  cursor: col-resize;
+  user-select: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .resizeHandle,
+  .resizeHandle::before,
+  .resizeHandle::after,
+  .resizeHandleGrip { transition: none; }
+
+  .resizeHandleReadout { animation: none; }
+}

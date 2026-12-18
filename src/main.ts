@@ -1,4 +1,5 @@
 import "./style.css";
+import "./styles/resizeHandle.css";
 import "./components/diff.css";
 import "./git/git.css";
 import "./files/files.css";
