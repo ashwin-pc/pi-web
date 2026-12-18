@@ -453,6 +453,32 @@ test.describe("keyboard shortcuts", () => {
     await expect(page.locator("body")).toHaveAttribute("data-main-view", "overview");
   });
 
+  test("single keys do nothing while a menu is open", async ({ page }) => {
+    await seedPinnedSessions(page);
+    const prompt = page.locator("#prompt");
+    await prompt.blur();
+    await page.locator(".actionLauncherToggle").click();
+    const menu = page.locator("#actionLauncherMenu");
+    await expect(menu).toBeVisible();
+
+    // A digit would switch session and a letter would open a panel behind the menu.
+    await page.keyboard.press("2");
+    await page.keyboard.press("g");
+    await page.keyboard.press(".");
+    await expect(page.locator("#statusTitle")).toHaveText("Current mock session");
+    await expect(page.locator("#gitPanel")).toBeHidden();
+    await expect(prompt).not.toBeFocused();
+    await expect(menu).toBeVisible();
+
+    // Chords are unaffected, and single keys return once the menu has closed.
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await prompt.blur();
+    await page.locator("#statusTitle").focus();
+    await page.keyboard.press("2");
+    await expect(page.locator("#statusTitle")).toHaveText("Older mock session");
+  });
+
   test("brackets and digits move between sessions in the lane", async ({ page }) => {
     await seedPinnedSessions(page);
     const idle = async () => { await page.locator("#prompt").blur(); await page.locator("#statusTitle").focus(); };

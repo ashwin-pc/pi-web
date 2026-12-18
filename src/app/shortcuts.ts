@@ -99,18 +99,18 @@ export type ShortcutEnvironment = {
 /**
  * How a key that an extension declared is matched.
  * - A chord works while typing; a single key does not.
- * - A single character that is not a letter accepts either Shift state, because
- *   the character already says whether Shift was needed to type it ("!" is
- *   Shift+1 on a US keyboard; a digit needs Shift on AZERTY). Letters do not:
+ * - A character that is not a letter accepts either Shift state, alone or in a
+ *   chord, because the character already says whether Shift was needed to type
+ *   it ("!" is Shift+1 on a US keyboard; a digit needs Shift on AZERTY).
+ * - A letter or a function key matches the declared Shift state exactly:
  *   Shift+N is not the "n" key.
  */
 export function contributedShortcutBinding(shortcut: { key: string; mod?: boolean; shift?: boolean }): Pick<Shortcut, "key" | "mod" | "shift" | "allowInEditable"> {
-  const letter = shortcut.key.toLowerCase() !== shortcut.key.toUpperCase();
-  const punctuation = !shortcut.mod && [...shortcut.key].length === 1 && !letter;
+  const symbol = [...shortcut.key].length === 1 && shortcut.key.toLowerCase() === shortcut.key.toUpperCase();
   return {
     key: shortcut.key,
     ...(shortcut.mod ? { mod: true } : {}),
-    ...(punctuation ? { shift: "any" as const } : shortcut.shift ? { shift: true } : {}),
+    ...(symbol ? { shift: "any" as const } : shortcut.shift ? { shift: true } : {}),
     allowInEditable: Boolean(shortcut.mod),
   };
 }

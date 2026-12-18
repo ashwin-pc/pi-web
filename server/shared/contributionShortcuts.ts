@@ -8,7 +8,7 @@ export type ContributionShortcut = {
   key: string;
   /** Ctrl on Windows and Linux, Command on macOS. Needed for a key that works while typing. */
   mod?: true;
-  /** Only together with `mod`. */
+  /** Only together with `mod`, and only for a letter or a function key. */
   shift?: true;
 };
 
@@ -28,6 +28,10 @@ function normalizeOne(value: unknown): ContributionShortcut {
   const isCharacter = [...raw.key].length === 1 && !/[\s\u0000-\u001F\u007F-\u009F]/u.test(raw.key);
   if (!isFunctionKey && !isCharacter) throw new TypeError("Shortcut key must be one visible character or F1 to F12");
   if (raw.shift && !raw.mod) throw new TypeError("Shortcut shift needs mod; without mod, declare the character that Shift types");
+  // Shift changes which symbol a key types ("," becomes "<"), so a symbol with
+  // shift could never match. A letter or a function key stays the same key.
+  const isLetter = isCharacter && raw.key.toLowerCase() !== raw.key.toUpperCase();
+  if (raw.shift && !isFunctionKey && !isLetter) throw new TypeError("Shortcut shift is only for letters and F1 to F12; for a symbol, declare the character that Shift types");
   return {
     key: isFunctionKey ? raw.key.toUpperCase() : raw.key.toLowerCase(),
     ...(raw.mod ? { mod: true as const } : {}),

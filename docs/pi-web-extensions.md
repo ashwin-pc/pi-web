@@ -180,6 +180,55 @@ ctx.ui.web.update("worker-status");
 
 The typed `setFooter`, `setHeaderAction`, `setArtifactAction`, `setGitTab`, `setPanel`, and `setFabAction` methods remain supported convenience wrappers over this registry.
 
+### Keyboard shortcuts
+
+**An extension declares the keys for its own contribution.** Adding or moving a key is a change to the extension, never to pi-web. The extension chooses *which* key; pi-web fixes what a key *does* for each kind of contribution, and where it may fire.
+
+Add `shortcut` to a `panel` contribution (or to `setPanel`), or to a `composer-input` capture contribution:
+
+```ts
+ctx.ui.web.setPanel("notes", {
+  title: "Global notepad", label: "Notepad", icon: "notebook-pen",
+  shortcut: { key: "n" },
+  render,
+});
+
+ctx.ui.web.contribute("acme.dictation", {
+  slot: "composer-input", kind: "capture", title: "Dictate",
+  capture: { media: "audio" },
+  shortcut: [{ key: "," }, { key: ",", mod: true }],
+  invoke,
+});
+```
+
+| Slot | What the key does |
+| --- | --- |
+| `panel` | Opens the panel, or closes it when it is the one showing. |
+| `composer-input` capture | Starts the capture: on the selected assistant text (a new comment), in the comment being edited (chords only), or else in the composer. The same key finishes a recording. `Esc` cancels; that key is pi-web's and is shared by every capture. |
+
+Other slots ignore `shortcut`.
+
+The shape is `{ key, mod?, shift? }`: one shortcut, or a list of up to four.
+
+| Declaration | Meaning |
+| --- | --- |
+| `{ key: "n" }` | A single key. It acts only while no text field has focus and no menu or dialog is open, and stops when the user turns single keys off in shortcut help. Declare a chord as well if the action should be reachable while typing. |
+| `{ key: "n", mod: true }` | `Ctrl+N`, or `Cmd+N` on macOS. Works while typing. |
+| `{ key: "n", mod: true, shift: true }` | Adds Shift. `shift` needs `mod`, and a letter or a function key. |
+| `{ key: "!" }`, `{ key: "<", mod: true }` | A symbol: declare the character itself. It matches whether or not the user's keyboard layout needs Shift to type it, so `shift` is not accepted with a symbol. |
+
+Validation happens when the contribution is registered, and an unusable value throws a `TypeError`:
+
+- `key` must be one visible character or `"F1"` to `"F12"`. Named keys such as Enter, Escape and the arrows are not accepted.
+- `mod` and `shift` must be booleans.
+- At most four shortcuts per contribution. A repeated combination counts once.
+
+**pi-web's own keys win.** A declared key that pi-web uses, or that an earlier contribution already took (captures are considered before panels), is ignored, and the browser console says so once. The contribution still works and is still listed in the action search. The browser also keeps a few chords for itself, such as `Ctrl/Cmd+N`, `T` and `W`; a page cannot take those.
+
+Whatever is in effect appears in shortcut help (`?`), in the action search (`Ctrl/Cmd+K`), in the launcher tooltip for a panel, and in the tooltip of a capture's button. A contribution with no declared key has no key; it is still in the action search. The published descriptor carries the validated list as `shortcuts`.
+
+An older pi-web ignores `shortcut`, so an extension can declare it unconditionally. pi-web's own keys are listed in [keyboard-shortcuts.md](keyboard-shortcuts.md).
+
 ### Composer suggestions
 
 A `composer-suggestion` / `rendered` contribution offers up to two prompt chips above the composer. Choosing one replaces the draft; it never sends. Check `ctx.ui.web.capabilities.slots` before registering on older hosts.
@@ -262,6 +311,8 @@ ctx.ui.web.contribute("acme.dictation", {
 });
 ```
 
+A capture can declare the keys that start it with `shortcut`; see [Keyboard shortcuts](#keyboard-shortcuts). pi-web itself assigns no key to a capture.
+
 Limits are additive and fail closed: `maxSeconds` defaults to and is clamped to 120; `maxBytes` defaults to and is clamped to 25 MB. When omitted, `mimeTypes` keeps core's default audio policy. When specified, it must be a non-empty array of at most 20 valid `audio/*` MIME strings; entries are normalized by removing parameters, lowercasing, and de-duplicating, while any invalid entry rejects the contribution. A syntactically valid type such as `audio/x-private` can still name a container or codec unavailable in the browser or extension decoder, so extension owners must advertise only formats their complete pipeline supports. Core bounds bytes and the host-reported recording duration; extensions that decode untrusted media must also validate the actual container, codec, and decoded duration before transcription. Each upload is bound to its session, contribution key, and opaque registration revision (replacing a contribution invalidates captures from the previous registration), can be consumed by one invocation only, and is deleted when the invocation finishes (with a five-minute expiry as fallback). On POSIX it lives in a mode-0700 temporary directory as a mode-0600 file; on Windows it inherits the current user's temporary-directory ACL because POSIX mode bits do not define Windows access control. The browser-provided capture path is ignored; the server injects the validated `{ path, mimeType, size, durationMs }` record.
 
 `insert-composer-text` is intentionally browser-scoped and never submits a prompt or confirms a comment. For capture results, `placement`—`selection` (default), `cursor`, or `end`—is relative to the originating editor's value and selection. Core applies it only if that editor still belongs to the same session and its draft revision and selection are unchanged. Edits, selection changes, session switches, cancellation, page unload, a removed/submitted comment, and stale completions leave the destination draft untouched; they never redirect the transcript into another editor.
@@ -339,6 +390,8 @@ are explicit and may be anything that references the panel:
 - `ctx.ui.web.setFabAction(key, { title, icon, opens })` — a mascot-FAB launcher entry
 - a header action returning an `open-panel` effect from `invoke()`
 - a chat Markdown link using `#panel:<key>:<query>`
+
+A panel can also declare a key that opens and closes it: `setPanel(key, { ..., shortcut: { key: "n" } })`. See [Keyboard shortcuts](#keyboard-shortcuts).
 
 The panel can call back into the extension with `data-web-action`, optional JSON
 in `data-web-payload`, and ordinary HTML forms. Successful form controls are sent

@@ -7,6 +7,8 @@ describe("extension-declared shortcuts", () => {
     expect(normalizeContributionShortcuts({ key: "N" })).toEqual([{ key: "n" }]);
     expect(normalizeContributionShortcuts([{ key: "," }, { key: ",", mod: true }, { key: "n", mod: true, shift: true }, { key: "f6" }]))
       .toEqual([{ key: "," }, { key: ",", mod: true }, { key: "n", mod: true, shift: true }, { key: "F6" }]);
+    expect(normalizeContributionShortcuts([{ key: "<", mod: true }, { key: "F6", mod: true, shift: true }]))
+      .toEqual([{ key: "<", mod: true }, { key: "F6", mod: true, shift: true }]);
     // false is the same as absent, and a repeated combination is declared once.
     expect(normalizeContributionShortcuts([{ key: "n", mod: false, shift: false }, { key: "N" }])).toEqual([{ key: "n" }]);
   });
@@ -15,6 +17,8 @@ describe("extension-declared shortcuts", () => {
     for (const bad of [
       "n", [["n"]], { key: 1 }, { key: "" }, { key: "Enter" }, { key: "Escape" }, { key: " " }, { key: "ab" }, { key: "F13" },
       { key: "n", mod: "yes" }, { key: "n", shift: true },
+      // Shift+, types "<", so "," with shift could never match; declare "<" instead.
+      { key: ",", mod: true, shift: true }, { key: "1", mod: true, shift: true },
       [{ key: "a" }, { key: "b" }, { key: "c" }, { key: "d" }, { key: "e" }],
     ]) expect(() => normalizeContributionShortcuts(bad), JSON.stringify(bad)).toThrow(TypeError);
   });

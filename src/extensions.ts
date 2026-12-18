@@ -84,11 +84,14 @@ export type PiWebContributionView = {
  * - `{ key: "n" }`: a single key. It only acts while no text field has focus,
  *   and the user can turn single keys off.
  * - `{ key: "n", mod: true }`: Ctrl+N, or Command+N on macOS. Works while typing.
- *   `shift: true` adds Shift and needs `mod`.
- * - `key` is one visible character or "F1" to "F12".
+ *   `shift: true` adds Shift; it needs `mod`, and a letter or function key.
+ * - `key` is one visible character or "F1" to "F12". For a symbol, declare the
+ *   character itself ("!" or "<"); it matches whether or not the user's
+ *   keyboard needs Shift to type it.
  *
  * A key that pi-web itself uses is ignored, as is a key an earlier contribution
  * already took. Shortcut help and the action search list whatever is in effect.
+ * Full contract: docs/pi-web-extensions.md, "Keyboard shortcuts".
  */
 export type PiWebShortcut = { key: string; mod?: boolean; shift?: boolean };
 

@@ -66,8 +66,14 @@ describe("keys declared by extensions", () => {
     expect(matchesShortcut(contributedShortcutBinding({ key: "1" }), key("1", { shiftKey: true }))).toBe(true);
     // Letters keep the exact Shift state: Shift+N is not "n".
     expect(matchesShortcut(contributedShortcutBinding({ key: "n" }), key("N", { shiftKey: true }))).toBe(false);
-    // In a chord, Shift is a modifier and must be declared.
-    expect(matchesShortcut(contributedShortcutBinding({ key: ",", mod: true }), key(",", { ctrlKey: true, shiftKey: true }))).toBe(false);
+    // The same holds in a chord: "<" is Ctrl+Shift+, on a US keyboard.
+    const less = contributedShortcutBinding({ key: "<", mod: true });
+    expect(matchesShortcut(less, key("<", { ctrlKey: true, shiftKey: true }))).toBe(true);
+    expect(matchesShortcut(less, key(",", { ctrlKey: true }))).toBe(false);
+    expect(shortcutKeys(less, false)).toEqual(["Ctrl", "<"]);
+    // For a letter, Shift is a modifier and must be declared.
+    expect(matchesShortcut(contributedShortcutBinding({ key: "n", mod: true }), key("N", { ctrlKey: true, shiftKey: true }))).toBe(false);
+    expect(matchesShortcut(contributedShortcutBinding({ key: "n", mod: true, shift: true }), key("N", { ctrlKey: true, shiftKey: true }))).toBe(true);
   });
 });
 
