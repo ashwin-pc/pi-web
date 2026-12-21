@@ -458,6 +458,18 @@ test.describe("keyboard shortcuts", () => {
     await expect(page.locator("body")).toHaveAttribute("data-main-view", "overview");
   });
 
+  test("Escape closes the launcher before its first animation frame", async ({ page }) => {
+    const toggle = page.locator(".actionLauncherToggle");
+    await toggle.evaluate((button: HTMLButtonElement) => {
+      button.click();
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      return new Promise<void>(done => requestAnimationFrame(() => done()));
+    });
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator(".actionLauncher.open")).toHaveCount(0);
+    await expect(page.locator("#actionLauncherMenu")).toBeHidden();
+  });
+
   test("single keys do nothing while a menu is open", async ({ page }) => {
     await seedPinnedSessions(page);
     const prompt = page.locator("#prompt");
