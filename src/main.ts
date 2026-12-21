@@ -13,8 +13,12 @@ import { getAppElements, initAppHeightSync } from "./app/elements.js";
 import { initSwAutoReload } from "./app/sw-update.js";
 import { initDebugDiagnostics } from "./app/debugDiagnostics.js";
 import { iconElement, setIcon } from "./app/icons.js";
-import { createShortcutHelp, type ShortcutHelpController } from "./app/shortcutHelp.js";
-import { initKeyboardShortcuts, type Shortcut } from "./app/shortcuts.js";
+import { createCommandPalette, type CommandPaletteController } from "./app/commandPalette.js";
+import { createExtensionShortcuts, type ContributedCapture, type ContributedPanel, type ExtensionShortcuts } from "./app/extensionShortcuts.js";
+import { createKeyboardActions, paletteKey, shortcutGroups } from "./app/keyboardActions.js";
+import { installShortcutDiscovery, paletteActions, paletteSessions } from "./app/shortcutDiscovery.js";
+import { createShortcutHelp, createSingleKeyPreference, type ShortcutHelpController } from "./app/shortcutHelp.js";
+import { initKeyboardShortcuts } from "./app/shortcuts.js";
 import { createRightPanelManager } from "./layout/rightPanel.js";
 import {
   absoluteSessionCitationHref,
@@ -50,7 +54,6 @@ import {
 } from "./app/sessionState.js";
 import { createComposerSuggestions } from "./composer/suggestions.js";
 import { createComposer, type ComposerController } from "./composer/composer.js";
-import type { ComposerCaptureDescriptor } from "./composer/composerCapture.js";
 import { initActionLauncher, type ActionLauncherController } from "./app/actionLauncher.js";
 import { createContextMeter, type ContextMeterController } from "./composer/contextMeter.js";
 import { createActiveWorkerDock, type ActiveWorkerDockController } from "./composer/activeWorkerDock.js";
@@ -113,6 +116,22 @@ const rightPanels = createRightPanelManager();
 const api = createApiClient(state);
 configureArtifactPreviewActions({ headers: api.headers, getSessionId: panelSessionReference });
 configureArtifactPreviews({ headers: api.headers, getSessionId: panelSessionReference });
+
+/**
+ * The active session's capture and panel contributions as published. Which of
+ * their declared keys are in effect is decided by `extensionShortcuts`, once
+ * pi-web's own keys are known.
+ */
+let contributedCaptures: ContributedCapture[] = [];
+let contributedPanels: ContributedPanel[] = [];
+let extensionShortcuts: ExtensionShortcuts | undefined;
+function applyContributedShortcuts() {
+  const resolved = extensionShortcuts?.resolve(contributedCaptures, contributedPanels)
+    ?? { captures: contributedCaptures.map((entry) => ({ ...entry, shortcuts: [] })), panelHints: {} };
+  composer?.setCaptureContributions(resolved.captures);
+  quoteReplies.setCaptureContributions(resolved.captures);
+  actionLauncher?.setExtensionShortcutHints(resolved.panelHints);
+}
 
 let messages: MessageList;
 let composer: ComposerController;
@@ -475,13 +494,14 @@ function renderActiveSessionMetadata() {
   setArtifactPreviews(inSlot("artifact-preview"));
   gitPanel?.setExtensionTabs(inSlot("git-tab"));
   webPanels?.setPanels(inSlot("panel"), state.currentSessionId);
-  actionLauncher?.setExtensionActions(inSlot("fab"));
-  systemInfo?.setExtensionContributions(inSlot("system-info"), state.currentSessionId);
-  const captureContributions = inSlot("composer-input").filter((entry): entry is ComposerCaptureDescriptor =>
+  contributedCaptures = inSlot("composer-input").filter((entry): entry is ContributedCapture =>
     entry.kind === "capture" && entry.capture?.media === "audio" && typeof entry.capture.registrationId === "string" && typeof entry.key === "string",
   );
-  composer?.setCaptureContributions(captureContributions);
-  quoteReplies.setCaptureContributions(captureContributions);
+  actionLauncher?.setExtensionActions(inSlot("fab"));
+  systemInfo?.setExtensionContributions(inSlot("system-info"), state.currentSessionId);
+  // Panels are read back from the panel host, so both see the same keys and labels.
+  contributedPanels = webPanels?.entries() || [];
+  applyContributedShortcuts();
   statusBar?.setStatusTitle(view?.name?.trim() || view?.title?.trim() || "New session");
   elements.statusPathEl.textContent = state.currentCwd;
   elements.conversationTreeButton.hidden = view?.capabilities?.tree === false;
@@ -942,6 +962,7 @@ actionLauncher = initActionLauncher(elements, {
   onSessionDetails: () => sessionInfo.open(),
   onExtensionAction: (opensPanelKey) => webPanels.open(opensPanelKey),
   onComposerBlurred: () => composer.syncCompactState(),
+  onSearchActions: () => commandPalette.open(),
 });
 statusBar.init();
 sessions.init();
@@ -952,148 +973,50 @@ conversationTree.init();
 modelSettings.init();
 settings.init();
 systemInfo.init();
-const hasBlockingShortcutOverlay = () => Boolean(document.fullscreenElement
-  || document.querySelector('dialog[open], [aria-modal="true"]:not([hidden]), .folderPickerBackdrop'));
-const canCyclePinnedSessions = () => sessions.focusedLaneSessionCount() > 1
-  && !elements.formEl.classList.contains("expanded")
-  && !hasBlockingShortcutOverlay();
+const singleKeys = createSingleKeyPreference();
 let shortcutHelp: ShortcutHelpController;
-const keyboardShortcuts: Shortcut[] = [
-  {
-    id: "sessions.toggleDrawer",
-    key: "b",
-    description: "Toggle sessions drawer",
-    scope: "global",
-    mod: true,
-    allowInEditable: true,
-    run: () => sessions.setSessionDrawerOpen(elements.sessionDrawer.hidden),
-  },
-  {
-    id: "sessions.toggleCurrentPin",
-    key: "p",
-    description: "Pin or unpin current session",
-    scope: "global",
-    mod: true,
-    shift: true,
-    allowInEditable: true,
-    when: () => Boolean(state.currentSessionId),
-    run: () => sessions.toggleCurrentSessionPin(),
-  },
-  {
-    id: "sessions.parkCurrent",
-    key: "k",
-    description: "Park current session",
-    scope: "global",
-    mod: true,
-    shift: true,
-    allowInEditable: true,
-    when: () => Boolean(state.currentSessionId),
-    run: () => sessions.moveCurrentSessionToLane("parked"),
-  },
-  {
-    id: "sessions.bookmarkCurrent",
-    key: "b",
-    description: "Bookmark current session",
-    scope: "global",
-    mod: true,
-    shift: true,
-    allowInEditable: true,
-    when: () => Boolean(state.currentSessionId),
-    run: () => sessions.moveCurrentSessionToLane("bookmarks"),
-  },
-  {
-    id: "sessions.previousPinned",
-    key: "ArrowLeft",
-    description: "Previous session in current lane",
-    scope: "global",
-    mod: true,
-    shift: true,
-    when: canCyclePinnedSessions,
-    run: () => sessions.openAdjacentPinnedSession(-1),
-  },
-  {
-    id: "sessions.nextPinned",
-    key: "ArrowRight",
-    description: "Next session in current lane",
-    scope: "global",
-    mod: true,
-    shift: true,
-    when: canCyclePinnedSessions,
-    run: () => sessions.openAdjacentPinnedSession(1),
-  },
-  {
-    id: "sessions.new",
-    key: "o",
-    description: "Open a new session",
-    scope: "global",
-    mod: true,
-    shift: true,
-    allowInEditable: true,
-    run: () => sessions.startNewSession(),
-  },
-  {
-    id: "app.showKeyboardShortcuts",
-    key: "/",
-    description: "Show keyboard shortcuts",
-    scope: "global",
-    mod: true,
-    allowInEditable: true,
-    run: () => shortcutHelp.toggle(),
-  },
-  {
-    id: "quote.reply",
-    key: ".",
-    description: "Reply to selected assistant text",
-    scope: "global",
-    when: () => !hasBlockingShortcutOverlay() && quoteReplies.hasReplyableSelection(),
-    run: () => quoteReplies.replyToSelection(),
-  },
-  {
-    id: "composer.focus",
-    key: ".",
-    description: "Focus composer",
-    scope: "global",
-    when: () => state.mainView.kind === "conversation" && document.activeElement !== elements.promptEl
-      && !hasBlockingShortcutOverlay(),
-    run: () => elements.promptEl.focus(),
-  },
-  {
-    id: "composer.submit",
-    key: "Enter",
-    description: "Send prompt",
-    scope: "composer",
-    mod: true,
-    allowInEditable: true,
-    run: () => elements.formEl.requestSubmit(),
-  },
-  {
-    id: "session.stopFromPrompt",
-    key: "Escape",
-    description: "Stop current response",
-    scope: "composer",
-    allowInEditable: true,
-    when: () => {
-      const runtime = sessionRuntime(state);
-      return elements.slashCommandsEl.hidden
-        && (runtime.isStreaming || runtime.isRetrying);
-    },
-    run: () => composer.stopStreaming(),
-  },
-];
-shortcutHelp = createShortcutHelp(keyboardShortcuts);
-initKeyboardShortcuts(keyboardShortcuts, {
-  getScopes: () => {
-    const scopes: string[] = [];
-    if (!elements.settingsPanel.hidden) scopes.push("settings");
-    if (!elements.modelSettingsPopover.hidden) scopes.push("modelSettings");
-    if (conversationTree.isOpen()) scopes.push("conversationTree");
-    if (document.activeElement === elements.promptEl) scopes.push("composer");
-    if (!elements.sessionDrawer.hidden) scopes.push("sessions");
-    if (!elements.gitPanel.hidden) scopes.push("git");
-    if (!elements.filesPanel.hidden) scopes.push("files");
-    return scopes;
-  },
+let commandPalette: CommandPaletteController;
+const keyboardActions = createKeyboardActions({
+  state, elements, composer, quoteReplies, sessions, sessionInfo, conversationTree, rightPanels, singleKeys,
+  commandPalette: () => commandPalette,
+  shortcutHelp: () => shortcutHelp,
+  hasCaptures: () => Boolean(extensionShortcuts?.hasCaptures()),
   onError: showSystemError,
+});
+extensionShortcuts = createExtensionShortcuts({
+  coreShortcuts: keyboardActions.shortcuts,
+  groups: shortcutGroups,
+  conditions: keyboardActions.conditions,
+  startCaptureInComposer: (key) => { keyboardActions.revealComposer(); composer.startDictation(key); },
+  startCaptureOnSelection: (key) => quoteReplies.dictateSelection(key),
+  startCaptureInFocusedComment: (key) => quoteReplies.dictateFocusedComment(key),
+  togglePanel: (key) => webPanels.toggle(key),
+});
+/** Core's shortcuts first, so a core key can never be taken over. */
+const allShortcuts = () => [...keyboardActions.shortcuts, ...extensionShortcuts!.shortcuts()];
+commandPalette = createCommandPalette({
+  getActions: () => paletteActions(allShortcuts(), keyboardActions.environment),
+  getSearchItems: () => paletteSessions(sessions.sessionChoices(), (sessionId) => void sessions.openSessionById(sessionId)),
+  // The session list is only fetched when something needs it; the palette does.
+  refreshSearchItems: () => sessions.refreshSessions(),
+  touchHint: "Tip: press and hold the launcher to open this search.",
+});
+shortcutHelp = createShortcutHelp(allShortcuts, {
+  references: keyboardActions.references,
+  singleKeys,
+  openPalette: () => commandPalette.open(),
+  paletteShortcut: paletteKey,
+});
+initKeyboardShortcuts(allShortcuts, keyboardActions.environment);
+// Contributions that arrived before the keys could be resolved get theirs now.
+applyContributedShortcuts();
+installShortcutDiscovery({
+  elements,
+  shortcutById: keyboardActions.byId,
+  paletteShortcut: paletteKey,
+  actionLauncher,
+  shortcutHelp,
+  setReplyHint: (reply) => quoteReplies.setShortcutHints({ reply }),
 });
 composer.updateQueueToggle();
 filesPanel = initFilesPanel({

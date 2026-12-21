@@ -1,36 +1,91 @@
+/* Keycaps, shared by shortcut help, the command palette and landing hints. */
+.shortcutKeys {
+  display: inline-flex;
+  flex: none;
+  gap: 3px;
+}
+
+.shortcutKeys kbd {
+  min-width: 18px;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  color: var(--text);
+  background: var(--panel-2);
+  font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* Shortcut help: every shortcut at a glance, grouped, in as many columns as fit. */
 .shortcutHelp {
-  width: min(480px, calc(100vw - 24px));
-  max-height: min(640px, calc(100dvh - 24px));
+  width: min(860px, calc(100vw - 16px));
+  max-height: min(680px, calc(100dvh - 16px));
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 12px;
   color: var(--text);
   background: var(--panel);
   box-shadow: 0 24px 80px rgb(0 0 0 / 45%);
 }
 
-.shortcutHelp::backdrop {
+.shortcutHelp[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.shortcutHelp::backdrop,
+.commandPalette::backdrop {
   background: rgb(0 0 0 / 58%);
 }
 
 .shortcutHelp header {
   display: flex;
+  flex: none;
   align-items: center;
-  justify-content: space-between;
-  padding: 14px 16px;
+  gap: 10px;
+  padding: 8px 8px 8px 14px;
   border-bottom: 1px solid var(--border);
 }
 
 .shortcutHelp h2 {
+  flex: none;
   margin: 0;
-  font-size: 16px;
+  font-size: 14px;
 }
 
-.shortcutHelpClose {
+.shortcutHelpFilter {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 260px;
+  height: 28px;
+  margin-left: auto;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--text);
+  background: var(--panel-2);
+  font: inherit;
+  font-size: 13px;
+}
+
+.shortcutHelpFilter:focus-visible,
+.commandPaletteInput:focus-visible {
+  outline: none;
+}
+
+.shortcutHelpFilter:focus-visible {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+}
+
+.shortcutHelpClose,
+.commandPaletteClose {
   display: grid;
-  width: 30px;
-  height: 30px;
+  flex: none;
+  width: 28px;
+  height: 28px;
   padding: 0;
   place-items: center;
   border: 0;
@@ -39,50 +94,324 @@
   background: transparent;
 }
 
-.shortcutHelpClose:hover {
+.shortcutHelpClose:hover,
+.commandPaletteClose:hover {
   color: var(--text);
   background: var(--panel-2);
 }
 
-.shortcutHelpClose svg {
-  width: 17px;
-  height: 17px;
+.shortcutHelpClose svg,
+.commandPaletteClose svg {
+  width: 16px;
+  height: 16px;
 }
 
 .shortcutHelpList {
-  padding: 8px 16px 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 10px 14px 12px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.shortcutHelpColumns {
+  columns: 2 300px;
+  column-gap: 32px;
+}
+
+.shortcutHelpGroup {
+  margin: 0 0 14px;
+  break-inside: avoid;
+}
+
+.shortcutHelpGroup[hidden],
+.shortcutHelpRow[hidden] {
+  display: none;
+}
+
+.shortcutHelpGroup h3 {
+  margin: 0 0 4px;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .shortcutHelpRow {
   display: flex;
-  min-height: 44px;
+  min-height: 26px;
   align-items: center;
   justify-content: space-between;
-  gap: 24px;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  gap: 12px;
   font-size: 13px;
 }
 
-.shortcutHelpRow:last-child {
-  border-bottom: 0;
+.shortcutHelpLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .shortcutHelpKeys {
   display: flex;
   flex: none;
-  gap: 4px;
+  align-items: center;
+  gap: 5px;
 }
 
-.shortcutHelpKeys kbd {
-  min-width: 25px;
-  padding: 3px 6px;
-  border: 1px solid var(--border);
-  border-bottom-width: 2px;
-  border-radius: 6px;
-  color: var(--text);
-  background: var(--panel-2);
-  box-shadow: 0 1px 0 rgb(0 0 0 / 20%);
-  font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+.shortcutHelpOr,
+.shortcutHelpNote {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.shortcutHelp.singleKeysOff .shortcutHelpRow.singleKey {
+  opacity: 0.4;
+}
+
+.shortcutHelpEmpty,
+.commandPaletteEmpty {
+  margin: 0;
+  padding: 18px 0;
+  color: var(--muted);
+  font-size: 13px;
   text-align: center;
+}
+
+.shortcutHelp footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 8px 6px 14px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.shortcutHelpToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+
+.shortcutHelpToggle input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.shortcutHelpPalette {
+  display: inline-flex;
+  height: 28px;
+  align-items: center;
+  gap: 7px;
+  margin-left: auto;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--text);
+  background: transparent;
+  font: inherit;
+}
+
+.shortcutHelpPalette:hover {
+  background: var(--panel-2);
+}
+
+.shortcutHelpPalette svg {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+}
+
+/* Command palette: search every action and session, run with Enter. */
+.commandPalette {
+  width: min(600px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  margin-top: min(12dvh, 96px);
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--text);
+  background: var(--panel);
+  box-shadow: 0 24px 80px rgb(0 0 0 / 45%);
+}
+
+.commandPalette[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.commandPaletteField {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.commandPaletteField > svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+}
+
+.commandPaletteInput {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  color: var(--text);
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+}
+
+.commandPaletteList {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: min(432px, 62dvh);
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.commandPaletteGroup {
+  padding: 8px 8px 3px;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.commandPaletteItem {
+  display: flex;
+  height: 28px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.commandPaletteItem.active {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.commandPaletteItem[aria-disabled="true"] {
+  color: var(--muted);
+  cursor: default;
+  opacity: 0.55;
+}
+
+.commandPaletteTitle {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.commandPaletteDetail {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.commandPaletteKeys {
+  flex: none;
+  margin-left: auto;
+}
+
+/* Touch screens only: how to get here faster next time. */
+.commandPaletteHint {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .commandPaletteHint {
+    display: block;
+    flex: none;
+    margin: 0;
+    padding: 6px 12px;
+    border-top: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+/* Sessions drawer: a quiet way into shortcut help for pointer and touch. */
+.sessionDrawerFooter .sessionDrawerShortcutsButton {
+  flex: 0 0 34px;
+  padding: 0;
+}
+
+/* Landing view: teach the keys that matter before the first prompt. Keys are
+   only shown where a hardware keyboard is the likely input. */
+.emptyShortcutHints {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .emptyShortcutHints {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 6px 16px;
+    /* Sits in the space the landing column already reserves under the folder chip. */
+    margin: -18px 0 0;
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  .emptyShortcutHints > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+}
+
+/* Narrow screens: one column, and nothing in the header or footer may wrap. */
+@media (max-width: 520px) {
+  .shortcutHelp h2 {
+    font-size: 13px;
+  }
+
+  .shortcutHelp footer,
+  .shortcutHelpPalette {
+    white-space: nowrap;
+  }
+
+  .shortcutHelpPalette .shortcutKeys {
+    display: none;
+  }
+}
+
+/* A narrow touch screen has no room for both the action and its keys; the
+   action wins. Shortcut help still lists every key. */
+@media (max-width: 520px) and (pointer: coarse) {
+  .commandPaletteKeys {
+    display: none;
+  }
 }

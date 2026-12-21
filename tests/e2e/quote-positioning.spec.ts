@@ -308,7 +308,7 @@ test("selected-quote shortcut is documented and blocked by shortcut help", async
   await page.keyboard.press("Control+/");
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText("Reply to selected assistant text");
+  await expect(dialog).toContainText("Comment on selection");
   await selectText(page, page.locator("td").filter({ hasText: "bounded cadence" }), "bounded cadence");
   await page.locator("body").dispatchEvent("keydown", { key: "." });
   await expect(page.locator(".quoteFootnote")).toHaveCount(0);
