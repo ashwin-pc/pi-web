@@ -3,6 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { longReviewCommand, reviewMarker } from './approvalGeometry.js';
+import { expectComposerReady } from './composerReady.js';
 import { ScriptedHost } from '../../fixtures/scriptedHost.js';
 import { gate, text, tool } from '../../fixtures/scriptedModel.js';
 import { realCodexFixture } from '../real-codex-fixture.js';
@@ -12,7 +13,7 @@ import { antigravityPeerPath, commandAntigravityPeer, waitAntigravityPeerJournal
 // The connection banner can be hidden before hydration. After Stop or reload,
 // realtime can replace HTTP-rendered cards. Inspect only the settled transcript.
 export async function waitForStoppedTranscript(page: Page) {
-  await expect(page.locator('#primaryButton')).toHaveAttribute('title', 'Send');
+  await expectComposerReady(page);
   const messages = page.locator('#messages');
   await expect(messages).toContainText('Stopped');
   await messages.evaluate(element => new Promise<void>(resolve => {

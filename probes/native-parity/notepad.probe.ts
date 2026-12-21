@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { chromium, expect } from '@playwright/test';
 import { it } from 'vitest';
 import { extensionHost } from './extensionHost.js';
+import { expectComposerReady } from '../../tests/native-harness/fixtures/composerReady.js';
 
 // A real extension and an empty disposable global store, not a mocked contribution.
 // Each native target first proves that the same installation works from Pi.
@@ -19,7 +20,7 @@ for (const harness of ['pi', 'codex', 'antigravity']) {
       const panel = page.locator('#webExtensionPanel');
       const open = async (id: string, owner: string) => {
         await page.goto(`${app.origin}/?sessionId=${id}`);
-        await expect(page.locator('#primaryButton')).toHaveAttribute('title', 'Send');
+        await expectComposerReady(page);
         await page.locator('.actionLauncherToggle').tap();
         const item = page.locator('.actionLauncherItem', { hasText: 'Notepad' });
         await expect(page.locator('.actionLauncherItem').first()).toBeVisible();

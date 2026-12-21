@@ -4,6 +4,7 @@ import { chromium, expect as browserExpect } from '@playwright/test';
 import { expect, it } from 'vitest';
 import { ScriptedHost, rows } from '../../tests/fixtures/scriptedHost.js';
 import { text, tool } from '../../tests/fixtures/scriptedModel.js';
+import { expectComposerReady } from '../../tests/native-harness/fixtures/composerReady.js';
 
 // No replacement extension, mocked API, or live model. Install the shipped example
 // through ordinary global Pi settings, then exercise its model-facing tool.
@@ -30,7 +31,7 @@ it('Pi SDK spawns a real worker and persists exactly one completion across reloa
     const evidenceRoot = process.env.PI_WEB_ORCHESTRATION_EVIDENCE_DIR;
     const visit = async (session: string) => {
       await page.goto(`${host.origin}/?sessionId=${session}`);
-      await browserExpect(page.locator('#primaryButton')).toHaveAttribute('title', 'Send');
+      await expectComposerReady(page);
     };
     const send = async (input: string) => {
       await page.locator('#prompt').fill(input);

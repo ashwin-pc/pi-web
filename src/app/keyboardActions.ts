@@ -61,6 +61,8 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
   const canCyclePinnedSessions = () => sessions.focusedLaneSessionCount() > 1
     && !elements.formEl.classList.contains("expanded");
   const inConversation = () => state.mainView.kind === "conversation";
+  // The palette and direct keys must honor the same session controls as taps.
+  const actionable = (button: HTMLButtonElement) => !button.hidden && !button.disabled;
   const isResponding = () => {
     const runtime = sessionRuntime(state);
     return runtime.isStreaming || runtime.isRetrying;
@@ -169,7 +171,7 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       group: shortcutGroups.composer,
       mod: true,
       allowInEditable: true,
-      when: ({ event }) => inConversation() && focusAllowsComposerAction(event),
+      when: ({ event }) => inConversation() && actionable(elements.attachButton) && focusAllowsComposerAction(event),
       run: () => elements.imageInput.click(),
     },
     {
@@ -222,7 +224,7 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       id: "composer.toggleQueueMode",
       description: "Switch queue mode (steer or follow up)",
       group: shortcutGroups.composer,
-      when: () => inConversation() && !elements.queueToggle.hidden,
+      when: () => inConversation() && actionable(elements.queueToggle),
       run: () => elements.queueToggle.click(),
     },
 
@@ -254,7 +256,7 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       group: shortcutGroups.sessions,
       mod: true,
       allowInEditable: true,
-      when: () => !elements.emptyCwdChooserEl.hidden,
+      when: () => !elements.emptyCwdChooserEl.hidden && actionable(elements.emptyCwdButton),
       run: (event) => sessions.changeNewSessionFolder(Boolean(event)),
     },
     {
@@ -362,7 +364,7 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       id: "session.copyLink",
       description: "Copy session link",
       group: shortcutGroups.sessions,
-      when: () => inConversation() && !elements.copySessionLinkButton.hidden && !elements.copySessionLinkButton.disabled,
+      when: () => inConversation() && actionable(elements.copySessionLinkButton),
       run: () => elements.copySessionLinkButton.click(),
     },
 
@@ -389,7 +391,7 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       description: "Conversation tree",
       group: shortcutGroups.panels,
       // Hidden for a session whose harness has no tree; the key and the search follow the button.
-      when: () => inConversation() && !elements.conversationTreeButton.hidden,
+      when: () => inConversation() && actionable(elements.conversationTreeButton),
       run: () => elements.conversationTreeButton.click(),
     },
     {
