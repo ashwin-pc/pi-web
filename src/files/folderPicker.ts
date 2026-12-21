@@ -130,7 +130,9 @@ export function openFolderPicker(options: {
       if (event.key === "Enter" && search.value.trim()) { event.preventDefault(); first.click(); }
       else if (event.key === "ArrowDown") { event.preventDefault(); first.focus(); }
     });
-    if (options.typing || !window.matchMedia("(max-width: 640px), (pointer: coarse)").matches) requestAnimationFrame(() => search.focus());
+    // The dialog is already mounted. A later autofocus can steal the user's
+    // first arrow-key selection before the browser paints the picker.
+    if (options.typing || !window.matchMedia("(max-width: 640px), (pointer: coarse)").matches) search.focus();
   }
   function renderBreadcrumbs(container: HTMLElement) {
     const parts = current.split("/").filter(Boolean); const paths = ["/", ...parts.map((_, index) => `/${parts.slice(0, index + 1).join("/")}`)];

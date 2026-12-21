@@ -78,13 +78,17 @@ export function initActionLauncher(
   let extensionShortcutHints: Record<string, string> = {};
   let menuHideTimer: number | undefined;
 
+  // aria-expanded is synchronous. The CSS class follows on the next frame
+  // and must not reopen a menu dismissed before the transition started.
+  const isOpen = () => toggle.getAttribute("aria-expanded") === "true";
   function setOpen(open: boolean) {
+    if (isOpen() === open) return;
     if (menuHideTimer !== undefined) window.clearTimeout(menuHideTimer);
     if (open) {
       menu.hidden = false;
       layoutActions();
       // Start from the collapsed styles even when reopening shortly after close.
-      requestAnimationFrame(() => root.classList.add("open"));
+      requestAnimationFrame(() => { if (isOpen()) root.classList.add("open"); });
     } else {
       root.classList.remove("open");
       // Keep the menu rendered until the fan-in transition completes.
@@ -221,7 +225,7 @@ export function initActionLauncher(
   toggle.addEventListener("click", () => {
     // The click that ends a completed hold already opened the search.
     if (held) { held = false; return; }
-    setOpen(!root.classList.contains("open"));
+    setOpen(!isOpen());
     elements.promptEl.blur();
     toggle.blur();
     options.onComposerBlurred?.();
@@ -231,7 +235,7 @@ export function initActionLauncher(
     if (!root.contains(event.target as Node)) setOpen(false);
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && root.classList.contains("open")) {
+    if (event.key === "Escape" && isOpen()) {
       setOpen(false);
       toggle.focus();
     }
