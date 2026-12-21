@@ -1,0 +1,55 @@
+/* An in-flow row, never a child of the 46px compact composer grid. */
+.app:has(> #harnessInteractions:not([hidden])) {
+  grid-template-rows: auto minmax(0, 1fr) auto auto auto auto auto;
+}
+/* Reserve the existing runtime label above the composer as well as its controls. */
+.app:has(> #harnessInteractions:not([hidden])) > .composer { grid-row: 5; margin-top: 24px; }
+/* A populated composer puts the 48px launcher 10px above the input. Keep
+   its touch area out of the last approval button without narrowing the row. */
+.app:has(> #harnessInteractions:not([hidden])) > .composer:not(.compactInactive):not(.expanded) { margin-top: 64px; }
+.app:has(> #harnessInteractions:not([hidden])) > .extensionFooter { grid-row: 6; }
+.app:has(> #harnessInteractions:not([hidden])) > .sessionBar { grid-row: 7; }
+.app:has(> #harnessInteractions:not([hidden])):has(> #waitingSessions:not([hidden])) {
+  grid-template-rows: auto minmax(0, 1fr) auto auto auto auto auto auto;
+}
+.app:has(> #harnessInteractions:not([hidden])):has(> #waitingSessions:not([hidden])) > #harnessInteractions { grid-row: 5; }
+.app:has(> #harnessInteractions:not([hidden])):has(> #waitingSessions:not([hidden])) > .composer { grid-row: 6; }
+.app:has(> #harnessInteractions:not([hidden])):has(> #waitingSessions:not([hidden])) > .extensionFooter { grid-row: 7; }
+.app:has(> #harnessInteractions:not([hidden])):has(> #waitingSessions:not([hidden])) > .sessionBar { grid-row: 8; }
+#harnessInteractions {
+  --approval-height: min(48dvh, calc(var(--app-height) * .48), 28rem);
+  grid-row: 4;
+  min-width: 0;
+  max-height: var(--approval-height);
+  margin: 8px 16px 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.nativeInteractionRequest {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  min-width: 0;
+  max-height: calc(var(--approval-height) - 2px);
+  padding: 12px;
+}
+.nativeInteractionRequest + .nativeInteractionRequest { border-top: 1px solid var(--border); }
+.nativeInteractionTitle { margin: 0; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; max-height: 3em; overflow: auto; }
+.nativeInteractionContent {
+  min-width: 0;
+  min-height: 0;
+  max-height: min(24dvh, calc(var(--app-height) * .24), 14rem);
+  margin: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.nativeInteractionActions { display: flex; flex-wrap: wrap; gap: 8px; }
+.nativeInteractionActions button { min-height: 44px; min-width: 88px; max-width: 100%; padding: 8px 14px; white-space: normal; overflow-wrap: anywhere; }
+body[data-main-view="overview"] #harnessInteractions { display: none; }

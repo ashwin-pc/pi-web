@@ -34,6 +34,8 @@ export interface Script {
   toolSets?: Record<number, readonly string[]>;
   turns: readonly (readonly Step[])[];
   toolDelays?: Record<string, number>;
+  /** Require confirmation for this exact bash command; block all others in the session. */
+  reviewBash?: string;
   compactOn?: readonly string[];
   echoGate?: string;
   terminateTool?: boolean;

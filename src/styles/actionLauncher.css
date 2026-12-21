@@ -151,6 +151,12 @@
     transition-delay: 0s;
   }
 }
+/* The diagonal path between focused and compact positions crosses Stop.
+   Move directly to the reserved slot while that control is actionable. */
+.composer:has(#stopButton:not([style*="display: none"])) .actionLauncher {
+  transition: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .actionLauncher, .actionLauncherToggle, .actionLauncherItem { transition: none; }
 }

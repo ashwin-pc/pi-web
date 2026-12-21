@@ -241,11 +241,24 @@ export function reduceSessionSnapshot(state: AppState, value: unknown, fallbackS
   const { sessionId } = target;
 
   const previous = state.sessionsById[sessionId] || { id: sessionId };
+  // A prepared draft cannot move backward across configuration or resurrect
+  // after admission, including journal replay after a newer hello snapshot.
+  if (data.isCreationDraft === true && previous.isCreationDraft === false) return undefined;
+  if (typeof data.creationRevision === 'number' && previous.creationRevision !== undefined && data.creationRevision < previous.creationRevision) return undefined;
   const next: SessionViewState = { ...previous, id: sessionId };
   const runtime = snapshotRuntime(data);
   const completeSnapshot = ["stats", "isStreaming", "isRetrying", "isCompacting"]
     .every((key) => hasOwn(data, key));
 
+  if (hasOwn(data, 'isCreationDraft')) { next.isCreationDraft = data.isCreationDraft === true; if (!next.isCreationDraft) next.creationRevision = undefined; }
+  if (hasOwn(data, 'creationLocked')) next.creationLocked = data.creationLocked === true;
+  if (hasOwn(data, 'creationSubmission')) {
+    const receipt = recordValue(data.creationSubmission);
+    next.creationSubmission = typeof receipt?.id === 'string' && (receipt.status === 'pending' || receipt.status === 'accepted') ? { id: receipt.id, status: receipt.status } : undefined;
+  }
+  if (hasOwn(data, 'modelSelectionInvalid')) next.modelSelectionInvalid = data.modelSelectionInvalid === true;
+  if (hasOwn(data, 'creationRevision') && typeof data.creationRevision === 'number') next.creationRevision = data.creationRevision;
+  if (hasOwn(data, 'harnessId')) next.harnessId = optionalString(data.harnessId);
   if (hasOwn(data, "sessionFile")) next.sessionFile = optionalString(data.sessionFile);
   if (hasOwn(data, "sessionName")) next.name = optionalString(data.sessionName);
   else if (completeSnapshot && hasOwn(data, "sessionTitle")) next.name = undefined;
@@ -253,6 +266,8 @@ export function reduceSessionSnapshot(state: AppState, value: unknown, fallbackS
   if (hasOwn(data, "cwd") && typeof data.cwd === "string") next.cwd = data.cwd;
   if (hasOwn(data, "model")) next.model = recordValue(data.model) as SessionViewState["model"];
   else if (completeSnapshot) next.model = undefined;
+  if (hasOwn(data, "pendingModel")) next.pendingModel = recordValue(data.pendingModel) as SessionViewState["pendingModel"] || null;
+  else if (completeSnapshot) next.pendingModel = null;
   if (hasOwn(data, "thinkingLevel")) next.thinkingLevel = optionalString(data.thinkingLevel) || "off";
   if (hasOwn(data, "thinkingLevels")) next.thinkingLevels = stringArray(data.thinkingLevels);
   if (hasOwn(data, "capabilities")) next.capabilities = recordValue(data.capabilities) as SessionViewState["capabilities"];
@@ -260,6 +275,10 @@ export function reduceSessionSnapshot(state: AppState, value: unknown, fallbackS
   // Gate runtime AND pending queues, including implicit full-snapshot empty
   // queues. Metadata/completeness deliberately see the original unstripped DTO.
   if (target.eligible && (runtime || hasOwn(data, "queue") || completeSnapshot)) {
+    if (hasOwn(data, 'activeExecution') || completeSnapshot) {
+      const execution = recordValue(data.activeExecution);
+      next.activeExecution = typeof execution?.id === 'string' ? { id: execution.id } : undefined;
+    }
     if (hasOwn(data, "queue")) {
       const queue = recordValue(data.queue);
       next.queue = { steering: stringArray(queue?.steering), followUp: stringArray(queue?.followUp) };

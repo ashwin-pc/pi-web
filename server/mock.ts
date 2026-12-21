@@ -168,7 +168,7 @@ export function createMockHarness(options: MockSessionOptions) {
     return entries;
   }
 
-  function createMockSession(path = mockSessions[0].path): PiWebSession {
+  function createMockSession(path = mockSessions[0].path, sessionCwd = mockSessions.find(info => info.path === path)?.cwd || piCwd): PiWebSession {
     let mockEntries = createInitialEntries(path);
     let mockLeafId: string | null = "mock-a1";
     let entrySequence = 2;
@@ -348,13 +348,13 @@ export function createMockHarness(options: MockSessionOptions) {
     const mockSessionManager = {
       newSession() {
         mockSession.sessionId = `mock-${randomUUID()}`;
-        mockSession.sessionFile = join(piCwd, `.mock-sessions/${mockSession.sessionId}.jsonl`);
+        mockSession.sessionFile = join(sessionCwd, `.mock-sessions/${mockSession.sessionId}.jsonl`);
         // Rename reads/writes this index. Without a record, a new-session rename
         // succeeds optimistically in the browser but returns "New session".
         mockSessions.push({
           id: mockSession.sessionId, path: mockSession.sessionFile, name: "",
           created: new Date(), modified: new Date(), messageCount: 0,
-          firstMessage: "", allMessagesText: "", cwd: piCwd,
+          firstMessage: "", allMessagesText: "", cwd: sessionCwd,
         });
         mockEntries = [];
         mockLeafId = null;
@@ -367,7 +367,7 @@ export function createMockHarness(options: MockSessionOptions) {
         resetMockEntries(path);
       },
       buildSessionContext() { return { messages: mockMessages }; },
-      getCwd() { return piCwd; },
+      getCwd() { return sessionCwd; },
       getSessionDir() { return join(piCwd, ".mock-sessions"); },
       getLeafId() { return mockLeafId; },
       getEntry(id: string) { return entryById(id); },

@@ -7,6 +7,7 @@ type LauncherAction = {
   label: string;
   icon: IconName;
   run: () => void;
+  available?: () => boolean;
 };
 
 type ExtensionLauncherAction = {
@@ -68,7 +69,7 @@ export function initActionLauncher(
     { label: "Session details", icon: "info", run: () => options.onSessionDetails?.() },
     { label: "Git", icon: "git-branch", run: () => elements.gitButton.click() },
     { label: "File explorer", icon: "folder-tree", run: () => elements.filesButton.click() },
-    { label: "Conversation tree", icon: "git-fork", run: () => elements.conversationTreeButton.click() },
+    { label: "Conversation tree", icon: "git-fork", available: () => !elements.conversationTreeButton.hidden, run: () => elements.conversationTreeButton.click() },
     { label: "New session", icon: "square-pen", run: () => elements.newSessionHeaderButton.click() },
     ...(options.onSearchActions ? [{ label: "Search actions", icon: "search" as const, run: () => options.onSearchActions!() }] : []),
   ];
@@ -99,7 +100,7 @@ export function initActionLauncher(
   function renderActions() {
     menu.textContent = "";
     const actions: LauncherAction[] = [
-      ...builtInActions,
+      ...builtInActions.filter(action => action.available?.() !== false),
       ...extensionActions.map((action) => ({
         hint: extensionShortcutHints[action.opens],
         label: action.label,

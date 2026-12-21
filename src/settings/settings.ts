@@ -16,6 +16,7 @@ import type { UiIntent } from "../sessions/sessionUiSync.js";
 export type SettingsController = {
   init: () => void;
   refreshSettings: () => Promise<void>;
+  refreshExtensionStatus: () => Promise<void>;
   applySettings: (settings: PiWebSettings) => void;
   applyWebSettingsSchemas: (schemas: WebSettingsSchema[]) => void;
 };
@@ -133,12 +134,14 @@ export function createSettings(options: {
   let identitySettings: ReturnType<typeof createIdentitySettings> | undefined;
   let securitySettings: ReturnType<typeof createSecuritySettings> | undefined;
   let restartSettings: ReturnType<typeof createRestartSettings> | undefined;
-  let extensionHealth: "loading" | "ready" | "degraded" = "loading";
+  let extensionHealth: "loading" | "ready" | "degraded" | "unsupported" = "loading";
+  let extensionStatusGeneration = 0;
+  const supportsExtensions = () => state.sessionsById[state.currentSessionId]?.capabilities?.extensions !== false;
   const systemStatusButton = elements.sessionDrawerInfoButton;
 
   function updateSystemStatus() {
     const disconnected = !elements.connectionStatusEl.hidden && (elements.connectionStatusEl.classList.contains("offline") || elements.connectionStatusEl.classList.contains("reconnecting") || elements.connectionStatusEl.classList.contains("syncRequired"));
-    const status = disconnected ? "disconnected" : extensionHealth === "degraded" ? "extension-issue" : extensionHealth === "ready" ? "connected" : "checking";
+    const status = disconnected ? "disconnected" : extensionHealth === "degraded" ? "extension-issue" : extensionHealth === "ready" || extensionHealth === "unsupported" ? "connected" : "checking";
     const label = status === "disconnected" ? "Disconnected" : status === "extension-issue" ? "Extension issue" : status === "connected" ? "Connected" : "Checking extensions";
     const accessibleName = `System: ${label}`;
     systemStatusButton.dataset.status = status;
@@ -362,16 +365,48 @@ export function createSettings(options: {
     settingsShell?.setSummary("extension-health", "Status unavailable");
   }
 
+  function renderUnsupportedExtensions() {
+    extensionHealth = "unsupported";
+    updateSystemStatus();
+    elements.extensionStatusBadge.className = "extensionStatusBadge";
+    elements.extensionStatusBadge.textContent = "Not supported";
+    elements.extensionStatusMessage.textContent = "This agent does not support extensions.";
+    elements.extensionStatusDetails.replaceChildren();
+    elements.extensionStatusDetails.hidden = true;
+    elements.extensionReloadButton.disabled = true;
+    settingsShell?.setBadge("extension-health", "Not supported", "neutral");
+    settingsShell?.setSummary("extension-health", "Not supported by this agent");
+  }
+
   async function refreshExtensionStatus() {
+    const generation = ++extensionStatusGeneration, sessionId = state.currentSessionId;
+    if (!supportsExtensions()) { renderUnsupportedExtensions(); return; }
+    const owns = () => generation === extensionStatusGeneration && sessionId === state.currentSessionId && supportsExtensions();
+    extensionHealth = "loading";
+    updateSystemStatus();
+    elements.extensionStatusBadge.className = "extensionStatusBadge loading";
+    elements.extensionStatusBadge.textContent = "Checking…";
+    elements.extensionStatusMessage.textContent = "Checking extension status…";
+    elements.extensionStatusDetails.replaceChildren();
+    elements.extensionStatusDetails.hidden = true;
+    elements.extensionReloadButton.disabled = true;
+    settingsShell?.setBadge("extension-health", "…", "neutral");
+    settingsShell?.setSummary("extension-health", "Checking");
     const params = new URLSearchParams();
-    if (state.currentSessionId) params.set("sessionId", state.currentSessionId);
-    const res = await fetch(`/api/extensions/status?${params}`, { headers: api.headers() });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || data.ok === false) throw new Error(data.error || `Unable to read extension status (${res.status})`);
-    renderExtensionStatus(data.status as ExtensionLoadStatus);
+    if (sessionId) params.set("sessionId", sessionId);
+    try {
+      const res = await fetch(`/api/extensions/status?${params}`, { headers: api.headers() });
+      const data = await res.json().catch(() => ({}));
+      if (!owns()) return;
+      if (!res.ok || data.ok === false) throw new Error(data.error || `Unable to read extension status (${res.status})`);
+      renderExtensionStatus(data.status as ExtensionLoadStatus);
+    } catch (error) { if (owns()) renderExtensionStatusError(error); }
   }
 
   async function reloadExtensions() {
+    const generation = ++extensionStatusGeneration, sessionId = state.currentSessionId;
+    if (!supportsExtensions()) { renderUnsupportedExtensions(); return; }
+    const owns = () => generation === extensionStatusGeneration && sessionId === state.currentSessionId && supportsExtensions();
     elements.extensionStatusBadge.className = "extensionStatusBadge loading";
     elements.extensionStatusBadge.textContent = "Retrying…";
     elements.extensionStatusMessage.textContent = "Reloading extensions and models without restarting pi-web…";
@@ -381,13 +416,15 @@ export function createSettings(options: {
       const res = await fetch("/api/extensions/reload", {
         method: "POST",
         headers: api.headers(),
-        body: JSON.stringify({ sessionId: state.currentSessionId }),
+        body: JSON.stringify({ sessionId }),
       });
       const data = await res.json().catch(() => ({}));
+      if (!owns()) return;
       if (!res.ok || data.ok === false) throw new Error(data.error || `Unable to reload extensions (${res.status})`);
       renderExtensionStatus(data.status as ExtensionLoadStatus);
       setSettingsStatus(data.status?.state === "ready" ? "Extensions reloaded" : "Extension reload completed with errors", data.status?.state !== "ready");
     } catch (error) {
+      if (!owns()) return;
       renderExtensionStatusError(error);
       setSettingsStatus(error instanceof Error ? error.message : String(error), true);
     }
@@ -905,5 +942,5 @@ export function createSettings(options: {
     extSettings?.render();
   }
 
-  return { init, refreshSettings, applySettings, applyWebSettingsSchemas };
+  return { init, refreshSettings, refreshExtensionStatus, applySettings, applyWebSettingsSchemas };
 }

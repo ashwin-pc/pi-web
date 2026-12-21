@@ -17,6 +17,20 @@ function state(...sessions: SessionViewState[]): State {
 }
 const noDraft = () => false;
 
+it('never reuses a legacy Pi tab for the selected non-Pi harness', () => {
+  const legacy = empty('legacy-pi');
+  const native = { ...empty('codex-draft'), harnessId: 'codex', isCreationDraft: true };
+  const app = state(legacy, native);
+  expect(reusableEmptySession(app, cwd, noDraft, 'codex')?.id).toBe(native.id);
+  expect(reusableEmptySession(app, cwd, noDraft, 'pi')?.id).toBe(legacy.id);
+  expect(reusableEmptySession(app, cwd, noDraft, 'external')).toBeUndefined();
+});
+
+it('does not reuse locked host-owned drafts even for the same harness', () => {
+  const draft = { ...empty('draft'), harnessId: 'external', isCreationDraft: true, creationLocked: true };
+  expect(reusableEmptySession(state(draft), cwd, noDraft, 'external')).toBeUndefined();
+});
+
 function gate() {
   let release!: () => void;
   const promise = new Promise<void>((resolve) => { release = resolve; });

@@ -1,3 +1,4 @@
+import { responseErrorMessage } from '../app/apiErrors.js';
 import { createModelPicker } from "./modelPicker.js";
 import type { ApiClient } from "../app/api.js";
 import type { AppElements } from "../app/elements.js";
@@ -109,9 +110,51 @@ export function createModelSettings(options: {
   api: ApiClient;
   sessionState: SessionStateController;
   addMessage: (role: "system", text: string, extraClass?: string) => void;
+  onSelectionSettled?: () => void;
 }): ModelSettings {
   const { state, elements, api, sessionState, addMessage } = options;
   let picker: ReturnType<typeof createModelPicker> | undefined;
+  let pickerContext = '';
+  const pendingOperations = new Map<string, number>();
+  const pendingSelections = new Map<string, number>();
+  const preparations = new Map<string, Promise<void>>();
+  function operationKey(sessionId = state.currentSessionId) { const view = state.sessionsById?.[sessionId]; return JSON.stringify([sessionId, view?.harnessId || view?.capabilities?.harness || 'pi', view?.cwd || '', view?.isCreationDraft ?? null, view?.isCreationDraft ? view.creationRevision : null]); }
+  function renderMutationState() {
+    // Metadata-only consumers can render a summary without a composer surface.
+    if (!elements.formEl) return;
+    const key = operationKey();
+    if (key !== pickerContext) { pickerContext = key; picker?.invalidateRefresh(); }
+    const busy = (pendingOperations.get(key) || 0) > 0;
+    if (busy) { elements.formEl.dataset.modelSelectionPending = 'true'; elements.primaryButton.disabled = true; }
+    else delete elements.formEl.dataset.modelSelectionPending;
+    const empty = document.getElementById?.('emptyCwdChooser'); if (empty) empty.inert = busy;
+    elements.modelSelectEl.disabled = busy; elements.thinkingSelectEl.disabled = busy;
+    elements.modelSettingsButton.disabled = (pendingSelections.get(operationKey()) || 0) > 0 || activeSessionState(state)?.capabilities?.models === false || activeSessionState(state)?.creationLocked === true;
+  }
+  function beginMutation(sessionId: string, preparing = false) {
+    const key = operationKey(sessionId);
+    pendingOperations.set(key, (pendingOperations.get(key) || 0) + 1);
+    if (!preparing) pendingSelections.set(key, (pendingSelections.get(key) || 0) + 1);
+    renderMutationState(); picker?.render();
+    return () => { const count = (pendingOperations.get(key) || 1) - 1; if (count) pendingOperations.set(key, count); else pendingOperations.delete(key); if (!preparing) { const selections = (pendingSelections.get(key) || 1) - 1; if (selections) pendingSelections.set(key, selections); else pendingSelections.delete(key); } renderMutationState(); picker?.render(); options.onSelectionSettled?.(); };
+  }
+  function prepareModels(sessionId: string): Promise<void> {
+    const key = operationKey(sessionId), existing = preparations.get(key); if (existing) return existing;
+    const view = activeSessionState(state), revision = view?.creationRevision;
+    if (view?.id !== sessionId || !view.isCreationDraft || !view.capabilities?.modelPreparation || revision === undefined) return Promise.resolve();
+    // Keep the toggle usable during metadata setup (close/backout); disabling
+    // it on pointerdown can swallow the compact composer's matching click.
+    const finish = beginMutation(sessionId, true), request = sessionState.captureSnapshotRequest(sessionId);
+    const work = (async () => {
+      const res = await fetch('/api/session/prepare-models', { method: 'POST', headers: api.headers(), body: JSON.stringify({ sessionId, creationRevision: revision }) });
+      if (!res.ok) throw new Error(await responseErrorMessage(res, 'Unable to prepare models'));
+      const data = await res.json();
+      if (sessionId !== state.currentSessionId || operationKey(sessionId) !== key) return;
+      sessionState.applySnapshot(data, { request });
+      if (data.modelSelectionInvalid && data.error) addMessage('system', String(data.error), 'error');
+    })().catch(error => { if (sessionId === state.currentSessionId && operationKey(sessionId) === key) addMessage('system', error instanceof Error ? error.message : String(error), 'error'); throw error; }).finally(() => { if (preparations.get(key) === work) preparations.delete(key); finish(); });
+    preparations.set(key, work); return work;
+  }
 
   function ensureCurrentModelSummary() {
     const popover = elements.modelSettingsPopover as HTMLElement | undefined;
@@ -156,15 +199,23 @@ export function createModelSettings(options: {
   }
 
   function updateSummary() {
-    const supportsThinking = activeSessionState(state)?.capabilities?.thinkingLevel !== false;
+    const view = activeSessionState(state);
+    const supportsThinking = view?.capabilities?.modelScopedThinking
+      ? Boolean(view.thinkingLevels?.length && (view.pendingModel || view.model))
+      : view?.capabilities?.thinkingLevel !== false;
     elements.thinkingSelectEl.hidden = !supportsThinking;
     elements.thinkingSelectEl.closest?.<HTMLElement>("label")?.toggleAttribute("hidden", !supportsThinking);
     elements.modelSettingsThinking.hidden = !supportsThinking;
     const level = elements.thinkingSelectEl.value || state.currentThinkingLevel || "off";
     const selectedModelOption = elements.modelSelectEl.selectedOptions[0] as HTMLOptionElement | undefined;
     const selectedModelLabel = selectedModelOption?.textContent?.trim();
-    const label = state.currentModelDisplay || selectedModelLabel || state.currentModelKey || "";
-    const summary = modelSummaryParts(label, selectedModelOption?.dataset);
+    const observedModel = activeSessionState(state)?.model;
+    const pendingModel = activeSessionState(state)?.pendingModel;
+    const unavailable = view?.capabilities?.models === false;
+    const label = pendingModel ? modelLabel(pendingModel) : state.currentModelDisplay || (unavailable ? 'No models' : view?.isCreationDraft && !observedModel ? 'Default model' : selectedModelLabel || state.currentModelKey || '');
+    // A selected control label must not borrow another model's display name.
+    // Native observed/pending metadata remains authoritative when it owns the label.
+    const summary = modelSummaryParts(label, pendingModel || (observedModel && label === modelLabel(observedModel) ? observedModel : selectedModelOption?.dataset));
     elements.modelSettingsLabel.replaceChildren();
     elements.modelSettingsLabel.title = summary.fullLabel;
     if (summary.model) {
@@ -173,7 +224,7 @@ export function createModelSettings(options: {
       model.textContent = summary.model;
       elements.modelSettingsLabel.append(model);
     }
-    updateCurrentModelSummary(summary);
+    updateCurrentModelSummary(observedModel ? modelSummaryParts(modelLabel(observedModel), observedModel) : summary);
     const fill = thinkingLevelFill(level, thinkingOptionsFromSelect(elements.thinkingSelectEl));
     elements.modelSettingsThinking.textContent = "";
     elements.modelSettingsThinking.style.setProperty("--thinking-fill", `${Math.round(fill * 100)}%`);
@@ -184,10 +235,17 @@ export function createModelSettings(options: {
     elements.modelSettingsThinking.dataset.thinkingLevel = level;
     elements.modelSettingsThinking.dataset.thinkingActive = fill > 0 ? "true" : "false";
     elements.modelSettingsButton.dataset.thinkingLevel = level;
-    elements.modelSettingsButton.title = summary.fullLabel ? `${summary.fullLabel} · reasoning: ${level}` : `Reasoning: ${level}`;
+    elements.modelSettingsButton.title = summary.fullLabel ? `${summary.fullLabel}${pendingModel ? ' (selected for next turn)' : ''} · reasoning: ${level}` : `Reasoning: ${level}`;
     elements.modelSettingsButton.setAttribute("aria-label", summary.fullLabel
-      ? `Model and reasoning settings: ${summary.fullLabel}, reasoning ${level}`
+      ? `Model and reasoning settings: ${summary.fullLabel}${pendingModel ? ', Next turn' : ''}, reasoning ${level}`
       : `Model and reasoning settings: reasoning ${level}`);
+    if (!supportsThinking) {
+      const reason = unavailable ? 'Model selection unavailable' : 'Model settings';
+      const description = `${reason}: ${summary.fullLabel || 'Default model'}${pendingModel ? ', Next turn' : ''}`;
+      elements.modelSettingsButton.title = description;
+      elements.modelSettingsButton.setAttribute('aria-label', description);
+    }
+    renderMutationState();
   }
 
   let modelTransition: ViewTransition | undefined;
@@ -283,7 +341,7 @@ export function createModelSettings(options: {
       elements.modelSelectEl.append(option);
     }
     elements.modelSelectEl.value = activeKey;
-    if (!elements.modelSelectEl.value && activeKey) {
+    if (!elements.modelSelectEl.value && activeKey && !activeSessionState(state)?.capabilities?.modelPreparation) {
       const option = document.createElement("option");
       option.value = activeKey;
       option.textContent = activeKey;
@@ -297,7 +355,9 @@ export function createModelSettings(options: {
   }
 
   async function refreshModels(refreshCatalog = false, force = false) {
-    const sessionId = state.currentSessionId;
+    const sessionId = state.currentSessionId, key = operationKey(sessionId);
+    if (refreshCatalog) await prepareModels(sessionId);
+    if (sessionId !== state.currentSessionId || operationKey(sessionId) !== key) return;
     const params = new URLSearchParams();
     if (sessionId) params.set("sessionId", sessionId);
     if (refreshCatalog) params.set("refresh", "1");
@@ -305,46 +365,48 @@ export function createModelSettings(options: {
     const query = params.size ? `?${params}` : "";
     const request = sessionState.captureSnapshotRequest(sessionId);
     const res = await fetch(`/api/models${query}`, { headers: api.headers(), cache: refreshCatalog ? "no-store" : "default" });
-    if (!res.ok) throw new Error(await res.text());
+    if (!res.ok) throw new Error(await responseErrorMessage(res, 'Unable to load models'));
     const data = await res.json();
-    const view = sessionState.applySnapshot({ sessionId, cwd: data.cwd || "", model: data.current, thinkingLevel: data.thinkingLevel }, { request });
+    if (sessionId !== state.currentSessionId || operationKey(sessionId) !== key) return;
+    const view = sessionState.applySnapshot({ sessionId, cwd: data.cwd || "", model: data.current, pendingModel: data.pendingModel ?? null, thinkingLevel: data.thinkingLevel, thinkingLevels: data.thinkingLevels, ...(typeof data.creationRevision === 'number' ? { creationRevision: data.creationRevision, modelSelectionInvalid: data.modelSelectionInvalid === true } : {}) }, { request });
     if (!view) return;
     if (sessionId !== state.currentSessionId) return;
-    populateModelSelect(data.models || [], state.currentModelKey);
+    populateModelSelect(data.models || [], data.pendingModel ? modelKey(data.pendingModel) : state.currentModelKey);
     updateThinkingOptions(data.thinkingLevels || [state.currentThinkingLevel]);
     if (refreshCatalog && data.catalogRefreshFailed) throw new Error("Model catalog refresh failed");
   }
 
-  async function setModelFromControls() {
+  async function setModelFromControls(changedThinking = false) {
     const [provider, ...idParts] = elements.modelSelectEl.value.split("/");
     const id = idParts.join("/");
     if (!provider || !id) return;
-
-    elements.modelSelectEl.disabled = true;
-    elements.thinkingSelectEl.disabled = true;
-    elements.modelSettingsButton.disabled = true;
-    picker?.render();
+    const sessionId = state.currentSessionId;
+    const capabilities = activeSessionState(state)?.capabilities;
+    // A model change may replace the complete reasoning catalog. Do not carry
+    // the old model's value into a native selection; wait for its new choices.
+    const includeThinking = capabilities?.modelScopedThinking ? changedThinking : capabilities?.thinkingLevel !== false;
+    const key = operationKey(sessionId), finish = beginMutation(sessionId);
     try {
-      const request = sessionState.captureSnapshotRequest(state.currentSessionId);
+      const request = sessionState.captureSnapshotRequest(sessionId);
       const res = await fetch("/api/model", {
         method: "POST",
         headers: api.headers(),
-        body: JSON.stringify({ sessionId: state.currentSessionId, provider, id, thinkingLevel: elements.thinkingSelectEl.value }),
+        body: JSON.stringify({ sessionId, provider, id, ...(activeSessionState(state)?.isCreationDraft ? { creationRevision: activeSessionState(state)?.creationRevision } : {}), ...(includeThinking ? { thinkingLevel: elements.thinkingSelectEl.value } : {}) }),
       });
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) throw new Error(await responseErrorMessage(res, 'Unable to change model'));
       const data = await res.json();
       const view = sessionState.applySnapshot(data, { request });
       if (!view) return;
+      if (sessionId !== state.currentSessionId) return;
       updateThinkingOptions(data.thinkingLevels || [data.thinkingLevel]);
       await refreshModels();
     } catch (error) {
-      addMessage("system", error instanceof Error ? error.message : String(error), "error");
-      await refreshModels().catch(() => undefined);
+      if (sessionId === state.currentSessionId && operationKey(sessionId) === key) {
+        addMessage("system", error instanceof Error ? error.message : String(error), "error");
+        await refreshModels().catch(() => undefined);
+      }
     } finally {
-      elements.modelSelectEl.disabled = false;
-      elements.thinkingSelectEl.disabled = false;
-      elements.modelSettingsButton.disabled = false;
-      picker?.render();
+      finish();
     }
   }
 
@@ -353,7 +415,7 @@ export function createModelSettings(options: {
     content.className = "modelSettingsContent";
     content.append(...Array.from(elements.modelSettingsPopover.childNodes));
     elements.modelSettingsPopover.append(content);
-    picker = createModelPicker(elements.modelSelectEl, () => setModelSettingsOpen(false), (force) => refreshModels(true, force));
+    picker = createModelPicker(elements.modelSelectEl, () => setModelSettingsOpen(false), (force) => refreshModels(true, force), () => activeSessionState(state)?.isCreationDraft === true && activeSessionState(state)?.capabilities?.modelScopedThinking === true);
     picker.render();
     const consumeCompactSettingsClick = bindCompactInactiveAction(elements.modelSettingsButton, elements.formEl, () => {
       setModelSettingsOpen(!modelSettingsOpen);
@@ -382,7 +444,7 @@ export function createModelSettings(options: {
     elements.thinkingSelectEl.addEventListener("change", () => {
       state.currentThinkingLevel = elements.thinkingSelectEl.value;
       updateSummary();
-      setModelFromControls();
+      setModelFromControls(true);
     });
   }
 

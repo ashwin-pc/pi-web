@@ -57,6 +57,29 @@ function fixtureSession(): PiWebSession {
 }
 
 describe("pure session projections", () => {
+  it("never appends a second user row from the SDK streaming-message slot", () => {
+    const session = fixtureSession();
+    session.isStreaming = true;
+    session.agent.state.streamingMessage = { ...(session.messages[0] as object) };
+    expect(projectMessages(session)).toHaveLength(session.messages.length);
+  });
+  it("rehydrates the SDK provisional assistant without persisting it or inventing an entry ID", () => {
+    const session = fixtureSession();
+    const partial = { role: "assistant", stopReason: "pending", content: [{ type: "text", text: "Live prefix" }] };
+    session.isStreaming = true;
+    session.agent.state.streamingMessage = partial;
+    const before = [...session.messages];
+    const projected = projectMessages(session);
+    expect(projected.at(-1)?.text).toBe("Live prefix");
+    expect(projected.at(-1)?.entryId).toBeUndefined();
+    expect(projected.at(-1)?.isError).toBe(false);
+    expect(projected.at(-1)?.provisional).toBe(true);
+    expect(session.messages).toEqual(before);
+    session.messages.push(partial);
+    expect(projectMessages(session).filter(message => message.text === "Live prefix")).toHaveLength(1);
+    session.agent.state.streamingMessage = undefined;
+    expect(projectMessages(session).filter(message => message.text === "Live prefix")).toHaveLength(1);
+  });
   it("projects content and models without session globals", () => {
     expect(textFromContent([{ type: "text", text: "hello" }, { type: "image" }])).toBe("hello\n[image]");
     expect(simplifyModel(fixtureSession().model)).toEqual({ provider: "test", id: "model", name: "Test Model", reasoning: true, contextWindow: 1000, maxTokens: 100 });

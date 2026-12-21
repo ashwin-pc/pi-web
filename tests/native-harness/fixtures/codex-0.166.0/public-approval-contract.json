@@ -1,0 +1,59 @@
+{
+  "CommandExecutionRequestApprovalParams.json": {
+    "sourceSha256": "16a71816c2d66e319c2c4aa83dd636dfdc43c61e72b6d5475e421ce08d8e6558",
+    "properties": [
+      "approvalId",
+      "command",
+      "commandActions",
+      "cwd",
+      "environmentId",
+      "itemId",
+      "kind",
+      "networkApprovalContext",
+      "proposedExecpolicyAmendment",
+      "proposedNetworkPolicyAmendments",
+      "reason",
+      "startedAtMs",
+      "threadId",
+      "turnId"
+    ],
+    "required": [
+      "itemId",
+      "startedAtMs",
+      "threadId",
+      "turnId"
+    ]
+  },
+  "PermissionsRequestApprovalParams.json": {
+    "sourceSha256": "c11fbe632472ab0923aba5c0a53da3d6d86929bcd5c78e7c13c51c6b2db508ff",
+    "properties": [
+      "cwd",
+      "environmentId",
+      "itemId",
+      "permissions",
+      "reason",
+      "startedAtMs",
+      "threadId",
+      "turnId"
+    ],
+    "required": [
+      "cwd",
+      "itemId",
+      "permissions",
+      "startedAtMs",
+      "threadId",
+      "turnId"
+    ],
+    "globScanMaxDepth": {
+      "pointer": "#/definitions/AdditionalFileSystemPermissions/properties/globScanMaxDepth",
+      "schema": {
+        "format": "uint",
+        "minimum": 1.0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      }
+    }
+  }
+}

@@ -48,6 +48,11 @@ export class ScriptedHost {
       await ScriptedHostProcess.start(new ScriptedLifecycleBudget(), retry),
     );
   }
+  private restarted = false;
+  async restart(): Promise<void> {
+    await this.process.restart();
+    this.restarted = true;
+  }
   get root() {
     return this.process.root;
   }
@@ -60,8 +65,12 @@ export class ScriptedHost {
   get extensionPath() {
     return this.process.extensionPath;
   }
+  /** Machine API identity; never inject this client ID into the browser UI. */
   get headers() {
     return scriptedMutationHeaders(this.origin);
+  }
+  get browserHeaders() {
+    return { ...scriptedBrowserHeaders, 'x-pi-web-test-client-intent': 'playwright-test' };
   }
   get budget() {
     return this.process.budget;
@@ -260,12 +269,17 @@ export class ScriptedHost {
             this.process.child.exitCode === null &&
             this.process.child.signalCode === null
           )
-            await this.request(
-              "/api/abort",
-              { sessionId: id, waitFor: "idle" },
-              200,
-              true,
-            );
+            try {
+              await this.request(
+                "/api/abort",
+                { sessionId: id, waitFor: "idle" },
+                200,
+                true,
+              );
+            } catch (error) {
+              // A cold process need not instantiate every previously live session.
+              if (!this.restarted || !String(error).includes('HTTP 404:')) throw error;
+            }
         }),
       ),
     );

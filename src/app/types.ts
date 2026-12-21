@@ -537,6 +537,7 @@ export type SessionRuntimeState = {
 };
 
 export type SessionInfo = {
+  harnessId?: string;
   id: string;
   name?: string;
   firstMessage?: string;
@@ -554,6 +555,13 @@ export type SessionRecord = Partial<Omit<SessionInfo, "id">> & { id: string };
 
 export type HarnessCapabilities = {
   harness: string;
+  executionPhases?: boolean;
+  modelPreparation?: boolean;
+  modelScopedThinking?: boolean;
+  models?: boolean;
+  attachments?: boolean;
+  context?: boolean;
+  interactionChoices?: boolean;
   queue: boolean;
   steering: boolean;
   followUp: boolean;
@@ -573,10 +581,18 @@ export type SessionQueueState = {
 
 /** Canonical client-side projection for one session, whether active or backgrounded. */
 export type SessionViewState = SessionRecord & {
+  isCreationDraft?: boolean;
+  modelSelectionInvalid?: boolean;
+  creationLocked?: boolean;
+  creationSubmission?: { id: string; status: 'pending' | 'accepted' };
+  creationRevision?: number;
+  activeExecution?: { id: string };
   snapshotLoaded?: boolean;
   sessionFile?: string;
   title?: string;
   model?: SessionModel;
+  /** Session-local selection awaiting native turn acceptance; model remains observed. */
+  pendingModel?: SessionModel | null;
   thinkingLevel?: string;
   thinkingLevels?: string[];
   capabilities?: HarnessCapabilities;

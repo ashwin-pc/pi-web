@@ -7,6 +7,7 @@ type CaptureHarness = {
   resolvePermission(): void;
   tracksStopped: number;
   dataEvents: number;
+  recorderDataEvents: number[];
 };
 
 const contribution = {
@@ -30,6 +31,7 @@ async function installAudioCaptureHarness(page: Page) {
     const harness: CaptureHarness = {
       tracksStopped: 0,
       dataEvents: 0,
+      recorderDataEvents: [],
       setPermissionMode(mode) { permissionMode = mode; },
       resolvePermission() {
         if (!deferred) throw new Error("No microphone permission request is pending");
@@ -63,8 +65,13 @@ async function installAudioCaptureHarness(page: Page) {
     class ObservedMediaRecorder extends NativeMediaRecorder {
       constructor(stream: MediaStream, options?: MediaRecorderOptions) {
         super(stream, options);
+        const recorderIndex = harness.recorderDataEvents.length;
+        harness.recorderDataEvents.push(0);
         this.addEventListener("dataavailable", (event) => {
-          if (event.data.size > 0) harness.dataEvents += 1;
+          if (event.data.size > 0) {
+            harness.dataEvents += 1;
+            harness.recorderDataEvents[recorderIndex] += 1;
+          }
         });
       }
     }
@@ -189,13 +196,15 @@ for (const source of ["composer", "comment"] as const) {
       const first = source === "composer" ? page.locator("#promptForm") : await openCaptureComment(page, "Image attachment", true);
       if (source === "composer") await startRecording(page);
       await expect(first.locator(".composerCaptureButton")).toHaveAttribute("aria-pressed", "true");
+      const nextRecorderIndex = await page.evaluate(() => (window as any).__captureHarness.recorderDataEvents.length);
       const next = await openCaptureComment(page, "support", target === "selection");
       if (target === "inline") await next.locator(".composerCaptureButton").click();
       await expect(next.locator(".composerCaptureButton")).toHaveAttribute("aria-pressed", "true");
       await expect(first.locator(".composerCaptureStatus")).toHaveCount(0);
       await expect.poll(() => page.evaluate(() => (window as any).__captureHarness.tracksStopped)).toBe(1);
-      const previousDataEvents = await page.evaluate(() => (window as any).__captureHarness.dataEvents);
-      await expect.poll(() => page.evaluate(() => (window as any).__captureHarness.dataEvents)).toBeGreaterThan(previousDataEvents);
+      // Cancelling the predecessor emits its final dataavailable event. Only
+      // nonempty data from the successor proves it is ready to be stopped.
+      await expect.poll(() => page.evaluate((index) => (window as any).__captureHarness.recorderDataEvents[index] ?? 0, nextRecorderIndex)).toBeGreaterThan(0);
       await next.getByRole("button", { name: "Stop Dictation" }).click();
       await expect(next.locator("textarea")).toHaveValue("Only the new comment");
       if (source === "comment") await expect(first.locator("textarea")).toHaveValue("");

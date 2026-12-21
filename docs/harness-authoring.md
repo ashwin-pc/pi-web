@@ -1,0 +1,80 @@
+# Add a harness without rebuilding pi-web
+
+A harness module translates one agent's protocol into sessions, messages and decisions. It does not host a web server, render a custom composer, or require Pi. Use Node 24+ and a local installation of the pi-web version you intend to run. The harness API is a preview; pin and test the version before upgrading.
+
+**Only load reviewed code from a directory the operator controls.** A plugin is executable server code, not a sandboxed browser extension. It can read the server environment and files. Do not discover plugins from the active workspace, accept browser-supplied paths, forward the entire environment to a child, or log credentials.
+
+## Start with a working module
+
+In an isolated **operator** project with `@ashwin-pc/pi-web` installed locally, copy the shipped Codex example and change its registration to create a separate demonstration driver. Use a disposable workspace and an isolated, configured Codex profile. See [agent versions and setup](native-harnesses.md) first.
+
+```sh
+cp -R node_modules/@ashwin-pc/pi-web/examples/pi-web-harnesses/codex ./my-driver
+# Keep the copied .ts sources in an ES module scope, even in a CommonJS project.
+printf '%s\n' '{"type":"module"}' > ./my-driver/package.json
+```
+
+Replace `my-driver/plugin.ts` with:
+
+```ts
+import { commandArgs, type HarnessPlugin } from '@ashwin-pc/pi-web/harnesses';
+import { createCodexAdapter } from './index.js';
+
+const plugin: HarnessPlugin = ({ env, sessions }) => {
+  const driver = createCodexAdapter({
+    registrationId: 'my-driver',
+    command: env.PI_WEB_CODEX_COMMAND,
+    args: commandArgs(env.PI_WEB_CODEX_ARGS, 'PI_WEB_CODEX_ARGS'),
+  });
+  driver.harness.name = 'My driver';
+  return sessions(driver);
+};
+export default plugin;
+```
+
+```sh
+export PI_WEB_HARNESSES="$(node -p 'JSON.stringify([require("node:path").resolve("my-driver/plugin.ts")])')"
+PI_WEB_CWD=/absolute/path/to/workspace ./node_modules/.bin/pi-web
+```
+
+The ordinary workspace opens with this driver alone. No picker is needed. To also offer Pi, put `"pi"` second in the array and ensure the optional Pi dependencies are installed. Changing the registration ID does **not** migrate existing Codex conversations. Keep IDs stable and never reuse one for another agent or profile.
+
+This example still speaks Codex. To support a different protocol, replace the adapter implementation. The [Antigravity example](../examples/pi-web-harnesses/antigravity/plugin.ts) uses ACP instead. Both import only local driver files, Node modules and the public API. A JavaScript plugin may also be a standalone `.mjs` file with no runtime import; `tests/native-harness/fixtures/external-harness.mjs` in the checkout demonstrates this with local deterministic replies. Tests are not shipped in the npm tarball. A global or `npx` installation does not automatically put pi-web on an external module's Node resolution path.
+
+## The two interfaces
+
+The router uses `Harness` for every agent, including Pi. The Pi plugin also attaches private compatibility services for its existing JSONL store, IDs, SDK leases and extensions. Those services are not required or exported for new agents.
+
+An external plugin default-exports a `HarnessPlugin` factory. Return `host.sessions(adapter)` exactly once at startup. This builds the common `Harness` around your `SessionAdapter`. The host supplies durable web IDs, deferred creation, guarded first-send admission, session routing, model intent, local rename, a follow-up queue, authenticated interactions and realtime refresh. You supply native identity, protocol fidelity, execution and history. Do not return a hand-built service or call the factory later from a request.
+
+| Driver surface | Contract |
+| --- | --- |
+| `webIdentity`, `harness` | Use `'host'` and a stable ID matching `^[a-z][a-z0-9_-]{0,63}$`. The bundled names are reserved. Provide a name, enabled/available flags and truthful capabilities with `capabilities.harness === id`. Report unavailable dependencies without creating a conversation. |
+| `create(input)` | Create **one** session. Preserve the host's `sessionId` and workspace. Put the provider's ID in `nativeSession.sessionId`, never in place of the web ID. The host checks both before attaching. |
+| `open(input)` | Restore the exact native reference, original transcript and context without a prompt. Never substitute an empty session. If unverified, declare `lifecycle.coldOpen.status: 'unsupported'` and reject `open`. The UI warns before sending. |
+| `list(cwd)` | Enumerate real native metadata when supported, otherwise return `[]` and declare discovery unsupported. The ordinary drawer lists host bindings; implementing this method does not automatically import other provider conversations. |
+| `modelCatalog` or `prepareDraft` | Optional: read choices without starting a session, or explicitly prepare and retain the eventual session. Use handle `modelOperations` for acknowledged changes. Never discover choices with a dummy prompt. See [model selection](native-model-selection.md). |
+
+### Implement a `SessionHandle`
+
+1. `state()` returns a JSON snapshot; `messages()` returns the current transcript. Start idle. Use stable message/part IDs and real tool names, arguments, results and diffs. Omit unobserved cost or usage rather than substituting zero. Never send secrets in snapshots, errors or tool metadata.
+2. `subscribe(listener)` returns an unsubscribe function. Update the snapshot and messages **before** notifying listeners. The host refreshes from those reads. Emit `runtime_observed`, transcript updates and an `execution_terminal` tied to the exact execution ID. A successful terminal **and** idle state allow the next queued message to run.
+3. `prompt(input)` uses the supplied `executionId` as the host guard, separate from any native turn ID. Preserve the user's `clientMessageId`. Return a dispatch receipt promptly rather than waiting for the whole response. Distinguish `accepted`, `pending` and `not-exposed`; no receipt alone means the turn succeeded. Never automatically retry uncertain mutations.
+4. `interrupt(expectedExecutionId)` must refuse stale targets. Report settlement only on a correlated terminal. Publish pending interactions in state; `respondInteraction` resolves only an offered, current request-local choice once. A last-viewer disconnect is not cancellation. Implement `cancelInteractions` and bounded, idempotent `dispose()` for actual retirement. Release only resources the driver owns.
+
+Capabilities are not a way to install new server operations. A managed driver currently has plain-text turns, host follow-ups, model controls, transcript and request-local choices. It cannot add Pi SDK extensions, branching, steering, compaction or attachments by setting booleans. Keep unsupported flags false. A portable application/tool API is a separate concern.
+
+## Test in layers
+
+Use the exported checker against a **controlled peer and disposable profile**, not a live provider:
+
+```ts
+import { checkSessionAdapter } from '@ashwin-pc/pi-web/harnesses/testing';
+await checkSessionAdapter(adapter, { cwd: isolatedWorkspace });
+```
+
+It opens and disposes **one real empty session**, which may leave native files. It verifies web and native identity, workspace, idle state, JSON serialization, empty history, subscription and cleanup. It sends no prompt and does not prove inference, decisions, Stop or recovery.
+
+Then run the installed CLI with only your plugin. Use normal authentication and a scripted provider. Verify one visible turn, actual tool outcomes, guarded Stop and a follow-up, then reload. For cold-open support, stop the server, start it over the same storage, open the same web ID, compare nonempty history, and check the next model request includes original context without replay. Test missing history and disabled registrations too. See the [compatibility matrix](harness-compatibility.md) for the distinction between browser evidence and installed-agent evidence.
+
+In the pi-web checkout, `npm run build` then `npm run test:harness-install` packs the current project, installs it in a fresh npm consumer with **no Pi packages**, resolves both public exports and drives the external test plugin through the shipped CLI, Chromium and a cold restart. This check needs npm registry access or a populated cache and Playwright Chromium. The normal unit suite separately runs the same browser assertions with Pi imports denied in the source server.

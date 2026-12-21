@@ -218,12 +218,16 @@ function errorFromRaw(message: any) {
   return { text: normalizeAssistantError(reason), reason };
 }
 
-function stopReasonTextFromRaw(message: any) {
-  const reason = String(message?.raw?.stopReason || message?.stopReason || "").trim();
-  if (!reason || reason === "stop" || reason === "toolUse") return "";
+export function assistantStopReasonText(value: unknown): string {
+  const reason = String(value || '').trim();
+  if (!reason || reason === 'stop' || reason === 'toolUse' || reason === 'pending') return '';
   if (reason === "length") return "Response stopped because the model hit its output length limit.";
   if (reason === "aborted") return "Response was aborted.";
   return `Response stopped unexpectedly: ${reason}`;
+}
+
+function stopReasonTextFromRaw(message: any) {
+  return assistantStopReasonText(message?.raw?.stopReason || message?.stopReason);
 }
 
 export type MessageTextSelection = { text: string; origin: "summary" | "precomputed" | "content" | "error" | "stopReason" | "empty"; errorReason?: unknown; publicText?: string };
@@ -261,6 +265,10 @@ function selectMessageText(message: any): MessageTextSelection {
 }
 
 export function messageTextWithOrigin(message: any): MessageTextSelection {
+  // A deliberate Stop keeps only authored text; diagnostics remain in the raw SDK record.
+  if (message?.role === "assistant" && message.stopped) {
+    return { text: textFromRawContent(message.raw?.content ?? message.content ?? message.text), origin: "content" };
+  }
   const selected = selectMessageText(message);
   // A precomputed DTO may already contain the generated stop suffix. Recover
   // its origin before any tail/text cap, without changing trusted full text.

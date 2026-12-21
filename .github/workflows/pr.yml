@@ -157,14 +157,24 @@ jobs:
       - name: Typecheck SDK fixtures and bindings
         run: npm run typecheck:sdk
 
-      - name: Unit tests
-        run: npm run test:unit
+      - name: Typecheck native harness fixtures and adapters
+        run: npm run typecheck:native-harness
+
+      # The native Vitest suites drive the production app with local protocol peers.
+      - name: Install Chromium for native harness tests
+        run: npx playwright install chromium
 
       - name: Build
         run: npm run build
 
+      - name: Unit and native harness tests
+        run: npm run test:unit
+
       - name: Verify packed server startup and assets
         run: npm run test:package
+
+      - name: Install without Pi and resume an external harness through the shipped CLI
+        run: npm run test:harness-install
 
   e2e:
     runs-on: macos-latest

@@ -34,6 +34,7 @@ function toolSubtitle(toolName: string, args: Record<string, unknown>): string {
   for (const key of order) {
     if (typeof args[key] === "string") return args[key] as string;
   }
+  if (Array.isArray(args.files) && args.files.length === 1 && typeof args.files[0]?.path === 'string') return args.files[0].path;
   for (const val of Object.values(args)) {
     if (typeof val === "string") return val;
   }
@@ -211,7 +212,9 @@ function addToolHeader(card: HTMLDivElement, toolName: string, args?: Record<str
     renderWhenVisible(card, () => renderScript(card, code));
     return;
   }
-  addCardHeader(card, toolName, args ? toolSubtitle(toolName, args) : "");
+  const subtitle = args ? toolSubtitle(toolName, args) : '';
+  // Some tools include the target in their title. Keep the title intact.
+  addCardHeader(card, toolName, toolName === subtitle || toolName.endsWith(` ${subtitle}`) ? '' : subtitle);
   renderWhenVisible(card, () => addToolArgsDetails(card, args));
 }
 
@@ -618,10 +621,13 @@ export function createToolCards(messagesEl: HTMLDivElement, scrollToBottom: () =
     if (isScript) showScriptResult(card, result, isError);
     else if (isError) addErrorResult(card, result);
     const savedCalls = isScript ? undefined : nestedCallsOf(result);
+    const record = result && typeof result === 'object' ? result as Record<string, unknown> : {};
     renderWhenVisible(card, () => {
       if (!isError && !isScript) {
-        if (toolName === "edit" && args) renderEditDiff(card, args, result);
-        else {
+        if (record.toolDiff || (toolName === 'edit' && args)) renderEditDiff(card, args ?? {}, result);
+        const diffOnly = (record.toolDiff as { format?: string } | undefined)?.format === 'edit'
+          && Array.isArray(record.content) && record.content.length === 1;
+        if (!(toolName === 'edit' || diffOnly) || !card.querySelector('.diffContainer')) {
           const resultStr = textFromToolResult(result);
           if (resultStr) addToolResultBody(card, resultStr);
         }
@@ -630,7 +636,6 @@ export function createToolCards(messagesEl: HTMLDivElement, scrollToBottom: () =
       addToolImagePreviews(card, result, apiHeaders, sessionId);
     });
     addToolSessionChips(card, result, openSession);
-    const record = result && typeof result === "object" ? result as Record<string, unknown> : {};
     const raw = record.raw && typeof record.raw === "object" ? record.raw as Record<string, unknown> : {};
     const id = record.toolCallId || raw.toolCallId || record.entryId;
     if (typeof id === "string") setActivityCardMetadata(card, { key: `tool:${id}` });

@@ -1,0 +1,5 @@
+.emptyHarnessSelect { flex:0 0 auto; min-width:92px; max-width:150px; min-height:35px; height:40px; padding:0 8px; border:1px solid color-mix(in srgb,var(--accent) 15%,var(--border)); border-radius:10px; background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 5%,var(--panel-2)),color-mix(in srgb,var(--accent) 2%,var(--panel))); color:color-mix(in srgb,var(--text) 74%,var(--muted)); font:inherit; font-size:12px; }
+.emptyHarnessSelect[hidden] { display:none; }
+#harnessLifetime { margin-top: 10px; color: var(--muted); text-align: center; font-size: 12px; line-height: 1.4; text-wrap: balance; }
+.emptyHarnessSelect:hover { border-color:color-mix(in srgb,var(--accent) 42%,var(--border)); color:var(--text); }
+@media(max-width:600px) { .emptyHarnessSelect { max-width:130px; min-height:40px; } }

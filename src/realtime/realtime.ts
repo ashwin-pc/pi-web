@@ -19,6 +19,7 @@ import { assistantErrorBody, normalizeAssistantError } from "../messages/content
 import { terminalFailurePresentation } from "../../server/shared/runtimePresentation.js";
 export { terminalFailureDetails, terminalFailurePresentation } from "../../server/shared/runtimePresentation.js";
 import { playCompletionAlerts } from "../app/completionAlerts.js";
+import { createInteractionChoices } from './interactionChoices.js';
 
 export function shouldRefreshSessionsForPiEvent(event: PiEvent | undefined) {
   // A run can emit many persisted message_end events (assistant/tool rounds).
@@ -30,6 +31,7 @@ export function shouldRefreshSessionsForPiEvent(event: PiEvent | undefined) {
 }
 
 export type RealtimeController = {
+  refreshInteractions: () => void;
   connect: () => void;
   handlePiEvent: (event: PiEvent, isReplay?: boolean) => void;
   applyTranscriptRuntimeState: (transcriptState: TranscriptRuntimeState) => void;
@@ -66,6 +68,8 @@ export function createRealtime(options: {
   addMessage: (role: "system", text: string, extraClass?: string) => HTMLDivElement;
 }): RealtimeController {
   const { state, elements, api, composer, messages, models, sessions, settings, status, tools, conversationTree, sessionState, refreshMessages, refreshState, updateWebContribution, applySettlementDependencies, onSettlementDependenciesChanged, addMessage } = options;
+  const interactionChoices = createInteractionChoices(api, () => state.currentSessionId, error => addMessage('system', error, 'error'));
+  let harnessTranscriptTimer: number | undefined;
   let compactionMessage: HTMLDivElement | null = null;
   let retryErrorCard: HTMLDivElement | null = null;
   let terminalFailureCard: HTMLDivElement | null = null;
@@ -290,7 +294,7 @@ export function createRealtime(options: {
     const role = String(message?.raw?.role || message?.role || "");
     const raw = String(message?.raw?.errorMessage || message?.errorMessage || "").trim();
     const stopReason = String(message?.raw?.stopReason || message?.stopReason || "").trim();
-    if (role && role !== "assistant") return null;
+    if (message?.stopped || (role && role !== "assistant")) return null;
     if (!raw && stopReason !== "error") return null;
     const text = normalizeAssistantError(raw || stopReason) || "Assistant error";
     return {
@@ -499,7 +503,7 @@ export function createRealtime(options: {
     const actions = document.createElement("div");
     actions.className = "runtimeErrorActions";
     if (activeSessionState(state)?.capabilities?.retry !== false) appendTerminalFailureAction(actions, "Retry", "Retry the failed model request without adding a user message", (button) => resumeFromTerminalCard(button, "Retrying…"));
-    appendTerminalFailureAction(actions, "Switch model", "Use /model to switch providers or models", () => focusComposerWith("/model "));
+    if (activeSessionState(state)?.capabilities?.models !== false) appendTerminalFailureAction(actions, "Switch model", "Choose a model", () => activeSessionState(state)?.capabilities?.executionPhases ? elements.modelSettingsButton.click() : focusComposerWith("/model "));
     terminalFailureCard.append(actions);
     messages.scrollToBottom();
   }
@@ -514,7 +518,7 @@ export function createRealtime(options: {
     const actions = document.createElement("div");
     actions.className = "runtimeErrorActions";
     if (activeSessionState(state)?.capabilities?.retry !== false) appendTerminalFailureAction(actions, "Continue", "Continue the incomplete turn without adding a user message", (button) => resumeFromTerminalCard(button, "Continuing…"));
-    appendTerminalFailureAction(actions, "Switch model", "Use /model to switch providers or models", () => focusComposerWith("/model "));
+    if (activeSessionState(state)?.capabilities?.models !== false) appendTerminalFailureAction(actions, "Switch model", "Choose a model", () => activeSessionState(state)?.capabilities?.executionPhases ? elements.modelSettingsButton.click() : focusComposerWith("/model "));
     incompleteResponseCard.append(actions);
     messages.scrollToBottom();
   }
@@ -782,6 +786,16 @@ export function createRealtime(options: {
         sessions.previewWire(data, rawFrame);
       }
       if (data.type === "artifact_bridge_event") { receiveArtifactBridgeEvent(data); return; }
+      if (data.type === 'session_transcript_changed') {
+        if (data.sessionId === state.currentSessionId && sessionRuntime(state).isRunning) status.markActivityProgress('working');
+        if (data.sessionId === state.currentSessionId && harnessTranscriptTimer === undefined) harnessTranscriptTimer = window.setTimeout(() => { harnessTranscriptTimer = undefined; void refreshMessages().catch(error => addMessage('system', String(error), 'error')); }, 50);
+        scheduleSessionRefresh();
+        return;
+      }
+      if (data.type === 'interactions_changed') {
+        if (data.sessionId === state.currentSessionId && activeSessionState(state)?.capabilities?.interactionChoices) void interactionChoices.refresh(data.sessionId);
+        return;
+      }
       if (data.type === "hello" || data.type === "state_changed") {
         sessionState.applySnapshot(data, { activate: state.mainView.kind === "conversation" && data.type === "hello" && !state.currentSessionId });
         if (state.mainView.kind === "overview" || !state.currentSessionId || (data.sessionId && data.sessionId !== state.currentSessionId)) return;
@@ -936,5 +950,8 @@ export function createRealtime(options: {
     });
   }
 
-  return { connect, handlePiEvent, applyTranscriptRuntimeState };
+  return { connect, handlePiEvent, applyTranscriptRuntimeState, refreshInteractions() {
+    if (activeSessionState(state)?.capabilities?.interactionChoices) void interactionChoices.refresh(state.currentSessionId);
+    else interactionChoices.clear();
+  } };
 }

@@ -64,7 +64,12 @@ function sourceRecords(original: unknown) {
 }
 
 export function toolErrorPresentation(result: unknown) {
-  const presentation = normalizeErrorPresentation(result);
+  const source = record(result);
+  const diagnostic = source?.role === 'toolResult' && typeof source.errorMessage === 'string' ? source.errorMessage : undefined;
+  // A projected diagnostic already separates output from its host envelope.
+  // Show real structured native details, never serialize the DTO as tool output.
+  const presentation = normalizeErrorPresentation(diagnostic !== undefined ? source?.details ?? diagnostic : result);
+  if (diagnostic !== undefined && !presentation.publicSummary) presentation.message = diagnostic;
   const type = [presentation.type, presentation.code].filter(Boolean).join(" · ");
   return { title: presentation.message, subtitle: presentation.suggestion || type, technicalDetails: presentation.technicalDetails, publicSummary: presentation.publicSummary };
 }

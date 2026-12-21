@@ -344,9 +344,15 @@ describe("supplemental acceptance-propagation wiring contracts",  () => {
   it("gates model POST response effects inside try, retaining finally cleanup", async () => {
     const text = await source("models/modelSettings.ts");
     const post = text.slice(text.indexOf("  async function setModelFromControls("), text.indexOf("  function init("));
-    expect(post).toContain("const view = sessionState.applySnapshot(data, { request });\n      if (!view) return;\n      updateThinkingOptions");
+    expect(post).toContain("const view = sessionState.applySnapshot(data, { request });\n      if (!view) return;\n      if (sessionId !== state.currentSessionId) return;\n      updateThinkingOptions");
     expect(post).toContain("} finally {");
-    expect(post).toContain("elements.modelSelectEl.disabled = false;");
+    expect(post).toContain("finish();");
+    // Cleanup is now session-owned so an obsolete setup cannot unlock another
+    // session's in-flight selection. It still clears the final owner's lock.
+    expect(text).toContain("else pendingOperations.delete(key);");
+    expect(text).toContain("else pendingSelections.delete(key);");
+    expect(text).toContain("elements.modelSelectEl.disabled = busy;");
+    expect(text).toContain("else delete elements.formEl.dataset.modelSelectionPending;");
   });
   it("accepts Cwd/New before URL/loading/pins and differentiates obsolete open from failed rollback", async () => {
     const text = await source("sessions/sessionDrawer.ts");

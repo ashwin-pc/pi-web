@@ -63,8 +63,8 @@ export class ScriptedHostProcess {
     scriptedProjectRoot,
     "tests/fixtures/scripted-provider.ts",
   );
-  readonly child: ChildProcess;
-  readonly closed: Promise<void>;
+  child: ChildProcess;
+  closed: Promise<void>;
   readonly origin: string;
   private output = { stdout: "", stderr: "" };
   private spawnError?: Error;
@@ -74,11 +74,12 @@ export class ScriptedHostProcess {
     readonly root: string,
     port: number,
     readonly budget: ScriptedLifecycleBudget,
-    retry: RetrySettings,
+    private readonly retry: RetrySettings,
+    reuse = false,
   ) {
     this.origin = `http://127.0.0.1:${port}`;
     for (const directory of ["home", "agent", "workspace", "web"])
-      mkdirSync(join(this.root, directory), { mode: 0o700 });
+      mkdirSync(join(this.root, directory), { mode: 0o700, recursive: reuse });
     writeFileSync(join(this.root, "agent/auth.json"), "{}");
     writeFileSync(
       join(this.root, "agent/models.json"),
@@ -98,6 +99,15 @@ export class ScriptedHostProcess {
                 maxTokens: 1024,
                 cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
               },
+              {
+                id: "finite-v2",
+                name: "Local alternate scripted model",
+                reasoning: true,
+                input: ["text"],
+                contextWindow: 200000,
+                maxTokens: 1024,
+                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+              },
             ],
           },
         },
@@ -108,7 +118,7 @@ export class ScriptedHostProcess {
       JSON.stringify({
         defaultProvider: PROVIDER,
         defaultModel: MODEL,
-        enabledModels: [`${PROVIDER}/${MODEL}`],
+        enabledModels: [`${PROVIDER}/${MODEL}`, `${PROVIDER}/finite-v2`],
         defaultThinkingLevel: "off",
         defaultTools: [],
         cacheWarming: "off",
@@ -230,6 +240,22 @@ export class ScriptedHostProcess {
       }
     }
     throw new Error("Unable to reserve a test server port");
+  }
+
+  /** Retire the owned child, retain exact durable state, then start a fresh process. */
+  async restart(): Promise<void> {
+    await stopScriptedChild(this.child, this.closed);
+    const next = new ScriptedHostProcess(this.root, Number(new URL(this.origin).port), this.budget, this.retry, true);
+    this.child = next.child;
+    this.closed = next.closed;
+    for (let attempt = 0; attempt < 400; attempt++) {
+      if (this.child.exitCode !== null) throw Error(next.diagnostics());
+      try {
+        if ((await fetch(this.origin + '/api/state', { headers: { 'x-scripted-fixture-user': 'synthetic-owner' } })).ok) return;
+      } catch {}
+      await delay(25);
+    }
+    throw Error('Restart readiness failed: ' + next.diagnostics());
   }
 
   stop(): Promise<void> {

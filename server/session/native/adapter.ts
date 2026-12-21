@@ -1,0 +1,34 @@
+// A driver implements one handle per live session. host.sessions(driver) adds
+// the shared draft, routing, persistence, execution and admission behavior.
+import type { HarnessDescriptorDto, InteractionResponseDto, InterruptReceiptDto, MessageDto, NativeSessionRefDto, PromptInputDto, PromptReceiptDto, SessionServiceEvent, SessionSnapshotDto, ModelsResultDto } from './dto.js';
+export interface AdapterPromptInput extends PromptInputDto { executionId: string }
+export interface AdapterCreateInput { cwd: string; sessionId?: string; persistence?: 'persistent' | 'ephemeral'; signal?: AbortSignal; onRegistered?(handle: SessionHandle): void }
+export interface AdapterOpenInput { sessionId: string; cwd: string; nativeSession: NativeSessionRefDto }
+export interface AdapterSessionInfo { nativeSession: NativeSessionRefDto; cwd: string; name?: string; firstMessage?: string; created?: string; modified: string; messageCount?: number }
+export interface ModelOperations {
+ supportsSelection(): boolean; mutationState(): 'idle' | 'pending' | 'uncertain';
+ list(): Promise<ModelsResultDto>;
+ select(selection: { kind: 'native'; model: string; thinkingLevel?: string }): Promise<SessionSnapshotDto>;
+}
+export interface SessionHandle {
+ readonly sessionId: string; readonly harnessId: string; readonly modelOperations?: ModelOperations;
+ state(): SessionSnapshotDto; messages(): Promise<MessageDto[]>;
+ prompt(input: AdapterPromptInput): Promise<PromptReceiptDto>;
+ interrupt(expectedExecutionId: string): Promise<InterruptReceiptDto>;
+ respondInteraction(response: InteractionResponseDto): boolean;
+ cancelInteractions(reason: 'timeout' | 'disconnect' | 'disposed'): void;
+ subscribe(listener: (event: SessionServiceEvent) => void): () => void;
+ dispose(): Promise<void>;
+ retirementConfirmed?(): boolean;
+ nativeOwnershipUnconfirmed?(): void;
+}
+export interface SessionAdapter {
+ webIdentity: 'host'; harness: HarnessDescriptorDto;
+ /** Read native catalog without creating a native session/thread. */
+ modelCatalog?(cwd: string): Promise<ModelsResultDto>;
+ /** Explicit pre-prompt setup retains the eventual session; never discovery by dummy prompt. */
+ prepareDraft?(input: AdapterCreateInput): Promise<SessionHandle>;
+ create(input: AdapterCreateInput): Promise<SessionHandle>;
+ open(input: AdapterOpenInput): Promise<SessionHandle>;
+ list(cwd: string): Promise<AdapterSessionInfo[]>;
+}

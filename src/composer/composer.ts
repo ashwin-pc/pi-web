@@ -154,12 +154,23 @@ export function createComposer(options: {
     return true;
   }
 
+  function reconcilePendingSubmission() {
+    if (!ownedSessionId) return;
+    const draft = drafts.get(ownedSessionId), pending = draft.pendingSubmission;
+    const receipt = state.sessionsById[ownedSessionId]?.creationSubmission;
+    if (!pending || receipt?.id !== pending.id || receipt.status !== 'accepted') return;
+    const clearRecovered = pending.restored && draft.text === pending.text && elements.promptEl.value === pending.text;
+    drafts.update(ownedSessionId, { pendingSubmission: undefined, ...(clearRecovered ? { text: '' } : {}) }, true);
+    if (clearRecovered) { elements.promptEl.value = ''; promptRevision += 1; }
+  }
+
   function updatePrimaryAction() {
+    reconcilePendingSubmission();
     const hasInput = !!elements.promptEl.value.trim() || state.attachedImages.length > 0 || contextAttachments.length > 0 || quoteReplies.hasDrafts();
     const initialRealtimeReady = state.initialSyncComplete && state.wsHasOpened;
     const runtime = sessionRuntime(state);
     const canSendWhileRunning = activeSessionState(state)?.capabilities?.queue !== false;
-    elements.primaryButton.disabled = !hasInput || !initialRealtimeReady || runtime.isRunning && !canSendWhileRunning;
+    elements.primaryButton.disabled = !hasInput || !initialRealtimeReady || activeSessionState(state)?.creationLocked === true || activeSessionState(state)?.modelSelectionInvalid === true || elements.formEl.dataset?.modelSelectionPending === 'true' || runtime.isRunning && !canSendWhileRunning;
     elements.primaryButton.title = initialRealtimeReady ? "Send" : "Connecting live updates…";
     elements.stopButton.style.display = runtime.isStreaming || runtime.isRetrying ? "" : "none";
   }
@@ -167,7 +178,8 @@ export function createComposer(options: {
   function updateQueueToggle() {
     const capabilities = activeSessionState(state)?.capabilities;
     elements.queueToggle.hidden = capabilities?.queue === false;
-    const isSteer = state.queueMode === "steer";
+    elements.queueToggle.disabled = capabilities?.steering === false;
+    const isSteer = !elements.queueToggle.disabled && state.queueMode === "steer";
     elements.queueToggle.setAttribute("aria-pressed", String(isSteer));
     elements.queueToggle.title = isSteer ? "Queue mode: steer while running" : "Queue mode: follow up after running";
     elements.queueToggle.setAttribute("aria-label", elements.queueToggle.title);
@@ -187,11 +199,19 @@ export function createComposer(options: {
 
   async function stopStreaming() {
     if (!state.currentSessionId) return;
-    await fetch("/api/abort", { method: "POST", headers: api.headers(), body: JSON.stringify({ sessionId: state.currentSessionId }) });
+    const sessionId = state.currentSessionId, executionId = activeSessionState(state)?.activeExecution?.id;
+    try {
+      const res = await fetch('/api/abort', { method: 'POST', headers: api.headers(), body: JSON.stringify({ sessionId, ...(executionId ? { expectedExecutionId: executionId } : {}) }) });
+      if (!res.ok) throw new Error(await res.text());
+    } catch (error) {
+      await refreshState().catch(() => {});
+      addMessage('system', error instanceof Error ? error.message : String(error), 'error');
+    }
   }
 
   function persistDraft(immediate = false) {
-    drafts.update(ownedSessionId, { text: elements.promptEl.value }, immediate);
+    const pending = drafts.get(ownedSessionId).pendingSubmission;
+    drafts.update(ownedSessionId, { text: elements.promptEl.value, ...(pending?.restored ? { pendingSubmission: { ...pending, restored: false } } : {}) }, immediate);
   }
 
   async function persistComposerSettings(patch: { queueMode?: AppState["queueMode"] }) {
@@ -376,6 +396,7 @@ export function createComposer(options: {
 
   async function attachFiles(files: File[]) {
     if (!files.length) return;
+    if (activeSessionState(state)?.capabilities?.attachments === false) { addMessage('system', 'Attachments are not supported by this session.', 'error'); return; }
     const uploadSessionId = ownedSessionId;
     recordDebugEvent("attachment-upload-start", { files: files.map(({ name, size, type }) => ({ name, size, type })) });
     try {
@@ -456,7 +477,11 @@ export function createComposer(options: {
       drafts.update(sessionId, { text: elements.promptEl.value, attachments: state.attachedImages }, true);
     }
     ownedSessionId = sessionId;
-    const draft = drafts.get(sessionId);
+    let draft = drafts.get(sessionId);
+    if (draft.pendingSubmission && !draft.text && state.sessionsById[sessionId]?.creationSubmission?.status !== 'accepted') {
+      drafts.update(sessionId, { text: draft.pendingSubmission.text, pendingSubmission: { ...draft.pendingSubmission, restored: true } }, true);
+      draft = drafts.get(sessionId);
+    }
     elements.promptEl.value = draft.text;
     state.attachedImages = draft.attachments;
     contextAttachments = [...(sessionContextAttachments.get(sessionId) || [])];
@@ -610,11 +635,14 @@ export function createComposer(options: {
 
     elements.formEl.addEventListener("submit", async (event) => {
       event.preventDefault();
+      reconcilePendingSubmission();
       const activeRuntime = sessionRuntime(state);
+      if (activeSessionState(state)?.creationLocked || activeSessionState(state)?.modelSelectionInvalid || elements.formEl.dataset?.modelSelectionPending === 'true') return;
       if ((activeRuntime.isStreaming || activeRuntime.isRetrying) && !elements.promptEl.value.trim() && state.attachedImages.length === 0 && contextAttachments.length === 0 && !quoteReplies.hasDrafts()) return;
 
       const rawMessage = elements.promptEl.value;
       const sessionId = ownedSessionId;
+      const creationRevision = activeSessionState(state)?.isCreationDraft ? activeSessionState(state)?.creationRevision : undefined;
       const promptMessage = rawMessage.trim();
       const contexts = [...contextAttachments];
       let quoteSubmission: QuoteReplySubmission | undefined;
@@ -685,6 +713,9 @@ export function createComposer(options: {
         extensionCommand = commandInfo.source === "extension";
       }
 
+      const recovery = drafts.get(sessionId).pendingSubmission;
+      const clientMessageId = creationRevision !== undefined && recovery?.restored && recovery.text === rawMessage ? recovery.id : crypto.randomUUID?.() || `message-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      if (creationRevision !== undefined) drafts.update(sessionId, { pendingSubmission: { id: clientMessageId, text: rawMessage, restored: false } }, true);
       composerCapture.cancel();
       elements.promptEl.value = "";
       promptRevision += 1;
@@ -696,25 +727,34 @@ export function createComposer(options: {
       renderAttachments();
       const clearedPromptRevision = promptRevision;
       const submittedWhileRunning = activeRuntime.isStreaming || activeRuntime.isRetrying;
+      const session = state.sessionsById[sessionId];
+      const mode = session?.capabilities?.steering === false ? 'followUp' : state.queueMode;
+      const expectedExecutionId = submittedWhileRunning ? session?.activeExecution?.id : undefined;
       const runtimeTransition = sessionState.patchRuntime(sessionId, {
         loaded: true,
         isStreaming: true,
         isRetrying: false,
       }, { kind: "start", label: "starting" });
       beginStreamFollow?.();
-      const clientMessageId = crypto.randomUUID?.() || `message-${Date.now()}-${Math.random().toString(16).slice(2)}`;
       if (!submittedWhileRunning && !extensionCommand) {
         optimisticUserMessages.add(clientMessageId);
         addMessage("user", message || "", "", attachments);
       }
 
+      let notSubmitted = false;
       try {
         const res = await fetch("/api/prompt", {
           method: "POST",
           headers: api.headers(),
-          body: JSON.stringify({ sessionId, clientMessageId, message, mode: state.queueMode, attachments, ...(extensionCommand ? { commandEcho: true } : {}) }),
+          body: JSON.stringify({ sessionId, clientMessageId, message, mode, expectedExecutionId, attachments, ...(creationRevision !== undefined ? { creationRevision } : {}), ...(extensionCommand ? { commandEcho: true } : {}) }),
         });
-        if (!res.ok) throw new Error(await res.text());
+        if (!res.ok) {
+          const text = await res.text();
+          try { const failure: unknown = JSON.parse(text); notSubmitted = !!failure && typeof failure === 'object' && 'submitted' in failure && failure.submitted === false; } catch { /* Unknown responses remain uncertain; never replay. */ }
+          if (notSubmitted && drafts.get(sessionId).pendingSubmission?.id === clientMessageId) drafts.update(sessionId, { pendingSubmission: undefined }, true);
+          throw new Error(text);
+        }
+        if (drafts.get(sessionId).pendingSubmission?.id === clientMessageId) drafts.update(sessionId, { pendingSubmission: undefined }, true);
         if (quoteSubmission) quoteReplies.commitSubmission(quoteSubmission);
         updatePrimaryAction();
         // Only collapse the draft that was sent, never a new draft (or another
@@ -734,9 +774,12 @@ export function createComposer(options: {
           }
         }
       } catch (error) {
+        const receipt = state.sessionsById[sessionId]?.creationSubmission;
+        if (creationRevision !== undefined && receipt?.id === clientMessageId && receipt.status === 'accepted') { drafts.update(sessionId, { pendingSubmission: undefined }, true); updatePrimaryAction(); return; }
         optimisticUserMessages.delete(clientMessageId);
         sessionState.replaceRuntime(sessionId, runtimeTransition.previous);
         const failedDraft = drafts.get(sessionId);
+        if (failedDraft.pendingSubmission?.id === clientMessageId && !failedDraft.text) drafts.update(sessionId, { pendingSubmission: { ...failedDraft.pendingSubmission, restored: true } }, true);
         const restoredAttachments = [...submittedAttachments, ...failedDraft.attachments.filter((attachment) => !submittedAttachments.some(({ id }) => id === attachment.id))];
         drafts.update(sessionId, {
           text: failedDraft.text || rawMessage,
@@ -759,7 +802,14 @@ export function createComposer(options: {
         } else {
           sessionContextAttachments.set(sessionId, contexts);
         }
+        if (notSubmitted && sessionId !== state.currentSessionId) return;
         endStreamFollow?.();
+        if (notSubmitted) {
+          await refreshState().catch(() => {});
+          if (sessionId !== state.currentSessionId) return;
+          await refreshMessages().catch(() => {});
+          if (sessionId !== state.currentSessionId) return;
+        }
         addMessage("system", error instanceof Error ? error.message : String(error), "error");
       }
     });
@@ -915,7 +965,7 @@ export function createComposer(options: {
     switchSession,
     hasSessionDraft: (sessionId) => {
       const draft = drafts.get(sessionId);
-      return Boolean(draft.text.trim() || draft.attachments.length || draft.quoteReplies.length
+      return Boolean(draft.pendingSubmission || draft.text.trim() || draft.attachments.length || draft.quoteReplies.length
         || sessionContextAttachments.get(sessionId)?.length
         || (sessionId === ownedSessionId && (elements.promptEl.value.trim() || state.attachedImages.length || contextAttachments.length || quoteReplies.hasDrafts())));
     },

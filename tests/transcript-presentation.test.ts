@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { assistantParts, messagePresentation, presentationMessage, retryableAssistantErrorGroup, retryErrorGroupBody, transcriptRuntimeState } from "../server/shared/transcriptPresentation.js";
-import { simplifyMessage } from "../server/session/projection.js";
+import { markStoppedMessage, simplifyMessage } from "../server/session/projection.js";
 import { customMessageReportData } from "../src/messages/customMessageReports.js";
 const error = (text = "429 Rate limited") => presentationMessage({ role: "assistant", errorMessage: text, stopReason: "error" });
 const settled = { streaming: false, retrying: false, settled: true };
@@ -31,6 +31,19 @@ describe("trusted canonical transcript presentation", () => {
   it.each(["aborted", "length", "error", "stop", "toolUse"])("matches the actual canonical DTO projection for assistant stop reason %s", stopReason => {
     const raw = { role: "assistant", content: [{ type: "text", text: "Partial response" }], stopReason };
     expect(messagePresentation(presentationMessage(raw))).toEqual(messagePresentation(simplifyMessage(raw)!));
+  });
+  it.each(["", "Kept"])("separates explicit Stop from an identical unexpected abort (%j)", text => {
+    const content = text ? [{ type: "text", text }] : [];
+    const raw = { role: "assistant", content, stopReason: "aborted", errorMessage: "503 Unavailable" };
+    markStoppedMessage(raw);
+    const stopped = simplifyMessage(raw)!;
+    expect(stopped.raw).toEqual(raw);
+    expect(messagePresentation(stopped)).toEqual({ kind: "assistant", parts: content.length ? [{ kind: "text", text: "Kept", key: "part:0" }] : [] });
+    expect(retryableAssistantErrorGroup([stopped], 0)).toHaveLength(0);
+    expect(transcriptRuntimeState([stopped], { ...settled, aborted: true })).toEqual({});
+    const unexpected = simplifyMessage({ ...raw })!;
+    expect(messagePresentation(unexpected).kind).toBe("runtime-error");
+    expect(transcriptRuntimeState([unexpected], settled).incomplete?.reason).toBe("aborted");
   });
   it("preserves canonical assistant error normalization and aggregates retries before retention", () => {
     expect(messagePresentation(error())).toMatchObject({ kind: "runtime-error", title: "assistant error", subtitle: "Throttling error (429)" });

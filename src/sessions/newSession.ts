@@ -37,17 +37,19 @@ export function emptySessionCandidates(
   state: Pick<AppState, "currentSessionId" | "sessionsById" | "lanes" | "sessionOrigins">,
   cwd: string,
   hasDraft: (sessionId: string) => boolean,
+  harnessId = 'pi',
 ): SessionViewState[] {
   const candidates = Array.from(new Set([
     state.currentSessionId,
     ...state.lanes.filter((entry) => entry.lane === "pinned").map((entry) => entry.sessionId),
   ]), (id) => state.sessionsById[id]);
   return candidates.filter((session): session is SessionViewState => {
-    if (!session || session.cwd !== cwd || session.name || session.firstMessage?.trim()) return false;
+    if (!session || (session.harnessId || session.capabilities?.harness || 'pi') !== harnessId || session.cwd !== cwd || session.name || session.firstMessage?.trim()) return false;
     if (state.sessionOrigins.some((origin) => origin.sessionId === session.id)) return false;
     const lane = state.lanes.find((entry) => entry.sessionId === session.id)?.lane;
     if (lane && lane !== "pinned") return false;
     const runtime = session.runtime;
+    if (session.creationLocked || (session.capabilities && 'cwdChange' in session.capabilities && session.capabilities.cwdChange === false && !session.isCreationDraft)) return false;
     if (runtime?.isRunning || runtime?.isStreaming || runtime?.isRetrying || runtime?.isCompacting || runtime?.pendingMessageCount) return false;
     if (session.queue?.steering.length || session.queue?.followUp.length) return false;
     // conversationMessages is refreshed with every stats event. totalMessages

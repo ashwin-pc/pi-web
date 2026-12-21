@@ -4,7 +4,7 @@ import { runtimeFingerprint, runtimePreflight, manualRuntimeRestartMessage } fro
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { join } from "node:path";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { resolveAgentDir } from "./src/webHome.js";
 import { AuthKernel, AuthStore } from "./server/auth/kernel.js";
 import { resolveAuthConfig } from "./server/auth/config.js";
 import { browserMutationFailure, type MutationAdmissionFailure } from "./server/auth/admission.js";
@@ -36,7 +36,7 @@ const hostPolicy = createHostPolicy({ ...process.env, PI_WEB_AUTH_INTERNAL_ORIGI
 const restartGraceMs = Number(process.env.PI_WEB_RESTART_GRACE_MS || 250);
 const tunnelSocketPath = process.env.PI_WEB_TUNNEL_SOCKET || "";
 const supervisorSecret = randomBytes(32).toString("base64url");
-const authStorePath = resolveWebHomePath("web/auth.json", join(getAgentDir(), "web", "auth.json"), process.env.PI_WEB_AUTH_STORE);
+const authStorePath = resolveWebHomePath("web/auth.json", join(resolveAgentDir(), "web", "auth.json"), process.env.PI_WEB_AUTH_STORE);
 const authStore = new AuthStore(authStorePath);
 const authConfig = resolveAuthConfig(process.env, (await authStore.read()).config);
 await new AuthKernel(authConfig.mode, authStore, true, authConfig.trustedHeader, authConfig.policy, authConfig.methods).refreshConfig();

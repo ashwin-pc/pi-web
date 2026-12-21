@@ -20,6 +20,21 @@ const quote = { id: 3, quote: "excerpt", question: "why?", sourceMessageId: "mes
 const attachment = { type: "file" as const, id: "file-1", name: "draft.png", mediaType: "image/png", bytes: 12, path: "/tmp/draft.png", contentUrl: "/api/attachments/file-1" };
 
 describe("session draft store", () => {
+  it('retains native recovery without text, then clears only its receipt field without overwriting another tab', () => {
+    const storage = new MemoryStorage(), first = createSessionDraftStore(storage), other = createSessionDraftStore(storage);
+    first.update('native', { pendingSubmission: { id: 'owned', text: 'recover this' } });
+    other.update('native', { text: 'a newer editor draft' }, true);
+    other.update('unrelated', { text: 'other tab stays intact' }, true);
+    first.flush();
+    const reopened = createSessionDraftStore(storage);
+    expect(reopened.get('native')).toMatchObject({ text: 'a newer editor draft', pendingSubmission: { id: 'owned', text: 'recover this' } });
+    reopened.update('native', { pendingSubmission: undefined }, true);
+    expect(reopened.get('native').text).toBe('a newer editor draft');
+    expect(reopened.get('native').pendingSubmission).toBeUndefined();
+    expect(reopened.get('unrelated').text).toBe('other tab stays intact');
+    reopened.update('pending-only', { pendingSubmission: { id: 'pending', text: 'not automatically sent' } }, true);
+    expect(createSessionDraftStore(storage).get('pending-only').pendingSubmission?.text).toBe('not automatically sent');
+  });
   it("migrates global text once and session-owned attachments and quotes", () => {
     const storage = new MemoryStorage();
     storage.setItem("pi-web-composer-draft", "legacy text");

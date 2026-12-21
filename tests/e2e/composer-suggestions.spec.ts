@@ -292,7 +292,10 @@ test("long labels scroll without masks or page overflow and keep close reachable
     await expect(strip(page).getByRole("button", { name: "Hide suggestions" })).toBeInViewport();
   }
   await chips(page).last().click();
-  const geometry = await strip(page).evaluate(element => {
+  const geometry = await strip(page).evaluate(async element => {
+    // The click replaces the chip row. suggestionView reveals the selection in
+    // its next animation frame; measure that first rendered layout, not the reset scrollLeft.
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
     const section = element.getBoundingClientRect();
     const row = element.querySelector(".composerSuggestionChips")!.getBoundingClientRect();
     const last = element.querySelector('[aria-pressed="true"]')!.getBoundingClientRect();

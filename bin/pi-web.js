@@ -127,7 +127,10 @@ env.PI_WEB_CWD ||= process.cwd();
 env.PI_WEB_DEV = "0";
 env.NODE_ENV = "production";
 
-await maybeRunPiLogin();
+// Use the same validated selection as the server; custom specifiers need not be loaded here.
+const { tsImport } = await import("tsx/esm/api");
+const { harnessSpecifiers } = await tsImport("./server/harnesses/config.ts", new URL("../", import.meta.url).href);
+if (harnessSpecifiers(env).includes("pi")) await maybeRunPiLogin();
 
 const child = spawn(process.execPath, ["--import", "tsx", "supervisor.ts"], {
   cwd: appDir,

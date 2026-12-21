@@ -1,6 +1,6 @@
 const favoritesKey = "pi-web.model-favorites";
 
-export function createModelPicker(select: HTMLSelectElement, onSelect?: () => void, refreshCatalog?: (force: boolean) => Promise<void>) {
+export function createModelPicker(select: HTMLSelectElement, onSelect?: () => void, refreshCatalog?: (force: boolean) => Promise<void>, confirmCurrent?: () => boolean) {
   let favorites = new Set<string>();
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(favoritesKey) || "[]");
@@ -33,6 +33,7 @@ export function createModelPicker(select: HTMLSelectElement, onSelect?: () => vo
   refreshButton.title = "Check providers for newly available models";
   filters.append(provider, favoritesOnly, refreshButton);
   let refreshing = false;
+  let refreshEpoch = 0;
   let refreshError = "";
   const pagination = document.createElement("div");
   pagination.className = "modelPickerPagination";
@@ -107,7 +108,7 @@ export function createModelPicker(select: HTMLSelectElement, onSelect?: () => vo
         choose.addEventListener("click", () => {
           if (select.disabled) return;
           const changed = select.value !== option.value;
-          if (changed) {
+          if (changed || confirmCurrent?.()) {
             select.value = option.value;
             select.dispatchEvent(new Event("change", { bubbles: true }));
           }
@@ -152,16 +153,16 @@ export function createModelPicker(select: HTMLSelectElement, onSelect?: () => vo
   function resetResults() { page = 0; list.scrollTop = 0; render(); }
   async function refresh(force: boolean) {
     if (!refreshCatalog || refreshing) return;
+    const own = ++refreshEpoch;
     refreshing = true;
     refreshError = "";
     render();
     try {
       await refreshCatalog(force);
     } catch {
-      refreshError = "Catalog refresh failed; showing cached models.";
+      if (own === refreshEpoch) refreshError = "Catalog refresh failed; showing cached models.";
     } finally {
-      refreshing = false;
-      render();
+      if (own === refreshEpoch) { refreshing = false; render(); }
     }
   }
   refreshButton.addEventListener("click", () => { void refresh(true); });
@@ -194,5 +195,5 @@ export function createModelPicker(select: HTMLSelectElement, onSelect?: () => vo
     buttons[index + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
     if (index === 0 && event.key === "ArrowUp") search.focus();
   });
-  return { render, refresh, open: () => { search.value = ""; provider.value = ""; resetResults(); } };
+  return { render, refresh, invalidateRefresh: () => { refreshEpoch++; refreshing = false; refreshError = ''; }, open: () => { search.value = ""; provider.value = ""; resetResults(); } };
 }

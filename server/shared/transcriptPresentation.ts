@@ -13,7 +13,7 @@ export const assistantStopReason = (message: unknown) => String(record(record(me
 const isAssistantMessage = (message: unknown) => String(record(record(message).raw).role || record(message).role || "") === "assistant";
 export function distinctAssistantErrorBody(raw: unknown, fallback = "") { const body = assistantErrorBody(raw, fallback).trim(); return body && body !== fallback.trim() ? body : ""; }
 export function retryableAssistantErrorInfo(message: unknown) {
-  if (!isAssistantMessage(message)) return;
+  if (!isAssistantMessage(message) || record(message).stopped) return;
   const raw = rawAssistantError(message); if (!raw || !isRetryableAssistantError(raw)) return;
   const text = normalizeAssistantError(raw) || messageText(message) || "Assistant error";
   return { text, body: distinctAssistantErrorBody(raw, text), raw };
@@ -48,7 +48,7 @@ export function retryErrorGroupBody(group: Array<{ text: string; body: string }>
 }
 export type TranscriptIncomplete = { reason: "toolResult" | "aborted"; text: string; body: string };
 export type TranscriptRuntimeState = { terminalFailure?: { text: string; body: string; raw: string; attempts?: number }; incomplete?: TranscriptIncomplete; uncertain?: "retry" | "toolResult" };
-export type TranscriptRuntimeContext = { streaming: boolean; retrying: boolean; settled: boolean; aborted?: boolean; sourceComplete?: boolean };
+export type TranscriptRuntimeContext = { streaming: boolean; retrying: boolean; settled: boolean; aborted?: boolean; sourceComplete?: boolean; /** Native execution phases, not Pi transcript shape, own completion. */ inferIncomplete?: boolean };
 /** The terminal recovery presentation owns only its same final visible, ungrouped error row.
  * Keep original indices: hidden bookkeeping never turns that row into historical content.
  * Callers must supply an actual recovery consumer; standalone/nonterminal rows stay visible.
@@ -68,7 +68,7 @@ export function transcriptRuntimeState(messages: readonly unknown[], context: Tr
   const runtime: TranscriptRuntimeContext = typeof context === "boolean" ? { streaming: context, retrying: false, settled: !context } : context;
   if (runtime.streaming || runtime.retrying || !runtime.settled || !messages.length) return {};
   const last = record(messages.at(-1));
-  if (last.role === "toolResult") {
+  if (last.role === "toolResult" && runtime.inferIncomplete !== false) {
     const id = String(last.toolCallId || record(last.raw).toolCallId || "");
     let complete = false; let paired = false;
     if (id) for (let index = messages.length - 2; index >= 0; index--) {
@@ -82,6 +82,7 @@ export function transcriptRuntimeState(messages: readonly unknown[], context: Tr
     if (!paired && runtime.sourceComplete === false) return { uncertain: "toolResult" };
     if (!complete) return { incomplete: { reason: "toolResult", text: "Response incomplete", body: `The turn ended after the ${String(last.toolName || record(last.raw).toolName || "tool")} tool returned, before the assistant wrote a final response.` } };
   }
+  if (last.role === "assistant" && last.stopped) return {};
   if (runtime.aborted || isAssistantMessage(last) && assistantStopReason(last) === "aborted") return { incomplete: { reason: "aborted", text: "Response incomplete", body: "The assistant response was interrupted before the turn completed." } };
   let start = messages.length;
   while (start > 0 && retryableAssistantErrorInfo(messages[start - 1])) start--;
@@ -101,7 +102,7 @@ export function transcriptRuntimeState(messages: readonly unknown[], context: Tr
 export type AssistantPart = { kind: "text"; key: string; text: string; errorFallback?: unknown; publicText?: string } | { kind: "thinking"; text: string; sourceIndex?: number } | { kind: "tool"; call: ToolCallSummary; sourceIndex?: number };
 /** Trusted ordered plan retains tool args internally; no lossy preview data feeds the main UI. */
 export function assistantParts(message: MessageDto): AssistantPart[] {
-  if (message.role !== "assistant" || message.isError) return [];
+  if (message.role !== "assistant" || (message.isError && !message.stopped)) return [];
   const content = rawContent(message); const selected = messageTextWithOrigin(message); const text = selected.text;
   const derivedText = (key: string, value: string): AssistantPart => ({ kind: "text", key, text: value, ...(selected.origin === "error" ? { errorFallback: selected.errorReason } : {}), ...(selected.publicText !== undefined ? { publicText: key === "suffix" ? selected.publicText.slice(text.length - value.length).trim() : selected.publicText } : {}) });
   if (!Array.isArray(content)) return text ? [derivedText("fallback", text)] : [];
@@ -136,7 +137,7 @@ function classifyMessagePresentation(message: MessageDto): MessagePresentationNo
   }
   const text = messageText(message);
   switch (message.role) {
-    case "assistant": return message.isError ? { kind: "runtime-error", title: "assistant error", subtitle: text, technicalDetails: distinctAssistantErrorBody(rawAssistantError(message) || text, text), rawReason: raw.errorMessage ?? source.errorMessage ?? text } : { kind: "assistant", parts: assistantParts(message) };
+    case "assistant": return message.isError && !message.stopped ? { kind: "runtime-error", title: "assistant error", subtitle: text, technicalDetails: distinctAssistantErrorBody(rawAssistantError(message) || text, text), rawReason: raw.errorMessage ?? source.errorMessage ?? text } : { kind: "assistant", parts: assistantParts(message) };
     case "toolResult": return { kind: "tool", name: message.toolName || raw.toolName || "tool", error: message.isError, refs: sessionRefsFromDetails(source.details ?? raw.details), ...(message.isError ? { errorPresentation: toolErrorPresentation(message) } : {}) };
     case "bashExecution": return { kind: "tool", name: "bash", error: Boolean(message.cancelled || typeof message.exitCode === "number" && message.exitCode !== 0), refs: [] };
     case "user": return { kind: "prose", role: "user", text, extraClass: message.isError ? "error" : "" };
@@ -158,8 +159,8 @@ export function presentationMessage(value: unknown): MessageDto {
   const source = record(value); const original = record(source.raw); const role = String(source.role ?? original.role ?? "unknown");
   const known = ["assistant", "user", "system", "custom", "toolResult", "bashExecution", "compactionSummary", "branchSummary", "unknown"].includes(role);
   const message: Record<string, any> = { ...source, role: known ? role : "unknown", ...(known ? {} : { originalRole: role }), raw: source.raw ?? source };
-  // Outer content belongs to committed runtime messages; canonical DTOs keep
-  // precomputed text plus optional raw, never an outer content field.
+  // Runtime messages may supply content directly; canonical native DTOs also
+  // retain ordered content without claiming Pi raw-message provenance.
   if (role !== "assistant" && !Object.hasOwn(source, "raw") && (source.content !== undefined || source.text === undefined)) {
     message.text = role === "branchSummary" || role === "compactionSummary"
       ? messageText(source) : textFromRawContent(source.content);
@@ -172,7 +173,7 @@ export function presentationMessage(value: unknown): MessageDto {
   if (role === "toolResult" && typeof source.isError !== "boolean") message.isError = Boolean(original.isError);
   if (role === "assistant") {
     const stop = assistantStopReason(source);
-    message.isError = typeof source.isError === "boolean" ? source.isError : Boolean(rawAssistantError(source)) || Boolean(stop && stop !== "stop" && stop !== "toolUse");
+    message.isError = typeof source.isError === "boolean" ? source.isError : Boolean(rawAssistantError(source)) || Boolean(stop && stop !== "stop" && stop !== "toolUse" && stop !== "pending");
   } else if (["user", "system", "compactionSummary", "branchSummary"].includes(role) && typeof source.isError !== "boolean") {
     message.isError = Boolean(source.errorMessage || original.errorMessage || source.stopReason === "error" || original.stopReason === "error");
   }

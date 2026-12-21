@@ -1,4 +1,5 @@
 import type { ApiClient } from "../app/api.js";
+import { responseErrorMessage } from "../app/apiErrors.js";
 import { createSessionOverview } from "./sessionOverview.js";
 import { renderSessionActivity } from "./sessionActivity.js";
 import type { AppElements } from "../app/elements.js";
@@ -20,6 +21,7 @@ import { laneName, isBuiltinLane } from "../../server/shared/sessionLanes.js";
 import { emptySessionCandidates, queueNewSession, reusableEmptySession } from "./newSession.js";
 import { animateReorderLayout, edgeScrollVelocity, insertionIndex, prefersReducedReorderMotion } from "../components/reorderMotion.js";
 import { openFolderPicker as showFolderPicker, type FolderListing } from "../files/folderPicker.js";
+import { createSessionCreation } from './sessionCreation.js';
 
 export async function fetchSessionList(url: string, headers: HeadersInit, timeoutMs = 15_000) {
   const controller = new AbortController();
@@ -33,6 +35,7 @@ export type SessionsController = {
   previewReady: (seq: number) => void;
   previewWire: (wire: Parameters<import("./responsePreviews.js").ResponsePreviews["wire"]>[0], frame?: string) => void;
   init: () => void;
+  initializeCreation: () => void;
   refreshSessions: () => Promise<void>;
   setSessionDrawerOpen: (open: boolean) => void;
   startNewSession: (cwd?: string) => Promise<void>;
@@ -200,6 +203,7 @@ export function createSessions(options: {
   clearMessages: () => void;
   addMessage: (role: "system", text: string, extraClass?: string) => void;
   hasSessionDraft: (sessionId: string) => boolean;
+  copySessionDraft?: (sourceId: string, targetId: string) => void;
   /** Called whenever derived per-session state (e.g. waiting-on-spawned/active workers) may have changed. */
   onDerivedSessionStateChanged?: () => void;
   onUiStateUnavailable?: (warning: string) => void;
@@ -401,7 +405,12 @@ export function createSessions(options: {
 
   function updateEmptyCwdChooser() {
     elements.emptyCwdPathEl.textContent = state.currentCwd;
+    const capabilities = state.sessionsById[state.currentSessionId]?.capabilities;
+    const canChange = !capabilities || !('cwdChange' in capabilities) || capabilities.cwdChange !== false;
+    elements.emptyCwdButton.disabled = !canChange;
+    elements.emptyCwdButton.title = canChange ? 'Change working directory' : 'Choose a directory when creating a new session';
     elements.emptyCwdChooserEl.hidden = state.mainView.kind === "overview" || transcriptLoading || elements.messagesEl.children.length > 0 || sessionRuntime(state).isStreaming;
+    creation.refresh();
   }
 
   function finishTranscriptLoading() {
@@ -473,6 +482,8 @@ export function createSessions(options: {
   }
 
   async function selectSessionCwd(cwd: string) {
+    const active = state.sessionsById[state.currentSessionId];
+    if (active?.isCreationDraft) return configureEmptySession(active.harnessId || active.capabilities?.harness || 'pi', cwd);
     const originView = state.mainView;
     let sessionId = state.currentSessionId;
     if (originView.kind !== "conversation" || !sessionId) return;
@@ -491,6 +502,7 @@ export function createSessions(options: {
       if (!res.ok || data.ok === false) throw new Error(data.error || "Working directory could not be changed.");
       const nextState = data.state && typeof data.state === "object" ? data.state : data;
       if (typeof nextState.sessionId !== "string" || !nextState.sessionId.trim()) throw new Error("Unable to open the selected working directory.");
+      if (nextState.sessionId !== sessionId) options.copySessionDraft?.(sessionId, nextState.sessionId);
       const view = sessionState.applySnapshot(nextState, { activate: true, request });
       if (!view) return;
       sessionId = nextState.sessionId;
@@ -537,16 +549,52 @@ export function createSessions(options: {
     });
   }
 
+  async function configureEmptySession(harnessId: string, cwd: string) {
+    const sourceId = state.currentSessionId, source = state.sessionsById[sourceId];
+    const generation = ++sessionOpenGeneration; pendingOpen = undefined;
+    const owns = () => generation === sessionOpenGeneration && state.currentSessionId === sourceId;
+    const request = sessionState.captureSnapshotRequest();
+    const res = await fetch('/api/session/selection', { method: 'POST', headers: api.headers(), body: JSON.stringify({ sessionId: sourceId, harnessId, cwd, ...(source?.creationRevision !== undefined ? { creationRevision: source.creationRevision } : {}) }) });
+    const data = await res.json(); if (!owns()) return;
+    if (!res.ok || data.ok === false) throw new Error(data.error || 'Could not configure the empty session');
+    if (typeof data.sessionId !== 'string' || !data.sessionId) throw new Error('Invalid empty-session identity');
+    if (data.sessionId !== sourceId) options.copySessionDraft?.(sourceId, data.sessionId);
+    const view = sessionState.applySnapshot(data, { activate: true, request }); if (!view) return;
+    writeActiveSessionIdToUrl(data.sessionId); rememberSessionCwd(data.cwd || cwd);
+    if (data.sessionUiState) applySessionUiState(data.sessionUiState);
+    await refreshModels();
+    if (generation !== sessionOpenGeneration || state.currentSessionId !== data.sessionId) return;
+    await refreshMessages(); updateEmptyCwdChooser();
+  }
+
+  const creation = createSessionCreation({ api,
+    view: () => state.sessionsById[state.currentSessionId],
+    configure: configureEmptySession,
+    onError: error => addMessage('system', error, 'error'),
+  });
   const startNewSession = queueNewSession(
     () => state.currentCwd,
-    (cwd) => startOrReuseSession(cwd, cwd || state.currentCwd, state.currentSessionId),
+    (cwd) => {
+      // Claim navigation synchronously, before catalog I/O. Both the queue and
+      // overview rollback capture this same intent, including a slow first catalog.
+      const generation = ++sessionOpenGeneration;
+      const targetCwd = cwd || state.currentCwd, previousId = state.currentSessionId;
+      const start = (harnessId: string) => {
+        if (generation !== sessionOpenGeneration) return Promise.resolve();
+        return startOrReuseSession(cwd, targetCwd, previousId, harnessId, generation);
+      };
+      try {
+        const selected = creation.selectedHarness();
+        return typeof selected === 'string' ? start(selected) : selected.then(start);
+      } catch (error) { return Promise.reject(error); }
+    },
     () => sessionOpenGeneration,
   );
 
-  async function startOrReuseSession(cwd: string | undefined, targetCwd: string, previousSessionId: string) {
-    const generation = ++sessionOpenGeneration;
+  async function startOrReuseSession(cwd: string | undefined, targetCwd: string, previousSessionId: string, harnessId: string, generation: number) {
     const ownsNavigation = () => generation === sessionOpenGeneration;
     try {
+    const findReusable = () => reusableEmptySession(state, targetCwd, options.hasSessionDraft, harnessId);
     const pinNewSessions = state.settings.defaults.pinNewSessions === true;
     let reusable: ReturnType<typeof reusableEmptySession>;
     if (pinNewSessions) {
@@ -557,7 +605,7 @@ export function createSessions(options: {
       // but never start or force another corpus request on this path.
       if (sessionRefreshPromise) await sessionRefreshPromise;
       if (!ownsNavigation()) return;
-      reusable = reusableEmptySession(state, targetCwd, options.hasSessionDraft);
+      reusable = findReusable();
       if (!reusable) {
         // Cold listings deliberately omit counts. Read candidate snapshots without
         // moving this browser's viewer lease or opening/changing the active tab.
@@ -569,7 +617,7 @@ export function createSessions(options: {
         const activeCandidate = state.sessionsById[state.currentSessionId];
         const candidates = [
           ...(activeCandidate && activeCandidate.cwd === targetCwd && !options.hasSessionDraft(activeCandidate.id) ? [activeCandidate] : []),
-          ...emptySessionCandidates(state, targetCwd, options.hasSessionDraft),
+          ...emptySessionCandidates(state, targetCwd, options.hasSessionDraft, harnessId),
         ];
         for (const candidate of Array.from(new Map(candidates.map((item) => [item.id, item])).values())) {
           const request = sessionState.captureSnapshotRequest(candidate.id);
@@ -583,7 +631,7 @@ export function createSessions(options: {
           const data = await res.json();
           if (!ownsNavigation()) return;
           sessionState.applySnapshot(data, { request });
-          reusable = reusableEmptySession(state, targetCwd, options.hasSessionDraft);
+          reusable = findReusable();
           if (reusable) break;
         }
       }
@@ -596,7 +644,7 @@ export function createSessions(options: {
       const result = await openSessionTab(openedId, targetCwd, "push", { navigation: generation });
       if (!ownsNavigation()) return;
       if (result === "failed") return; // Never create a duplicate after a network/server failure.
-      reusable = reusableEmptySession(state, targetCwd, options.hasSessionDraft);
+      reusable = findReusable();
       if (result === "opened" && reusable?.id === openedId) break;
     }
     if (!reusable) {
@@ -606,7 +654,7 @@ export function createSessions(options: {
       const res = await fetch("/api/sessions/new", {
         method: "POST",
         headers: api.headers(),
-        body: JSON.stringify({ ...(cwd ? { cwd } : {}), sessionId: previousSessionId }),
+        body: JSON.stringify({ ...(cwd ? { cwd } : {}), sessionId: previousSessionId, ...creation.creationRequest(harnessId) }),
       });
       if (!res.ok) {
         const error = await res.text();
@@ -1512,7 +1560,7 @@ export function createSessions(options: {
       });
       if (!openRes.ok) {
         missing = openRes.status === 404;
-        throw new Error(await openRes.text());
+        throw new Error(await responseErrorMessage(openRes, "Unable to open session"));
       }
       if (!ownsOpen()) { await openRes.arrayBuffer(); return "failed"; }
       const applied = await applyOpenedSession(openRes, ownsOpen, request);
@@ -1540,7 +1588,7 @@ export function createSessions(options: {
       // inherit it instead of treating this failed/loading target as ready.
       if (transaction.mainView.kind === "overview") {
         showOverview(transaction.mainView.returnSessionId, "replace");
-        overview.showError(missing ? "Session is no longer available. Choose another session or retry." : String(error));
+        overview.showError(missing ? "Session is no longer available. Choose another session or retry." : error instanceof Error ? error.message : String(error));
       } else {
         // A ready origin keeps its existing local rollback/lease behavior.
         if (transaction.sessionId && transaction.checkpoint) {
@@ -2105,6 +2153,7 @@ export function createSessions(options: {
   }
 
   function renderSessionBar() {
+    creation.refresh();
     if (uiSync.ready && !laneOrder().includes(focusedLane)) { focusedLane = "pinned"; saveLaneFocus(); }
     overview.patch();
     if (sessionBarGestureInFlight) {
@@ -3054,6 +3103,7 @@ export function createSessions(options: {
     // must bypass the drawer-open TTL. Internal opportunistic reads still dedupe.
     refreshSessions: () => refreshSessions(true),
     setSessionDrawerOpen,
+    initializeCreation: creation.initialize,
     startNewSession,
     toggleCurrentSessionPin,
     beginTranscriptLoading,

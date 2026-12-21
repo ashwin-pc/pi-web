@@ -1,0 +1,14 @@
+{
+  "source": "Codex 0.166.0 public generate-json-schema (no experimental flag), isolated experiment codex-tree-0166-20261108T214600Z/schema; static copy only, no native invocation",
+  "sha256": {
+    "v1/InitializeResponse.json": "62ad689c2cb6379913c1d72749cfd8de5089d35760214123518eb92eef11acc9",
+    "v2/ThreadStartResponse.json": "c655daa1616548f6b3b0960acee9dcfefa8aba5965ec4fc636c84ee840a8626a",
+    "v2/ThreadResumeResponse.json": "2f8aa868ca008731622673d518b12f70ea8920eaf00fa5e80bfeb49cd8f2a77c",
+    "v2/TurnStartParams.json": "49e53282f327c25e7b39d97afacd038ef10ad5c4fb0431608b354d3a7bf6bcea",
+    "v2/TurnInterruptParams.json": "6dff382dae73d1dbc58406ed045605f647e7a49660e2540fbd2c6c24d60c5f2b",
+    "ClientRequest.json": "42caef9e6f7a544f2565d7696b03b34cd77771b91b50e639faed673bb276c262",
+    "CommandExecutionRequestApprovalParams.json": "16a71816c2d66e319c2c4aa83dd636dfdc43c61e72b6d5475e421ce08d8e6558",
+    "PermissionsRequestApprovalParams.json": "c11fbe632472ab0923aba5c0a53da3d6d86929bcd5c78e7c13c51c6b2db508ff"
+  },
+  "evidence": "Synthetic peer conformance only; managed-preferences native thread readiness remains blocked."
+}

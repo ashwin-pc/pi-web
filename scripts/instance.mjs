@@ -31,6 +31,19 @@ async function main() {
   }
   const session = `pi-web-${name}`, target = `=${session}`;
   if (args.includes('--stop')) { await run('tmux', ['kill-session', '-t', target]); return; }
+  const { tsImport } = await import('tsx/esm/api');
+  const { harnessSpecifiers } = await tsImport('../server/harnesses/config.ts', import.meta.url);
+  const selectedHarnesses = harnessSpecifiers(process.env);
+  // Forward only documented operator startup configuration, never arbitrary
+  // PI_WEB_* credentials or another instance's routing/storage overrides.
+  const harnessEnvKeys = [
+    'PI_WEB_HARNESSES', 'PI_WEB_MULTI_HARNESS',
+    'PI_WEB_CODEX_COMMAND', 'PI_WEB_CODEX_ARGS',
+    'PI_WEB_ANTIGRAVITY_COMMAND', 'PI_WEB_ANTIGRAVITY_ARGS',
+    'PI_WEB_ANTIGRAVITY_PROFILE_MODE', 'PI_WEB_ANTIGRAVITY_GEMINI_DIR',
+    'PI_WEB_ANTIGRAVITY_APP_DATA_DIR', 'PI_WEB_ANTIGRAVITY_CLI_DIR_NAME',
+    'PI_WEB_ANTIGRAVITY_LOG_DIR',
+  ];
   await run('tmux', ['-V']); // Fail before creating state if tmux is unavailable.
   const exists = () => run('tmux', ['has-session', '-t', target]).then(() => true, () => false);
   if (await exists()) throw new Error(`Instance ${name} is already running; stop it first.`);
@@ -49,7 +62,7 @@ async function main() {
     }
     cwd = worktree;
   }
-  if (!args.includes('--mock')) {
+  if (!args.includes('--mock') && selectedHarnesses.includes('pi')) {
     const source = process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent');
     for (const file of ['auth.json', 'models.json']) {
       // Seed once; never overwrite credentials refreshed by this instance.
@@ -64,6 +77,7 @@ async function main() {
   // Drop inherited routing/auth/file overrides, including the parent's token.
   const env = { ...process.env };
   for (const key of Object.keys(env)) if (key.startsWith('PI_WEB_')) delete env[key];
+  for (const key of harnessEnvKeys) if (process.env[key] !== undefined) env[key] = process.env[key];
   Object.assign(env, {
     HOST: '127.0.0.1', PORT: String(port), PI_WEB_HOME: webHome,
     PI_CODING_AGENT_DIR: agentHome, PI_WEB_CWD: cwd, PI_WEB_DEV: '1',

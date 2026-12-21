@@ -43,6 +43,20 @@ function snapshot(sessionId: string, isCompacting: boolean, percent: number) {
 }
 
 describe("session state store", () => {
+  it("rejects an older prepared-draft context as one whole snapshot", () => {
+    const state = stateWithActive();
+    reduceSessionSnapshot(state, { ...snapshot('session-a', false, 0), harnessId: 'native', isCreationDraft: true, creationRevision: 2, modelSelectionInvalid: true });
+    const accepted = state.sessionsById['session-a'];
+    expect(reduceSessionSnapshot(state, { ...snapshot('session-a', true, 99), cwd: '/obsolete', isCreationDraft: true, creationRevision: 1, modelSelectionInvalid: false })).toBeUndefined();
+    expect(state.sessionsById['session-a']).toBe(accepted);
+  });
+  it("cannot resurrect preparation from replay after native first admission", () => {
+    const state = stateWithActive();
+    reduceSessionSnapshot(state, { ...snapshot('session-a', false, 0), isCreationDraft: false, activeExecution: { id: 'running' } });
+    const admitted = state.sessionsById['session-a'];
+    expect(reduceSessionSnapshot(state, { ...snapshot('session-a', false, 0), isCreationDraft: true, creationRevision: 3 })).toBeUndefined();
+    expect(state.sessionsById['session-a']).toBe(admitted); expect(admitted.activeExecution?.id).toBe('running');
+  });
   it("keeps complete stats and runtime projections keyed by session", () => {
     const state = stateWithActive();
     reduceSessionSnapshot(state, snapshot("session-a", true, 82));

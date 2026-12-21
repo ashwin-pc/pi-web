@@ -50,6 +50,7 @@ import {
   entryMessage,
   getSessionSlashCommands,
   isAssistantAbortedMessage,
+  markStoppedMessage,
   isAssistantFailureMessage,
   isIncompleteToolResultMessage,
   projectCommittedMessage,
@@ -67,9 +68,8 @@ function isMissingPath(error: unknown): boolean {
   return code === "ENOENT" || code === "ENOTDIR";
 }
 
-export class SessionServiceError extends Error {
-  constructor(message: string, readonly status = 400) { super(message); }
-}
+import { SessionServiceError } from './errors.js';
+export { SessionServiceError } from './errors.js';
 
 export interface SessionDefaults {
   model?: { provider: string; id: string };
@@ -78,6 +78,8 @@ export interface SessionDefaults {
 
 /** Only box-external configuration is injected; lifecycle and operations live here. */
 export interface LocalSessionConfiguration {
+  /** The host owns its settings regardless of which harness is the default. */
+  settingsStore?: ReturnType<typeof createSettingsStore>;
   defaultsFor(cwd: string): Promise<SessionDefaults>;
   finalizeCreatedSession(sessionId: string): Promise<unknown>;
 }
@@ -306,6 +308,7 @@ function projectPromptProvenance(prompt: string, candidates: ProvenanceCandidate
 export class LocalSessionService implements SessionService {
   private readonly listeners = new Set<(event: SessionServiceEvent) => void>();
   private readonly liveSessions = new Map<string, LiveSessionEntry>();
+  private readonly stopRequests = new WeakSet<PiWebSession>();
   private readonly piHandles = new WeakMap<PiWebSession, PiSessionHandle>();
   private readonly liveById = new Map<string, PiWebSession>();
   /** Names learned from fully loaded sessions remain authoritative after their live session is disposed. */
@@ -321,7 +324,7 @@ export class LocalSessionService implements SessionService {
   private readonly knownSessionCwds = new Set<string>();
   private readonly protectedSessionIds = new Set<string>();
   private nextWorkLeaseId = 1;
-  readonly settingsStore = createSettingsStore(resolveWebHomePath("pi-web-settings.json", join(getAgentDir(), "pi-web-settings.json"), process.env.PI_WEB_SETTINGS_FILE));
+  readonly settingsStore: ReturnType<typeof createSettingsStore>;
   private readonly noSession = process.env.PI_WEB_NO_SESSION === "1";
   private readonly idleGraceMs = envMs("PI_WEB_SESSION_IDLE_GRACE_MS", 24 * 60 * 60 * 1000);
   private readonly viewerGraceMs = envMs("PI_WEB_VIEWER_LEASE_GRACE_MS", Math.min(30_000, this.idleGraceMs));
@@ -336,6 +339,7 @@ export class LocalSessionService implements SessionService {
   });
 
   constructor(private readonly deps: LocalSessionServiceDependencies) {
+    this.settingsStore = deps.sessionConfig.settingsStore ?? createSettingsStore(resolveWebHomePath("pi-web-settings.json", join(getAgentDir(), "pi-web-settings.json"), process.env.PI_WEB_SETTINGS_FILE));
     this.knownSessionCwds.add(resolve(deps.globalCwd()));
     this.productionFactory = new PiSessionFactory({
       noSession: this.noSession,
@@ -1124,6 +1128,13 @@ export class LocalSessionService implements SessionService {
       if (mapped.entryKind === "usage") this.emit({ type: "stats", sessionId, sessionFile, stats: sessionStats(value) });
       return;
     }
+    if (e.type === "agent_start" || e.type === "agent_end") this.stopRequests.delete(value);
+    if (e.type === "message_end" && mapped.event.type === "message_end" &&
+        isAssistantAbortedMessage(e.message) && this.stopRequests.delete(value)) {
+      markStoppedMessage(e.message);
+      const message = mapped.event.message;
+      if (message && typeof message === "object" && !Array.isArray(message)) mapped.event.message = { ...message, stopped: true };
+    }
     const correlation = this.takePromptCorrelation(sessionPathKey(value), e);
     this.emit({
       type: "agent",
@@ -1522,7 +1533,9 @@ export class LocalSessionService implements SessionService {
     const entry = this.liveSessions.get(sessionPathKey(value));
     entry?.prompts.stop();
     const wasSdkActive = Boolean(value.isStreaming || value.isCompacting);
+    if (value.isStreaming) this.stopRequests.add(value);
     const aborting = this.runtimeFor(value).interrupt().catch((error) => {
+      this.stopRequests.delete(value);
       this.emitError(value, error);
       if (propagateError) throw error;
     });

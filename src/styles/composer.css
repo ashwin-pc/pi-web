@@ -777,6 +777,7 @@ html[data-model-transition-direction="closing"]::view-transition-group(model-pic
   color: var(--muted);
   font-size: 12px;
 }
+#harnessInteractions[hidden], #attachButton[hidden], #modelSettingsThinking[hidden] { display: none; }
 .iconButton {
   display: inline-grid;
   width: 40px;
