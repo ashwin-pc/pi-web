@@ -30,7 +30,7 @@ test("explicit deep link cancels saved cover before activation and read", async 
 test("all retained cards reapply bucket and metadata search on canonical updates", async ({ page }) => {
   await seedSessionUiState(page, { lanes: ["mock-current", "mock-older"].map(sessionId => ({ sessionId, lane: "pinned", since: now })), sessionMarkers: [{ sessionId: "mock-current", color: "blue", updatedAt: now }], sessionNotes: [{ sessionId: "mock-older", note: "Searchable note", updatedAt: now }] });
   await page.goto("/"); await openAllLaneOverview(page);
-  await page.getByRole("button", { name: "Filter lanes by bucket" }).click();
+  await page.getByRole("button", { name: "Filter sessions by bucket" }).click();
   await page.getByRole("button", { name: "Show Blue bucket", exact: true }).click();
   const older = page.locator('.sessionLaneDrawerCard[data-session-id="mock-older"]');
   await expect(older).toBeHidden(); await expect(page.locator(".sessionLaneDrawerCard")).toHaveCount(2);
@@ -44,7 +44,7 @@ test("all retained cards reapply bucket and metadata search on canonical updates
 test("bucket control labels/order reconcile live without replacing focused control or search", async ({ page }) => {
   await seedSessionUiState(page, { lanes: [{ sessionId: "mock-current", lane: "pinned", since: now }] });
   await page.goto("/"); await openAllLaneOverview(page); await page.getByRole("searchbox").fill("mock");
-  await page.getByRole("button", { name: "Filter lanes by bucket" }).click();
+  await page.getByRole("button", { name: "Filter sessions by bucket" }).click();
   const blue = page.locator('[data-bucket="blue"]'); await blue.focus();
   await blue.evaluate(element => element.setAttribute("data-owner", "same"));
   const state = (await (await page.request.get("/api/session-ui-state")).json()).sessionUiState;

@@ -17,6 +17,11 @@
 
 ## Changed behavior
 
+- Moving a session to another window, or starting a new session, no longer changes which window is in front. A session you move away stays open as a loose tab; a new session (with "pin new sessions" on) joins the window in front instead of Pinned, and an empty tab is reused only from that window. Closing the session overview returns to the conversation that was open and keeps the window you chose there. Reloading the page resumes the window that was in front. Opening a session still brings its own window in front.
+- The pin button and `Ctrl/Cmd+Shift+P` add the open session to, or remove it from, the window in front. In Pinned this is what they always did.
+- The session bar looks the same in every window. Tabs are no longer dimmed, and the overview button no longer tinted, when a window other than Pinned is in front.
+- In the session overview, the window tabs moved to the bottom, directly above the session bar, and show each window's session count. Choosing a tab switches the window the session bar shows. The Cards, List and Board switch is in the overview's header; Options keeps "Show read", buckets and preview size. The search field says what it reaches: "Search this window" in Cards and List, "Search all windows" on the board.
+
 - Stop pressed while a prompt is still being prepared (credential check, pre-run compaction, extension start hooks) now leaves that prompt in the transcript as a stopped turn. Pi 1.x treats the run as started from that point, so pi-web stops it through Pi before the first provider request instead of discarding the prompt with an error.
 - The session counts as busy from the moment a run starts preparing. A message sent during that time is queued into the run instead of failing with "Agent is already processing".
 - Pi's prompt-cache warming between runs (`"cacheWarming": "idle"`, Pi's new default) stays off in pi-web unless you set it in Pi's global `settings.json`. pi-web keeps many finished sessions open, such as every tab and every worker, and each of them would go on paying for refreshes. Warming during a run is unchanged.
@@ -24,6 +29,16 @@
 - The model sees Pi 1.10.0's built-in system prompt, which is shorter and names the model it is sent to, and `find` path patterns are now relative to the search directory: `src/*.ts` no longer matches `pkg/src/a.ts`; use `**/src/*.ts`.
 
 ## New
+
+- A new window takes one click: the "+" at the end of the window tabs creates "Window N" and brings it in front, with nothing to fill in. "New window" is also in action search (`Ctrl/Cmd+K`). Rename a window by double-clicking its tab (right-click or long-press also works) or with the pencil beside its heading; the bin beside the heading deletes it.
+- The session overview has a Board view: every window is a column of one-line session rows. Drag a row by its handle to another column or onto a window tab, or focus the handle and use the arrow keys (up and down reorder, left and right move to the neighbouring window). Holding a row near the edge scrolls the board to windows that are off screen. The board lists read sessions too, since it is for arranging rather than triage.
+- Dragging a session into Parked in the overview no longer opens the note editor over it; add the note from the row's actions menu. Parking from the session inspector or with `Ctrl/Cmd+Shift+K` still opens the editor.
+- An overview row whose session has a note shows a note icon right after its title, in Cards, List and Board. Resting the mouse on the icon shows the note and leaving hides it. A click, or a tap on a touch screen, keeps it open until the next press elsewhere or Escape; that press only dismisses the note. The note is also in the row's accessible description. Notes are still added and edited from the row's actions menu.
+- Overview rows no longer spell out "Read", "Unread", "Running" or "Waiting". A row is marked the way its tab is: nothing when read, a dot when unread, and the running and waiting effects.
+- The unread dot is the accent colour everywhere: the overview, the tab bar and the Recents list. It used to take the session's bucket colour in the tab bar and Recents.
+- On touch screens, swiping sideways on the overview's Cards or List turns to the neighbouring window. The content follows the finger and the destination tab lights up before release. The outer 24 pixels of the screen are left to the system's back gesture. Each touch gesture is named once in a small cue until it is used or dismissed.
+- The session inspector shows custom windows by name; they used to be identical icons. Its row is labelled "Window".
+- Renaming a window uses a one-line field instead of the note editor.
 
 - pi-web sessions load Pi's own MCP, tool search and codemode extensions, configured exactly as for the `pi` command:
   - **MCP servers:** list them in `mcp.json` in Pi's agent directory (`~/.pi/agent/mcp.json`). A server with `"exposure": "direct"` adds its tools to the model's tool list; the default exposure reaches them from codemode scripts; `"deferred"` loads them on demand through tool search. A project's `.pi/mcp.json` is read only for a trusted project.

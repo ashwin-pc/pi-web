@@ -1,4 +1,4 @@
-import { ArrowLeft, Bell, Bookmark, Brain, Check, CheckCircle, ChevronRight, Copy, CornerDownRight, createElement, Flag, FolderTree, Funnel, GitBranch, GitFork, Hourglass, Info, Keyboard, KeyRound, Laptop, LayoutGrid, LoaderCircle, LogOut, Maximize2, Mic, Minimize2, Menu, MessageCircle, MoreVertical, NotebookPen, Paperclip, Pin, RotateCcw, Route, ScrollText, Search, SendHorizontal, Server, Settings, Smartphone, Square, SquarePen, Star, Tablet, Trash2, TriangleAlert, WifiOff, X } from "lucide";
+import { ArrowLeft, Bell, Bookmark, Brain, Check, CheckCircle, ChevronRight, Columns3, Copy, CornerDownRight, createElement, Flag, FolderTree, Funnel, GitBranch, GitFork, Hourglass, Info, Keyboard, KeyRound, Laptop, LayoutGrid, List, LoaderCircle, LogOut, Maximize2, Mic, Minimize2, Menu, MessageCircle, MoreVertical, NotebookPen, Paperclip, Pencil, Pin, Plus, RotateCcw, Route, ScrollText, Search, SendHorizontal, Server, Settings, Smartphone, Square, SquarePen, Star, StickyNote, Tablet, Trash2, TriangleAlert, WifiOff, X } from "lucide";
 
 const iconNodes = {
   "arrow-left": ArrowLeft,
@@ -8,6 +8,7 @@ const iconNodes = {
   check: Check,
   "circle-check": CheckCircle,
   "chevron-right": ChevronRight,
+  "columns-3": Columns3,
   copy: Copy,
   "corner-down-right": CornerDownRight,
   flag: Flag,
@@ -25,13 +26,16 @@ const iconNodes = {
   tablet: Tablet,
   "loader-circle": LoaderCircle,
   "layout-grid": LayoutGrid,
+  list: List,
   menu: Menu,
   mic: Mic,
   "message-circle": MessageCircle,
   "more-vertical": MoreVertical,
   "notebook-pen": NotebookPen,
   paperclip: Paperclip,
+  pencil: Pencil,
   pin: Pin,
+  plus: Plus,
   "rotate-ccw": RotateCcw,
   route: Route,
   "scroll-text": ScrollText,
@@ -42,6 +46,7 @@ const iconNodes = {
   square: Square,
   "square-pen": SquarePen,
   star: Star,
+  "sticky-note": StickyNote,
   "trash-2": Trash2,
   "triangle-alert": TriangleAlert,
   "wifi-off": WifiOff,

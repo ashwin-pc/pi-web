@@ -37,7 +37,7 @@ test("return target reveals once while saved scroll and explicit filters remain 
   const previewRequests: string[] = [];
   page.on("request", request => { if (request.url().includes("/response-previews?")) previewRequests.push(request.url()); });
   expect(await body.evaluate(el => el.scrollTop)).toBe(0);
-  await page.getByRole("button", { name: "Filter lanes by bucket", exact: true }).click();
+  await page.getByRole("button", { name: "Filter sessions by bucket", exact: true }).click();
   await page.getByRole("button", { name: "Show Green bucket", exact: true }).click();
   await expect(selected).toBeHidden();
   await expect(selected).not.toBeInViewport();

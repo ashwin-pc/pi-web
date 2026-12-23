@@ -140,6 +140,8 @@ PI_WEB_CWD="$HOME/projects/example-app" npm run dev
 
 The session UI is built for small screens first, then scales up to desktop. Session lanes keep active work **Pinned**, paused work **Parked**, and useful references in **Bookmarks**. The dedicated lane drawer supports notes, bucket markers, stale parked-session badges, and drag-and-drop ordering within or across lanes, while pinned sessions remain immediately available in the tab bar.
 
+Lanes work as windows. The tab bar shows one window at a time, and the window tabs at the bottom of the session overview switch it. The "+" beside them makes a new window in one click. The overview's Board view lays every window out as a column, so sessions can be dragged from one window to another. Moving a session or starting a new one never changes the window in front.
+
 Right-click a session—or long-press it on touch devices—to open the Inspector Card and change its lane, bucket, or optional note. Keyboard shortcuts cover pinning (`Ctrl/Cmd+Shift+P`), parking (`Ctrl/Cmd+Shift+K`), bookmarking (`Ctrl/Cmd+Shift+B`), and moving through the focused lane (`Ctrl/Cmd+Shift+←/→`, `[` and `]`, or `1`–`9`).
 
 ### Keyboard first

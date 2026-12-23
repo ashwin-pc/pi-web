@@ -165,6 +165,15 @@ describe("empty new-session reuse", () => {
     expect(reusableEmptySession(state(current, empty("other")), cwd, noDraft)?.id).toBe("other");
   });
 
+  it("reuses a blank tab only from the window in front, so a new session never pulls the user to another window", () => {
+    const current = { ...empty("active"), firstMessage: "Existing" };
+    const value = state(current, empty("in-pinned"), empty("in-research"));
+    value.lanes[1].lane = "lane-research";
+    expect(reusableEmptySession(value, cwd, noDraft, "lane-research")?.id).toBe("in-research");
+    expect(reusableEmptySession(value, cwd, noDraft)?.id).toBe("in-pinned");
+    expect(reusableEmptySession(value, cwd, noDraft, "lane-empty")).toBeUndefined();
+  });
+
   it("does not reuse a draft or a different workspace", () => {
     expect(reusableEmptySession(state(empty("active")), cwd, () => true)).toBeUndefined();
     expect(reusableEmptySession(state(empty("active")), "/other", noDraft)).toBeUndefined();

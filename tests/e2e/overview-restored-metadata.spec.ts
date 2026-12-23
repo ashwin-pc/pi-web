@@ -11,7 +11,8 @@ async function seedRestoredOverview(page: Page, lane: "parked" | "bookmarks", se
     sessionOrigins: [], sessionUnreadStates: [{ sessionId: "mock-current", unreadAt: now }],
   });
   await seedOverviewHistory(page, { lane, search, layout: "cards", showRead: true, scrollTop: 0 });
-  await page.addInitScript(() => localStorage.setItem("pi-web-session-drawer-open", "false"));
+  // The overview shows the window in front, which is restored from the remembered focus.
+  await page.addInitScript(lane => { localStorage.setItem("pi-web-session-drawer-open", "false"); localStorage.setItem("pi-web-session-lane-focus", JSON.stringify({ lane, sessions: {} })); }, lane);
 }
 async function holdMetadata(page: Page) {
   let release!: () => void;

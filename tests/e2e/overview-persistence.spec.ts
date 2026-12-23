@@ -10,12 +10,12 @@ test("overview restores history view and local controls without opening or readi
   await page.getByRole("button", { name: /^Session overview — / }).click();
   await showOverviewOptions(page);
   await page.getByRole("button", { name: "List", exact: true }).click(); await page.getByRole("tab", { name: "Pinned", exact: true }).click();
-  await page.getByRole("button", { name: "Show read", exact: true }).click(); await page.getByRole("searchbox", { name: "Search lanes" }).fill("mock");
+  await page.getByRole("button", { name: "Show read", exact: true }).click(); await page.getByRole("searchbox", { name: "Search this window" }).fill("mock");
   await page.request.post("/api/session-ui-state/unread", { data: { sessionId: "mock-current" } });
   const requests: string[] = []; page.on("request", request => requests.push(new URL(request.url()).pathname));
   await page.reload(); await expect(page.locator(".sessionLaneDrawer")).toBeVisible(); await page.waitForLoadState("networkidle");
   await showOverviewOptions(page);
-  await expect(page.locator(".sessionLaneDrawer")).toHaveAttribute("data-layout", "list"); await expect(page.getByRole("searchbox", { name: "Search lanes" })).toHaveValue("mock");
+  await expect(page.locator(".sessionLaneDrawer")).toHaveAttribute("data-layout", "list"); await expect(page.getByRole("searchbox", { name: "Search this window" })).toHaveValue("mock");
   await expect(page.getByRole("tab", { name: "Pinned", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("button", { name: "Show read", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"] .sessionLaneDrawerStatus')).toHaveText("Unread");
