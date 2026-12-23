@@ -234,7 +234,7 @@ test("overview rows mark unread with the tab bar's amber dot and never spell out
 
 test("a row with a note shows a note icon beside its title that reveals the note on hover, click or tap", async ({ page, context }) => {
   const note = "Waiting on pricing from Dana.\nSend to legal once the numbers land.";
-  await seedSessionUiState(page, { sessionNotes: [{ sessionId: "mock-current", note, updatedAt: since }, { sessionId: "mock-older", note: "Batch 3 is missing.", updatedAt: since }] });
+  await seedSessionUiState(page, { sessionNotes: [{ sessionId: "mock-current", note, updatedAt: since }, { sessionId: "mock-older", note: "Batch 3 is missing.", updatedAt: since }, { sessionId: "window-fourth", note: "Short.", updatedAt: since }] });
   await page.reload();
   await openOverview(page);
   const opens: string[] = []; page.on("request", request => { if (request.url().endsWith("/api/sessions/open")) opens.push(request.url()); });
@@ -264,9 +264,10 @@ test("a row with a note shows a note icon beside its title that reveals the note
     await expect(popover).toBeHidden(); await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
   }
   // A press elsewhere dismisses a kept-open note and does nothing else, so it cannot open a session by accident.
+  // The note belongs to the last row of its window, so it opens below every row that could be pressed.
   await page.getByRole("button", { name: "Board", exact: true }).click();
-  await icon("mock-current").click();
-  await expect(popover).toBeVisible();
+  await icon("window-fourth").click();
+  await expect(popover).toBeVisible(); await expect(popover).toContainText("Short.");
   await card(page, "window-third").locator(".sessionLaneDrawerItemTitle").click();
   await expect(popover).toBeHidden(); await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
   // Touch: a tap toggles it.
