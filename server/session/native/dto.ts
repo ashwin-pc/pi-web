@@ -38,6 +38,9 @@ export interface NativeSessionRefDto {
   persistence: "persistent" | "ephemeral";
   /** Persistent sessions can be unmaterialized; ephemeral sessions never become resumable. */
   status: "unmaterialized" | "resumable" | "live-only" | "unavailable";
+  /** Optional bounded adapter receipt for an exact, completed history. Not a transcript.
+   * The host invalidates it durably before dispatching another turn. */
+  replayWitness?: string;
 }
 
 export type SessionPhaseDto = "idle" | "starting" | "running" | "settling" | "error" | "unavailable";

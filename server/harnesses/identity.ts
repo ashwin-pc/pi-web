@@ -13,6 +13,7 @@ export function validateHandle(handle: SessionHandle, expected: ExpectedIdentity
       handle.harnessId !== expected.harnessId || state.harnessId !== expected.harnessId ||
       state.capabilities?.harness !== expected.harnessId || native?.harnessId !== expected.harnessId ||
       typeof native.sessionId !== 'string' || !native.sessionId.trim() ||
+      (native.replayWitness !== undefined && (typeof native.replayWitness !== 'string' || !native.replayWitness || native.replayWitness.length > 128)) ||
       (expected.nativeId !== undefined && native.sessionId !== expected.nativeId) ||
       (state.cwd !== expected.cwd && realpathSync(state.cwd) !== realpathSync(expected.cwd))) {
     throw new Error('Harness returned a different session identity or working directory');

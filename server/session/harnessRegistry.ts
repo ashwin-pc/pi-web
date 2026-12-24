@@ -116,8 +116,24 @@ export class HarnessRegistry {
   const live = this.live.get(id); if (live) return live;
   const b = this.binding(id), adapter = this.adapter(b.harnessId);
   const coldOpen = adapter.harness.capabilities.lifecycle?.coldOpen;
-  if (coldOpen && coldOpen.status !== 'supported') throw new SessionServiceError(`This ${adapter.harness.name} session is live-only in pi-web. Its original agent connection is no longer available, so it cannot be reopened here. Choose New session from Session actions to start a separate conversation. The original session has not been replaced.`, 501);
-  const h = await this.accepted(await adapter.open({ sessionId: id, cwd: b.cwd, nativeSession: structuredClone(b.nativeSession) }), this.expected(b));
+  // A driver with no blanket reopen guarantee may have verified this particular
+  // completed history. Never probe legacy or in-flight sessions by ID alone.
+  const witness = b.nativeSession.replayWitness;
+  const verifyReplay = coldOpen?.status === 'deferred' && b.nativeSession.status === 'resumable' &&
+    typeof witness === 'string' && witness.length > 0 && witness.length <= 128 && !Object.values(b.admissions ?? {}).includes('pending');
+  if (coldOpen && coldOpen.status !== 'supported' && !verifyReplay) throw new SessionServiceError(`This ${adapter.harness.name} session is live-only in pi-web. Its original agent connection is no longer available, so it cannot be reopened here. Choose New session from Session actions to start a separate conversation. The original session has not been replaced.`, 501);
+  let h: SessionHandle | undefined;
+  try {
+   h = await this.accepted(await adapter.open({ sessionId: id, cwd: b.cwd, nativeSession: structuredClone(b.nativeSession) }), this.expected(b));
+   if (verifyReplay) {
+    const state = h.state();
+    if (state.phase !== 'idle' || state.nativeSession.status !== 'resumable' || state.nativeSession.replayWitness !== witness || !(await h.messages()).length) throw new Error('Missing verified history');
+   }
+  } catch (error) {
+   if (!verifyReplay) throw error;
+   await h?.dispose();
+   throw new SessionServiceError(`Could not verify the complete ${adapter.harness.name} history. The original session has not been replaced. Check the original agent profile or choose New session.`, 409);
+  }
   try {
    if (b.selectedModel && h.state().phase === 'idle') {
     if (!h.modelOperations?.supportsSelection()) throw new Error('Saved model selection cannot be restored by this adapter');
@@ -395,6 +411,15 @@ export class HarnessRegistry {
    // Editing uses the same serial lane, admission guard and prompt as an ordinary
    // send. No native history changes merely because a user opened the editor.
    const edit = input.editTarget ? await planEdit(h, input.editTarget) : undefined;
+   if (b.nativeSession.replayWitness) {
+    // Invalidate before any native mutation, including a rewind. A process crash
+    // must never turn yesterday's valid prefix into proof of today's history.
+    await this.persist(rows => {
+     const ref = rows.get(id)!.nativeSession;
+     delete ref.replayWitness;
+     ref.status = 'live-only';
+    });
+   }
    if (edit) {
     try {
      await edit.apply();
