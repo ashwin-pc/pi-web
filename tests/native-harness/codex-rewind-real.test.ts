@@ -1,9 +1,11 @@
 import {execFileSync} from 'node:child_process';
+import {homedir} from 'node:os';
+import {join} from 'node:path';
 import {expect,it} from 'vitest';
 import {realCodexFixture} from './real-codex-fixture.js';
 
 it.skipIf(process.env.PI_WEB_TEST_REAL_CODEX !== '1')('real native 0.166 rewind preserves prefix across reopen and excludes discarded model context',async()=>{
- const command=process.env.PI_WEB_REAL_CODEX_COMMAND!;
+ const command=process.env.PI_WEB_REAL_CODEX_COMMAND ?? join(homedir(),'.local/bin/codex');
  const fixture=await realCodexFixture(command);let handle;let reopened;
  try{
  expect(execFileSync(command,['--version'],{env:fixture.env,encoding:'utf8'}).trim()).toBe('codex-cli 0.166.0');
@@ -13,7 +15,7 @@ it.skipIf(process.env.PI_WEB_TEST_REAL_CODEX !== '1')('real native 0.166 rewind 
  }
  const target=(await handle.messages()).find(row=>row.text==='TARGET_NATIVE_222')!;
  expect(target.operationTargets?.edit).toEqual({sessionId:handle.state().sessionId,reference:target.id});
- await (handle as typeof handle & {rewind(id:string):Promise<void>}).rewind(target.id);
+ await handle.rewind!(target.operationTargets!.edit!.reference);
  expect((await handle.messages()).filter(row=>row.role==='user').map(row=>row.text)).toEqual(['PREFIX_NATIVE_111']);
  await handle.dispose();reopened=await fixture.adapter.open({cwd:fixture.work,sessionId:handle.state().sessionId,nativeSession:native});
  expect(reopened.state().nativeSession.sessionId).toBe(native.sessionId);expect(reopened.state().phase).toBe('idle');

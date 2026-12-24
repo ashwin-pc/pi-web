@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 export interface CodexPeer { pid: number; directory: string }
 export interface PeerObservation { direction: "client" | "server" | "control" | "fixture-error"; message: Record<string, any> }
 export type PeerControl = {
-  action: "configure" | "accept" | "reject" | "release" | "emit" | "raw" | "text" | "thinking" | "tool" | "approval" | "complete" | "activity" | "error" | "exit";
+  action: "appendUnknownTurn" | "configure" | "accept" | "reject" | "release" | "emit" | "raw" | "text" | "thinking" | "tool" | "approval" | "complete" | "activity" | "error" | "exit";
   [key: string]: unknown;
 };
 

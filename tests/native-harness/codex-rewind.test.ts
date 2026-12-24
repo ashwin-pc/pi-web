@@ -12,14 +12,14 @@ it.each(['normal','unknown-head','bad-revert','legacy','wrong-id','no-reply','re
  h=await adapter.create({cwd:root});const native=h.state().nativeSession;const peer=await peerForThread(root,native.sessionId!);
  for(const text of ['prefix','target','later']){await h.prompt({message:text,mode:'prompt',attachments:[],executionId:text});await controlPeer(peer,{action:'complete',status:'completed'});await expect.poll(()=>h!.state().phase).toBe('idle');}
  const before=await h.messages();const target=before.find(x=>x.role==='user'&&x.text==='target')!;
- if(mode==='legacy'){await h.dispose();const file=join(root,'threads',native.sessionId+'.json');const t=JSON.parse(await readFile(file,'utf8'));t.historyMode='legacy';await writeFile(file,JSON.stringify(t));reopened=await adapter.open({cwd:root,sessionId:h.state().sessionId,nativeSession:native});expect(reopened.state().capabilities.operationSupport?.edit?.status).not.toBe('supported');await expect((reopened as typeof reopened & {rewind(id:string):Promise<void>}).rewind(target.id)).rejects.toThrow();return;}
+ if(mode==='legacy'){await h.dispose();const file=join(root,'threads',native.sessionId+'.json');const t=JSON.parse(await readFile(file,'utf8'));t.historyMode='legacy';await writeFile(file,JSON.stringify(t));reopened=await adapter.open({cwd:root,sessionId:h.state().sessionId,nativeSession:native});expect(reopened.state().capabilities.operationSupport?.edit?.status).not.toBe('supported');await expect(reopened.rewind!(target.id!)).rejects.toThrow();return;}
  expect(target.operationTargets?.edit).toEqual({sessionId:h.state().sessionId,reference:target.id});
  expect(h.state().capabilities.operationSupport?.edit?.status).toBe('supported');
- await expect((h as typeof h & {rewind(id:string):Promise<void>}).rewind('not-a-message')).rejects.toThrow();
+ await expect(h.rewind!('not-a-message')).rejects.toThrow();
  if(mode==='unknown-head')await controlPeer(peer,{action:'appendUnknownTurn'});
- const rewind=h as typeof h & {rewind(id:string):Promise<void>};
- if(mode==='normal'){await rewind.rewind(target.id);expect((await h.messages()).filter(x=>x.role==='user').map(x=>x.text)).toEqual(['prefix']);expect(h.state().nativeSession.sessionId).toBe(native.sessionId);await h.dispose();reopened=await adapter.open({cwd:root,sessionId:h.state().sessionId,nativeSession:native});expect((await reopened.messages()).filter(x=>x.role==='user').map(x=>x.text)).toEqual(['prefix']);}
- else{await expect(rewind.rewind(target.id)).rejects.toThrow();expect(h.state().phase).toBe('unavailable');await expect(h.prompt({message:'must not submit',mode:'prompt',attachments:[],executionId:'blocked'})).rejects.toThrow();}
+ const reference=target.operationTargets!.edit!.reference;
+ if(mode==='normal'){await h.rewind!(reference);expect((await h.messages()).filter(x=>x.role==='user').map(x=>x.text)).toEqual(['prefix']);expect(h.state().nativeSession.sessionId).toBe(native.sessionId);await h.dispose();reopened=await adapter.open({cwd:root,sessionId:h.state().sessionId,nativeSession:native});expect((await reopened.messages()).filter(x=>x.role==='user').map(x=>x.text)).toEqual(['prefix']);}
+ else{await expect(h.rewind!(reference)).rejects.toThrow();expect(h.state().phase).toBe('unavailable');await expect(h.prompt({message:'must not submit',mode:'prompt',attachments:[],executionId:'blocked'})).rejects.toThrow();}
  const wire=await readObserved(peer);expect(wire.filter(x=>x.direction==='client'&&x.message.method==='turn/start')).toHaveLength(3);expect(wire.filter(x=>x.direction==='client'&&x.message.method==='thread/revert')).toHaveLength(mode==='unknown-head'?0:1);
  }finally{await h?.dispose();await reopened?.dispose();await rm(root,{recursive:true,force:true});}
 });

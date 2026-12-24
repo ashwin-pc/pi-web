@@ -4,7 +4,7 @@ import type { ApiHeaders } from "../app/api.js";
 import { iconElement, type IconName } from "../app/icons.js";
 import { sessionCitationFromHref, type AttachedImage, type Role, type SessionCitation } from "../app/types.js";
 import type { EditTarget } from "../drafts/sessionDraftStore.js";
-import type { MessageDto as ServerMessageDto } from "../../server/session/dto.js";
+import type { MessageDto } from "../../server/session/dto.js";
 import { attachImageActions } from "../components/imageActions.js";
 import type { MarkdownRenderer } from "../markdown/render.js";
 import { createActivitySummaries, liveThinkingPreview, setActivityCardMetadata } from "./activitySummary.js";
@@ -22,7 +22,7 @@ import { copyTextToClipboard } from "../app/clipboard.js";
 import { parseNotices, placeNotices, type SessionNotice } from "./notices.js";
 import { createNoticeView } from "./noticeView.js";
 
-type MessageDto = ServerMessageDto & { editTarget?: EditTarget };
+
 
 export type AddToolHistoryCard = (toolName: string, isError: boolean, result: unknown, args?: Record<string, unknown>) => void;
 export type AddPendingToolCard = (toolCallId: string | undefined, toolName: string, args: Record<string, unknown>, startedAt?: string | number | Date) => void;
@@ -1384,6 +1384,11 @@ export function createMessageList(options: {
     try {
       isStreaming = Boolean(historyIsStreaming);
       const allMessages = (data.messages || []) as MessageDto[];
+      if (data.editTargets) for (const message of allMessages) {
+        if (message.role !== 'user' || !message.entryId || !Object.hasOwn(data.editTargets, message.entryId)) continue;
+        const target = data.editTargets[message.entryId];
+        if (target?.sessionId === sessionId && typeof target.reference === 'string') message.editTarget = target;
+      }
       const blocks = allMessages.flatMap(message => assistantParts(message).flatMap(part =>
         part.kind === "text" ? [textBlockOwner(message, part.key, part.text)] : []));
       const { reusable, retained, appendOnly, nextRegistry } = planRetention(blocks, artifactOwners, sessionId, messagesEl, allMessages);

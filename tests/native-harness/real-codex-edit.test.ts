@@ -30,6 +30,7 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024}]) it.skip
     expect(fixture.requests).toHaveLength(4);
     const page = await browser.newPage({ viewport, hasTouch:true, isMobile:true, serviceWorkers:'block', reducedMotion:'reduce',
       extraHTTPHeaders:{'x-ag-fixture-user':'synthetic-owner','x-pi-web-test-client-intent':'playwright-test'} });
+    page.setDefaultTimeout(10000);
     const goto = () => page.goto(`${app!.origin}/?sessionId=${sessionId}`);
     const input=page.locator('#prompt'), users=page.locator('.message.user > .body');
     const capture = async (name:string) => {
@@ -52,10 +53,12 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024}]) it.skip
     await page.reload(); await ui(input).toHaveValue(correction); await ui(users).toHaveText([seed,original,later]);
     await ui(page.getByRole('button',{name:'Cancel edit'})).toBeVisible();
     await capture('staged'); expect(fixture.requests).toHaveLength(4);
-    const sent = page.waitForResponse(r=>r.url().endsWith('/api/prompt/edit'));
-    await page.locator('#primaryButton').tap();
-    const result = await sent; expect(result.status(),await result.text()).toBe(200);
+    const button = page.locator('#primaryButton');
+    await ui(button).toBeEnabled();
+    const [result] = await Promise.all([page.waitForResponse(r=>r.url().endsWith('/api/prompt/edit')),button.tap()]);
+    expect(result.status()).toBe(200);
     await idle(); await ui(users).toHaveText([seed,correction]); await ui(input).toHaveValue('Draft for later');
+    await ui(page.locator('.message.assistant', {hasText:'REAL_CODEX_TOOL_COMPLETE'})).toHaveCount(2);
     await capture('corrected');
     expect(await thread()).toBe(nativeId); expect(fixture.requests).toHaveLength(5);
     const check = (index:number) => {
@@ -70,6 +73,7 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024}]) it.skip
     await input.fill(follow); await page.locator('#primaryButton').tap();
     await expect.poll(()=>fixture.requests.length).toBe(6); await idle();
     await ui(users).toHaveText([seed,correction,follow]); await ui(page.locator('#stopButton')).toBeHidden();
+    await ui(page.locator('.message.assistant', {hasText:'REAL_CODEX_TOOL_COMPLETE'})).toHaveCount(3);
     await capture('reopened'); check(5); expect(JSON.stringify(fixture.requests[5]!.body.input)).toContain(follow);
     expect(await thread()).toBe(nativeId); expect(fixture.requests).toHaveLength(6);
     expect(fixture.requests.every(r=>r.authorization===undefined)).toBe(true);

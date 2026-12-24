@@ -27,7 +27,7 @@ it('restores two successful turns after disconnected restart and continues same 
  const s=await setup();await turn(s.handle);await turn(s.handle,'Second synthetic question','turn-2');
  const ref=s.handle.state().nativeSession;expect(ref.status).toBe('resumable');expect(ref.replayWitness).toMatch(/^v1:[0-9a-f]{64}$/);
  const before=await s.handle.messages();await s.handle.dispose();
- const restored=await s.open(s.adapter(),ref);expect(restored.state().nativeSession).toMatchObject(ref);expect(await restored.messages()).toMatchObject(before.map(m=>({role:m.role,text:m.text,parts:m.parts.map(p=>({type:p.type,...('text'in p?{text:p.text}:{})}))})));
+ const restored=await s.open(s.adapter(),ref);expect(restored.state().nativeSession).toMatchObject(ref);expect(await restored.messages()).toMatchObject(before.map(m=>({role:m.role,text:m.text,parts:m.parts!.map(p=>({type:p.type,...('text'in p?{text:p.text}:{})}))})));
  await turn(restored,'Third synthetic question','turn-3');expect((await restored.messages()).map(m=>m.role)).toEqual(['user','assistant','user','assistant','user','assistant']);
  expect(restored.state().nativeSession.sessionId).toBe(ref.sessionId);expect(restored.state().nativeSession.replayWitness).not.toBe(ref.replayWitness);
 });
@@ -80,7 +80,7 @@ it.each([
  await expect.poll(()=>s.handle.state().phase).toBe('idle');expect(s.handle.state().nativeSession.replayWitness).toBeUndefined();
 });
 it('does not certify an empty successful assistant and preserves deferred descriptor',async()=>{
- const s=await setup(['--text=','--emit-thought=false']);await turn(s.handle);expect(s.handle.state().nativeSession.replayWitness).toBeUndefined();expect(s.initial.harness.capabilities.lifecycle?.coldOpen.status).toBe('deferred');
+ const s=await setup(['--text=','--emit-thought=false']);await turn(s.handle);expect(s.handle.state().nativeSession.replayWitness).toBeUndefined();expect(s.initial.harness.capabilities.lifecycle?.coldOpen?.status).toBe('deferred');
 });
 it('binds witness to exact native identity and releases ownership after rejected replay',async()=>{
  const s=await setup();await turn(s.handle);const ref=s.handle.state().nativeSession;await s.handle.dispose();const adapter=s.adapter();

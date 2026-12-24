@@ -23,9 +23,12 @@ it('supports same-session correction without tree support; rejects stale or cros
   try {
     const { sessionId, creationRevision, capabilities } = (await app.request('/api/state')).body;
     expect(capabilities.tree).toBe(false);
-    const messages = async () => (await app.request(`/api/messages?sessionId=${sessionId}`)).body.messages as Array<{
-      role: string; text: string; editTarget?: {sessionId:string;reference:string};
-    }>;
+    const messages = async () => {
+      const {messages, editTargets} = (await app.request(`/api/messages?sessionId=${sessionId}`)).body;
+      return messages.map((row:{entryId:string; role:string; text:string}) => ({...row,editTarget:editTargets?.[row.entryId]})) as Array<{
+        role: string; text: string; editTarget?: {sessionId:string;reference:string};
+      }>;
+    };
     const users = async () => (await messages()).filter(row => row.role === 'user').map(row => row.text);
     const send = async (message: string, first = false) => {
       expect((await app.request('/api/prompt', { sessionId, clientMessageId: message, message, ...(first ? { creationRevision } : {}) })).status).toBe(200);
