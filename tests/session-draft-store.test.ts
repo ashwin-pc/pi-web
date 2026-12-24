@@ -66,6 +66,16 @@ describe("session draft store", () => {
     b.update("a", { text: "Shared again" }, true);
     expect(a.get("a").text).toBe("Shared again");
   });
+  it('never enables destructive Send from shared storage or rewrites tab edits while typing an ordinary draft', () => {
+    const shared = new MemoryStorage(), tab = new MemoryStorage();
+    shared.setItem('pi-web-session-drafts-v1', JSON.stringify({ version: 1, sessions: { a: {
+      text: 'ordinary', editing: { target: { sessionId: 'a', reference: 'untrusted' }, previousText: 'earlier' },
+    } } }));
+    const store = createSessionDraftStore(shared, tab);
+    expect(store.get('a').editing).toBeUndefined();
+    store.update('a', { text:'ordinary typing' }, true);
+    expect(tab.values.size).toBe(0);
+  });
   it("keeps edit ownership in memory when sessionStorage is absent or throws", () => {
     for (const tab of [undefined, { getItem() { throw new Error("unavailable"); }, setItem() { throw new Error("unavailable"); }, removeItem() {} }]) {
       const shared = new MemoryStorage(), store = createSessionDraftStore(shared, tab);
