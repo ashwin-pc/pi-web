@@ -5,6 +5,7 @@ import { renderSessionActivity, type SessionActivityIndicator } from "./sessionA
 import { overviewCardSizes, readOverviewPreferences, writeOverviewPreferences, type OverviewLayout } from "./overviewPreferences.js";
 import { createOverviewHints } from "./overviewHints.js";
 import { attachWindowSwipe } from "./overviewWindowSwipe.js";
+import { createNotePopover } from "./overviewNotePopover.js";
 import { animateReorderLayout, prefersReducedReorderMotion } from "../components/reorderMotion.js";
 
 import { installOverviewGesture } from "./overviewGesture.js";
@@ -143,6 +144,7 @@ export function createSessionOverview(actions: OverviewActions) {
     revealFocused();
   }
   const hints = createOverviewHints();
+  const notes = createNotePopover({ note: id => snapshot.items.find(value => value.id === id)?.note });
   /** Name the touch gesture of the current layout: dragging on a board, swiping between windows elsewhere. */
   function offerHint() { hints.offer(layout === "board" ? "drag" : laneOrder().length > 1 ? "swipe" : undefined); }
   function hide() {
@@ -150,7 +152,7 @@ export function createSessionOverview(actions: OverviewActions) {
     scrollTop = restoringScroll?.top ?? body?.scrollTop ?? 0;
     restoringScroll = undefined;
     cleanup?.(); cleanup = undefined; previews.close(); root = body = undefined;
-    optionsOpen = false; shownLane = undefined; hints.hide();
+    optionsOpen = false; shownLane = undefined; hints.hide(); notes.close();
     save();
     if (!document.querySelector(".sessionInspectorBackdrop,.sessionNoteEditorBackdrop")) (returnFocus?.isConnected ? returnFocus : document.querySelector<HTMLElement>(".sessionOverviewButton"))?.focus({ preventScroll: true });
     returnFocus = undefined;
@@ -252,6 +254,7 @@ export function createSessionOverview(actions: OverviewActions) {
       open.append(copy, preview); card.append(open);
       const dragHandle = button("Drag to reorder or move between lanes", () => undefined); dragHandle.className = "sessionLaneDragHandle"; dragHandle.textContent = "⠿"; card.append(dragHandle);
       attachReorder(card, dragHandle, entry, drawer, backdrop, container);
+      notes.attach(card);
       actions.attachInspector(card, entry.sessionId);
       const more = button("Session actions", () => actions.inspect(more, entry.sessionId)); more.className = "sessionLaneDrawerActions"; more.textContent = "⋯"; card.append(more); section.append(card);
     }
@@ -270,6 +273,7 @@ export function createSessionOverview(actions: OverviewActions) {
     const itemsById = new Map(snapshot.items.map(item => [item.id, item]));
     for (const card of drawer.querySelectorAll<HTMLElement>(".sessionLaneDrawerCard")) renderCard(card, itemsById.get(card.dataset.sessionId!));
     renderSections(drawer);
+    notes.sync();
     if (restoringScroll !== undefined && snapshot.layoutReady && body) {
       body.scrollTop = restoringScroll.top;
       if (restoringScroll.revealReturn) {
@@ -339,9 +343,10 @@ export function createSessionOverview(actions: OverviewActions) {
       const status = card.querySelector<HTMLElement>(".sessionLaneDrawerStatus")!; status.dataset.state = item.indicator.kind !== "none" ? item.indicator.kind : item.unread ? "unread" : "read"; status.textContent = item.indicator.kind === "running" ? "Running" : item.indicator.kind === "waiting" ? "Waiting" : item.unread ? "Unread" : "Read";
       const waiting = item.indicator.kind === "waiting" ? item.indicator.waiting : undefined; status.title = waiting ? `Waiting on ${waiting.count} spawned session${waiting.count === 1 ? "" : "s"}: ${waiting.names.join(", ")}` : ""; status.setAttribute("aria-label", status.title || status.textContent);
       const opener = card.querySelector<HTMLButtonElement>(".sessionLaneDrawerItem")!; opener.title = [item.title, isReturnTarget ? "The session you will return to" : "", item.marker ? `${snapshot.buckets.find(value => value.id === item.marker)?.label || item.marker} marker` : "", item.unread ? "Unread activity" : ""].filter(Boolean).join(" · ");
-      // Running is drawn as an effect, so it is also said in words here.
-      const description = [isReturnTarget ? "The session you will return to" : "", item.indicator.kind === "running" ? "Running" : ""].filter(Boolean).join(". ");
+      // Running is drawn as an effect and the note icon is a pointer affordance, so both are also said in words here.
+      const description = [isReturnTarget ? "The session you will return to" : "", item.indicator.kind === "running" ? "Running" : "", item.note ? `Note: ${item.note}` : ""].filter(Boolean).join(". ");
       if (description) opener.setAttribute("aria-description", description); else opener.removeAttribute("aria-description");
+      notes.render(card, item.note);
       renderSessionActivity(card, item.indicator);
       const handle = card.querySelector<HTMLButtonElement>(".sessionLaneDragHandle")!;
       const reasons = [!snapshot.writable ? "Session preferences must be ready" : "", bucket ? "Show all buckets" : "", search.trim() ? "Clear search" : "", !showRead && !board ? "Enable Show read" : ""].filter(Boolean);
@@ -383,6 +388,7 @@ export function createSessionOverview(actions: OverviewActions) {
     structure = structureKey(snapshot);
     const backdrop = document.createElement("div"); backdrop.className = "sessionLaneDrawerBackdrop"; backdrop.dataset.layout = layout;
     const drawer = document.createElement("section"); drawer.className = "sessionLaneDrawer"; drawer.tabIndex = -1; drawer.setAttribute("role", "region"); drawer.setAttribute("aria-label", "Session overview");
+    notes.mount(drawer, backdrop);
     // The window strip precedes the rows in the DOM, so it is reached first with Tab; CSS draws it at the bottom.
     buildHeader(drawer); buildTabs(drawer); buildControls(drawer);
     const container = document.createElement("div"); container.className = "sessionLaneDrawerBody";
@@ -391,6 +397,7 @@ export function createSessionOverview(actions: OverviewActions) {
     drawer.append(container); backdrop.append(drawer); document.querySelector("main.app")!.append(backdrop); root = backdrop; body = container;
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || document.querySelector(".sessionInspectorBackdrop,.sessionNoteEditorBackdrop")) return;
+      if (event.key === "Escape" && notes.close()) { event.preventDefault(); return; }
       if (event.key === "Escape") { event.preventDefault(); const details = drawer.querySelector<HTMLDetailsElement>("details[open]"); if (details) { details.open = false; details.querySelector("summary")?.focus(); } else close(); return; }
     };
     const removeGesture = installOverviewGesture(drawer, close, "out");
@@ -632,7 +639,7 @@ export function createSessionOverview(actions: OverviewActions) {
         dragHandle.addEventListener("pointerdown", (event) => {
           if (!snapshot.writable || dragPointer !== undefined || (event.pointerType === "mouse" && event.button !== 0)) return;
           if (dragHandle.disabled || dragHandle.dataset.dragDisabled === "true") return;
-          cancelReorder?.(); cancelReorder = cancelDrag;
+          cancelReorder?.(); cancelReorder = cancelDrag; notes.close();
           armed = event.pointerType === "mouse";
           if (!armed) holdTimer = setTimeout(() => { armed = true; card.classList.add("reorder-ready"); }, 280);
           dragPointer = event.pointerId; dragStartX = dragClientX = event.clientX; dragStartY = dragClientY = event.clientY; originLane = card.dataset.lane as SessionLaneId || lane; card.classList.add("reorder-pressed");
