@@ -25,6 +25,13 @@ const MAX_COMMANDS = 4096;
 let input = Buffer.alloc(0);
 let initialized = false;
 let sessionId;
+const replay = process.argv.includes('--replay');
+const replayPath = id => {
+  if (typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,128}$/.test(id)) throw new Error('invalid synthetic replay id');
+  return join(rootArg, `replay-${id}.json`);
+};
+let history = [];
+const persist = () => { if (replay && sessionId) writeFileSync(replayPath(sessionId), JSON.stringify(history)); };
 let pendingPrompt;
 let totalCommands = 0;
 // Startup-only fault controls avoid racing initialize against command publication.
@@ -44,7 +51,10 @@ function send(frame) {
 }
 function result(id, value) { send({ jsonrpc: '2.0', id, result: value }); }
 function error(id, code, message) { send({ jsonrpc: '2.0', id, error: { code, message } }); }
-function update(value, id = sessionId) { send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: id, update: value } }); }
+function update(value, id = sessionId) {
+  if (replay && pendingPrompt && id === sessionId) { history.push(value); persist(); }
+  send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: id, update: value } });
+}
 function finish(stopReason = 'end_turn', rpcError) {
   if (!pendingPrompt) throw new Error('no pending prompt');
   const id = pendingPrompt.id;
@@ -80,13 +90,35 @@ function receive(frame) {
     if (initialized) return error(id, -32600, 'Already initialized');
     initialized = true;
     journal('initialize', { clientCapabilities: params.clientCapabilities, clientInfo: params.clientInfo });
-    result(id, { protocolVersion: config.protocolVersion, agentInfo: { name: 'synthetic-acp-peer', version: 'test-only' }, agentCapabilities: { loadSession: false, promptCapabilities: { image: false, audio: false, embeddedContext: false }, sessionCapabilities: {} }, authMethods: [] });
+    result(id, { protocolVersion: config.protocolVersion, agentInfo: { name: 'synthetic-acp-peer', version: 'test-only' }, agentCapabilities: { loadSession: replay && option('load-support') !== 'false', promptCapabilities: { image: false, audio: false, embeddedContext: false }, sessionCapabilities: {} }, authMethods: [] });
   } else if (!initialized) error(id, -32600, 'Initialize first');
   else if (method === 'session/new') {
     sessionId = config.duplicateSessionId ?? `synthetic-acp-${process.pid}`;
     journal('session_new', { sessionId, cwd: params.cwd, mcpServers: params.mcpServers });
     if (!isAbsolute(params.cwd ?? '') || !Array.isArray(params.mcpServers)) return error(id, -32602, 'Absolute cwd and mcpServers required');
     result(id, { sessionId, modes: modes(), ...(option('model-options') ? { configOptions: modelOptions() } : {}) });
+  } else if (method === 'session/load' && replay) {
+    journal('session_load', { sessionId: params.sessionId });
+    sessionId = params.sessionId;
+    try { history = JSON.parse(readFileSync(replayPath(sessionId), 'utf8')); } catch { history = []; }
+    let loaded = structuredClone(history);
+    switch (option('replay-fault')) {
+      case 'empty': loaded = []; break;
+      case 'partial': loaded = loaded.slice(0, -1); break;
+      case 'extra': loaded.push({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'EXTRA' } }); break;
+      case 'changed': if (loaded[0]) loaded[0].content.text += 'ALTERED'; break;
+      case 'thought': loaded.push({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'EXTRA THOUGHT' } }); break;
+      case 'unsupported': loaded.push({ sessionUpdate: 'user_message_chunk', content: { type: 'image', data: 'AAAA', mimeType: 'image/png' } }); break;
+      case 'tool': loaded.push({ sessionUpdate: 'tool_call', toolCallId: 'unverified', title: 'Tool', status: 'completed' }); break;
+      case 'reordered': loaded.reverse(); break;
+    }
+    for (const value of loaded) {
+      const id = option('replay-fault') === 'foreign' ? 'foreign-synthetic-session' : sessionId;
+      if (option('replay-fault') === 'rechunk' && value.content?.type === 'text') {
+        for (const text of [value.content.text.slice(0, 1), value.content.text.slice(1)]) update({ ...value, content: { ...value.content, text } }, id);
+      } else update(value, id);
+    }
+    result(id, { sessionId: option('replay-fault') === 'identity' ? 'foreign-synthetic-session' : sessionId, modes: modes(), ...(option('model-options') ? { configOptions: modelOptions() } : {}) });
   } else if (method === 'session/set_config_option') {
     if (params.sessionId === sessionId && params.configId === 'thought_level' && option('model-options') === 'ack') {
       if (option('thinking-options') === 'reject') return error(id,-32602,'Thinking selection rejected');
@@ -106,6 +138,7 @@ function receive(frame) {
     if (params.sessionId !== sessionId) return error(id, -32602, 'Unknown session');
     if (pendingPrompt) return error(id, -32600, 'Prompt already active');
     if (!Array.isArray(params.prompt)) return error(id, -32602, 'Prompt required');
+    if (replay) { for (const content of params.prompt) history.push({ sessionUpdate: 'user_message_chunk', content }); persist(); }
     pendingPrompt = { id, sessionId };
     journal('prompt_received', { requestId: id, sessionId, model: modelValue, thoughtLevel: thinkingLevel });
     if (mode === 'basicAuto') {
