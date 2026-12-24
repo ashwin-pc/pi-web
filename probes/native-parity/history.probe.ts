@@ -1,5 +1,6 @@
 import { it } from 'vitest';
-import { chromium, expect, type Page, type Locator } from '@playwright/test';
+import { chromium, expect } from '@playwright/test';
+import { longPress } from '../../tests/native-harness/fixtures/historyGesture.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ScriptedHost } from '../../tests/fixtures/scriptedHost.js';
@@ -66,32 +67,6 @@ async function fixture(harness: Harness) {
       }
       app = await app.restart();
     }, close: () => app.stop() };
-}
-
-/** Native touchstart/end, including fold/tablet widths; never mouse-hover hidden actions.
- * Uses the supplemental touch driver's visible-viewport centre and 650ms hold.
- */
-async function longPress(page: Page, message: Locator, label: string) {
-  let box: Awaited<ReturnType<Locator['boundingBox']>> = null;
-  await expect(async () => {
-    await expect(message).toBeVisible();
-    await message.scrollIntoViewIfNeeded();
-    box = await message.boundingBox();
-    expect(box).not.toBeNull();
-  }).toPass({ timeout: 5000 });
-  if (!box) throw Error('Acceptance message must be visible');
-  const x = box.x + box.width / 2;
-  const y = (Math.max(0, box.y) + Math.min(page.viewportSize()!.height, box.y + box.height)) / 2;
-  const cdp = await page.context().newCDPSession(page);
-  try {
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-    await page.waitForTimeout(650);
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  } finally { await cdp.detach(); }
-  const menu = page.locator('.messageActionMenu');
-  await expect(menu, `touch menu must expose ${label}`).toBeVisible();
-  await expect(menu.getByRole('menuitem', { name: label, exact: true }), `${label} is required, not a skip for unsupported harnesses`).toBeVisible();
-  await menu.getByRole('menuitem', { name: label, exact: true }).tap();
 }
 
 for (const harness of ['pi', 'codex', 'antigravity'] as const) {
