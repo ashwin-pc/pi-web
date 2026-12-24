@@ -22,7 +22,9 @@ export function createNotePopover(options: NotePopoverOptions) {
   let open: { card: HTMLElement; pinned: boolean; title: string } | undefined;
   let showTimer: ReturnType<typeof setTimeout> | undefined;
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
-  let dismissal: { target: EventTarget | null; at: number } | undefined;
+  let dismissal: { control: EventTarget | null; at: number } | undefined;
+  // A press on a row's title and its release on the row's padding are one click on the row's button.
+  const controlOf = (target: EventTarget | null) => target instanceof Element ? target.closest("button,a,input,summary,[role=tab]") ?? target : target;
   const iconOf = (card: HTMLElement | undefined) => card?.querySelector<HTMLElement>(".sessionLaneDrawerNoteIcon") ?? undefined;
   const openerOf = (card: HTMLElement) => card.querySelector<HTMLElement>(".sessionLaneDrawerItem");
   function overIcon(card: HTMLElement | undefined, x: number, y: number, slop: number) {
@@ -76,12 +78,12 @@ export function createNotePopover(options: NotePopoverOptions) {
         if (!open?.pinned || event.target instanceof Element && event.target.closest(".sessionOverviewNote") || overIcon(open.card, event.clientX, event.clientY, 6)) return;
         close();
         const pressed = event.target instanceof Element ? event.target.closest<HTMLElement>(".sessionLaneDrawerCard") ?? undefined : undefined;
-        if (!overIcon(pressed, event.clientX, event.clientY, 6)) dismissal = { target: event.target, at: performance.now() };
+        if (!overIcon(pressed, event.clientX, event.clientY, 6)) dismissal = { control: controlOf(event.target), at: performance.now() };
       }, true);
       backdrop.addEventListener("click", event => {
         // The press that dismissed a note does nothing else, so it cannot open a session by accident.
-        // Only the click of that same press is swallowed: one on another element, or a later one, goes through.
-        const swallow = dismissal && event.target === dismissal.target && performance.now() - dismissal.at < 700;
+        // Only the click of that same press is swallowed: one on another control, or a later one, goes through.
+        const swallow = dismissal && controlOf(event.target) === dismissal.control && performance.now() - dismissal.at < 700;
         dismissal = undefined;
         if (swallow) { event.preventDefault(); event.stopImmediatePropagation(); }
       }, true);

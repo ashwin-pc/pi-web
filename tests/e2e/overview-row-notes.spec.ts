@@ -60,6 +60,13 @@ test("a row with a note shows a note icon beside its title that reveals the note
   await expect(popover).toBeVisible(); await expect(popover).toContainText("Short.");
   await card(page, "window-third").locator(".sessionLaneDrawerItemTitle").click();
   await expect(popover).toBeHidden(); await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
+  // The press may land on the row's title and be released on the row's padding: still one click, still swallowed.
+  await icon("window-fourth").click();
+  await expect(popover).toBeVisible();
+  const pressed = (await card(page, "window-third").locator(".sessionLaneDrawerItemTitle").boundingBox())!; const whole = (await card(page, "window-third").boundingBox())!;
+  await page.mouse.move(pressed.x + 4, pressed.y + pressed.height / 2); await page.mouse.down();
+  await page.mouse.move(whole.x + whole.width - 60, whole.y + whole.height - 3); await page.mouse.up();
+  await expect(popover).toBeHidden(); await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
   // Only the click of the dismissing press is swallowed. A press that never becomes a click, such as the
   // start of a scroll, must not make the next deliberate click on something else do nothing.
   await icon("window-fourth").click();
