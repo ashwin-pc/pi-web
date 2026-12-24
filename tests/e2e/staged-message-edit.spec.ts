@@ -64,7 +64,7 @@ async function mount(page: Page) {
       otherCancel() { otherTab.cancelEdit('a'); },
       switch(id) { state.currentSessionId = id; composer.switchSession(id); },
       restored() { return createSessionDraftStore(storageApi).get('a'); },
-      pi() { treeEnabled = true; list.clear(); list.addMessage('user', 'Pi prompt', '', [], { entryId: 'entry' }); },
+      pi() { treeEnabled = true; list.clear(); list.addMessage('user', 'Pi prompt', '', [], { entryId: 'entry', editTarget: { ...target, effect: 'branch' } }); },
       running(value) { state.sessionsById.a.runtime = { loaded: true, isRunning: value, isStreaming: value, isRetrying: false }; composer.updatePrimaryAction(); }
     };
   ` }, bundle: true, write: false, platform: "browser", format: "iife" });
@@ -126,6 +126,7 @@ test("ordinary Send retains guarded edit on rejection, never appends optimistica
   await page.getByRole("textbox", { name: "Composer" }).fill("Replacement");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.locator(".composerEditNotice")).toContainText("This edit is stale");
+  await expect(page.locator('.message.system')).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).fixture.restored().editing.error)).toBe("This edit is stale. Choose Edit again.");
   expect(bodies).toHaveLength(1);
   expect(bodies[0]).toMatchObject({ sessionId: "a", message: "Replacement", editTarget: { sessionId: "a", reference: "opaque-server-reference" } });

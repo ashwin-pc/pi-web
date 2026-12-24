@@ -229,6 +229,8 @@ Desktop uses a split master/detail layout; mobile switches between status, graph
 
 ### Conversation tree
 
+**Edit** an earlier question without changing the conversation until you send. The composer tells you whether Send starts a new branch (Pi) or removes later messages (eligible Codex threads). **×** cancels and restores your unsent draft. Neither action undoes file changes. [Editing and recovery limits](docs/native-harnesses.md#correct-an-earlier-message).
+
 Navigate even elaborate, nested pi session branches with a compact tree drawer. Alternate paths stay grouped beside their fork, globally packed graph lanes keep nested branch fans from colliding, and the highlighted current path remains easy to follow. The default view keeps tool noise hidden, while the full session structure remains available from the filter.
 
 | Nested branches · Desktop | Nested branches · Mobile |

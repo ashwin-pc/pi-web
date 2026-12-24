@@ -49,6 +49,8 @@ it('supports same-session correction without tree support; rejects stale or cros
     const second = (await app.request('/api/sessions/new', { sessionId, harnessId: 'external-example', cwd: app.cwd })).body.sessionId;
     expect((await edit({ sessionId: second })).status).toBe(400);
     expect((await edit({ editTarget: stale })).status).toBe(409);
+    expect((await edit({ editTarget: { ...editTarget, effect: 'branch' } })).status).toBe(409);
+    expect((await edit({ message: ' /new' })).status).toBe(400);
     expect((await edit({ expectedExecutionId: 'not-a-queue-item' })).status).toBe(400);
     expect((await edit({ clientMessageId:'prefix' })).status).toBe(409); // not a receipt for this edit
     expect(await users()).toEqual(['prefix','old','later']);

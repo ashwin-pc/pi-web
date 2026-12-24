@@ -96,22 +96,28 @@ export function createComposer(options: {
         setPromptText(drafts.get(ownedSessionId).text);
         updateCompactInactive();
       });
-      editNotice.append(editExplanation);
+      const label = document.createElement('span');
+      label.className = 'composerEditLabel';
+      label.textContent = 'Editing';
+      editNotice.append(iconElement('pencil'), label, editExplanation);
       elements.primaryButton.before(cancelEditButton);
       elements.formEl.prepend(editNotice);
     }
-    const effect = (editing?.target as (EditTarget & { effect?: "branch" | "replace" }) | undefined)?.effect;
-    const explanation = effect === "branch" ? "Send starts a new branch" : "Send removes later messages";
-    if (editExplanation) editExplanation.textContent = `Editing · ${explanation}` + (state.attachedImages.length || contextAttachments.length || quoteReplies.hasDrafts() ? " Only this text is sent; other draft content stays saved." : "") + (editing?.error ? ` Last send failed: ${editing.error}` : "");
-    if (editNotice) {
-      editNotice.title = explanation + (effect === "branch" ? ". Original branch is kept." : ". File changes are not undone.");
-      editNotice.setAttribute("aria-label", editNotice.title);
-      if (editing) elements.promptEl.setAttribute("aria-description", editNotice.title);
-      else elements.promptEl.removeAttribute("aria-description");
+    if (!editNotice || !editExplanation || !cancelEditButton) return;
+    editNotice.hidden = cancelEditButton.hidden = !editing;
+    if (!editing) {
+      elements.promptEl.removeAttribute('aria-description');
+      return;
     }
-    if (cancelEditButton) cancelEditButton.hidden = !editing;
-    if (editNotice) editNotice.hidden = !editing;
-    if (cancelEditButton) cancelEditButton.disabled = editInFlight.has(ownedSessionId);
+    cancelEditButton.disabled = editInFlight.has(ownedSessionId);
+    const branch = editing.target.effect === 'branch';
+    const explanation = branch ? 'Send starts a new branch' : 'Send removes later messages';
+    const saved = state.attachedImages.length || contextAttachments.length || quoteReplies.hasDrafts();
+    const details = (saved ? ' Only this text is sent; other draft content stays saved.' : '') + (editing.error ? ` ${editing.error}` : '');
+    const hint = ` · ${explanation}${details}`;
+    if (editExplanation.textContent !== hint) editExplanation.textContent = hint;
+    editNotice.title = explanation + (branch ? '. Original branch is kept.' : '. File changes are not undone.');
+    elements.promptEl.setAttribute('aria-description', editNotice.title + details);
   }
 
   function stageEdit(target: EditTarget, text: string) {
@@ -219,18 +225,21 @@ export function createComposer(options: {
     renderEditNotice(editing);
     elements.promptEl.disabled = editInFlight.has(ownedSessionId);
     elements.formEl.classList.toggle("editingEarlierMessage", !!editing);
-    const hasInput = !!elements.promptEl.value.trim() || state.attachedImages.length > 0 || contextAttachments.length > 0 || quoteReplies.hasDrafts();
+    const capabilities = activeSessionState(state)?.capabilities;
+    // The shortcut registry reads these same controls; CSS alone cannot block it.
+    elements.attachButton.hidden = !!editing || capabilities?.attachments === false;
+    elements.queueToggle.hidden = !!editing || capabilities?.queue === false;
+    const hasInput = !!elements.promptEl.value.trim() || !editing && (state.attachedImages.length > 0 || contextAttachments.length > 0 || quoteReplies.hasDrafts());
     const initialRealtimeReady = state.initialSyncComplete && state.wsHasOpened;
     const runtime = sessionRuntime(state);
-    const canSendWhileRunning = activeSessionState(state)?.capabilities?.queue !== false;
-    elements.primaryButton.disabled = editInFlight.has(ownedSessionId) || !!editing && (runtime.isRunning || runtime.isStreaming || runtime.isRetrying) || !hasInput || !initialRealtimeReady || activeSessionState(state)?.creationLocked === true || activeSessionState(state)?.modelSelectionInvalid === true || elements.formEl.dataset?.modelSelectionPending === 'true' || runtime.isRunning && !canSendWhileRunning;
+    const canSendWhileRunning = capabilities?.queue !== false;
+    elements.primaryButton.disabled = editInFlight.has(ownedSessionId) || !!editing && (runtime.isRunning || runtime.isStreaming || runtime.isRetrying || runtime.isCompacting) || !hasInput || !initialRealtimeReady || activeSessionState(state)?.creationLocked === true || activeSessionState(state)?.modelSelectionInvalid === true || elements.formEl.dataset?.modelSelectionPending === 'true' || runtime.isRunning && !canSendWhileRunning;
     elements.primaryButton.title = initialRealtimeReady ? "Send" : "Connecting live updates…";
     elements.stopButton.style.display = runtime.isStreaming || runtime.isRetrying ? "" : "none";
   }
 
   function updateQueueToggle() {
     const capabilities = activeSessionState(state)?.capabilities;
-    elements.queueToggle.hidden = capabilities?.queue === false;
     elements.queueToggle.disabled = capabilities?.steering === false;
     const isSteer = !elements.queueToggle.disabled && state.queueMode === "steer";
     elements.queueToggle.setAttribute("aria-pressed", String(isSteer));
@@ -695,10 +704,11 @@ export function createComposer(options: {
       if ((activeRuntime.isStreaming || activeRuntime.isRetrying) && !elements.promptEl.value.trim() && state.attachedImages.length === 0 && contextAttachments.length === 0 && !quoteReplies.hasDrafts()) return;
 
       const editing = drafts.get(ownedSessionId).editing;
-      if (editing && (editing.target.sessionId !== ownedSessionId || ownedSessionId !== state.currentSessionId || activeRuntime.isRunning || activeRuntime.isStreaming || activeRuntime.isRetrying || editInFlight.has(ownedSessionId))) return;
+      if (editing && (editing.target.sessionId !== ownedSessionId || ownedSessionId !== state.currentSessionId || activeRuntime.isRunning || activeRuntime.isStreaming || activeRuntime.isRetrying || activeRuntime.isCompacting || editInFlight.has(ownedSessionId))) return;
       const rawMessage = elements.promptEl.value;
       if (editing && /^[!/]/.test(rawMessage.trim())) {
-        addMessage("system", "Earlier-message edits must be ordinary messages, not commands. Cancel edit to run a command.", "error");
+        drafts.update(ownedSessionId, { editing: { ...editing, error: "Earlier-message edits must be ordinary messages, not commands. Cancel edit to run a command." } }, true);
+        updatePrimaryAction();
         return;
       }
       const sessionId = ownedSessionId;
@@ -882,7 +892,7 @@ export function createComposer(options: {
         } else {
           sessionContextAttachments.set(sessionId, contexts);
         }
-        if (notSubmitted && sessionId !== state.currentSessionId) return;
+        if ((editing || notSubmitted) && sessionId !== state.currentSessionId) return;
         endStreamFollow?.();
         if (notSubmitted) {
           await refreshState().catch(() => {});
@@ -890,7 +900,8 @@ export function createComposer(options: {
           await refreshMessages().catch(() => {});
           if (sessionId !== state.currentSessionId) return;
         }
-        addMessage("system", error instanceof Error ? error.message : String(error), "error");
+        // Edit failures already belong to the tab-local draft, not the transcript.
+        if (!editing) addMessage("system", error instanceof Error ? error.message : String(error), "error");
       }
     });
 

@@ -477,7 +477,6 @@ function renderActiveSessionRuntime(
 
 function renderActiveSessionMetadata() {
   const view = activeSessionState(state);
-  elements.attachButton.hidden = view?.capabilities?.attachments === false;
   elements.conversationTreeButton.hidden = view?.capabilities?.tree === false;
   elements.conversationTreeButton.disabled = view?.capabilities?.tree === false;
   elements.modelSettingsButton.disabled = view?.capabilities?.models === false || view?.creationLocked === true;
@@ -602,7 +601,7 @@ function applySessionSnapshot(value: unknown, options: ApplySessionSnapshotOptio
   if (activatesSession || includesMetadataView) renderActiveSessionMetadata();
   if (activatesSession || includesRuntimeView) {
     renderActiveSessionRuntime(options.activity || (includesRuntime ? { kind: "sync" } : { kind: "preserve" }), previous);
-  }
+  } else if (includesMetadataView) composer?.updatePrimaryAction();
   return view;
 }
 

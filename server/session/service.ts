@@ -771,16 +771,44 @@ export class LocalSessionService implements SessionService {
     // Reserve this session synchronously through the SDK's asynchronous tree
     // hooks and prompt preflight. Stop may clear leases but still wins the epoch.
     const epoch = entry.prompts.epoch;
+    const original = value.sessionManager.getLeafId!();
+    const ownsDestination = () => !busy() && this.liveById.get(selected.editTarget.sessionId) === value &&
+      value.sessionManager.getLeafId?.() === selected.parentId;
     entry.branching = true;
     try {
       return await this.withWorkLease(value, 'branch-edit', 'general', async () => {
         const result = await this.navigatePi(value, selected.id, {});
-        if (result.cancelled || result.aborted || entry.prompts.epoch !== epoch) throw new PromptNotSubmittedError('Branch edit canceled. The replacement was not sent.');
+        if (result.cancelled || result.aborted) throw new PromptNotSubmittedError('Branch edit canceled. The replacement was not sent.');
         // session_tree extensions can redirect the leaf or start their own run.
-        if (busy() || this.liveById.get(selected.editTarget.sessionId) !== value || value.sessionManager.getLeafId?.() !== selected.parentId) throw staleBranchEdit();
-        return this.startSessionPrompt(value, { ...input, waitFor: 'admission' });
+        if (!ownsDestination()) throw staleBranchEdit();
+        try {
+          if (entry.prompts.epoch !== epoch) throw new PromptNotSubmittedError('Branch edit canceled. The replacement was not sent.');
+          return await this.startSessionPrompt(value, { ...input, waitFor: 'admission' });
+        } catch (error) {
+          // PromptLifecycle rejects only before admission. Never roll back an
+          // accepted run, a provider failure, or a different writer's choice.
+          if (!ownsDestination()) throw error;
+          if (original !== selected.parentId) await this.restoreRejectedBranch(value, original);
+          throw new PromptNotSubmittedError(errorMessage(error));
+        }
       });
     } finally { entry.branching = false; }
+  }
+
+  private async restoreRejectedBranch(value: PiWebSession, original: string | null) {
+    const manager = value.sessionManager;
+    const previous = original && manager.getEntry?.(original);
+    // navigateTree on a prompt means *before* the prompt. A bare root or
+    // prompt leaf needs the SDK's exact cursor operation instead.
+    if (original && !['user', 'custom'].includes(entryMessage(previous)?.role)) {
+      await this.navigatePi(value, original, {});
+    } else if (value.refreshContext && (original ? manager.branch : manager.resetLeaf)) {
+      if (original) manager.branch!(original);
+      else manager.resetLeaf!();
+      value.refreshContext();
+      this.emit({ type: 'state', state: this.projectState(value), includeThinkingLevels: true });
+    }
+    if (manager.getLeafId?.() !== original) throw new PromptNotSubmittedError('The edit was not sent. Check the active branch before trying again.');
   }
 
   async sendAgentMessage(sessionId: string, senderSessionId: string, input: AgentMessageInput) {
