@@ -77,9 +77,10 @@ export function createSessionDraftStore(storage: DraftStorage = localStorage, ed
     try { return storage.getItem(key); } catch { storageAvailable = false; return null; }
   }
 
-  function normalize(value: Partial<SessionDraft> | undefined): SessionDraft {
+  // Shared storage is never an authority for destructive send mode.
+  function normalize(value: Partial<SessionDraft> | undefined, allowEdit = false): SessionDraft {
     return {
-      ...(value?.editing && typeof value.editing.target?.sessionId === "string" && typeof value.editing.target.reference === "string" && typeof value.editing.previousText === "string" ? { editing: value.editing } : {}),
+      ...(allowEdit && value?.editing && typeof value.editing.target?.sessionId === "string" && typeof value.editing.target.reference === "string" && typeof value.editing.previousText === "string" ? { editing: value.editing } : {}),
       text: typeof value?.text === "string" ? value.text : "",
       attachments: Array.isArray(value?.attachments) ? value.attachments.filter(validAttachment) : [],
       quoteReplies: Array.isArray(value?.quoteReplies) ? value.quoteReplies.filter(validQuote) : [],
@@ -92,16 +93,7 @@ export function createSessionDraftStore(storage: DraftStorage = localStorage, ed
     if (initialStoredState) {
       const parsed = JSON.parse(initialStoredState) as Partial<StoredState>;
       if (parsed.version === 1 && parsed.sessions && typeof parsed.sessions === "object") {
-        for (const [id, draft] of Object.entries(parsed.sessions)) if (id) {
-          const normalized = normalize(draft);
-          // Recover the previous shared-format edit once at startup, never from
-          // another tab's later writes. New edits are persisted only per tab.
-          if (normalized.editing) {
-            edits.set(id, { text: normalized.text, editing: normalized.editing });
-            sessions.set(id, { ...normalized, text: normalized.editing.previousText, editing: undefined });
-            dirtyFields.set(id, new Set(["text", "editing"]));
-          } else sessions.set(id, normalized);
-        }
+        for (const [id, draft] of Object.entries(parsed.sessions)) if (id) sessions.set(id, normalize(draft));
       } else malformedStoredState = initialStoredState;
     }
   } catch { malformedStoredState = initialStoredState || undefined; }
@@ -110,12 +102,11 @@ export function createSessionDraftStore(storage: DraftStorage = localStorage, ed
     const saved: unknown = JSON.parse(editStorage?.getItem(editStorageKey) || "{}");
     if (saved && typeof saved === "object" && !Array.isArray(saved)) {
       for (const [id, value] of Object.entries(saved)) {
-        const draft = normalize(value);
+        const draft = normalize(value, true);
         if (id && draft.editing?.target.sessionId === id) edits.set(id, { text: draft.text, editing: draft.editing });
       }
     }
   } catch { /* Keep serving in-memory edits. */ }
-  if (dirtyFields.size) persistEdits();
 
   // Session-owned legacy records can be imported immediately. The old global
   // text is deliberately attached only when the initial active session is known.
@@ -177,23 +168,20 @@ export function createSessionDraftStore(storage: DraftStorage = localStorage, ed
         const external = latest?.version === 1 && latest.sessions && typeof latest.sessions === "object"
           ? latest.sessions[sessionId]
           : undefined;
-        if (external) {
-          const shared = normalize(external);
-          // A live composer must never acquire another tab's edit semantics.
-          sessions.set(sessionId, { ...shared, text: shared.editing?.previousText ?? shared.text, editing: undefined });
-        }
+        if (external) sessions.set(sessionId, normalize(external));
       } catch { /* Keep serving the in-memory store. */ }
     }
-    return normalize({ ...sessions.get(sessionId), ...edits.get(sessionId) });
+    return { ...normalize(sessions.get(sessionId)), ...edits.get(sessionId) };
   }
 
   function update(sessionId: string, patch: Partial<SessionDraft>, immediate = false) {
     if (!sessionId) return;
-    const current = normalize({ ...get(sessionId), ...patch });
-    if (current.editing) edits.set(sessionId, { text: current.text, editing: current.editing });
-    else edits.delete(sessionId);
+    const current = normalize({ ...get(sessionId), ...patch }, true);
+    if (current.editing) {
+      edits.set(sessionId, { text: current.text, editing: current.editing });
+      if ("text" in patch || "editing" in patch) persistEdits();
+    } else if (edits.delete(sessionId)) persistEdits();
     sessions.set(sessionId, current);
-    if ("text" in patch || "editing" in patch) persistEdits();
     const fields = dirtyFields.get(sessionId) || new Set<keyof SessionDraft>();
     for (const field of Object.keys(patch) as Array<keyof SessionDraft>) fields.add(field);
     dirtyFields.set(sessionId, fields);
@@ -238,11 +226,10 @@ export function createSessionDraftStore(storage: DraftStorage = localStorage, ed
           if (field === "text") { if (!current.editing) merged.text = current.text; }
           else if (field === "attachments") merged.attachments = current.attachments;
           else if (field === 'pendingSubmission') { if (current.pendingSubmission) merged.pendingSubmission = current.pendingSubmission; else delete merged.pendingSubmission; }
-          else if (field === "editing") delete merged.editing;
-          else merged.quoteReplies = current.quoteReplies;
+          else if (field === "quoteReplies") merged.quoteReplies = current.quoteReplies;
         }
         // Drop fully-empty drafts so sent/discarded sessions do not accumulate forever.
-        if (!merged.text && !merged.attachments.length && !merged.quoteReplies.length && !merged.pendingSubmission && !merged.editing) delete record[id];
+        if (!merged.text && !merged.attachments.length && !merged.quoteReplies.length && !merged.pendingSubmission) delete record[id];
         else record[id] = merged;
       }
       if (malformedStoredState) {
