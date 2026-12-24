@@ -43,9 +43,9 @@ it.each(viewports)('immediate New has one inline agent beside folder; first subm
  expect(await page.locator('#prompt').inputValue()).toBe('Keep my text while choosing agent and folder');
  await page.selectOption('#harnessSelect', 'antigravity');
  await expect.poll(async () => (await app.request(`/api/state?sessionId=${draftId}`)).body.capabilities.harness).toBe('antigravity');
- const notice = page.getByText('This conversation can’t be reopened after a server restart.', { exact: true });
+ const notice = page.getByText('After a server restart, only verified text conversations can reopen. Tool use or interruptions prevent recovery.', { exact: true });
  await browserExpect(notice).toBeInViewport({ ratio: 1 });
- await browserExpect(page.locator('#harnessSelect')).toHaveAccessibleDescription(/can’t be reopened after a server restart/);
+ await browserExpect(page.locator('#harnessSelect')).toHaveAccessibleDescription(/After a server restart, only verified text conversations can reopen/);
  await capture(page, `live-only-${viewport.name}`);
  expect(await readdir(app.peers)).toEqual([]); // no AG process/profile/thread before explicit picker setup or a real first prompt
  expect((await app.request(`/api/state?sessionId=${draftId}`)).body.cwd).toBe(selectedFolder);

@@ -28,9 +28,10 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024}]) it.skip
     }
     const nativeId = await thread(); expect(nativeId).toBeTruthy();
     expect(fixture.requests).toHaveLength(4);
-    const page = await browser.newPage({ viewport, hasTouch:true, isMobile:true, serviceWorkers:'block', reducedMotion:'reduce',
+    const context = await browser.newContext({ viewport, hasTouch:true, isMobile:true, serviceWorkers:'block', reducedMotion:'reduce',
       extraHTTPHeaders:{'x-ag-fixture-user':'synthetic-owner','x-pi-web-test-client-intent':'playwright-test'} });
-    page.setDefaultTimeout(10000);
+    context.setDefaultTimeout(10000);
+    const page = await context.newPage();
     const goto = () => page.goto(`${app!.origin}/?sessionId=${sessionId}`);
     const input=page.locator('#prompt'), users=page.locator('.message.user > .body');
     const capture = async (name:string) => {
@@ -53,6 +54,16 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024}]) it.skip
     await page.reload(); await ui(input).toHaveValue(correction); await ui(users).toHaveText([seed,original,later]);
     await ui(page.getByRole('button',{name:'Cancel edit'})).toBeVisible();
     await capture('staged'); expect(fixture.requests).toHaveLength(4);
+    // A second tab must not inherit the destructive send mode. Stage an
+    // independent correction there; its guard must go stale after our send.
+    const viewer = await page.context().newPage();
+    await viewer.goto(page.url());
+    const otherRows = viewer.locator('.message.user > .body');
+    await ui(otherRows).toHaveText([seed,original,later]);
+    await ui(viewer.getByRole('button',{name:'Cancel edit'})).toHaveCount(0);
+    await ui(viewer.locator('#prompt')).toHaveValue('Draft for later');
+    await longPress(viewer,viewer.locator('.message.user',{hasText:original}),'Edit');
+    await viewer.locator('#prompt').fill('Do not send this stale edit');
     const button = page.locator('#primaryButton');
     await ui(button).toBeEnabled();
     const [result] = await Promise.all([page.waitForResponse(r=>r.url().endsWith('/api/prompt/edit')),button.tap()]);
@@ -60,6 +71,15 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024}]) it.skip
     await idle(); await ui(users).toHaveText([seed,correction]); await ui(input).toHaveValue('Draft for later');
     await ui(page.locator('.message.assistant', {hasText:'REAL_CODEX_TOOL_COMPLETE'})).toHaveCount(2);
     await capture('corrected');
+    await ui(otherRows).toHaveText([seed,correction]);
+    await ui(viewer.locator('#prompt')).toHaveValue('Do not send this stale edit');
+    const [stale] = await Promise.all([viewer.waitForResponse(r=>r.url().endsWith('/api/prompt/edit')),viewer.locator('#primaryButton').tap()]);
+    expect(stale.status()).toBe(409);
+    await ui(viewer.locator('.composerEditNotice')).toContainText('The conversation changed');
+    await ui(viewer.locator('#prompt')).toHaveValue('Do not send this stale edit');
+    await viewer.getByRole('button',{name:'Cancel edit'}).tap();
+    await ui(viewer.locator('#prompt')).toHaveValue('Draft for later');
+    await viewer.close();
     expect(await thread()).toBe(nativeId); expect(fixture.requests).toHaveLength(5);
     const check = (index:number) => {
       const context = JSON.stringify(fixture.requests[index]!.body.input);
