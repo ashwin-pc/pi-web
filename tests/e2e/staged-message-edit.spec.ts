@@ -81,7 +81,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 768, height: 1024 
     await page.getByRole("textbox", { name: "Composer" }).fill("Unsent draft");
     await edit.click();
     await expect(page.getByRole("textbox", { name: "Composer" })).toHaveValue("Original prompt");
-    await expect(page.getByText(/Send replaces this message and the later conversation/)).toBeVisible();
+    await expect(page.getByText(/Send removes later messages/)).toBeVisible();
     expect(requests).toEqual([]);
     const cancel = page.getByRole("button", { name: "Cancel edit" });
     const bounds = await cancel.boundingBox();
@@ -208,7 +208,7 @@ test("reloaded staged edit keeps cancel separate from the expand control at 390p
     return [[2, 2], [rect.width - 2, 2], [rect.width - 2, rect.height - 2], [2, rect.height - 2]].every(([x, y]) => button.contains(document.elementFromPoint(rect.x + x, rect.y + y)));
   });
   expect(unobstructed).toBe(true);
-  await expect(page.locator('.composerEditNotice')).toContainText('File changes are not undone');
+  await expect(page.locator('.composerEditNotice')).toHaveAttribute('title', /File changes are not undone/);
   await cancel.click();
   await expect(page.getByRole("textbox", { name: "Composer" })).toHaveValue("Original unsent draft");
 });
@@ -249,3 +249,25 @@ test("ordinary send failure keeps its existing transport error semantics", async
   await expect(page.locator('.message.system .body')).toHaveText('{"error":"Ordinary error","submitted":false}');
   await expect(page.getByRole('textbox', { name: 'Composer' })).toHaveValue('Ordinary draft');
 });
+
+for (const width of [344, 768, 1280]) {
+  for (const effect of ["branch", "replace"]) {
+    test(`compact ${effect} edit at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await mount(page);
+      await page.evaluate(effect => (window as any).fixture.composer.stageEdit({ sessionId: 'a', reference: 'test', effect }, 'Changed prompt'), effect);
+      const hint = page.locator('.composerEditNotice');
+      await expect(hint).toContainText(effect === 'branch' ? 'Editing · Send starts a new branch' : 'Editing · Send removes later messages');
+      expect((await hint.boundingBox())!.height).toBeLessThanOrEqual(40);
+      const cancel = page.getByRole('button', { name: 'Cancel edit' });
+      await expect(cancel).toHaveText('×');
+      const bounds = (await cancel.boundingBox())!;
+      expect(bounds.width).toBeGreaterThanOrEqual(44);
+      expect(bounds.height).toBeGreaterThanOrEqual(44);
+      const send = (await page.getByRole('button', { name: 'Send', exact: true }).boundingBox())!;
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(send.x);
+      await page.getByRole('textbox', { name: 'Composer' }).fill('Typed revision');
+      await expect(page.getByRole('textbox', { name: 'Composer' })).toHaveValue('Typed revision');
+    });
+  }
+}
