@@ -6,6 +6,7 @@ import { validateHandle, type ExpectedIdentity } from '../harnesses/identity.js'
 import { SessionServiceError } from './errors.js';
 import { PreparedDrafts, type PreparedDraft } from './preparedDrafts.js';
 import { PromptNotSubmittedError } from './promptNotSubmitted.js';
+import { editTargets, planEdit } from './historyEdit.js';
 import type { SessionAdapter, SessionHandle } from './native/adapter.js';
 import type { NativeSessionRefDto, SessionSnapshotDto } from './native/dto.js';
 import type { BaseSessionStateDto, InteractionResponseDto, JsonValue, MessageDto, SessionInfoDto, SessionServiceEvent } from './dto.js';
@@ -291,7 +292,8 @@ export class HarnessRegistry {
  list(): SessionInfoDto[] { return [...this.bindings.values()].filter(b => !b.retired).map(b => ({ id: b.id, path: `native:${b.id}`, harnessId: b.harnessId, cwd: b.cwd, created: b.created, modified: b.modified, isCurrent: false, ...(b.name ? { name: b.name } : {}), ...(b.firstMessage ? { firstMessage: b.firstMessage } : {}), ...(this.live.has(b.id) ? { messageCount: this.live.get(b.id)!.state().stats.totalMessages } : {}) })); }
  async messages(id: string): Promise<MessageDto[]> { return this.serial(id, async () => {
   if (this.isDraft(id)) return [];
-  const rows = await (await this.get(id)).messages(); const result: MessageDto[] = [];
+  const handle = await this.get(id), rows = await handle.messages(); const result: MessageDto[] = [];
+  const targets = editTargets(handle, rows);
   for (const row of rows) {
    const parts = row.parts ?? [], text = parts.filter(p => p.type === 'text').map(p => p.text).join('\n');
    const tools = parts.filter(p => p.type === 'toolCall');
@@ -301,7 +303,7 @@ export class HarnessRegistry {
     ? { type: p.type, id: p.toolCallId, toolName: p.toolName, args: p.args }
     : JSON.parse(JSON.stringify(p))) as JsonValue;
    const common = { entryId: row.id, text, content, ...(row.errorMessage ? { errorMessage: row.errorMessage } : {}) };
-   if (row.role === 'user') result.push({ role: 'user', ...common });
+   if (row.role === 'user') result.push({ role: 'user', ...common, ...(targets.has(row) ? { editTarget: targets.get(row) } : {}) });
    else result.push({ role: 'assistant', ...common, isError: row.status === 'error', ...(row.stopped ? { stopped: true } : {}), toolCalls: tools.map(p => ({ id: p.toolCallId, toolName: p.toolName, args: p.args })) });
    for (const tool of tools) if (tool.result) {
     const text = tool.result.parts.map(p => p.type === 'text' ? p.text : '[image]').join('\n');
@@ -339,6 +341,10 @@ export class HarnessRegistry {
  }
  async prompt(id: string, input: NativeInput): Promise<{ sessionId: string; admission?: 'confirmed' }> {
   return this.serial(id, async () => {
+   if (input.editTarget && (input.editTarget.sessionId !== id || this.isDraft(id) || !input.clientMessageId || input.attachments.length ||
+       input.expectedExecutionId !== undefined || input.waitFor || input.creationRevision !== undefined || input.commandEcho || input.message.length > 64000)) {
+    throw new PromptNotSubmittedError('This message cannot replace a previous turn.', 400);
+   }
    if (input.expectedExecutionId !== undefined) {
     const h = this.live.get(id), state = h?.state();
     if (!h || !state?.activeExecution || state.activeExecution.id !== input.expectedExecutionId || state.phase !== 'running' || this.stopping.has(id) || this.quarantined.has(id) || this.invalidSelections.has(id)) throw new SessionServiceError('The active turn changed. Review your follow-up before sending.', 409);
@@ -386,7 +392,24 @@ export class HarnessRegistry {
     b = this.binding(id);
    }
    const h = await this.get(id); if (this.invalidSelections.has(id) || input.attachments.length || h.state().phase !== 'idle' || !input.message.trim() || this.quarantined.has(id)) throw new SessionServiceError('Native prompt requires an idle, reconciled session and plain text; no request submitted', 409);
-   if (b.admissions && b.admissions[receiptId!] !== 'pending') await this.persist(rows => { rows.get(id)!.admissions = { ...rows.get(id)!.admissions, [receiptId!]: 'pending' }; });
+   // Editing uses the same serial lane, admission guard and prompt as an ordinary
+   // send. No native history changes merely because a user opened the editor.
+   const edit = input.editTarget ? await planEdit(h, input.editTarget) : undefined;
+   if (edit) {
+    try {
+     await edit.apply();
+     const state = validateHandle(h, this.expected(b));
+     if (state.phase !== 'idle' || state.activeExecution || state.pendingInteractions.length || state.modelMutation) throw new Error('Unexpected work after rewind');
+    } catch {
+     this.quarantined.add(id);
+     throw new PromptNotSubmittedError('Could not verify the history change. The replacement was not sent. Reopen the conversation to check its history.');
+    }
+   }
+   if (edit?.replacesFirst || (b.admissions && b.admissions[receiptId!] !== 'pending')) await this.persist(rows => {
+    const row = rows.get(id)!;
+    if (edit?.replacesFirst) delete row.firstMessage;
+    if (row.admissions) row.admissions = { ...row.admissions, [receiptId!]: 'pending' };
+   });
    await h.prompt({ message: input.message, mode: 'prompt', attachments: [], executionId, clientMessageId: input.clientMessageId, sourceClientId: input.sourceClientId });
    try {
     await this.persist(rows => { const b = rows.get(id)!; b.modified = new Date().toISOString(); b.firstMessage ??= input.message.slice(0, 240); b.nativeSession = structuredClone(validateHandle(h, this.expected(b)).nativeSession); if (b.admissions && receiptId) b.admissions = { ...b.admissions, [receiptId]: 'accepted' }; });

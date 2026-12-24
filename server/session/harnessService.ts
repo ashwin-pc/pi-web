@@ -79,7 +79,10 @@ export class HarnessSessionService {
   async delete(id: string, cwd?: string) { return this.owner(id).delete(id, cwd); }
   async rename(id: string, name: string) { return this.owner(id).rename(id, name); }
   async open(id: string, cwd?: string) { return this.owner(id).open(id, cwd); }
-  async prompt(id: string, input: SessionPromptInput) { return this.owner(id).prompt(id, input); }
+  async prompt(id: string, input: SessionPromptInput) {
+    if (input.editTarget && !this.isManaged(id)) throw new SessionServiceError('This session does not support replacing a turn', 409);
+    return this.owner(id).prompt(id, input);
+  }
   async abort(id: string, waitFor?: 'idle', expectedExecutionId?: string) { return this.owner(id).abort(id, waitFor, expectedExecutionId); }
   async stats(id: string) { return { sessionId: id, stats: (await this.state(id)).stats }; }
   async models(id: string, options: { refresh?: boolean; force?: boolean } = {}) { return this.owner(id).models(id, options); }

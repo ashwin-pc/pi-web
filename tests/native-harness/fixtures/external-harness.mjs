@@ -8,6 +8,7 @@ export default function (host) {
   const capabilities = { harness: id, queue: false, steering: false, followUp: false,
     thinkingLevel: false, tree: false, compaction: false, retry: false, bash: false,
     extensions: false, interactions: false, executionPhases: true, models: false,
+    operationSupport: { edit: { status: 'supported' } },
     lifecycle: { discovery: { status: 'supported' }, coldOpen: { status: 'supported' }, completeHistory: { status: 'supported' } } };
   const directory = cwd => join(cwd, '.external-example');
   const file = (cwd, nativeId) => join(directory(cwd), `${nativeId}.json`);
@@ -23,7 +24,16 @@ export default function (host) {
       stats: { userMessages: record.messages.filter(m => m.role === 'user').length,
         assistantMessages: record.messages.filter(m => m.role === 'assistant').length, toolResults: 0, totalMessages: record.messages.length } });
     return { sessionId: input.sessionId, harnessId: id, state,
-      messages: async () => structuredClone(record.messages),
+      messages: async () => structuredClone(record.messages).map(row => row.role !== 'user' ? row : {
+        ...row, operationTargets: { edit: { sessionId: input.sessionId, reference: row.id } },
+      }),
+      async rewind(reference) {
+        const index = record.messages.findIndex(row => row.role === 'user' && row.id === reference);
+        if (phase !== 'idle' || index < 0) throw Error('Edit target is unavailable');
+        const prefix = record.messages.slice(0, index);
+        await writeFile(file(record.cwd, record.id), JSON.stringify({ ...record, messages: prefix }));
+        record.messages = prefix;
+      },
       subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
       async prompt(input) {
         phase = 'running'; activeExecution = { id: input.executionId, owner: 'host' };

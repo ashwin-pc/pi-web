@@ -18,6 +18,7 @@ import { HttpError } from "./server/shared/httpError.js";
 import { PreviewRequestError } from "./server/session/errors.js";
 import { sendNegotiatedJson } from "./server/shared/jsonResponse.js";
 import { PromptNotSubmittedError } from './server/session/promptNotSubmitted.js';
+import { parseEditTarget } from './server/session/historyEdit.js';
 import { referenceTranscriptImages } from "./server/session/transcriptImages.js";
 import { resolveWebHomePath } from "./server/shared/webHome.js";
 import { createSessionUiStateStore, SessionUiStateConflictError, SessionUiStatePreconditionError, SessionUiStateUnavailableError } from "./server/sessionUiState.js";
@@ -1491,8 +1492,10 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         return sendJson(res, 201, { ok: true, attachment });
       }
 
-      if (method === "POST" && url.pathname === "/api/prompt") {
-        const body = await readBody(req) as { sessionId?: unknown; clientMessageId?: unknown; message?: unknown; mode?: unknown; attachments?: unknown; images?: unknown; waitFor?: unknown; commandEcho?: unknown; creationRevision?: unknown; expectedExecutionId?: unknown };
+      if (method === "POST" && (url.pathname === "/api/prompt" || url.pathname === "/api/prompt/edit")) {
+        const body = await readBody(req) as { sessionId?: unknown; clientMessageId?: unknown; message?: unknown; mode?: unknown; attachments?: unknown; images?: unknown; waitFor?: unknown; commandEcho?: unknown; creationRevision?: unknown; expectedExecutionId?: unknown; editTarget?: unknown };
+        // Older servers must reject replacement requests, never treat them as appends.
+        const editTarget = parseEditTarget(url.pathname === '/api/prompt/edit', body);
         if (body.waitFor !== undefined && body.waitFor !== "admission") throw new SessionServiceError("waitFor must be admission");
         const message = String(body.message || "").trim();
         const target = await sessionService.identity(resolveSessionId(body.sessionId));
@@ -1508,6 +1511,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         }
         const result = await sessionService.prompt(target.sessionId, {
           message,
+          ...(editTarget ? { editTarget } : {}),
           mode: body.mode === "followUp" ? "followUp" : "steer",
           ...(typeof body.expectedExecutionId === 'string' ? { expectedExecutionId: body.expectedExecutionId } : {}),
           attachments,

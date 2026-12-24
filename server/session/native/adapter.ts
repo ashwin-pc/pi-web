@@ -13,6 +13,9 @@ export interface ModelOperations {
 export interface SessionHandle {
  readonly sessionId: string; readonly harnessId: string; readonly modelOperations?: ModelOperations;
  state(): SessionSnapshotDto; messages(): Promise<MessageDto[]>;
+ /** Rewind before an advertised user entry, never prompt or switch threads.
+  * Resolve only after verifying the exact native prefix and publishing it via messages(). */
+ rewind?(reference: string): Promise<void>;
  prompt(input: AdapterPromptInput): Promise<PromptReceiptDto>;
  interrupt(expectedExecutionId: string): Promise<InterruptReceiptDto>;
  respondInteraction(response: InteractionResponseDto): boolean;
