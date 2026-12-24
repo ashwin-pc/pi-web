@@ -28,11 +28,16 @@ export type ToolCards = {
   clearActiveToolCards: () => void;
 };
 
-function toolSubtitle(toolName: string, args: Record<string, unknown>): string {
+function toolSubtitle(args: Record<string, unknown>): string {
   if (!args) return "";
   const order = ["path", "command", "pattern", "query", "url"];
   for (const key of order) {
     if (typeof args[key] === "string") return args[key] as string;
+  }
+  // CLI-backed tools expose argv rather than a shell command. Preserve token
+  // boundaries without implying that this display string can be executed.
+  if (Array.isArray(args.args) && args.args.every((arg) => typeof arg === "string")) {
+    return args.args.map((arg: string) => !arg || /\s|["'\\]/.test(arg) ? JSON.stringify(arg) : arg).join(" ");
   }
   for (const val of Object.values(args)) {
     if (typeof val === "string") return val;
@@ -211,7 +216,7 @@ function addToolHeader(card: HTMLDivElement, toolName: string, args?: Record<str
     renderWhenVisible(card, () => renderScript(card, code));
     return;
   }
-  addCardHeader(card, toolName, args ? toolSubtitle(toolName, args) : "");
+  addCardHeader(card, toolName, args ? toolSubtitle(args) : "");
   renderWhenVisible(card, () => addToolArgsDetails(card, args));
 }
 
@@ -287,7 +292,14 @@ function setCardPresentation(card: HTMLDivElement, titleText: string, subtitleTe
 
 function addErrorResult(card: HTMLDivElement, result: unknown) {
   const presentation = errorRowPresentation(result);
-  setCardPresentation(card, presentation.title, presentation.subtitle);
+  // A failure describes the result, not the tool. Keep both in the existing
+  // single header row, with full error text available to assistive technology.
+  const summary = document.createElement("span");
+  summary.className = "toolCardErrorSummary";
+  summary.textContent = [presentation.title, presentation.subtitle].filter(Boolean).join(" · ");
+  summary.title = summary.textContent;
+  const header = card.querySelector(".toolCardHeader");
+  header?.insertBefore(summary, header.querySelector(".toolCardExpandToggle"));
   renderWhenVisible(card, () => addToolResultBody(card, presentation.technicalDetails));
 }
 
