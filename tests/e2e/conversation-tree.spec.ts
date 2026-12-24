@@ -63,10 +63,25 @@ test.describe("conversation tree UI", () => {
 
     await panel.getByRole("treeitem", { name: /Actually, make the attachment picker mobile-first/i }).click();
     await expect(panel.locator(".conversationTreeSelection")).toBeVisible();
+    const tree = async () => (await page.request.get("/api/session/tree?sessionId=mock-current")).json();
+    const original = await tree();
     await panel.getByRole("button", { name: "Edit from here" }).click();
 
     await expect(page.locator("#prompt")).toHaveValue("Actually, make the attachment picker mobile-first.");
-    await expect(page.locator(".message.system", { hasText: "Loaded an earlier prompt" })).toBeVisible();
+    expect(await tree()).toEqual(original);
+    await expect(page.locator(".message.system", { hasText: "Loaded an earlier prompt" })).toHaveCount(0);
+    await expect(page.locator(".composerEditNotice")).toContainText("Send starts a new branch");
+    await expect(page.locator(".message.assistant", { hasText: "Image attachment support" })).toBeVisible();
+    if (await panel.isVisible()) await panel.getByRole("button", { name: "Close conversation tree" }).click();
+    await page.locator("#prompt").fill("A new alternate question");
+    const sent = page.waitForResponse("**/api/prompt/edit");
+    await page.locator("#primaryButton").click();
+    expect((await sent).status()).toBe(200);
+    await expect(page.locator(".message.assistant", { hasText: "Mock response" })).toBeVisible();
+    await expect(page.locator(".message.user .body")).toHaveText(["Can you add image attachments?", "A new alternate question"]);
+    const after = await tree();
+    expect(after.leafId).not.toBe(original.leafId);
+    expect(after.nodes).toEqual(expect.arrayContaining(original.nodes.map(({id}: {id: string}) => expect.objectContaining({id}))));
   });
 
   test("renders assistant provider errors as compact expandable error cards in chat", async ({ page }) => {

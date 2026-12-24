@@ -76,7 +76,10 @@ test.describe("message actions", () => {
     await clickMessageAction(page, user, "Edit message from here", "Edit");
 
     await expect(page.locator("#prompt")).toHaveValue("Can you add image attachments?");
-    await expect(page.locator(".message.system", { hasText: "Loaded an earlier prompt" })).toBeVisible();
+    await expect(page.locator(".message.system", { hasText: "Loaded an earlier prompt" })).toHaveCount(0);
+    await expect(page.locator(".composerEditNotice")).toContainText("Send starts a new branch");
+    await expect(page.locator(".message.assistant", { hasText: "Image attachment support" })).toBeVisible();
+    await page.getByRole("button", { name: "Cancel edit" }).click();
 
     await page.request.post("/api/mock/reset");
     await page.reload();
@@ -88,8 +91,40 @@ test.describe("message actions", () => {
     await expect(page.locator(".message.assistant", { hasText: "Mock response" })).toBeVisible();
   });
 
-  for (const action of ["Edit", "Rerun"] as const) {
-    test(`${action} reports committed navigation without using a rejected DTO`, async ({ page }) => {
+  test("a changed Pi branch rejects a staged edit without navigating or losing the draft", async ({ page }) => {
+    await page.goto("/?sessionId=mock-current");
+    const user = page.locator(".message.user", { hasText: "Can you add image attachments?" }).first();
+    await expect(user).toBeVisible();
+    const prompt = page.locator("#prompt");
+    await prompt.fill("Draft to keep");
+    const tree = async () => (await page.request.get("/api/session/tree?sessionId=mock-current")).json();
+    const before = await tree();
+    const writes: string[] = [];
+    page.on("request", request => {
+      const path = new URL(request.url()).pathname;
+      if (path === "/api/session/tree/navigate" || path.startsWith("/api/prompt")) writes.push(path);
+    });
+    await clickMessageAction(page, user, "Edit message from here", "Edit");
+    await expect(prompt).toHaveValue("Can you add image attachments?");
+    await prompt.fill("Staged correction");
+    expect(await tree()).toEqual(before);
+    expect(writes).toEqual([]);
+    // Another viewer explicitly switched branches before this editor submitted.
+    expect((await page.request.post("/api/session/tree/navigate", { data: { sessionId: "mock-current", targetId: "mock-a-alt" } })).ok()).toBe(true);
+    await expect(page.locator("#messages")).toContainText("Use a bottom sheet");
+    const moved = await tree();
+    const receipt = page.waitForResponse("**/api/prompt/edit");
+    await page.locator("#primaryButton").click();
+    expect((await receipt).status()).toBe(409);
+    await expect(page.locator(".composerEditNotice")).toContainText("The conversation changed");
+    await expect(prompt).toHaveValue("Staged correction");
+    expect(writes).toEqual(["/api/prompt/edit"]);
+    expect(await tree()).toEqual(moved);
+    await page.getByRole("button", { name: "Cancel edit" }).click();
+    await expect(prompt).toHaveValue("Draft to keep");
+  });
+
+  test("Rerun reports committed navigation without using a rejected DTO", async ({ page }) => {
       // Synthetic frontend route fault; not SDK lifecycle/transport evidence.
       await page.goto("/?sessionId=mock-current");
       await expect(page.locator("#messages")).toContainText("Can you add image attachments?");
@@ -105,13 +140,12 @@ test.describe("message actions", () => {
       });
       const user = page.locator(".message.user", { hasText: "Can you add image attachments?" }).first();
       const returned = page.waitForResponse("**/api/session/tree/navigate");
-      await clickMessageAction(page, user, action === "Edit" ? "Edit message from here" : "Rerun message from here", action);
+      await clickMessageAction(page, user, "Rerun message from here", "Rerun");
       await (await returned).finished();
       expect(committedLeaf).not.toBeUndefined(); expect(committedLeaf).not.toEqual(before.leafId);
       await expect(page.locator(".message.system", { hasText: "Server navigation completed, but its result could not be applied" })).toBeVisible();
       await expect(page.locator("#prompt")).toHaveValue("Keep the current draft"); expect(promptPosts).toBe(0);
-    });
-  }
+  });
 
   test("continues from an assistant message by moving the active tree position", async ({ page }) => {
     await page.goto("/");
