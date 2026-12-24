@@ -250,6 +250,17 @@ async function serveArtifact(req: IncomingMessage, res: ServerResponse, sessionS
   pipeReadStream(res, resolvedFile, { start, end });
 }
 
+function staticCacheControl(relative: string): string {
+  // Hashed build assets are immutable; cache them hard so reloads are fast.
+  if (relative.startsWith("assets/")) return "public, max-age=31536000, immutable";
+  // Everything else keeps its URL across builds, so it must be checked with
+  // the server on each use. A cached index.html can otherwise reference hashed
+  // assets that no longer exist after a rebuild (which paints the app
+  // unstyled), and the service worker's revisioned avatar cache could store
+  // artwork from the previous build.
+  return "no-cache";
+}
+
 function serveStatic(req: IncomingMessage, res: ServerResponse) {
   const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
   const pathname = decodeURIComponent(url.pathname);
@@ -262,7 +273,10 @@ function serveStatic(req: IncomingMessage, res: ServerResponse) {
     return;
   }
 
-  res.writeHead(200, { "content-type": contentTypes[extname(file)] || "application/octet-stream" });
+  res.writeHead(200, {
+    "content-type": contentTypes[extname(file)] || "application/octet-stream",
+    "cache-control": staticCacheControl(relPath),
+  });
   pipeReadStream(res, file);
 }
 

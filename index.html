@@ -12,8 +12,123 @@
     <link rel="apple-touch-icon" href="/identity/icon.png" />
     <link rel="icon" type="image/png" href="/identity/icon.png" />
     <link rel="stylesheet" href="/new-chat-animation.css" />
+    <style>
+      /* Anti-FOUC boot splash: if the app stylesheet is missing or stale (e.g.
+         a load races a rebuild and the hashed CSS 404s), hide the unstyled
+         shell and show gold embers rising from a warm glow instead of flashing
+         white native form widgets. Everything here must stay inline (no
+         external assets — they could be just as stale as the CSS).
+         src/styles/base.css hides #bootSplash and reveals the app the moment
+         the real stylesheet applies. */
+      html { background: #1a1a1a; color-scheme: dark; }
+      body > * { visibility: hidden; }
+      /* A dev-server compile error means the app stylesheet never arrives.
+         Vite reports it in this element, which must stay readable. */
+      body > vite-error-overlay { visibility: visible; }
+      #bootSplash {
+        visibility: visible;
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        overflow: hidden;
+        background:
+          radial-gradient(circle at 50% -12rem, rgba(54, 54, 54, .38) 0, transparent 28rem),
+          linear-gradient(180deg, #0a0a0a, #010101);
+      }
+      #bootSplash .bootGlow {
+        position: absolute;
+        left: 50%;
+        bottom: -3rem;
+        width: 22rem;
+        height: 8rem;
+        transform: translateX(-50%);
+        background: radial-gradient(ellipse at center, rgba(226, 140, 60, .26), transparent 70%);
+        animation: bootGlowPulse 2.8s ease-in-out infinite;
+      }
+      #bootSplash i {
+        position: absolute;
+        bottom: 2.5rem;
+        width: 4px;
+        height: 4px;
+        border-radius: 50%;
+        background: #e2b15f;
+        box-shadow: 0 0 8px 2px rgba(226, 177, 95, .5);
+        opacity: 0;
+        animation: bootEmberRise 3s ease-out infinite;
+      }
+      #bootSplash .bootHint {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 12rem;
+        text-align: center;
+        font: 12px ui-monospace, SFMono-Regular, Menlo, monospace;
+        color: #5a5a5a;
+        opacity: 0;
+        animation: bootHintIn .6s ease 2.5s forwards;
+      }
+      @keyframes bootEmberRise {
+        0% { transform: translate(0, 0); opacity: 0; }
+        12% { opacity: .95; }
+        55% { transform: translate(9px, -11rem); }
+        100% { transform: translate(-7px, -20rem); opacity: 0; }
+      }
+      @keyframes bootGlowPulse {
+        0%, 100% { opacity: .7; }
+        50% { opacity: 1; }
+      }
+      @keyframes bootHintIn { to { opacity: 1; } }
+      @media (prefers-reduced-motion: reduce) {
+        #bootSplash i { display: none; }
+        #bootSplash .bootGlow { animation: none; }
+        #bootSplash .bootHint { animation: none; opacity: 1; }
+      }
+    </style>
+    <script>
+      // One-shot heal: a stylesheet that fails while the page boots means this
+      // HTML references stale hashed assets (typically a load racing a
+      // rebuild). Reload once to pick up the fresh build instead of sitting on
+      // a hidden, unstyled shell.
+      (() => {
+        const retryKey = "pi-web-css-retry";
+        let cssFailed = false;
+        const onError = (event) => {
+          const target = event.target;
+          if (!(target instanceof HTMLLinkElement) || target.rel !== "stylesheet") return;
+          cssFailed = true;
+          // Reload only when the marker was written. Without it (storage
+          // blocked or full) a persistent failure would reload forever.
+          let canRetry = false;
+          try {
+            if (sessionStorage.getItem(retryKey) !== "1") {
+              sessionStorage.setItem(retryKey, "1");
+              canRetry = true;
+            }
+          } catch {}
+          if (canRetry) setTimeout(() => location.reload(), 600);
+        };
+        addEventListener("error", onError, true);
+        addEventListener("load", () => {
+          // Boot is over: a stylesheet that fails later in a working session
+          // must not reload it.
+          removeEventListener("error", onError, true);
+          if (cssFailed) return;
+          try { sessionStorage.removeItem(retryKey); } catch {}
+        });
+      })();
+    </script>
   </head>
   <body>
+    <div id="bootSplash" aria-hidden="true">
+      <div class="bootGlow"></div>
+      <i style="left: calc(50% - 3.5rem); animation-duration: 2.6s"></i>
+      <i style="left: calc(50% - 1.5rem); width: 3px; height: 3px; animation-duration: 3.4s; animation-delay: .6s"></i>
+      <i style="left: calc(50% - .25rem); width: 2px; height: 2px; animation-duration: 3s; animation-delay: 1.2s"></i>
+      <i style="left: calc(50% + 1.25rem); width: 2px; height: 2px; animation-duration: 2.4s; animation-delay: 1.7s"></i>
+      <i style="left: calc(50% + 2.5rem); animation-duration: 3.8s; animation-delay: 2.1s"></i>
+      <i style="left: calc(50% + 4rem); width: 2px; height: 2px; animation-duration: 3.2s; animation-delay: 2.6s"></i>
+      <span class="bootHint">restoring interface…</span>
+    </div>
     <main class="app">
       <div id="statusBar" class="statusBar">
         <button id="sessionButton" class="iconButton statusBarButton" type="button" aria-label="Sessions" title="Sessions">
