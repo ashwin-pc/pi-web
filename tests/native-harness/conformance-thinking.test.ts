@@ -9,6 +9,33 @@ for (const harness of ['codex', 'antigravity'] as const) {
    const browser = await chromium.launch();
    try {
     const page = await browser.newPage({ viewport, hasTouch: true, isMobile: true, serviceWorkers: 'block', extraHTTPHeaders: driver.headers });
+    // Deliver the real pending-selection notification after the HTTP mutation
+    // has settled: native notifications and catalog responses have no ordering
+    // guarantee. Reasoning must still target the selected next-turn model.
+    if (harness === 'codex') await page.addInitScript((selectedKey: string) => {
+      const NativeWebSocket = window.WebSocket;
+      let held = false;
+      let releasing = false;
+      window.WebSocket = class extends NativeWebSocket {
+        constructor(...args: ConstructorParameters<typeof WebSocket>) {
+          super(...args);
+          this.addEventListener('message', event => {
+            const data = JSON.parse(String(event.data));
+            if (!held && !releasing && data.type === 'state_changed' && data.pendingModel
+              && `${data.pendingModel.provider}/${data.pendingModel.id}` === selectedKey) {
+              held = true;
+              event.stopImmediatePropagation();
+              (window as Window & { releaseSelection?: () => void }).releaseSelection = () => {
+                releasing = true;
+                this.dispatchEvent(new MessageEvent('message', { data: event.data }));
+                releasing = false;
+              };
+              document.documentElement.dataset.selectionHeld = 'true';
+            }
+          });
+        }
+      };
+    }, driver.modelSelection!.key);
     const button = page.locator('#modelSettingsButton');
     const thinking = page.locator('#thinkingSelect');
     const indicator = page.locator('#modelSettingsThinking');
@@ -45,6 +72,17 @@ for (const harness of ['codex', 'antigravity'] as const) {
     const selected = changed();
     await choice.tap();
     expect((await selected).status()).toBe(200);
+    await expect(thinking).toBeEnabled();
+    if (harness === 'codex') {
+      await expect(page.locator('html')).toHaveAttribute('data-selection-held', 'true');
+      const selectionAfterNotification = await page.evaluate(() => {
+        (window as Window & { releaseSelection?: () => void }).releaseSelection!();
+        return (document.querySelector('#modelSelect') as HTMLSelectElement).value;
+      });
+      // Assert synchronously with delivery: another catalog fetch may eventually
+      // repair a clobbered control, but a reasoning change in that gap is lost.
+      expect(selectionAfterNotification).toBe(driver.modelSelection!.key);
+    }
     await open();
     const first = await changeLevel();
     await page.reload();
