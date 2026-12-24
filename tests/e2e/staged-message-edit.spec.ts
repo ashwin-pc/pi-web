@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 // Component-only fixture: real renderer, composer, draft store and CSS; no SDK,
 // model, credentials, server session or synthetic tree implementation.
 async function mount(page: Page) {
-  await page.route("**/staged-edit-component", route => route.fulfill({ contentType: "text/html", body: "<!doctype html><html><body></body></html>" }));
+  await page.route("**/staged-edit-component", route => route.fulfill({ contentType: "text/html", body: '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body></body></html>' }));
   await page.route("**/api/commands?*", route => route.fulfill({ json: { commands: [] } }));
   await page.goto("/staged-edit-component");
   await page.addStyleTag({ content: await readFile("src/styles/composer.css", "utf8") });
@@ -161,4 +161,17 @@ test("replacement success restores prior draft without touching a subsequently o
   await expect(page.getByRole("textbox", { name: "Composer" })).toHaveValue("Prior draft A");
   await expect(page.getByRole("button", { name: "Cancel edit" })).toBeHidden();
   await expect(page.locator(".message.user")).toHaveCount(1);
+});
+
+
+test("mobile message menu exposes standalone Edit without tree actions", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mount(page);
+  await page.addStyleTag({ content: await readFile("src/styles/messages.css", "utf8") });
+  await page.locator(".message.user .body").dispatchEvent("contextmenu", { clientX: 120, clientY: 40 });
+  await expect(page.getByRole("menuitem", { name: "Edit", exact: true })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: /Rerun|Continue|Copy link/ })).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Composer" })).toHaveValue("Original prompt");
+  await expect(page.getByRole("button", { name: "Cancel edit" })).toBeVisible();
 });
