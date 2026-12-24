@@ -1,5 +1,8 @@
 import { expect, it } from 'vitest';
 import { join } from 'node:path';
+import { editTargets, planEdit } from '../../server/session/historyEdit.js';
+import type { SessionHandle } from '../../server/session/native/adapter.js';
+import type { MessageDto } from '../../server/session/native/dto.js';
 import { startAntigravityHostApp } from './fixtures/antigravityHostApp.js';
 
 const config = { PI_WEB_MOCK: '0', PI_WEB_HARNESSES: JSON.stringify([join(import.meta.dirname, 'fixtures', 'external-harness.mjs')]) };
@@ -47,9 +50,11 @@ it('supports same-session correction without tree support; rejects stale or cros
     expect((await edit({ sessionId: second })).status).toBe(400);
     expect((await edit({ editTarget: stale })).status).toBe(409);
     expect((await edit({ expectedExecutionId: 'not-a-queue-item' })).status).toBe(400);
+    expect((await edit({ clientMessageId:'prefix' })).status).toBe(409); // not a receipt for this edit
     expect(await users()).toEqual(['prefix','old','later']);
     expect((await edit()).status).toBe(200);
     expect((await edit()).status).toBe(200); // exact same client id, must not append or rewind again
+    expect((await edit({ message:'different correction' })).status).toBe(409);
     expect((await edit({ clientMessageId: 'stale-update' })).status).toBe(409);
     expect(await users()).toEqual(['prefix','corrected']);
     app = await app.restart();
@@ -65,3 +70,22 @@ it('supports same-session correction without tree support; rejects stale or cros
     expect(list.find((row:{id:string}) => row.id === sessionId).firstMessage).toBe('new-root');
   } finally { await app.stop(); }
 }, 30_000);
+
+it('rejects a retained prefix with unchanged prose but altered tool results, even on driver-owned arrays', async () => {
+  const target = { sessionId:'web', reference:'turn' };
+  const result = { type:'text' as const, id:'result', text:'kept' };
+  const rows: MessageDto[] = [
+    { id:'prefix', role:'assistant', isError:false, status:'completed', text:'', parts:[
+      { type:'toolCall', id:'tool', toolCallId:'call', toolName:'read', args:{}, status:'completed', result:{isError:false,parts:[result]} },
+    ] },
+    { id:'user', role:'user', status:'completed', text:'replace', parts:[{ type:'text', id:'input', text:'replace' }], operationTargets:{edit:target} },
+  ];
+  const handle = {
+    sessionId:'web', harnessId:'example', messages:async () => rows,
+    state:() => ({ phase:'idle', pendingInteractions:[], nativeSession:{sessionId:'native'}, capabilities:{operationSupport:{edit:{status:'supported'}}} }),
+    async rewind() { rows.pop(); result.text = 'changed'; },
+  } as unknown as SessionHandle;
+  const guard = editTargets(handle, rows).get(rows[1]!)!;
+  const plan = await planEdit(handle, guard);
+  await expect(plan.apply()).rejects.toThrow(/prefix/);
+});
