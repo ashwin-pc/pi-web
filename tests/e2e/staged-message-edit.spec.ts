@@ -19,18 +19,20 @@ async function mount(page: Page) {
     const formEl = document.createElement('form');
     formEl.className = 'composer';
     document.body.append(formEl);
+    const footer = document.createElement('div'); footer.className = 'composerFooter'; formEl.append(footer);
     const elements: any = { formEl };
     for (const key of ['primaryButton', 'stopButton', 'attachButton', 'queueToggle', 'expandButton']) {
       const el = document.createElement('button'); el.type = key === 'primaryButton' ? 'submit' : 'button';
+      el.id = key;
       el.textContent = key === 'primaryButton' ? 'Send' : key;
-      elements[key] = el; formEl.append(el);
+      elements[key] = el; (key === 'expandButton' ? formEl : footer).append(el);
     }
     elements.promptEl = document.createElement('textarea');
     elements.promptEl.setAttribute('aria-label', 'Composer'); formEl.prepend(elements.promptEl);
     elements.imageInput = document.createElement('input');
     elements.imageInput.type = 'file'; formEl.append(elements.imageInput);
     for (const key of ['slashCommandsEl','modelControl','attachmentsEl','composerExtensionInputs','pendingMessagesEl']) {
-      elements[key] = document.createElement('div'); formEl.append(elements[key]);
+      elements[key] = document.createElement('div'); (key === 'modelControl' ? footer : formEl).append(elements[key]);
     }
     elements.slashCommandsEl.hidden = true;
     const state: any = { currentSessionId: 'a', sessionsById: { a: { id: 'a', runtime: { loaded: true, isRunning: false, isStreaming: false, isRetrying: false } }, b: { id: 'b' } }, attachedImages: [], queueMode: 'steer', initialSyncComplete: true, wsHasOpened: true };
@@ -261,11 +263,19 @@ for (const width of [344, 768, 1280]) {
       expect((await hint.boundingBox())!.height).toBeLessThanOrEqual(40);
       const cancel = page.getByRole('button', { name: 'Cancel edit' });
       await expect(cancel).toHaveText('×');
+      await expect(page.locator('#queueToggle')).toBeHidden();
+      await expect(page.locator('#attachButton')).toBeHidden();
+      await expect(page.getByRole('textbox', { name: 'Composer' })).toHaveAccessibleDescription(effect === 'branch' ? /Original branch is kept/ : /File changes are not undone/);
       const bounds = (await cancel.boundingBox())!;
       expect(bounds.width).toBeGreaterThanOrEqual(44);
       expect(bounds.height).toBeGreaterThanOrEqual(44);
       const send = (await page.getByRole('button', { name: 'Send', exact: true }).boundingBox())!;
       expect(bounds.x + bounds.width).toBeLessThanOrEqual(send.x);
+      expect(send.height).toBeGreaterThanOrEqual(44);
+      expect(await cancel.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return [[2, 2], [r.width - 2, 2], [r.width - 2, r.height - 2], [2, r.height - 2]].every(([x, y]) => el.contains(document.elementFromPoint(r.x + x, r.y + y)));
+      })).toBe(true);
       await page.getByRole('textbox', { name: 'Composer' }).fill('Typed revision');
       await expect(page.getByRole('textbox', { name: 'Composer' })).toHaveValue('Typed revision');
     });

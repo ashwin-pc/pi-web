@@ -85,7 +85,10 @@ export function createComposer(options: {
       editExplanation = document.createElement("span");
       cancelEditButton = document.createElement("button");
       cancelEditButton.type = "button";
-      cancelEditButton.textContent = "Cancel edit";
+      cancelEditButton.textContent = "×";
+      cancelEditButton.className = "composerCancelEdit iconButton";
+      cancelEditButton.setAttribute("aria-label", "Cancel edit");
+      cancelEditButton.title = "Cancel edit";
       cancelEditButton.addEventListener("click", () => {
         if (editInFlight.has(ownedSessionId)) return;
         composerCapture.cancel();
@@ -93,10 +96,20 @@ export function createComposer(options: {
         setPromptText(drafts.get(ownedSessionId).text);
         updateCompactInactive();
       });
-      editNotice.append(editExplanation, cancelEditButton);
+      editNotice.append(editExplanation);
+      elements.primaryButton.before(cancelEditButton);
       elements.formEl.prepend(editNotice);
     }
-    if (editExplanation) editExplanation.textContent = "Send replaces this message and the later conversation. File changes are not undone." + (state.attachedImages.length || contextAttachments.length || quoteReplies.hasDrafts() ? " Only this text is sent; other draft content stays saved." : "") + (editing?.error ? ` Last send failed: ${editing.error}` : "");
+    const effect = (editing?.target as (EditTarget & { effect?: "branch" | "replace" }) | undefined)?.effect;
+    const explanation = effect === "branch" ? "Send starts a new branch" : "Send removes later messages";
+    if (editExplanation) editExplanation.textContent = `Editing · ${explanation}` + (state.attachedImages.length || contextAttachments.length || quoteReplies.hasDrafts() ? " Only this text is sent; other draft content stays saved." : "") + (editing?.error ? ` Last send failed: ${editing.error}` : "");
+    if (editNotice) {
+      editNotice.title = explanation + (effect === "branch" ? ". Original branch is kept." : ". File changes are not undone.");
+      editNotice.setAttribute("aria-label", editNotice.title);
+      if (editing) elements.promptEl.setAttribute("aria-description", editNotice.title);
+      else elements.promptEl.removeAttribute("aria-description");
+    }
+    if (cancelEditButton) cancelEditButton.hidden = !editing;
     if (editNotice) editNotice.hidden = !editing;
     if (cancelEditButton) cancelEditButton.disabled = editInFlight.has(ownedSessionId);
   }
