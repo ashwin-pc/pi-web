@@ -1128,7 +1128,8 @@ button:disabled:hover { border-color: var(--border); }
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px;
+  /* Reserve the expand control's top-right corner, including after reload. */
+  padding: 8px 44px 8px 8px;
   font-size: 12px;
   line-height: 1.35;
   border-bottom: 1px solid var(--border);

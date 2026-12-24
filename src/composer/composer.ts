@@ -1,4 +1,5 @@
 import type { ApiClient } from "../app/api.js";
+import { responseErrorMessage } from "../app/apiErrors.js";
 import type { AppElements } from "../app/elements.js";
 import { sessionUiMutationWarning, writeActiveSessionIdToUrl } from "../app/types.js";
 import type { AppState, ComposerContextAttachment, FileAttachment, SlashCommand } from "../app/types.js";
@@ -95,7 +96,7 @@ export function createComposer(options: {
       editNotice.append(editExplanation, cancelEditButton);
       elements.formEl.prepend(editNotice);
     }
-    if (editExplanation) editExplanation.textContent = "Editing an earlier message. Send replaces this message and the later conversation. Existing draft attachments and linked replies stay saved; only this text is sent." + (editing?.error ? ` Last send failed: ${editing.error}` : "");
+    if (editExplanation) editExplanation.textContent = "Send replaces this message and the later conversation. File changes are not undone." + (state.attachedImages.length || contextAttachments.length || quoteReplies.hasDrafts() ? " Only this text is sent; other draft content stays saved." : "") + (editing?.error ? ` Last send failed: ${editing.error}` : "");
     if (editNotice) editNotice.hidden = !editing;
     if (cancelEditButton) cancelEditButton.disabled = editInFlight.has(ownedSessionId);
   }
@@ -801,10 +802,11 @@ export function createComposer(options: {
           body: JSON.stringify({ sessionId, clientMessageId, message, ...(editing ? { editTarget: editing.target } : { mode, expectedExecutionId }), attachments, ...(creationRevision !== undefined ? { creationRevision } : {}), ...(extensionCommand ? { commandEcho: true } : {}) }),
         });
         if (!res.ok) {
+          const publicError = editing ? await responseErrorMessage(res.clone()) : undefined;
           const text = await res.text();
           try { const failure: unknown = JSON.parse(text); notSubmitted = !!failure && typeof failure === 'object' && 'submitted' in failure && failure.submitted === false; } catch { /* Unknown responses remain uncertain; never replay. */ }
           if (notSubmitted && drafts.get(sessionId).pendingSubmission?.id === clientMessageId) drafts.update(sessionId, { pendingSubmission: undefined }, true);
-          throw new Error(text);
+          throw new Error(publicError ?? text);
         }
         if (drafts.get(sessionId).pendingSubmission?.id === clientMessageId) drafts.update(sessionId, { pendingSubmission: undefined }, true);
         if (editing) {

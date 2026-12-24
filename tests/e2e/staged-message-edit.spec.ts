@@ -37,6 +37,7 @@ async function mount(page: Page) {
     const storage = new Map();
     const storageApi = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) };
     const drafts = createSessionDraftStore(storageApi);
+    const otherTab = createSessionDraftStore(storageApi, { getItem: () => null, setItem() {}, removeItem() {} });
     const markdown = createMarkdownRenderer(messagesEl);
     let composer;
     let treeEnabled = false;
@@ -57,6 +58,8 @@ async function mount(page: Page) {
     list.addMessage('assistant', 'Answer', '', [], {});
     window.fixture = {
       composer, drafts, state, actions,
+      otherEdit() { otherTab.stageEdit('a', { sessionId: 'a', reference: 'other-tab-target' }, 'Other tab replacement'); },
+      otherCancel() { otherTab.cancelEdit('a'); },
       switch(id) { state.currentSessionId = id; composer.switchSession(id); },
       restored() { return createSessionDraftStore(storageApi).get('a'); },
       pi() { treeEnabled = true; list.clear(); list.addMessage('user', 'Pi prompt', '', [], { entryId: 'entry' }); },
@@ -121,7 +124,7 @@ test("ordinary Send retains guarded edit on rejection, never appends optimistica
   await page.getByRole("textbox", { name: "Composer" }).fill("Replacement");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.locator(".composerEditNotice")).toContainText("This edit is stale");
-  expect(await page.evaluate(() => (window as any).fixture.restored().editing.error)).toContain("This edit is stale");
+  expect(await page.evaluate(() => (window as any).fixture.restored().editing.error)).toBe("This edit is stale. Choose Edit again.");
   expect(bodies).toHaveLength(1);
   expect(bodies[0]).toMatchObject({ sessionId: "a", message: "Replacement", editTarget: { sessionId: "a", reference: "opaque-server-reference" } });
   expect(bodies[0]).not.toHaveProperty("mode");
@@ -174,4 +177,75 @@ test("mobile message menu exposes standalone Edit without tree actions", async (
   await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Composer" })).toHaveValue("Original prompt");
   await expect(page.getByRole("button", { name: "Cancel edit" })).toBeVisible();
+});
+
+
+test("reloaded staged edit keeps cancel separate from the expand control at 390px", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mount(page);
+  await page.getByRole("textbox", { name: "Composer" }).fill("Original unsent draft");
+  await page.getByRole("button", { name: "Edit message from here", exact: true }).click();
+  await page.getByRole("textbox", { name: "Composer" }).fill("Edited after reload");
+  await mount(page);
+  await page.evaluate(() => {
+    const form = document.querySelector('form')!;
+    const expand = [...form.querySelectorAll('button')].find(button => button.textContent === 'expandButton')!;
+    expand.classList.add('expandButton');
+    form.classList.add('expanded');
+  });
+  const cancel = page.getByRole("button", { name: "Cancel edit" });
+  await expect(cancel).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Composer" })).toHaveValue("Edited after reload");
+  const cancelBounds = (await cancel.boundingBox())!;
+  const expandBounds = (await page.locator('.expandButton').boundingBox())!;
+  const overlap = Math.max(0, Math.min(cancelBounds.x + cancelBounds.width, expandBounds.x + expandBounds.width) - Math.max(cancelBounds.x, expandBounds.x))
+    * Math.max(0, Math.min(cancelBounds.y + cancelBounds.height, expandBounds.y + expandBounds.height) - Math.max(cancelBounds.y, expandBounds.y));
+  expect(overlap).toBe(0);
+  expect(cancelBounds.x + cancelBounds.width).toBeLessThanOrEqual(390);
+  expect(cancelBounds.y + cancelBounds.height).toBeLessThanOrEqual(844);
+  const unobstructed = await cancel.evaluate(button => {
+    const rect = button.getBoundingClientRect();
+    return [[2, 2], [rect.width - 2, 2], [rect.width - 2, rect.height - 2], [2, rect.height - 2]].every(([x, y]) => button.contains(document.elementFromPoint(rect.x + x, rect.y + y)));
+  });
+  expect(unobstructed).toBe(true);
+  await expect(page.locator('.composerEditNotice')).toContainText('File changes are not undone');
+  await cancel.click();
+  await expect(page.getByRole("textbox", { name: "Composer" })).toHaveValue("Original unsent draft");
+});
+
+
+test("other tab cannot change visible Send semantics or cancel this tab's edit", async ({ page }) => {
+  await mount(page);
+  const sent: { path: string; body: Record<string, unknown> }[] = [];
+  await page.route(/\/api\/prompt(?:\/edit)?$/, async route => {
+    sent.push({ path: new URL(route.request().url()).pathname, body: route.request().postDataJSON() });
+    await route.fulfill({ json: { ok: true } });
+  });
+  await page.getByRole("textbox", { name: "Composer" }).fill("Visible normal prompt");
+  await page.evaluate(() => { (window as any).fixture.drafts.flush(); (window as any).fixture.otherEdit(); });
+  await expect(page.getByRole("button", { name: "Cancel edit" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0].path).toBe('/api/prompt');
+  expect(sent[0].body.message).toBe('Visible normal prompt');
+  expect(sent[0].body).not.toHaveProperty('editTarget');
+  await page.getByRole("textbox", { name: "Composer" }).fill("Preserved unsent draft");
+  await page.getByRole("button", { name: "Edit message from here", exact: true }).click();
+  await page.evaluate(() => (window as any).fixture.otherCancel());
+  await expect(page.getByRole("button", { name: "Cancel edit" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Composer" })).toHaveValue("Original prompt");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1].path).toBe('/api/prompt/edit');
+  expect(sent[1].body.editTarget).toEqual({ sessionId: 'a', reference: 'opaque-server-reference' });
+  await expect(page.getByRole("textbox", { name: "Composer" })).toHaveValue("Preserved unsent draft");
+});
+
+test("ordinary send failure keeps its existing transport error semantics", async ({ page }) => {
+  await mount(page);
+  await page.route('**/api/prompt', route => route.fulfill({ status: 409, json: { error: 'Ordinary error', submitted: false } }));
+  await page.getByRole('textbox', { name: 'Composer' }).fill('Ordinary draft');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.locator('.message.system .body')).toHaveText('{"error":"Ordinary error","submitted":false}');
+  await expect(page.getByRole('textbox', { name: 'Composer' })).toHaveValue('Ordinary draft');
 });

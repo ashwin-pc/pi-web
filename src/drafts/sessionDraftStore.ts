@@ -51,8 +51,19 @@ function validQuote(item: unknown): item is StoredQuoteDraft {
 
 export type SessionDraftStore = ReturnType<typeof createSessionDraftStore>;
 
-export function createSessionDraftStore(storage: Pick<Storage, "getItem" | "setItem" | "removeItem"> = localStorage) {
+type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+const editStorageKey = "pi-web-staged-edits-v1";
+function tabStorage(): DraftStorage | undefined {
+  try { return typeof sessionStorage === "undefined" ? undefined : sessionStorage; } catch { return undefined; }
+}
+
+export function createSessionDraftStore(storage: DraftStorage = localStorage, editStorage: DraftStorage | undefined = tabStorage()) {
   const sessions = new Map<string, SessionDraft>();
+  // Only staged edits are tab-local. Ordinary drafts retain their shared storage.
+  const edits = new Map<string, { text: string; editing: NonNullable<SessionDraft["editing"]> }>();
+  function persistEdits() {
+    try { editStorage?.setItem(editStorageKey, JSON.stringify(Object.fromEntries(edits))); } catch { /* In-memory ownership remains safe when storage is unavailable. */ }
+  }
   const dirtyFields = new Map<string, Set<keyof SessionDraft>>();
   let timer: number | undefined;
   let storageAvailable = true;
@@ -81,10 +92,30 @@ export function createSessionDraftStore(storage: Pick<Storage, "getItem" | "setI
     if (initialStoredState) {
       const parsed = JSON.parse(initialStoredState) as Partial<StoredState>;
       if (parsed.version === 1 && parsed.sessions && typeof parsed.sessions === "object") {
-        for (const [id, draft] of Object.entries(parsed.sessions)) if (id) sessions.set(id, normalize(draft));
+        for (const [id, draft] of Object.entries(parsed.sessions)) if (id) {
+          const normalized = normalize(draft);
+          // Recover the previous shared-format edit once at startup, never from
+          // another tab's later writes. New edits are persisted only per tab.
+          if (normalized.editing) {
+            edits.set(id, { text: normalized.text, editing: normalized.editing });
+            sessions.set(id, { ...normalized, text: normalized.editing.previousText, editing: undefined });
+            dirtyFields.set(id, new Set(["text", "editing"]));
+          } else sessions.set(id, normalized);
+        }
       } else malformedStoredState = initialStoredState;
     }
   } catch { malformedStoredState = initialStoredState || undefined; }
+
+  try {
+    const saved: unknown = JSON.parse(editStorage?.getItem(editStorageKey) || "{}");
+    if (saved && typeof saved === "object" && !Array.isArray(saved)) {
+      for (const [id, value] of Object.entries(saved)) {
+        const draft = normalize(value);
+        if (id && draft.editing?.target.sessionId === id) edits.set(id, { text: draft.text, editing: draft.editing });
+      }
+    }
+  } catch { /* Keep serving in-memory edits. */ }
+  if (dirtyFields.size) persistEdits();
 
   // Session-owned legacy records can be imported immediately. The old global
   // text is deliberately attached only when the initial active session is known.
@@ -146,15 +177,23 @@ export function createSessionDraftStore(storage: Pick<Storage, "getItem" | "setI
         const external = latest?.version === 1 && latest.sessions && typeof latest.sessions === "object"
           ? latest.sessions[sessionId]
           : undefined;
-        if (external) sessions.set(sessionId, normalize(external));
+        if (external) {
+          const shared = normalize(external);
+          // A live composer must never acquire another tab's edit semantics.
+          sessions.set(sessionId, { ...shared, text: shared.editing?.previousText ?? shared.text, editing: undefined });
+        }
       } catch { /* Keep serving the in-memory store. */ }
     }
-    return normalize(sessions.get(sessionId));
+    return normalize({ ...sessions.get(sessionId), ...edits.get(sessionId) });
   }
 
   function update(sessionId: string, patch: Partial<SessionDraft>, immediate = false) {
     if (!sessionId) return;
-    sessions.set(sessionId, normalize({ ...get(sessionId), ...patch }));
+    const current = normalize({ ...get(sessionId), ...patch });
+    if (current.editing) edits.set(sessionId, { text: current.text, editing: current.editing });
+    else edits.delete(sessionId);
+    sessions.set(sessionId, current);
+    if ("text" in patch || "editing" in patch) persistEdits();
     const fields = dirtyFields.get(sessionId) || new Set<keyof SessionDraft>();
     for (const field of Object.keys(patch) as Array<keyof SessionDraft>) fields.add(field);
     dirtyFields.set(sessionId, fields);
@@ -170,11 +209,9 @@ export function createSessionDraftStore(storage: Pick<Storage, "getItem" | "setI
       else if (field === 'editing') delete draft.editing;
       else draft[field] = [];
     }
-    sessions.set(sessionId, draft);
-    const dirty = dirtyFields.get(sessionId) || new Set<keyof SessionDraft>();
-    for (const field of fields) dirty.add(field);
-    dirtyFields.set(sessionId, dirty);
-    flush();
+    const patch: Partial<SessionDraft> = {};
+    for (const field of fields) Object.assign(patch, { [field]: draft[field] });
+    update(sessionId, patch, true);
   }
 
   function schedule() {
@@ -198,10 +235,10 @@ export function createSessionDraftStore(storage: Pick<Storage, "getItem" | "setI
         const current = sessions.get(id)!;
         const merged = normalize(external[id]);
         for (const field of fields) {
-          if (field === "text") merged.text = current.text;
+          if (field === "text") { if (!current.editing) merged.text = current.text; }
           else if (field === "attachments") merged.attachments = current.attachments;
           else if (field === 'pendingSubmission') { if (current.pendingSubmission) merged.pendingSubmission = current.pendingSubmission; else delete merged.pendingSubmission; }
-          else if (field === "editing") { if (current.editing) merged.editing = current.editing; else delete merged.editing; }
+          else if (field === "editing") delete merged.editing;
           else merged.quoteReplies = current.quoteReplies;
         }
         // Drop fully-empty drafts so sent/discarded sessions do not accumulate forever.
