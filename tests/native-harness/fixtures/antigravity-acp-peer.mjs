@@ -90,7 +90,7 @@ function receive(frame) {
     if (initialized) return error(id, -32600, 'Already initialized');
     initialized = true;
     journal('initialize', { clientCapabilities: params.clientCapabilities, clientInfo: params.clientInfo });
-    result(id, { protocolVersion: config.protocolVersion, agentInfo: { name: 'synthetic-acp-peer', version: 'test-only' }, agentCapabilities: { loadSession: replay && option('load-support') !== 'false', promptCapabilities: { image: false, audio: false, embeddedContext: false }, sessionCapabilities: {} }, authMethods: [] });
+    result(id, { protocolVersion: config.protocolVersion, agentInfo: { name: 'synthetic-acp-peer', version: 'test-only' }, agentCapabilities: { loadSession: replay && option('load-support') !== 'false', promptCapabilities: { image: false, audio: false, embeddedContext: false }, sessionCapabilities: replay && option('load-support') !== 'false' ? { load: {} } : {} }, authMethods: [] });
   } else if (!initialized) error(id, -32600, 'Initialize first');
   else if (method === 'session/new') {
     sessionId = config.duplicateSessionId ?? `synthetic-acp-${process.pid}`;
@@ -101,6 +101,7 @@ function receive(frame) {
     journal('session_load', { sessionId: params.sessionId });
     sessionId = params.sessionId;
     try { history = JSON.parse(readFileSync(replayPath(sessionId), 'utf8')); } catch { history = []; }
+    update({ sessionUpdate: 'session_info_update', title: 'Persisted synthetic conversation' });
     let loaded = structuredClone(history);
     switch (option('replay-fault')) {
       case 'empty': loaded = []; break;
@@ -111,6 +112,7 @@ function receive(frame) {
       case 'unsupported': loaded.push({ sessionUpdate: 'user_message_chunk', content: { type: 'image', data: 'AAAA', mimeType: 'image/png' } }); break;
       case 'tool': loaded.push({ sessionUpdate: 'tool_call', toolCallId: 'unverified', title: 'Tool', status: 'completed' }); break;
       case 'reordered': loaded.reverse(); break;
+      case 'oversized': if (loaded[0]) loaded[0].content.text = 'x'.repeat(65537); break;
     }
     for (const value of loaded) {
       const id = option('replay-fault') === 'foreign' ? 'foreign-synthetic-session' : sessionId;
@@ -118,6 +120,9 @@ function receive(frame) {
         for (const text of [value.content.text.slice(0, 1), value.content.text.slice(1)]) update({ ...value, content: { ...value.content, text } }, id);
       } else update(value, id);
     }
+    if (option('replay-fault') === 'request') send({ jsonrpc: '2.0', id: 'unverified-replay-request', method: 'fs/read_text_file', params: { sessionId, path: '/synthetic-not-a-file' } });
+    if (option('replay-fault') === 'hold') return;
+    if (option('replay-fault') === 'rpc-error') return error(id, -32603, 'Synthetic load error');
     result(id, { sessionId: option('replay-fault') === 'identity' ? 'foreign-synthetic-session' : sessionId, modes: modes(), ...(option('model-options') ? { configOptions: modelOptions() } : {}) });
   } else if (method === 'session/set_config_option') {
     if (params.sessionId === sessionId && params.configId === 'thought_level' && option('model-options') === 'ack') {

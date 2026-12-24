@@ -12,7 +12,7 @@ async function setup(extra:string[]=[]){
  const root=await realpath(await mkdtemp(join(tmpdir(),'ag-replay-')));await mkdir(join(root,'workspace'));
  const handles:SessionHandle[]=[];
  cleanup.push(async()=>{for(const h of handles)await h.dispose();await rm(root,{recursive:true,force:true});});
- const adapter=(args:string[]=[])=>createAntigravityAdapter({command:process.execPath,args:[antigravityPeerPath,`--control-dir=${root}`,'--replay','--emit-thought=true',...extra,...args],geminiDir:join(root,'profile'),requestTimeoutMs:1500,promptTimeoutMs:3000});
+ const adapter=(args:string[]=[])=>createAntigravityAdapter({command:process.execPath,args:[antigravityPeerPath,`--control-dir=${root}`,'--replay',...extra,...args,'--emit-thought=true'],geminiDir:join(root,'profile'),startupTimeoutMs:1500,requestTimeoutMs:1500,promptTimeoutMs:3000});
  const initial=adapter();const handle=await initial.create({cwd:join(root,'workspace'),sessionId:'web-original'});handles.push(handle);
  const open=async(a:SessionAdapter,ref:NativeSessionRefDto)=>{const h=await a.open({cwd:join(root,'workspace'),sessionId:'web-original',nativeSession:ref});handles.push(h);return h;};
  return {root,adapter,initial,handle,open};
@@ -34,7 +34,7 @@ it('restores two successful turns after disconnected restart and continues same 
 it('accepts changed chunk boundaries without changing ordered thought/text content',async()=>{
  const s=await setup();await turn(s.handle);const ref=s.handle.state().nativeSession;await s.handle.dispose();const h=await s.open(s.adapter(['--replay-fault=rechunk']),ref);expect(h.state().nativeSession.replayWitness).toBe(ref.replayWitness);
 });
-it.each(['empty','partial','extra','changed','thought','unsupported','tool','reordered','foreign','identity'])('fails closed on %s replay without new/prompt/close writes',async fault=>{
+it.each(['empty','partial','extra','changed','thought','unsupported','tool','reordered','foreign','identity','oversized','hold','rpc-error','request'])('fails closed on %s replay without new/prompt/close writes',async fault=>{
  const s=await setup();await turn(s.handle);const ref=s.handle.state().nativeSession;await s.handle.dispose();
  await expect(s.open(s.adapter([`--replay-fault=${fault}`]),ref)).rejects.toThrow();
  const all=await readdir(join(s.root,'peers'));const journals=await Promise.all(all.map(pid=>readAntigravityPeerJournal(join(s.root,'peers',pid))));const loaded=journals.find(j=>j.some(e=>e.event==='session_load'));expect(loaded).toBeDefined();
@@ -51,6 +51,44 @@ it('refuses simultaneous ownership before issuing load',async()=>{const s=await 
 it('clears witness immediately and never remints after cancellation even when native returns end_turn',async()=>{
  const s=await setup(['--mode=controlHold','--cancel-behavior=end_turn']);const peer=await waitAntigravityPeerReady(s.root);
  await s.handle.prompt({message:'One',executionId:'one',mode:'prompt',attachments:[]});await commandAntigravityPeer(peer.directory,{action:'emitUpdate',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'One answer'}}});await commandAntigravityPeer(peer.directory,{action:'respondPrompt'});
- await new Promise(r=>setTimeout(r,20));expect(s.handle.state().nativeSession.replayWitness).toBeDefined();
- await s.handle.prompt({message:'Two',executionId:'two',mode:'prompt',attachments:[]});expect(s.handle.state().nativeSession.replayWitness).toBeUndefined();await s.handle.interrupt('two');await new Promise(r=>setTimeout(r,20));expect(s.handle.state().nativeSession.replayWitness).toBeUndefined();
+ await expect.poll(()=>s.handle.state().phase).toBe('idle');expect(s.handle.state().nativeSession.replayWitness).toBeDefined();
+ await s.handle.prompt({message:'Two',executionId:'two',mode:'prompt',attachments:[]});expect(s.handle.state().nativeSession.replayWitness).toBeUndefined();await s.handle.interrupt('two');await expect.poll(()=>s.handle.state().phase).toBe('idle');expect(s.handle.state().nativeSession.replayWitness).toBeUndefined();
+});
+
+it('restores saved completed baseline after an abrupt disconnected peer restart',async()=>{
+ const s=await setup();await turn(s.handle);const ref=s.handle.state().nativeSession;const peer=await waitAntigravityPeerReady(s.root);
+ await commandAntigravityPeer(peer.directory,{action:'exit',code:0,abrupt:true});
+ await expect.poll(()=>s.handle.state().phase).toBe('unavailable');expect(s.handle.state().nativeSession.replayWitness).toBeUndefined();await s.handle.dispose();
+ const restored=await s.open(s.adapter(),ref);expect(restored.state().nativeSession.sessionId).toBe(ref.sessionId);await turn(restored,'Continuation after disconnected process','new-turn');
+});
+it.each(['cancelled','refusal','max_tokens','max_turn_requests'])('never remints after incomplete terminal %s and later successful turns',async stopReason=>{
+ const s=await setup(['--mode=controlHold']);const peer=await waitAntigravityPeerReady(s.root);
+ for(const [i,reason] of [stopReason,'end_turn'].entries()){
+  await s.handle.prompt({message:'Question '+i,executionId:'turn-'+i,mode:'prompt',attachments:[]});
+  await commandAntigravityPeer(peer.directory,{action:'emitUpdate',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Synthetic answer'}}});
+  await commandAntigravityPeer(peer.directory,{action:'respondPrompt',stopReason:reason});
+  await expect.poll(()=>s.handle.state().phase).toBe('idle');expect(s.handle.state().nativeSession.replayWitness).toBeUndefined();
+ }
+});
+it.each([
+ {sessionUpdate:'tool_call',toolCallId:'tool',title:'Synthetic read',status:'completed',rawInput:{path:'synthetic'},rawOutput:{data:'result'}},
+ {sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Visible text',annotations:{unverified:'not equivalent'}}},
+])('does not certify an unverified live update $sessionUpdate',async update=>{
+ const s=await setup(['--mode=controlHold']);const peer=await waitAntigravityPeerReady(s.root);
+ await s.handle.prompt({message:'Question',executionId:'turn',mode:'prompt',attachments:[]});
+ await commandAntigravityPeer(peer.directory,{action:'emitUpdate',update});await commandAntigravityPeer(peer.directory,{action:'respondPrompt'});
+ await expect.poll(()=>s.handle.state().phase).toBe('idle');expect(s.handle.state().nativeSession.replayWitness).toBeUndefined();
+});
+it('does not certify an empty successful assistant and preserves deferred descriptor',async()=>{
+ const s=await setup(['--text=','--emit-thought=false']);await turn(s.handle);expect(s.handle.state().nativeSession.replayWitness).toBeUndefined();expect(s.initial.harness.capabilities.lifecycle?.coldOpen.status).toBe('deferred');
+});
+it('binds witness to exact native identity and releases ownership after rejected replay',async()=>{
+ const s=await setup();await turn(s.handle);const ref=s.handle.state().nativeSession;await s.handle.dispose();const adapter=s.adapter();
+ await expect(s.open(adapter,{...ref,replayWitness:'v1:'+'0'.repeat(64)})).rejects.toThrow(/witness mismatch/);
+ const h=await s.open(adapter,ref);expect(h.state().nativeSession.replayWitness).toBe(ref.replayWitness);
+});
+it('rejects malformed and foreign binding metadata before launching',async()=>{
+ const s=await setup();await turn(s.handle);const ref=s.handle.state().nativeSession;await s.handle.dispose();const peers=await readdir(join(s.root,'peers'));
+ for(const patch of [{harnessId:'foreign'},{persistence:'ephemeral' as const},{status:'live-only' as const},{sessionId:undefined},{replayWitness:'v2:'+'a'.repeat(64)},{replayWitness:'a'.repeat(129)}])await expect(s.open(s.adapter(),{...ref,...patch})).rejects.toThrow();
+ expect(await readdir(join(s.root,'peers'))).toEqual(peers);
 });
