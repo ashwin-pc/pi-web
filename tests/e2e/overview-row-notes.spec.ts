@@ -67,6 +67,20 @@ test("a row with a note shows a note icon beside its title that reveals the note
   await page.mouse.move(pressed.x + 4, pressed.y + pressed.height / 2); await page.mouse.down();
   await page.mouse.move(whole.x + whole.width - 60, whole.y + whole.height - 3); await page.mouse.up();
   await expect(popover).toBeHidden(); await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
+  // A slow press is still the dismissing press.
+  await icon("window-fourth").click();
+  await expect(popover).toBeVisible();
+  await page.mouse.move(pressed.x + 4, pressed.y + pressed.height / 2); await page.mouse.down();
+  await page.waitForTimeout(900); await page.mouse.up();
+  await expect(popover).toBeHidden(); await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
+  // Where a long press is the gesture for a row's actions menu, that menu opens instead; it is not a session.
+  if (await page.locator(".sessionInspectorBackdrop").count()) { await page.keyboard.press("Escape"); await expect(page.locator(".sessionInspectorBackdrop")).toHaveCount(0); }
+  // A note edited elsewhere while it is showing is updated in place.
+  await icon("window-fourth").click();
+  await expect(popover).toContainText("Short.");
+  await seedSessionUiState(page, { sessionNotes: [{ sessionId: "mock-current", note, updatedAt: since }, { sessionId: "mock-older", note: "Batch 3 is missing.", updatedAt: since }, { sessionId: "window-fourth", note: "Longer now.", updatedAt: since }] });
+  await expect(popover).toContainText("Longer now."); await expect(popover).toBeVisible();
+  await page.keyboard.press("Escape");
   // Only the click of the dismissing press is swallowed. A press that never becomes a click, such as the
   // start of a scroll, must not make the next deliberate click on something else do nothing.
   await icon("window-fourth").click();

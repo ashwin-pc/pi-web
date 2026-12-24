@@ -19,10 +19,11 @@ export interface NotePopoverOptions {
 export function createNotePopover(options: NotePopoverOptions) {
   let drawer: HTMLElement | undefined;
   let popover: HTMLElement | undefined;
-  let open: { card: HTMLElement; pinned: boolean; title: string } | undefined;
+  let open: { card: HTMLElement; pinned: boolean; title: string; note: string } | undefined;
   let showTimer: ReturnType<typeof setTimeout> | undefined;
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
-  let dismissal: { control: EventTarget | null; at: number } | undefined;
+  // The control whose press dismissed a kept-open note. Every new press replaces or clears it.
+  let dismissed: EventTarget | null | undefined;
   // A press on a row's title and its release on the row's padding are one click on the row's button.
   const controlOf = (target: EventTarget | null) => target instanceof Element ? target.closest("button,a,input,summary,[role=tab]") ?? target : target;
   const iconOf = (card: HTMLElement | undefined) => card?.querySelector<HTMLElement>(".sessionLaneDrawerNoteIcon") ?? undefined;
@@ -50,7 +51,7 @@ export function createNotePopover(options: NotePopoverOptions) {
     const note = options.note(card.dataset.sessionId!); const icon = iconOf(card); const opener = openerOf(card);
     if (!note || !icon || !opener || !drawer || !popover) return;
     close();
-    open = { card, pinned, title: opener.title }; opener.title = ""; icon.classList.add("open");
+    open = { card, pinned, title: opener.title, note }; opener.title = ""; icon.classList.add("open");
     const label = document.createElement("small"); label.textContent = "Note";
     popover.replaceChildren(label, note); popover.hidden = false; popover.style.left = popover.style.top = "0px";
     const bounds = drawer.getBoundingClientRect(), anchor = icon.getBoundingClientRect(), width = popover.offsetWidth, height = popover.offsetHeight;
@@ -73,18 +74,19 @@ export function createNotePopover(options: NotePopoverOptions) {
       // The note is anchored to a row, so it goes when the list or a board column scrolls under it.
       drawer.addEventListener("scroll", event => { if (!(event.target instanceof Node && popover?.contains(event.target))) close(); }, { capture: true, passive: true });
       backdrop.addEventListener("pointerdown", event => {
-        dismissal = undefined;
+        dismissed = undefined;
         // A kept-open note closes on the next press anywhere else. A press on a note icon is left to its click.
         if (!open?.pinned || event.target instanceof Element && event.target.closest(".sessionOverviewNote") || overIcon(open.card, event.clientX, event.clientY, 6)) return;
         close();
         const pressed = event.target instanceof Element ? event.target.closest<HTMLElement>(".sessionLaneDrawerCard") ?? undefined : undefined;
-        if (!overIcon(pressed, event.clientX, event.clientY, 6)) dismissal = { control: controlOf(event.target), at: performance.now() };
+        if (!overIcon(pressed, event.clientX, event.clientY, 6)) dismissed = controlOf(event.target);
       }, true);
       backdrop.addEventListener("click", event => {
-        // The press that dismissed a note does nothing else, so it cannot open a session by accident.
-        // Only the click of that same press is swallowed: one on another control, or a later one, goes through.
-        const swallow = dismissal && controlOf(event.target) === dismissal.control && performance.now() - dismissal.at < 700;
-        dismissal = undefined;
+        // The click of the press that dismissed a note does nothing else, however long the press was held,
+        // so it cannot open a session by accident. A click on another control, or one from the keyboard
+        // (which has no press and reports detail 0), goes through.
+        const swallow = dismissed !== undefined && event.detail !== 0 && controlOf(event.target) === dismissed;
+        dismissed = undefined;
         if (swallow) { event.preventDefault(); event.stopImmediatePropagation(); }
       }, true);
     },
@@ -93,7 +95,8 @@ export function createNotePopover(options: NotePopoverOptions) {
       const icon = document.createElement("span"); icon.className = "sessionLaneDrawerNoteIcon"; icon.setAttribute("aria-hidden", "true");
       card.querySelector(".sessionLaneDrawerItemTitle")!.after(icon);
       card.addEventListener("click", event => {
-        if (!overIcon(card, event.clientX, event.clientY, 6)) return;
+        // A keyboard activation (detail 0) always opens the session, whatever position the browser reports for it.
+        if (event.detail === 0 || !overIcon(card, event.clientX, event.clientY, 6)) return;
         event.preventDefault(); event.stopPropagation();
         if (open?.card === card && open.pinned) close(); else show(card, true);
       }, true);
@@ -119,7 +122,10 @@ export function createNotePopover(options: NotePopoverOptions) {
       if (icon && Boolean(note) !== Boolean(icon.firstChild)) icon.replaceChildren(...(note ? [iconElement("sticky-note")] : []));
       if (open?.card !== card) return;
       const opener = openerOf(card);
-      if (card.hidden || !note || !opener) close(); else { open.title = opener.title; opener.title = ""; }
+      if (card.hidden || !note || !opener) close();
+      // The note was edited elsewhere while it was showing.
+      else if (note !== open.note) show(card, open.pinned);
+      else { open.title = opener.title; opener.title = ""; }
     },
     /** Close the note if its row is no longer on screen. */
     sync() { if (open && (!open.card.isConnected || open.card.closest<HTMLElement>(".sessionLaneDrawerSection")?.hidden !== false)) close(); },
