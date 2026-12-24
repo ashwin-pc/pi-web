@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { seedSessionUiState } from "./helpers/sessionUiState.js";
 
 async function clickMessageAction(page: Page, message: Locator, buttonName: string, menuLabel: string) {
   const width = page.viewportSize()?.width || 0;
@@ -89,6 +90,37 @@ test.describe("message actions", () => {
 
     await expect(page.locator(".message.user", { hasText: "Can you add image attachments?" })).toHaveCount(1);
     await expect(page.locator(".message.assistant", { hasText: "Mock response" })).toBeVisible();
+  });
+
+  test("Pi edit follows only its conversation on session switches; keyboard actions respect edit mode", async ({ page }) => {
+    await seedSessionUiState(page, { pinnedSessions: [{ id: "mock-current" }, { id: "mock-older" }] });
+    await page.goto("/?sessionId=mock-current");
+    const prompt = page.locator("#prompt");
+    const cancel = page.getByRole("button", { name: "Cancel edit" });
+    const tab = (id: string) => page.locator(`.sessionBarTab[data-session-id="${id}"] .sessionBarTabOpen`);
+    const user = page.locator(".message.user", { hasText: "Can you add image attachments?" }).first();
+    await expect(user).toBeVisible();
+    await prompt.fill("Original unsent draft");
+    await clickMessageAction(page, user, "Edit message from here", "Edit");
+    await prompt.fill("Local correction");
+    // CSS hiding alone does not disable the shortcuts or palette.
+    for (const selector of ['#attachButton', '#queueToggle']) {
+      await expect(page.locator(selector)).toBeHidden();
+      expect.soft(await page.locator(selector).evaluate((button: HTMLButtonElement) => button.hidden || button.disabled)).toBe(true);
+    }
+    await tab("mock-older").click();
+    await expect(page.locator("#messages")).toContainText("Resumed older session.");
+    await expect(cancel).toBeHidden();
+    await expect(prompt).toHaveValue("");
+    await prompt.fill("Another draft");
+    await tab("mock-current").click();
+    await expect(prompt).toHaveValue("Local correction");
+    await expect(page.locator(".message.assistant", { hasText: "Image attachment support" })).toBeVisible();
+    await cancel.click();
+    await expect(prompt).toHaveValue("Original unsent draft");
+    await expect(page.locator("#attachButton")).toBeVisible();
+    await tab("mock-older").click();
+    await expect(prompt).toHaveValue("Another draft");
   });
 
   test("a changed Pi branch rejects a staged edit without navigating or losing the draft", async ({ page }) => {
