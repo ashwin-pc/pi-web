@@ -22,6 +22,9 @@
          the real stylesheet applies. */
       html { background: #1a1a1a; color-scheme: dark; }
       body > * { visibility: hidden; }
+      /* A dev-server compile error means the app stylesheet never arrives.
+         Vite reports it in this element, which must stay readable. */
+      body > vite-error-overlay { visibility: visible; }
       #bootSplash {
         visibility: visible;
         position: fixed;
@@ -82,28 +85,33 @@
       }
     </style>
     <script>
-      // One-shot heal: a failed stylesheet means this HTML references stale
-      // hashed assets (typically a load racing a rebuild). Reload once to pick
-      // up the fresh build instead of sitting on a hidden, unstyled shell.
+      // One-shot heal: a stylesheet that fails while the page boots means this
+      // HTML references stale hashed assets (typically a load racing a
+      // rebuild). Reload once to pick up the fresh build instead of sitting on
+      // a hidden, unstyled shell.
       (() => {
         const retryKey = "pi-web-css-retry";
         let cssFailed = false;
-        addEventListener(
-          "error",
-          (event) => {
-            const target = event.target;
-            if (!(target instanceof HTMLLinkElement) || target.rel !== "stylesheet") return;
-            cssFailed = true;
-            let alreadyRetried = false;
-            try {
-              alreadyRetried = sessionStorage.getItem(retryKey) === "1";
-              if (!alreadyRetried) sessionStorage.setItem(retryKey, "1");
-            } catch {}
-            if (!alreadyRetried) setTimeout(() => location.reload(), 600);
-          },
-          true,
-        );
+        const onError = (event) => {
+          const target = event.target;
+          if (!(target instanceof HTMLLinkElement) || target.rel !== "stylesheet") return;
+          cssFailed = true;
+          // Reload only when the marker was written. Without it (storage
+          // blocked or full) a persistent failure would reload forever.
+          let canRetry = false;
+          try {
+            if (sessionStorage.getItem(retryKey) !== "1") {
+              sessionStorage.setItem(retryKey, "1");
+              canRetry = true;
+            }
+          } catch {}
+          if (canRetry) setTimeout(() => location.reload(), 600);
+        };
+        addEventListener("error", onError, true);
         addEventListener("load", () => {
+          // Boot is over: a stylesheet that fails later in a working session
+          // must not reload it.
+          removeEventListener("error", onError, true);
           if (cssFailed) return;
           try { sessionStorage.removeItem(retryKey); } catch {}
         });

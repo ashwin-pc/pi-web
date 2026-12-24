@@ -19,7 +19,10 @@
 /* Pairs with the inline anti-FOUC boot splash in index.html: while the app
    stylesheet is unavailable the shell stays hidden behind rising embers; once
    it applies, dismiss the splash and reveal the app. Keep the reveal selector
-   identical to the inline one. */
+   identical to the inline one. The splash's root background is dropped so
+   that body's background reaches the canvas again (overscroll, and the space
+   below a keyboard-shortened body). */
+html { background: none; }
 body > * { visibility: visible; }
 #bootSplash { display: none; }
 

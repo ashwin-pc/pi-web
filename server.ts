@@ -253,14 +253,12 @@ async function serveArtifact(req: IncomingMessage, res: ServerResponse, sessionS
 function staticCacheControl(relative: string): string {
   // Hashed build assets are immutable; cache them hard so reloads are fast.
   if (relative.startsWith("assets/")) return "public, max-age=31536000, immutable";
-  // HTML and service-worker entry points must always revalidate, otherwise a
-  // cached index.html can reference hashed assets that no longer exist after a
-  // rebuild (which paints the app unstyled).
-  if (relative.endsWith(".html") || relative === "sw.js" || relative === "registerSW.js" || relative === "manifest.webmanifest") {
-    return "no-cache";
-  }
-  // Unhashed static media (icons, videos) may be briefly stale.
-  return "public, max-age=3600";
+  // Everything else keeps its URL across builds, so it must be checked with
+  // the server on each use. A cached index.html can otherwise reference hashed
+  // assets that no longer exist after a rebuild (which paints the app
+  // unstyled), and the service worker's revisioned avatar cache could store
+  // artwork from the previous build.
+  return "no-cache";
 }
 
 function serveStatic(req: IncomingMessage, res: ServerResponse) {

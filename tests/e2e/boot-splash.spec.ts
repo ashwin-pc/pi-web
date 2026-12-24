@@ -12,36 +12,92 @@ async function shellState(page: Page) {
   }));
 }
 
-test("hides the unstyled shell behind the boot splash and retries once when the app stylesheet fails", async ({ page }) => {
-  let documentLoads = 0;
+function countDocumentLoads(page: Page) {
+  const counter = { loads: 0 };
   page.on("request", (request) => {
-    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documentLoads += 1;
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) counter.loads += 1;
   });
-  await page.route("**/assets/*.css", (route) => route.abort());
+  return counter;
+}
+
+const blockAppStylesheets = (page: Page) => page.route("**/assets/*.css", (route) => route.abort());
+
+test("hides the unstyled shell behind the boot splash and retries once when the app stylesheet fails", async ({ page }) => {
+  const counter = countDocumentLoads(page);
+  await blockAppStylesheets(page);
 
   await page.goto("/", { waitUntil: "commit" });
 
   // One automatic reload, then no more: a persistent failure must not loop.
-  await expect.poll(() => documentLoads).toBe(2);
+  await expect.poll(() => counter.loads).toBe(2);
   await page.waitForLoadState("domcontentloaded");
   await page.waitForTimeout(1500);
-  expect(documentLoads).toBe(2);
+  expect(counter.loads).toBe(2);
 
   await expect.poll(() => shellState(page)).toEqual({ background: "rgb(26, 26, 26)", app: "hidden", splash: "block" });
   await expect(page.locator("#prompt")).toBeHidden();
 });
 
+test("does not reload when the retry marker cannot be stored", async ({ page }) => {
+  const counter = countDocumentLoads(page);
+  await page.addInitScript(() => {
+    Storage.prototype.setItem = () => { throw new DOMException("blocked", "QuotaExceededError"); };
+  });
+  await blockAppStylesheets(page);
+
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await page.waitForTimeout(1500);
+
+  expect(counter.loads).toBe(1);
+  expect((await shellState(page)).app).toBe("hidden");
+});
+
+test("keeps the dev server's error overlay readable while the shell is hidden", async ({ page }) => {
+  await blockAppStylesheets(page);
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+
+  // Vite appends this element to <body> when a module fails to compile.
+  const overlay = await page.evaluate(() => {
+    const element = document.body.appendChild(document.createElement("vite-error-overlay"));
+    return getComputedStyle(element).visibility;
+  });
+
+  expect(overlay).toBe("visible");
+  expect((await shellState(page)).app).toBe("hidden");
+});
+
 test("reveals the app and removes the splash once the app stylesheet applies", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("#prompt")).toBeVisible();
-  const state = await shellState(page);
-  expect(state.app).toBe("visible");
-  expect(state.splash).toBe("none");
+  // The splash's root background is gone, so body's background fills the canvas.
+  expect(await shellState(page)).toEqual({ background: "rgba(0, 0, 0, 0)", app: "visible", splash: "none" });
 });
 
-test("revalidates HTML and caches hashed assets as immutable", async ({ page }) => {
-  const html = await page.request.get("/");
-  expect(html.headers()["cache-control"]).toBe("no-cache");
+test("a stylesheet that fails after boot does not reload the session", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("#prompt")).toBeVisible();
+  const counter = countDocumentLoads(page);
+
+  const failed = await page.evaluate(() => new Promise<boolean>((resolve) => {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "/assets/missing-late-chunk.css";
+    link.addEventListener("error", () => resolve(true));
+    link.addEventListener("load", () => resolve(false));
+    document.head.append(link);
+  }));
+  expect(failed).toBe(true);
+  await page.waitForTimeout(1500);
+
+  expect(counter.loads).toBe(0);
+});
+
+test("caches hashed assets as immutable and revalidates everything else", async ({ page }) => {
+  for (const path of ["/", "/sw.js", "/new-chat-animation.css", "/avatars/current-pi/still.png"]) {
+    const response = await page.request.get(path);
+    expect(response.ok(), path).toBe(true);
+    expect(response.headers()["cache-control"], path).toBe("no-cache");
+  }
 
   await page.goto("/");
   const stylesheet = await page.locator('link[rel="stylesheet"][href^="/assets/"]').first().getAttribute("href");
