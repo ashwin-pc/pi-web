@@ -104,7 +104,7 @@ class CodexHandle implements SessionHandle {
     select: async (selection) => {
       if (this.profile?.version === '0.166.0') {
         if (selection.kind !== 'native') throw new Error('Codex requires a native model selection value');
-        if (this.snapshot.phase !== 'idle' || this.submitting || this.activeTurnId) throw new Error('Model selection requires an idle Codex session');
+        if (this.rewinding || this.snapshot.phase !== 'idle' || this.submitting || this.activeTurnId) throw new Error('Model selection requires an idle Codex session');
         const catalog = await this.modelOperations.list();
         const model = catalog.models.find(row => row.id === selection.model);
         if (!model) throw new Error('Model is not in the native Codex catalog');
@@ -168,6 +168,9 @@ class CodexHandle implements SessionHandle {
   private readonly cancelledItems = new Set<string>();
   private readonly observations: JsonValue[] = [];
   private historyOmitted = false;
+  private paginatedHistory = false;
+  private rewinding = false;
+  private nativeRevertPending = false;
   private activeTurnId?: string;
   private threadStatus = "idle";
   private activeFlags: string[] = [];
@@ -210,11 +213,12 @@ class CodexHandle implements SessionHandle {
       const opening = "nativeSession" in input;
       const response = await rpc.request(opening ? "thread/resume" : "thread/start", opening
         ? { threadId: input.nativeSession.sessionId }
-        : { cwd: this.cwd, ...(input.persistence ? { ephemeral: input.persistence === "ephemeral" } : {}) });
+        : { cwd: this.cwd, ...(profile.version === '0.166.0' ? { historyMode: 'paginated' } : {}), ...(input.persistence ? { ephemeral: input.persistence === "ephemeral" } : {}) });
       this.assertBootstrapLive(rpc);
       const thread = nativeThread(response);
       if (this.profile.version === '0.166.0') validatePublicThreadEnvelope(thread, object(response)!);
       if (opening && thread.id !== input.nativeSession.sessionId) throw new CodexRpcError("Codex resumed a different native thread", "protocol");
+      this.paginatedHistory = this.profile.version === '0.166.0' && thread.historyMode === 'paginated' && thread.ephemeral === false;
       const paginated = opening && this.profile.version === "0.166.0" && thread.historyMode === "paginated";
       const hydratedThread = paginated ? await this.loadPaginatedHistory(rpc, thread, object(response)!, requiredString(input.nativeSession.sessionId, "thread ID")) : thread;
       this.assertBootstrapLive(rpc);
@@ -243,15 +247,79 @@ class CodexHandle implements SessionHandle {
   }
 
   state(): SessionSnapshotDto {
+    this.snapshot.capabilities.operationSupport = { ...this.snapshot.capabilities.operationSupport, edit: { status: this.paginatedHistory && !this.rewinding && !this.historyOmitted && !this.disposing && this.snapshot.phase === 'idle' && !this.activeTurnId && !this.submitting && !this.controls.size && this.modelMutation === 'idle' ? 'supported' : 'unsupported', reason: 'Native rewind requires idle, complete paginated Codex 0.166.0 history' } };
     return jsonRoundTrip({ ...this.snapshot, modelMutation: this.modelMutation === "idle" ? null : { status: this.modelMutation, reason: this.modelMutation === "pending" ? "Native model update is pending; conflicting mutations are blocked" : "Native model update is uncertain; explicitly reopen to reconcile before mutating" }, pendingInteractions: [...this.controls.values()].map((control) => control.request) });
   }
-  async messages(): Promise<MessageDto[]> { return jsonRoundTrip([...this.transcript.values()]); }
+  async messages(): Promise<MessageDto[]> { return jsonRoundTrip([...this.transcript.values()].map(row => this.editTarget(row))); }
+
+  private editTarget(row: TranscriptMessageDto): TranscriptMessageDto {
+    const { operationTargets: _targets, ...clean } = row;
+    if (!this.paginatedHistory || this.historyOmitted || row.role !== 'user' || !row.nativeExecutionId) return clean;
+    const entries = [...this.items.values()].filter(item => item.native.type === 'userMessage' && itemMessageId(row.nativeExecutionId!, String(item.native.id)) === row.id);
+    const item = entries[0]?.native;
+    const first = [...this.items.entries()].find(([key, value]) => key === itemMessageId(row.nativeExecutionId!, String(value.native.id)) && value.native.type === 'userMessage');
+    if (!item || first?.[0] !== row.id || !Array.isArray(item.content) || item.content.length !== 1) return clean;
+    const content = object(item.content[0]);
+    if (content?.type !== 'text' || typeof content.text !== 'string' || !content.text.trim() || content.text !== row.text || content.text_elements !== undefined && (!Array.isArray(content.text_elements) || content.text_elements.length)) return clean;
+    return { ...clean, operationTargets: { edit: { sessionId: this.sessionId, reference: row.id } } };
+  }
+
+  private localHistory(): NativeObject {
+    return { turns: [...this.turns].map(([turnId, turn]) => ({ id: turnId, status: turn.status, items: [...this.items].filter(([key, item]) => key === itemMessageId(turnId, String(item.native.id))).map(([, item]) => item.native) })) };
+  }
+
+  private historyShape(thread: NativeObject): string {
+    if (!Array.isArray(thread.turns)) throw new Error('Missing authoritative Codex history');
+    return canonicalNative(thread.turns.map(value => {
+      const turn = object(value)!;
+      return { id: turn.id, status: turn.status, items: turn.items };
+    }));
+  }
+
+  async rewind(messageId: string): Promise<void> {
+    if (!this.paginatedHistory || this.profile?.version !== '0.166.0') throw new Error('Codex rewind requires validated paginated 0.166.0 history');
+    if (this.rewinding || this.modelMutation !== 'idle' || this.submitting || this.activeTurnId || this.controls.size || this.snapshot.phase !== 'idle' || this.threadStatus !== 'idle') throw new Error('Codex rewind requires an idle session');
+    const target = this.transcript.get(messageId);
+    if (!target || !this.editTarget(target).operationTargets?.edit) throw new Error('Codex message is not a verified editable user turn');
+    const rpc = this.live(); const id = this.nativeId();
+    const local = this.localHistory();
+    this.rewinding = true; this.emitState();
+    try {
+      const read = object(await rpc.request('thread/read', { threadId: id, includeTurns: false }));
+      const thread = nativeThread(read);
+      if (thread.id !== id || thread.historyMode !== 'paginated' || object(thread.status)?.type !== 'idle') throw new Error('Codex rewind authority changed; reopen to reconcile');
+      const before = await this.loadPaginatedHistory(rpc, thread, {}, id);
+      if (this.historyShape(before) !== this.historyShape(local) || this.activeTurnId || this.controls.size || this.threadStatus !== 'idle') throw new Error('Codex history changed before rewind; reopen to reconcile');
+      const turns = before.turns as NativeObject[];
+      const index = turns.findIndex(turn => turn.id === target.nativeExecutionId);
+      if (index < 0) throw new Error('Codex rewind target disappeared');
+      const expected = { turns: turns.slice(0, index) };
+      if (this.historyShape(local) !== this.historyShape(this.localHistory())) throw new Error('Codex changed during rewind verification');
+      this.nativeRevertPending = true;
+      const result = object(await rpc.request('thread/revert', { threadId: id, beforeTurnId: target.nativeExecutionId }));
+      const reverted = nativeThread(result);
+      if (reverted.id !== id || reverted.historyMode !== 'paginated' || object(reverted.status)?.type !== 'idle') throw new Error('Codex rewind identity or status mismatch');
+      const after = await this.loadPaginatedHistory(rpc, reverted, result!, id);
+      if (this.historyShape(after) !== this.historyShape(expected) || this.activeTurnId || this.controls.size || this.threadStatus !== 'idle') throw new Error('Codex rewind prefix could not be verified');
+      this.transcript.clear(); this.items.clear(); this.turns.clear(); this.lastAssistantByTurn.clear(); this.outputItems.clear(); this.cancelledItems.clear();
+      this.historyOmitted = false; this.activeFlags = []; this.activeTurnId = undefined;
+      const settings = this.snapshot.nativeSettings; const model = this.snapshot.model;
+      this.hydrate(after, {}, true);
+      this.snapshot.nativeSettings = settings; this.snapshot.model = model;
+      if (this.historyOmitted) throw new Error('Codex rewind retained undisplayed history');
+      for (const row of this.transcript.values()) this.emit({ type: 'message_replace', sessionId: this.sessionId, message: this.editTarget(row), final: true });
+    } catch (error) {
+      this.unavailable('Codex rewind could not be reconciled; explicitly reopen before any further mutation. No correction was submitted.');
+      await rpc.dispose(); throw error;
+    } finally { this.nativeRevertPending = false; this.rewinding = false; this.emitState(); }
+  }
   subscribe(listener: (event: SessionServiceEvent) => void): () => void {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
   }
 
   async prompt(input: AdapterPromptInput): Promise<PromptReceiptDto> {
+    if (this.rewinding) throw new Error('Codex rewind is pending; prompting is blocked');
     if (this.modelMutation !== "idle") throw new Error("Native model mutation is pending or uncertain; explicitly reopen before prompting");
     const rpc = this.live();
     if (input.mode !== "prompt") throw new Error(`Codex ${input.mode} input is not supported`);
@@ -377,7 +445,7 @@ class CodexHandle implements SessionHandle {
       const revision = { scope: transcriptScope, sequence: ++transcriptSequence };
       const message = this.transcript.get(id);
       if (message) message.hostRevision = revision;
-      if ("message" in event) event.message.hostRevision = revision;
+      if ("message" in event) { event.message = this.editTarget(event.message); event.message.hostRevision = revision; }
       event.hostRevision = revision;
     }
     const wire = jsonRoundTrip(event);
@@ -569,6 +637,9 @@ class CodexHandle implements SessionHandle {
     if (method === "thread/status/changed") {
       const status = object(params.status);
       if (!status || !["idle", "active", "notLoaded", "systemError"].includes(String(status.type))) throw new CodexRpcError("Unknown required Codex thread state", "protocol");
+      // Native revert unloads and reloads this same thread before its response.
+      // Keep the mutation quarantined until independent prefix verification.
+      if (status.type === 'notLoaded' && this.nativeRevertPending) return;
       this.threadStatus = String(status.type);
       this.activeFlags = Array.isArray(status.activeFlags) ? status.activeFlags.filter((flag): flag is string => typeof flag === "string") : [];
       if (this.threadStatus === "notLoaded") { this.unavailable("Codex unloaded this native thread"); void this.rpc?.dispose(); }

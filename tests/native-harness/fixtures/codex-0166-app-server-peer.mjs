@@ -78,7 +78,7 @@ function client(message) {
       if (process.env.PI_WEB_CODEX_PEER_START_FAILURE === '1') return reject(id, 'Synthetic native configuration blocked');
       thread = { id: randomUUID(), sessionId: randomUUID(), ephemeral: !!params.ephemeral, cwd: params.cwd,
         cliVersion: '0.166.0', createdAt: 1, updatedAt: 1, modelProvider: 'native-fixture', model: 'observed-model', preview: '', projectId: null,
-        source: 'appServer', status: { type: 'idle' }, historyMode: 'legacy', turns: [] };
+        source: 'appServer', status: { type: 'idle' }, historyMode: params.historyMode ?? 'legacy', turns: [] };
       save(); if (bootstrap(id)) return; reply(id, envelope()); notify('thread/started', { thread });
     };
     const delay = Number(process.env.PI_WEB_CODEX_PEER_START_DELAY_MS || 0);
@@ -91,7 +91,21 @@ function client(message) {
     thread = JSON.parse(readFileSync(file, 'utf8'));
     if (bootstrap(id)) return;
     // Public thin bootstrap, not complete-empty history. No initialTurnsPage.
-    return reply(id, { ...envelope(), thread: { ...thread, historyMode: 'paginated', turns: process.env.PI_WEB_CODEX_PEER_RESUME_PARTIAL === '1' ? thread.turns.map(value => ({ ...value, itemsView: 'summary' })) : [] }, turnsBackwardsCursor: 'older-turns', itemsBackwardsCursor: null });
+    return reply(id, { ...envelope(), thread: { ...thread, turns: thread.historyMode === 'legacy' ? thread.turns : process.env.PI_WEB_CODEX_PEER_RESUME_PARTIAL === '1' ? thread.turns.map(value => ({ ...value, itemsView: 'summary' })) : [] }, turnsBackwardsCursor: 'older-turns', itemsBackwardsCursor: null });
+  }
+  if (method === 'thread/read' && thread && params.threadId === thread.id) return reply(id, { thread: { ...thread, turns: params.includeTurns ? thread.turns : [] } });
+  if (method === 'thread/revert' && thread && params.threadId === thread.id) {
+    if (thread.historyMode !== 'paginated' || thread.status.type !== 'idle') return reject(id, 'Revert requires idle paginated thread');
+    if (process.env.PI_WEB_CODEX_PEER_REVERT_MODE === 'no-reply') return;
+    if (process.env.PI_WEB_CODEX_PEER_REVERT_MODE === 'reject') return reject(id, 'Synthetic revert rejected');
+    const index = thread.turns.findIndex(value => value.id === params.beforeTurnId);
+    if (index < 0) return reject(id, 'Unknown beforeTurnId');
+    thread.turns = thread.turns.slice(0, process.env.PI_WEB_CODEX_PEER_REVERT_MODE === 'wrong-prefix' ? index + 1 : index);
+    turn = undefined; save();
+    notify('thread/status/changed', { threadId: thread.id, status: { type: 'notLoaded' } });
+    notify('thread/status/changed', { threadId: thread.id, status: { type: 'idle' } });
+    reply(id, { thread: { ...thread, ...(process.env.PI_WEB_CODEX_PEER_REVERT_MODE === 'wrong-id' ? { id: randomUUID() } : {}), turns: [] }, turnsBackwardsCursor: null, itemsBackwardsCursor: null });
+    notify('thread/reverted', { threadId: thread.id }); return;
   }
   if (method === 'thread/turns/list' && thread && params.threadId === thread.id) {
     if (params.itemsView !== 'full' || params.sortDirection !== 'asc' || typeof params.limit !== 'number') return reject(id, 'Invalid paginated history request');
@@ -148,6 +162,7 @@ const timer = setInterval(() => {
     if (processed.has(file)) continue; processed.add(file);
     const command = JSON.parse(readFileSync(join(commands, file), 'utf8'));
     if (command.action === 'complete') terminal(command.status);
+    else if (command.action === 'appendUnknownTurn') { thread.turns.push({ id: randomUUID(), status: 'completed', itemsView: 'full', items: [{ id: randomUUID(), type: 'userMessage', content: [{ type: 'text', text: 'unknown native head' }] }] }); save(); }
     else if (command.action === 'exit') process.exit(17);
     else if (command.action === 'emit') send(command.message);
     else throw new Error('Unknown public-profile control');
