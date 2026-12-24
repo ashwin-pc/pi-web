@@ -142,15 +142,23 @@ type PersistedLaneFocus = { lane: SessionLaneId; sessions: Partial<Record<Sessio
 function readPersistedLaneFocus(): PersistedLaneFocus {
   try {
     const value = JSON.parse(localStorage.getItem(sessionLaneFocusStorageKey) || "null") as Partial<PersistedLaneFocus> | null;
-    const lane = typeof value?.lane === "string" && value.lane.length <= 128 ? value.lane : "pinned";
+    // The window in front belongs to the tab: another tab choosing a window must not change what this one resumes.
+    const own = readTabLaneFocus();
+    const lane = own ?? (typeof value?.lane === "string" && value.lane.length <= 128 ? value.lane : "pinned");
     const sessions: Partial<Record<SessionLaneId, string>> = {};
     for (const [id, session] of Object.entries(value?.sessions || {})) if (id.length <= 128 && typeof session === "string") sessions[id] = session;
     return { lane, sessions };
   } catch { return { lane: "pinned", sessions: {} }; }
 }
 
+function readTabLaneFocus(): SessionLaneId | undefined {
+  try { const lane = sessionStorage.getItem(sessionLaneFocusStorageKey); return lane && lane.length <= 128 ? lane : undefined; } catch { return undefined; }
+}
+
+/** Shared storage seeds a new tab with the last window used anywhere; the tab's own storage survives its reload. */
 function persistLaneFocus(value: PersistedLaneFocus) {
   try { localStorage.setItem(sessionLaneFocusStorageKey, JSON.stringify(value)); } catch { /* Storage is optional. */ }
+  try { sessionStorage.setItem(sessionLaneFocusStorageKey, value.lane); } catch { /* Storage is optional. */ }
 }
 
 function readPersistedSessionDrawerOpen() {

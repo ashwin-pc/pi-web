@@ -2,7 +2,9 @@ import type { SessionLaneDefinition, SessionLaneEntry, SessionLaneId, SessionMar
 import { sessionLaneIcon } from "./lanes.js";
 import { iconElement, setIcon, type IconName } from "../app/icons.js";
 import { renderSessionActivity, type SessionActivityIndicator } from "./sessionActivity.js";
-import { markOverviewHintSeen, overviewCardSizes, overviewHintSeen, readOverviewPreferences, writeOverviewPreferences, type OverviewHint, type OverviewLayout } from "./overviewPreferences.js";
+import { overviewCardSizes, readOverviewPreferences, writeOverviewPreferences, type OverviewLayout } from "./overviewPreferences.js";
+import { createOverviewHints } from "./overviewHints.js";
+import { attachWindowSwipe } from "./overviewWindowSwipe.js";
 import { animateReorderLayout, prefersReducedReorderMotion } from "../components/reorderMotion.js";
 
 import { installOverviewGesture } from "./overviewGesture.js";
@@ -140,172 +142,15 @@ export function createSessionOverview(actions: OverviewActions) {
     if (focusTab) root?.querySelector<HTMLElement>('[role=tab][aria-selected="true"]')?.focus({ preventScroll: true });
     revealFocused();
   }
-  // One quiet line above the window strip: the first-use cue for a touch gesture.
-  type Notice = { text: string; hint: OverviewHint };
-  let notice: Notice | undefined;
-  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
-  function showNotice(next: Notice | undefined, ms = 0) {
-    if (noticeTimer !== undefined) clearTimeout(noticeTimer);
-    noticeTimer = undefined; notice = next;
-    if (next && ms) noticeTimer = setTimeout(() => { if (notice === next) showNotice(undefined); }, ms);
-    renderNotice();
-  }
-  function renderNotice() {
-    const line = root?.querySelector<HTMLElement>(".sessionOverviewNotice");
-    if (!line) return;
-    line.hidden = !notice; line.replaceChildren();
-    if (!notice) return;
-    const current = notice;
-    const text = document.createElement("span"); text.className = "sessionOverviewNoticeText"; text.textContent = current.text; line.append(text);
-    const dismiss = iconButton("Dismiss", "x", () => { markOverviewHintSeen(current.hint); if (notice === current) showNotice(undefined); });
-    dismiss.className = "sessionOverviewNoticeDismiss"; line.append(dismiss);
-  }
-  // A row with a note carries a note icon beside its title. Resting a mouse on the icon shows the
-  // note and leaving hides it; a click or a tap keeps it open until the next click or tap elsewhere.
-  // The icon lives inside the row's open button, so it is matched by position, not by event target.
-  let noteFor: { id: string; pinned: boolean; title: string } | undefined;
-  let noteShowTimer: ReturnType<typeof setTimeout> | undefined;
-  let noteHideTimer: ReturnType<typeof setTimeout> | undefined;
-  let noteDismissedAt = 0;
-  const noteCard = (id: string) => [...root?.querySelectorAll<HTMLElement>(".sessionLaneDrawerCard") ?? []].find(card => card.dataset.sessionId === id);
-  function overNoteIcon(card: HTMLElement | undefined, x: number, y: number, slop: number) {
-    const icon = card?.querySelector<HTMLElement>(".sessionLaneDrawerNoteIcon");
-    if (!icon?.firstChild) return false;
-    const rect = icon.getBoundingClientRect();
-    return rect.width > 0 && x >= rect.left - slop && x <= rect.right + slop && y >= rect.top - slop && y <= rect.bottom + slop;
-  }
-  function clearNoteTimers() {
-    if (noteShowTimer !== undefined) clearTimeout(noteShowTimer);
-    if (noteHideTimer !== undefined) clearTimeout(noteHideTimer);
-    noteShowTimer = noteHideTimer = undefined;
-  }
-  function closeNote() {
-    clearNoteTimers();
-    if (!noteFor) return;
-    const card = noteCard(noteFor.id);
-    card?.querySelector(".sessionLaneDrawerNoteIcon")?.classList.remove("open");
-    // The row's own tooltip was set aside so that it could not cover the note.
-    const opener = card?.querySelector<HTMLElement>(".sessionLaneDrawerItem"); if (opener && !opener.title) opener.title = noteFor.title;
-    noteFor = undefined;
-    const popover = root?.querySelector<HTMLElement>(".sessionOverviewNote"); if (popover) popover.hidden = true;
-  }
-  function openNote(card: HTMLElement, pinned: boolean) {
-    const id = card.dataset.sessionId!; const note = snapshot.items.find(value => value.id === id)?.note;
-    const icon = card.querySelector<HTMLElement>(".sessionLaneDrawerNoteIcon"); const drawer = root?.querySelector<HTMLElement>(".sessionLaneDrawer");
-    const popover = drawer?.querySelector<HTMLElement>(".sessionOverviewNote"); const opener = card.querySelector<HTMLElement>(".sessionLaneDrawerItem");
-    if (!note || !icon || !drawer || !popover || !opener) return;
-    closeNote();
-    noteFor = { id, pinned, title: opener.title }; opener.title = ""; icon.classList.add("open");
-    const label = document.createElement("small"); label.textContent = "Note";
-    popover.replaceChildren(label, note); popover.hidden = false; popover.style.left = popover.style.top = "0px";
-    const bounds = drawer.getBoundingClientRect(), anchor = icon.getBoundingClientRect(), width = popover.offsetWidth, height = popover.offsetHeight;
-    const below = anchor.bottom - bounds.top + 5;
-    popover.style.left = `${Math.max(8, Math.min(bounds.width - width - 8, anchor.left - bounds.left + anchor.width / 2 - width / 2))}px`;
-    // Below the icon, or above it when the window strip would be covered.
-    popover.style.top = `${below + height > bounds.height - 34 ? Math.max(8, anchor.top - bounds.top - height - 5) : below}px`;
-  }
-  function hideNoteSoon() { if (noteFor && !noteFor.pinned && noteHideTimer === undefined) noteHideTimer = setTimeout(closeNote, 160); }
-  function attachNote(card: HTMLElement) {
-    const id = card.dataset.sessionId!;
-    card.addEventListener("click", event => {
-      // A keyboard activation has no position, so it always opens the session.
-      if (!overNoteIcon(card, event.clientX, event.clientY, 6)) return;
-      event.preventDefault(); event.stopPropagation();
-      if (noteFor?.id === id && noteFor.pinned) closeNote(); else openNote(card, true);
-    }, true);
-    card.addEventListener("pointermove", event => {
-      if (event.pointerType !== "mouse" || noteFor?.pinned) return;
-      if (overNoteIcon(card, event.clientX, event.clientY, 2)) {
-        if (noteHideTimer !== undefined) { clearTimeout(noteHideTimer); noteHideTimer = undefined; }
-        if (noteFor?.id !== id && noteShowTimer === undefined) noteShowTimer = setTimeout(() => { noteShowTimer = undefined; if (card.isConnected && !card.hidden) openNote(card, false); }, 120);
-      } else {
-        if (noteShowTimer !== undefined) { clearTimeout(noteShowTimer); noteShowTimer = undefined; }
-        if (noteFor?.id === id) hideNoteSoon();
-      }
-    });
-    card.addEventListener("pointerleave", event => {
-      if (event.pointerType !== "mouse") return;
-      if (noteShowTimer !== undefined) { clearTimeout(noteShowTimer); noteShowTimer = undefined; }
-      if (noteFor?.id === id) hideNoteSoon();
-    });
-  }
-  /** Touch gestures have no hover hint, so each is named once, until it is used or dismissed. */
-  function offerHint() {
-    if (!(navigator.maxTouchPoints > 0)) return;
-    const hint: OverviewHint = layout === "board" ? "drag" : "swipe";
-    if (notice?.hint === hint) return;
-    if (overviewHintSeen(hint) || hint === "swipe" && laneOrder().length < 2) { if (notice?.hint) showNotice(undefined); return; }
-    showNotice({ hint, text: hint === "drag" ? "Hold a grip, then drag to a column or a window tab" : "Swipe sideways to change window" }, 12_000);
-  }
-  function usedGesture(hint: OverviewHint) { markOverviewHintSeen(hint); if (notice?.hint === hint) showNotice(undefined); }
-  /**
-   * Cards and List show one window, so a sideways swipe on the content turns to the
-   * neighbouring window. The content follows the finger and the destination tab lights
-   * up before release. A board scrolls sideways natively and is left alone.
-   */
-  function attachWindowSwipe(container: HTMLElement) {
-    let swipe: { id: number; x: number; y: number; dx: number; section?: HTMLElement } | undefined;
-    let suppressClickUntil = 0;
-    const reduced = prefersReducedReorderMotion();
-    const neighbour = (dx: number) => { const ids = laneOrder(); return ids[ids.indexOf(lane) + (dx < 0 ? 1 : -1)]; };
-    const preview = (target?: SessionLaneId) => { for (const tab of root?.querySelectorAll<HTMLElement>("[role=tab][data-lane]") ?? []) tab.classList.toggle("swipe-target", tab.dataset.lane === target); };
-    const settle = (animate: boolean) => {
-      const section = swipe?.section; swipe = undefined; preview();
-      if (!section) return;
-      section.style.transition = animate && !reduced ? "transform .16s ease,opacity .16s ease" : "";
-      section.style.transform = ""; section.style.opacity = "";
-      if (animate) setTimeout(() => { section.style.transition = ""; }, 180);
-    };
-    const down = (event: PointerEvent) => {
-      if (!event.isPrimary) { settle(true); return; }
-      if (layout === "board" || event.pointerType !== "touch" || swipe) return;
-      if (event.target instanceof Element && event.target.closest(".sessionLaneDragHandle,.sessionLaneDrawerActions,.sessionLaneDrawerHeadAction")) return;
-      // The outer edges belong to the system's back gesture.
-      if (event.clientX < 24 || event.clientX > window.innerWidth - 24) return;
-      swipe = { id: event.pointerId, x: event.clientX, y: event.clientY, dx: 0 };
-    };
-    const move = (event: PointerEvent) => {
-      if (swipe?.id !== event.pointerId) return;
-      const dx = event.clientX - swipe.x, dy = event.clientY - swipe.y;
-      if (!swipe.section) {
-        if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) { swipe = undefined; return; }
-        if (Math.abs(dx) < 12 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
-        const section = [...container.querySelectorAll<HTMLElement>(".sessionLaneDrawerSection")].find(node => !node.hidden);
-        if (!section || root?.querySelector(".dragging,.reorder-pressed,.reorder-ready")) { swipe = undefined; return; }
-        swipe.section = section;
-      }
-      swipe.dx = dx;
-      const target = neighbour(dx);
-      // With no window on that side the content resists instead of following.
-      const offset = target ? dx : dx * .2;
-      if (!reduced) { swipe.section.style.transform = `translateX(${offset}px)`; swipe.section.style.opacity = String(Math.max(.4, 1 - Math.abs(offset) / container.clientWidth)); }
-      preview(Math.abs(dx) > threshold() ? target : undefined);
-    };
-    const threshold = () => Math.min(96, container.clientWidth * .22);
-    const up = (event: PointerEvent) => {
-      if (swipe?.id !== event.pointerId) return;
-      if (!swipe.section) { swipe = undefined; return; }
-      // Use the last move: a touch release can report a stale position.
-      const dx = swipe.dx; const target = Math.abs(dx) > threshold() ? neighbour(dx) : undefined;
-      suppressClickUntil = performance.now() + 400;
-      if (!target) { settle(true); return; }
-      settle(false); usedGesture("swipe"); chooseWindow(target, false);
-      const entering = [...container.querySelectorAll<HTMLElement>(".sessionLaneDrawerSection")].find(node => !node.hidden);
-      if (!reduced) entering?.animate([{ transform: `translateX(${dx < 0 ? 48 : -48}px)`, opacity: .4 }, { transform: "none", opacity: 1 }], { duration: 170, easing: "cubic-bezier(.2,.8,.2,1)" });
-    };
-    const cancel = (event: PointerEvent) => { if (swipe?.id === event.pointerId) settle(true); };
-    const click = (event: MouseEvent) => { if (performance.now() < suppressClickUntil) { event.preventDefault(); event.stopPropagation(); } };
-    container.addEventListener("pointerdown", down);
-    container.addEventListener("click", click, true);
-    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", cancel);
-    return () => { settle(false); window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", cancel); };
-  }
+  const hints = createOverviewHints();
+  /** Name the touch gesture of the current layout: dragging on a board, swiping between windows elsewhere. */
+  function offerHint() { hints.offer(layout === "board" ? "drag" : laneOrder().length > 1 ? "swipe" : undefined); }
   function hide() {
     if (!root) return;
     scrollTop = restoringScroll?.top ?? body?.scrollTop ?? 0;
     restoringScroll = undefined;
     cleanup?.(); cleanup = undefined; previews.close(); root = body = undefined;
-    optionsOpen = false; shownLane = undefined; showNotice(undefined); closeNote();
+    optionsOpen = false; shownLane = undefined; hints.hide();
     save();
     if (!document.querySelector(".sessionInspectorBackdrop,.sessionNoteEditorBackdrop")) (returnFocus?.isConnected ? returnFocus : document.querySelector<HTMLElement>(".sessionOverviewButton"))?.focus({ preventScroll: true });
     returnFocus = undefined;
@@ -354,10 +199,7 @@ export function createSessionOverview(actions: OverviewActions) {
     });
     const create = iconButton("New window", "plus", actions.createLane); create.className = "sessionOverviewNewWindow"; create.dataset.createLane = "true";
     const line = document.createElement("div"); line.className = "sessionOverviewNotice"; line.setAttribute("role", "status"); line.hidden = true;
-    const note = document.createElement("div"); note.className = "sessionOverviewNote"; note.setAttribute("role", "tooltip"); note.hidden = true;
-    note.addEventListener("pointerenter", () => { if (noteHideTimer !== undefined) { clearTimeout(noteHideTimer); noteHideTimer = undefined; } });
-    note.addEventListener("pointerleave", hideNoteSoon);
-    strip.append(tabs, create); drawer.append(line, note, strip);
+    strip.append(tabs, create); drawer.append(strip, line);
   }
   function buildControls(drawer: HTMLElement) {
     const controls = document.createElement("div"); controls.className = "sessionLaneDrawerControls";
@@ -405,12 +247,11 @@ export function createSessionOverview(actions: OverviewActions) {
       const card = document.createElement("div"); card.className = "sessionLaneDrawerCard"; card.dataset.sessionId = entry.sessionId; card.dataset.lane = id;
       const open = button("", () => { const item = snapshot.items.find(value => value.id === entry.sessionId); select(() => actions.openSession(entry.sessionId, item?.cwd || entry.cwd)); }); open.className = "sessionLaneDrawerItem";
       const copy = document.createElement("span"); copy.className = "sessionLaneDrawerItemCopy";
-      for (const name of ["Title", "NoteIcon", "FirstMessage", "Note", "Meta", "Status"]) { const element = document.createElement("span"); element.className = `sessionLaneDrawerItem${name}`; if (name === "Status") element.className = "sessionLaneDrawerStatus"; if (name === "NoteIcon") { element.className = "sessionLaneDrawerNoteIcon"; element.setAttribute("aria-hidden", "true"); } copy.append(element); }
+      for (const name of ["Title", "FirstMessage", "Note", "Meta", "Status"]) { const element = document.createElement("span"); element.className = `sessionLaneDrawerItem${name}`; if (name === "Status") element.className = "sessionLaneDrawerStatus"; copy.append(element); }
       const preview = document.createElement("span"); preview.className = "sessionLaneDrawerPreview"; preview.setAttribute("aria-hidden", "true");
       open.append(copy, preview); card.append(open);
       const dragHandle = button("Drag to reorder or move between lanes", () => undefined); dragHandle.className = "sessionLaneDragHandle"; dragHandle.textContent = "⠿"; card.append(dragHandle);
       attachReorder(card, dragHandle, entry, drawer, backdrop, container);
-      attachNote(card);
       actions.attachInspector(card, entry.sessionId);
       const more = button("Session actions", () => actions.inspect(more, entry.sessionId)); more.className = "sessionLaneDrawerActions"; more.textContent = "⋯"; card.append(more); section.append(card);
     }
@@ -429,7 +270,6 @@ export function createSessionOverview(actions: OverviewActions) {
     const itemsById = new Map(snapshot.items.map(item => [item.id, item]));
     for (const card of drawer.querySelectorAll<HTMLElement>(".sessionLaneDrawerCard")) renderCard(card, itemsById.get(card.dataset.sessionId!));
     renderSections(drawer);
-    if (noteFor && noteCard(noteFor.id)?.closest<HTMLElement>(".sessionLaneDrawerSection")?.hidden !== false) closeNote();
     if (restoringScroll !== undefined && snapshot.layoutReady && body) {
       body.scrollTop = restoringScroll.top;
       if (restoringScroll.revealReturn) {
@@ -495,17 +335,13 @@ export function createSessionOverview(actions: OverviewActions) {
       card.querySelector<HTMLElement>(".sessionLaneDrawerItemTitle")!.textContent = item.title;
       card.querySelector<HTMLElement>(".sessionLaneDrawerItemFirstMessage")!.textContent = item.firstMessage || "";
       card.querySelector<HTMLElement>(".sessionLaneDrawerItemNote")!.textContent = item.note || "";
-      const noteIcon = card.querySelector<HTMLElement>(".sessionLaneDrawerNoteIcon")!;
-      if (Boolean(item.note) !== Boolean(noteIcon.firstChild)) noteIcon.replaceChildren(...(item.note ? [iconElement("sticky-note")] : []));
       card.querySelector<HTMLElement>(".sessionLaneDrawerItemMeta")!.textContent = [item.age, item.stale ? "stale" : "", snapshot.buckets.find(value => value.id === item.marker)?.label].filter(Boolean).join(" · ");
       const status = card.querySelector<HTMLElement>(".sessionLaneDrawerStatus")!; status.dataset.state = item.indicator.kind !== "none" ? item.indicator.kind : item.unread ? "unread" : "read"; status.textContent = item.indicator.kind === "running" ? "Running" : item.indicator.kind === "waiting" ? "Waiting" : item.unread ? "Unread" : "Read";
       const waiting = item.indicator.kind === "waiting" ? item.indicator.waiting : undefined; status.title = waiting ? `Waiting on ${waiting.count} spawned session${waiting.count === 1 ? "" : "s"}: ${waiting.names.join(", ")}` : ""; status.setAttribute("aria-label", status.title || status.textContent);
       const opener = card.querySelector<HTMLButtonElement>(".sessionLaneDrawerItem")!; opener.title = [item.title, isReturnTarget ? "The session you will return to" : "", item.marker ? `${snapshot.buckets.find(value => value.id === item.marker)?.label || item.marker} marker` : "", item.unread ? "Unread activity" : ""].filter(Boolean).join(" · ");
-      // The note icon is a pointer affordance; the same words reach assistive technology here.
       // Running is drawn as an effect, so it is also said in words here.
-      const description = [isReturnTarget ? "The session you will return to" : "", item.indicator.kind === "running" ? "Running" : "", item.note ? `Note: ${item.note}` : ""].filter(Boolean).join(". ");
+      const description = [isReturnTarget ? "The session you will return to" : "", item.indicator.kind === "running" ? "Running" : ""].filter(Boolean).join(". ");
       if (description) opener.setAttribute("aria-description", description); else opener.removeAttribute("aria-description");
-      if (noteFor?.id === item.id) { if (card.hidden || !item.note) closeNote(); else opener.title = ""; }
       renderSessionActivity(card, item.indicator);
       const handle = card.querySelector<HTMLButtonElement>(".sessionLaneDragHandle")!;
       const reasons = [!snapshot.writable ? "Session preferences must be ready" : "", bucket ? "Show all buckets" : "", search.trim() ? "Clear search" : "", !showRead && !board ? "Enable Show read" : ""].filter(Boolean);
@@ -541,38 +377,33 @@ export function createSessionOverview(actions: OverviewActions) {
     const focusedLabel = active && root?.contains(active) ? active.getAttribute("aria-label") : null;
     const focusedTab = active?.getAttribute("role") === "tab" && root?.contains(active);
     const focusedHandle = active?.matches(".sessionLaneDragHandle") && root?.contains(active) ? active.closest<HTMLElement>("[data-session-id]")?.dataset.sessionId : undefined;
-    closeNote(); cleanup?.(); snapshot = actions.snapshot();
+    cleanup?.(); snapshot = actions.snapshot();
     lane = snapshot.focusedLane;
     if (snapshot.writable && !snapshot.laneDefinitions.some(value => value.id === lane)) lane = "pinned";
     structure = structureKey(snapshot);
     const backdrop = document.createElement("div"); backdrop.className = "sessionLaneDrawerBackdrop"; backdrop.dataset.layout = layout;
     const drawer = document.createElement("section"); drawer.className = "sessionLaneDrawer"; drawer.tabIndex = -1; drawer.setAttribute("role", "region"); drawer.setAttribute("aria-label", "Session overview");
-    buildHeader(drawer); buildControls(drawer);
+    // The window strip precedes the rows in the DOM, so it is reached first with Tab; CSS draws it at the bottom.
+    buildHeader(drawer); buildTabs(drawer); buildControls(drawer);
     const container = document.createElement("div"); container.className = "sessionLaneDrawerBody";
     for (const id of laneOrder()) container.append(buildLaneSection(id, drawer, backdrop, container));
     const addWindow = iconButton("Add a window to the board", "plus", actions.createLane); addWindow.className = "sessionBoardAddWindow"; addWindow.dataset.createLane = "true"; container.append(addWindow);
-    drawer.append(container); buildTabs(drawer); backdrop.append(drawer); document.querySelector("main.app")!.append(backdrop); root = backdrop; body = container;
+    drawer.append(container); backdrop.append(drawer); document.querySelector("main.app")!.append(backdrop); root = backdrop; body = container;
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || document.querySelector(".sessionInspectorBackdrop,.sessionNoteEditorBackdrop")) return;
-      if (event.key === "Escape" && noteFor) { event.preventDefault(); closeNote(); return; }
       if (event.key === "Escape") { event.preventDefault(); const details = drawer.querySelector<HTMLDetailsElement>("details[open]"); if (details) { details.open = false; details.querySelector("summary")?.focus(); } else close(); return; }
     };
     const removeGesture = installOverviewGesture(drawer, close, "out");
-    const removeSwipe = attachWindowSwipe(container);
+    const removeSwipe = attachWindowSwipe(container, {
+      // A board scrolls sideways natively, and a row being dragged owns the pointer.
+      enabled: () => layout !== "board" && !backdrop.querySelector(".dragging,.reorder-pressed,.reorder-ready"),
+      neighbour: step => { const ids = laneOrder(); return ids[ids.indexOf(lane) + step]; },
+      preview: target => { for (const tab of drawer.querySelectorAll<HTMLElement>("[role=tab][data-lane]")) tab.classList.toggle("swipe-target", tab.dataset.lane === target); },
+      choose: target => { hints.used("swipe"); chooseWindow(target, false); },
+    });
     window.addEventListener("keydown", onKey);
-    backdrop.addEventListener("pointerdown", event => {
-      terminalDrag = undefined;
-      // A pinned note closes on the next press anywhere else, and that press does nothing more, so
-      // dismissing a note cannot open a session by accident. A press on a note icon is left to its click.
-      if (!noteFor?.pinned || event.target instanceof Element && event.target.closest(".sessionOverviewNote") || overNoteIcon(noteCard(noteFor.id), event.clientX, event.clientY, 6)) return;
-      closeNote();
-      const pressed = event.target instanceof Element ? event.target.closest<HTMLElement>(".sessionLaneDrawerCard") ?? undefined : undefined;
-      if (!overNoteIcon(pressed, event.clientX, event.clientY, 6)) noteDismissedAt = performance.now();
-    }, true);
-    backdrop.addEventListener("keydown", () => { terminalDrag = undefined; }, true);
+    backdrop.addEventListener("pointerdown", () => { terminalDrag = undefined; }, true);
     backdrop.addEventListener("click", event => {
-      if (noteDismissedAt && performance.now() - noteDismissedAt < 700) { noteDismissedAt = 0; event.preventDefault(); event.stopImmediatePropagation(); return; }
-      noteDismissedAt = 0;
       if (terminalDrag?.surface === backdrop && isTerminalOverviewDragClick(event, terminalDrag.pointerId)) {
         terminalDrag = undefined; event.preventDefault(); event.stopImmediatePropagation(); return;
       }
@@ -587,8 +418,6 @@ export function createSessionOverview(actions: OverviewActions) {
     container.addEventListener("wheel", cancelScrollRestore, { passive: true });
     container.addEventListener("touchstart", cancelScrollRestore, { passive: true });
     container.addEventListener("scroll", onScroll, { passive: true });
-    // The note is anchored to a row, so it goes when the list or a board column scrolls under it.
-    container.addEventListener("scroll", closeNote, { capture: true, passive: true });
     const onPageHide = () => { if (!ownsBody()) return; scrollTop = container.scrollTop; save(); };
     window.addEventListener("pagehide", onPageHide);
     observer = new IntersectionObserver(() => {
@@ -616,9 +445,14 @@ export function createSessionOverview(actions: OverviewActions) {
     for (const section of container.querySelectorAll<HTMLElement>(".sessionLaneDrawerSection")) section.scrollTop = columnScroll.get(section.dataset.lane) || 0;
     drawer.querySelector(".sessionOverviewTabs")!.scrollLeft = previousTabs;
     if (laneChanged) revealFocused();
-    renderNotice(); offerHint();
+    hints.mount(drawer.querySelector<HTMLElement>(".sessionOverviewNotice")!); offerHint();
     scrollTop = container.scrollTop; save(); backdrop.classList.add("open");
-    if (focusedHandle) drawer.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(focusedHandle)}"] .sessionLaneDragHandle`)?.focus({ preventScroll: true });
+    if (focusedHandle) {
+      const handle = drawer.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(focusedHandle)}"] .sessionLaneDragHandle`);
+      handle?.focus({ preventScroll: true });
+      // A row moved with the arrow keys can land in a column, or below a fold, that is off screen.
+      if (layout === "board") handle?.closest<HTMLElement>(".sessionLaneDrawerCard")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
     else if (focusedSearch) drawer.querySelector<HTMLInputElement>('input[type="search"]')?.focus({ preventScroll: true });
     else if (focusedTab) drawer.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
     else if (focusedLabel && drawer.querySelector(`[aria-label="${CSS.escape(focusedLabel)}"]`)) drawer.querySelector<HTMLElement>(`[aria-label="${CSS.escape(focusedLabel)}"]`)?.focus({ preventScroll: true });
@@ -694,7 +528,7 @@ export function createSessionOverview(actions: OverviewActions) {
               const item = byId.get(id)!; const nextLane = drawer.querySelector<HTMLElement>(`.sessionLaneDrawerCard[data-session-id="${CSS.escape(id)}"]`)?.dataset.lane as SessionLaneId || item.lane;
               return { ...item, lane: nextLane, since: item.lane === nextLane ? item.since : new Date().toISOString() };
             });
-            if (event?.pointerType === "touch") usedGesture("drag");
+            if (event?.pointerType === "touch") hints.used("drag");
             actions.reorder(nextLanes, entry.sessionId);
           }
           if (cancelReorder === cancelDrag) cancelReorder = undefined;
@@ -798,7 +632,7 @@ export function createSessionOverview(actions: OverviewActions) {
         dragHandle.addEventListener("pointerdown", (event) => {
           if (!snapshot.writable || dragPointer !== undefined || (event.pointerType === "mouse" && event.button !== 0)) return;
           if (dragHandle.disabled || dragHandle.dataset.dragDisabled === "true") return;
-          cancelReorder?.(); cancelReorder = cancelDrag; closeNote();
+          cancelReorder?.(); cancelReorder = cancelDrag;
           armed = event.pointerType === "mouse";
           if (!armed) holdTimer = setTimeout(() => { armed = true; card.classList.add("reorder-ready"); }, 280);
           dragPointer = event.pointerId; dragStartX = dragClientX = event.clientX; dragStartY = dragClientY = event.clientY; originLane = card.dataset.lane as SessionLaneId || lane; card.classList.add("reorder-pressed");

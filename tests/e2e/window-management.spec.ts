@@ -40,6 +40,8 @@ test("the window strip sits on the session bar and selects which window that bar
   const stripBox = (await strip.boundingBox())!; const barBox = (await bar.boundingBox())!;
   expect(Math.abs(stripBox.y + stripBox.height - barBox.y)).toBeLessThanOrEqual(1);
   expect(stripBox.y).toBeGreaterThan((await page.locator(".sessionLaneDrawerBody").boundingBox())!.y);
+  // It is drawn at the bottom but comes before the rows in the DOM, so Tab reaches it without passing every row.
+  expect(await strip.evaluate(element => Boolean(element.compareDocumentPosition(document.querySelector(".sessionLaneDrawerBody")!) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
   await expect(page.getByRole("tab", { name: "Pinned", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(".sessionBarTab.laned")).toHaveCount(3);
 
@@ -60,6 +62,14 @@ test("the window strip sits on the session bar and selects which window that bar
   await expect(page.locator(".sessionBarTab.laned")).toHaveCount(2);
   // The strip follows the window in front even when it was changed outside the overview.
   await page.locator('.sessionBarTab.laned[data-session-id="window-third"]').waitFor({ state: "detached" });
+  await page.reload();
+  await expect(launcher(page)).toHaveAttribute("aria-label", "Session overview — Research");
+  // The window in front belongs to the tab. Another tab choosing a window does not change what this one resumes.
+  const other = await page.context().newPage();
+  await other.goto("/"); await openOverview(other);
+  await other.getByRole("tab", { name: "Bookmarks", exact: true }).click();
+  await expect(launcher(other)).toHaveAttribute("aria-label", "Session overview — Bookmarks");
+  await other.close();
   await page.reload();
   await expect(launcher(page)).toHaveAttribute("aria-label", "Session overview — Research");
   await page.locator('.sessionBarTab.laned[data-session-id="mock-older"] .sessionBarTabOpen').click();
@@ -124,6 +134,8 @@ for (const input of ["mouse", "touch"] as const) test(`board shows every window 
   await keyboardHandle.focus(); await page.keyboard.press("ArrowRight");
   await expect.poll(() => laneOf(page, "bookmark-one")).toBe(research.id);
   await expect(keyboardHandle).toBeFocused();
+  // The moved row is brought into view, even when its new column was off screen.
+  await expect(card(page, "bookmark-one")).toBeInViewport({ ratio: 0.9 });
   await page.keyboard.press("ArrowLeft");
   await expect.poll(() => laneOf(page, "bookmark-one")).toBe("bookmarks");
 
@@ -230,57 +242,6 @@ test("overview rows mark unread with the tab bar's amber dot and never spell out
   await expect(running).toHaveClass(/\brunning\b/); await expect(running.locator(".sessionBarTabSpark")).toHaveCount(12);
   await expect(running.locator(".sessionLaneDrawerStatus")).toBeHidden();
   await expect(running.locator(".sessionLaneDrawerItem")).toHaveAttribute("aria-description", /Running/);
-});
-
-test("a row with a note shows a note icon beside its title that reveals the note on hover, click or tap", async ({ page, context }) => {
-  const note = "Waiting on pricing from Dana.\nSend to legal once the numbers land.";
-  await seedSessionUiState(page, { sessionNotes: [{ sessionId: "mock-current", note, updatedAt: since }, { sessionId: "mock-older", note: "Batch 3 is missing.", updatedAt: since }, { sessionId: "window-fourth", note: "Short.", updatedAt: since }] });
-  await page.reload();
-  await openOverview(page);
-  const opens: string[] = []; page.on("request", request => { if (request.url().endsWith("/api/sessions/open")) opens.push(request.url()); });
-  const icon = (id: string) => card(page, id).locator(".sessionLaneDrawerNoteIcon");
-  const popover = page.locator(".sessionOverviewNote");
-  await page.getByRole("button", { name: "Board", exact: true }).click();
-  await expect(icon("mock-current")).toBeVisible(); await expect(icon("mock-older")).toBeVisible();
-  await expect(icon("window-third")).toBeHidden();
-  await expect(card(page, "mock-current").locator(".sessionLaneDrawerItem")).toHaveAttribute("aria-description", /Note: Waiting on pricing from Dana\./);
-  for (const mode of ["Board", "List", "Cards"]) {
-    await page.getByRole("button", { name: mode, exact: true }).click();
-    // The icon follows the title directly, not the row's right edge.
-    const title = (await card(page, "mock-current").locator(".sessionLaneDrawerItemTitle").boundingBox())!; const box = (await icon("mock-current").boundingBox())!;
-    expect(box.x - (title.x + title.width)).toBeGreaterThanOrEqual(0); expect(box.x - (title.x + title.width)).toBeLessThanOrEqual(12);
-    // Mouse: resting on the icon shows the note, leaving hides it, and nothing moves or opens.
-    const height = (await card(page, "mock-current").boundingBox())!.height;
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await expect(popover).toBeVisible(); await expect(popover).toContainText("Waiting on pricing from Dana."); await expect(popover).toContainText("Send to legal once the numbers land.");
-    expect((await card(page, "mock-current").boundingBox())!.height).toBe(height);
-    await page.mouse.move(2, 2);
-    await expect(popover).toBeHidden();
-    // Click: the note stays until Escape, which closes the note and not the overview.
-    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.move(2, 2);
-    await expect(popover).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(popover).toBeHidden(); await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
-  }
-  // A press elsewhere dismisses a kept-open note and does nothing else, so it cannot open a session by accident.
-  // The note belongs to the last row of its window, so it opens below every row that could be pressed.
-  await page.getByRole("button", { name: "Board", exact: true }).click();
-  await icon("window-fourth").click();
-  await expect(popover).toBeVisible(); await expect(popover).toContainText("Short.");
-  await card(page, "window-third").locator(".sessionLaneDrawerItemTitle").click();
-  await expect(popover).toBeHidden(); await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
-  // Touch: a tap toggles it.
-  const cdp = await context.newCDPSession(page);
-  const tap = async (x: number, y: number) => { await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y, id: 1 }] }); await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); };
-  const target = (await icon("mock-current").boundingBox())!;
-  await tap(target.x + target.width / 2, target.y + target.height / 2);
-  await expect(popover).toBeVisible(); await expect(popover).toContainText("Waiting on pricing");
-  await tap(target.x + target.width / 2, target.y + target.height / 2);
-  await expect(popover).toBeHidden();
-  await cdp.detach();
-  await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
-  expect(opens).toEqual([]);
 });
 
 test("moving the open session to another window leaves the window in front alone", async ({ page }) => {
