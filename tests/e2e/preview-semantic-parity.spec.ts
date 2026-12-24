@@ -22,7 +22,7 @@ const fixtures = [
   { name: "opaque-assistant-derived-suffix", messages: [{ role: "assistant", isError: false, text: "", raw: { role: "assistant", content: [{ type: "text", text: '{"signature":' }], errorMessage: opaqueFailure } }], selector: ".message.assistant", compare: [] as string[] },
   { name: "assistant-error", messages: [{ role: "assistant", isError: true, text: "Throttling error (429)", raw: { role: "assistant", errorMessage: "429 Rate limited", stopReason: "error" } }], selector: ".runtimeErrorCard", compare: [".toolCardName", ".toolCardSubtitle"] },
   { name: "tool-worker-refs", messages: [{ role: "toolResult", toolName: "sessions_spawn", toolCallId: "worker-call", text: "Spawned Scout", isError: false, raw: { role: "toolResult", content: [{ type: "text", text: "Spawned Scout" }], details: { workers: [{ sessionId: "worker-scout", name: "Scout", status: "running" }] } } }], selector: ".activitySummary", compare: [".activitySummaryToggle", ".activitySessionRefs > .activitySessionLink"] },
-  { name: "structured-tool-error", messages: [{ role: "toolResult", toolName: "read", toolCallId: "read-call", text: "Read failed", isError: true, details: { error: { type: "PermissionError", message: "Could not read file", suggestion: "Check permissions", technical: "PRIVATE_TECH" } }, raw: { role: "toolResult", content: [{ type: "text", text: "Read failed" }] } }], selector: ".toolCard--error:not(.runtimeErrorCard)", compare: [".toolCardName", ".toolCardSubtitle"] },
+  { name: "structured-tool-error", messages: [{ role: "toolResult", toolName: "read", toolCallId: "read-call", text: "Read failed", isError: true, details: { error: { type: "PermissionError", message: "Could not read file", suggestion: "Check permissions", technical: "PRIVATE_TECH" } }, raw: { role: "toolResult", content: [{ type: "text", text: "Read failed" }] } }], selector: ".toolCard--error:not(.runtimeErrorCard)", compare: [".toolCardName", ".toolCardSubtitle", ".toolCardErrorSummary"] },
   { name: "system-error", messages: [{ role: "system", text: "System failure", isError: true }], selector: ".message.system.error", compare: [".body"] },
   { name: "user-error", messages: [{ role: "user", text: "Request failure", isError: true }], selector: ".message.user.error", compare: [".body"] },
   { name: "unknown", messages: [{ role: "unknown", originalRole: "adapter-note", text: "Future adapter message" }], selector: ".message.system", compare: [".body"] },
@@ -52,6 +52,17 @@ for (const fixture of fixtures) test(`canonical saved minimal session versus pas
   const card = page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"] .sessionLaneDrawerPreview');
   const passive = card.locator(fixture.selector); await expect(passive).toHaveCount(count);
   for (let index = 0; index < fixture.compare.length; index++) await expect(passive.locator(fixture.compare[index])).toHaveText(baseline[index]);
+  if (fixture.name === "structured-tool-error") {
+    expect(baseline[0]).toEqual(["read"]);
+    await expect(passive.locator(".toolCardName")).toHaveText("read");
+    // No arguments were supplied: neither surface should invent an invocation.
+    expect(baseline[1]).toEqual([]);
+    await expect(passive.locator(".toolCardSubtitle")).toHaveCount(0);
+    await expect(passive.locator(".toolCardErrorSummary")).toHaveText("Could not read file · Check permissions");
+    await expect(passive.locator(".toolCardErrorSummary")).toHaveAttribute("title", "Could not read file · Check permissions");
+    // Overview uniformly scales the transcript to 50%; its layout row stays 30px.
+    await expect(passive).toHaveCSS("height", "30px");
+  }
   if (fixture.name === "opaque-assistant-error") { expect(fullText.join(" ")).toContain("PRIVATE_SIGNATURE"); await expect(passive.locator(".toolCardSubtitle")).toHaveText("Assistant error (details omitted)"); }
   if (["opaque-user-fallback-", "opaque-system-fallback-", "opaque-unknown-fallback-"].some(prefix => fixture.name.startsWith(prefix))) { expect(fullText.join(" ")).toContain("PRIVATE_SIGNATURE"); await expect(passive.locator(".body")).toHaveText("Assistant error (details omitted)"); }
   if (fixture.name === "opaque-assistant-derived-suffix") { expect(fullText.join(" ")).toContain("PRIVATE_SIGNATURE"); await expect(passive.nth(0).locator(".body")).toContainText('{"signature":'); await expect(passive.nth(1).locator(".body")).toHaveText("Assistant error (details omitted)"); }

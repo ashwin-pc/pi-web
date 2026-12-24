@@ -25,6 +25,15 @@ export function createActivityHeader(title: string, subtitleText = "", options: 
   return { header, label, subtitle, toggle };
 }
 
+/** Error text shares the invocation's single row; truncation is visual only. */
+export function createToolErrorSummary(title: string, subtitle = "") {
+  const summary = document.createElement("span");
+  summary.className = "toolCardErrorSummary";
+  summary.textContent = [title, subtitle].filter(Boolean).join(" · ");
+  summary.title = summary.textContent;
+  return summary;
+}
+
 export function createToolPresentation(status: "running" | "success" | "error" | "unknown") {
   const element = document.createElement("div"); element.className = `toolCard toolCard--${status} toolCard--compactCollapsed`;
   return element;

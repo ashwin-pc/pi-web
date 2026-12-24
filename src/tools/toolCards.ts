@@ -1,4 +1,4 @@
-import { createActivityHeader, createToolPresentation, createRuntimePresentation } from "../messages/presentation.js";
+import { createActivityHeader, createToolErrorSummary, createToolPresentation, createRuntimePresentation } from "../messages/presentation.js";
 import hljs from "highlight.js/lib/common";
 import { renderEditDiff } from "../components/editDiff.js";
 import { textFromRawContent } from "../messages/content.js";
@@ -294,10 +294,7 @@ function addErrorResult(card: HTMLDivElement, result: unknown) {
   const presentation = errorRowPresentation(result);
   // A failure describes the result, not the tool. Keep both in the existing
   // single header row, with full error text available to assistive technology.
-  const summary = document.createElement("span");
-  summary.className = "toolCardErrorSummary";
-  summary.textContent = [presentation.title, presentation.subtitle].filter(Boolean).join(" · ");
-  summary.title = summary.textContent;
+  const summary = createToolErrorSummary(presentation.title, presentation.subtitle);
   const header = card.querySelector(".toolCardHeader");
   header?.insertBefore(summary, header.querySelector(".toolCardExpandToggle"));
   renderWhenVisible(card, () => addToolResultBody(card, presentation.technicalDetails));
