@@ -64,6 +64,14 @@ An external plugin default-exports a `HarnessPlugin` factory. Return `host.sessi
 
 Capabilities are not a way to install new server operations. A managed driver currently has plain-text turns, host follow-ups, model controls, transcript and request-local choices. It cannot add Pi SDK extensions, branching, steering, compaction or attachments by setting booleans. Keep unsupported flags false. A portable application/tool API is a separate concern.
 
+### Optional history operations
+
+**Edit is independent of tree navigation.** To enable it, implement `SessionHandle.rewind(reference)`, report `capabilities.operationSupport.edit.status: 'supported'` only when safe, and set `operationTargets.edit = { sessionId, reference }` on eligible completed user rows in `messages()`. Use unique, stable IDs and opaque driver references. Never authorize replay of attachments or unrepresentable input. Return fresh snapshots. Only the host generates the browser-visible, transcript-bound guard; the browser never selects a native ID to rewind.
+
+Under serialized admission, the host rechecks the guard. Your driver must independently check authoritative native history, rewind to **before** the selected turn in the same native session, verify the exact prefix and update `messages()` before resolving. It must not send a prompt, fork a new thread or just filter rendered rows. The host checks the prefix and identity again and calls ordinary `prompt` once. Reject uncertainty rather than guessing; the host blocks further mutations until reconciliation. See the [Codex example](../examples/pi-web-harnesses/codex/index.ts) and [non-tree fixture](../tests/native-harness/fixtures/external-harness.mjs).
+
+**Conditional recovery:** if some conversations can be verified but not all, declare `lifecycle.coldOpen.status: 'deferred'` and give a short user-facing `reason`. Set `nativeSession.status: 'resumable'` with an opaque, nonsecret `replayWitness` (1–128 characters) only after complete, settled history. Invalidate it on mutation, loss or unsupported content. The host persists the reference, clears a previous witness before dispatch, and passes it back to `open` only for eligible sessions without a pending admission. Compare the entire ordered replay with that witness before publishing anything; never copy the supplied witness onto a new or partial history. Require unchanged native and web identity, workspace, idle state and a nonempty transcript. Missing receipts do **not** authorize probing arbitrary IDs. See [Antigravity replay](antigravity.md#verified-restart-recovery).
+
 ## Test in layers
 
 Use the exported checker against a **controlled peer and disposable profile**, not a live provider:

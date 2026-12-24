@@ -1,6 +1,7 @@
 import { it } from 'vitest';
 import { chromium, expect } from '@playwright/test';
 import { longPress } from '../../tests/native-harness/fixtures/historyGesture.js';
+import { expectComposerReady } from '../../tests/native-harness/fixtures/composerReady.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ScriptedHost } from '../../tests/fixtures/scriptedHost.js';
@@ -89,9 +90,9 @@ for (const harness of ['pi', 'codex', 'antigravity'] as const) {
           await driver.finish();
           await expect(page.locator('.message.assistant').last()).toContainText(harness === 'codex' ? 'persisted controlled assistant' : 'History acceptance reply');
           await expect(page.locator('#stopButton')).toBeHidden();
-          // The terminal event schedules a normal transcript refresh; let that UI
-          // ownership handoff settle before beginning a sustained touch gesture.
-          await page.waitForTimeout(300);
+          // Don't hold an optimistic message while the canonical transcript replaces it.
+          await expectComposerReady(page);
+          await expect(page.locator('.message.user[data-entry-id]', { hasText: prompt })).toBeVisible();
         };
         await send('History seed question');
         if (outcome === 'cold-refusal') {
