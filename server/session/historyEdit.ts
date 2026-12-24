@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { PromptNotSubmittedError } from './promptNotSubmitted.js';
 import type { SessionHandle } from './native/adapter.js';
 import type { MessageDto, SessionOperationTargetDto } from './native/dto.js';
@@ -28,17 +29,35 @@ export function editTargets(handle: SessionHandle, rows: MessageDto[]) {
       state.activeExecution || state.pendingInteractions.length || state.modelMutation) return targets;
   const digest = createHash('sha256').update(JSON.stringify([handle.sessionId, handle.harnessId, state.nativeSession.sessionId, rows])).digest('hex');
   const references = new Set<string>();
+  const ids = new Set<string>();
   for (const row of rows) {
     const target = row.operationTargets?.edit;
     if (row.role !== 'user' || !target || target.sessionId !== handle.sessionId || !target.reference ||
         row.status !== 'completed' || !row.id || row.attachments?.length || row.historicalInput?.attachmentCount ||
         !row.parts?.length || !row.parts.every(p => p.type === 'text')) continue;
-    if (references.has(target.reference)) return new Map<MessageDto, SessionOperationTargetDto>();
+    if (ids.has(row.id) || references.has(target.reference)) return new Map<MessageDto, SessionOperationTargetDto>();
+    ids.add(row.id);
     references.add(target.reference);
     const reference = createHash('sha256').update(digest).update(target.reference).digest('hex');
     targets.set(row, { sessionId: handle.sessionId, reference });
   }
   return targets;
+}
+
+/** An accepted ordinary prompt or a different replacement is not an edit receipt. */
+export function editFingerprint(target: SessionOperationTargetDto, text: string) {
+  return createHash('sha256').update(JSON.stringify([target.sessionId, target.reference, text])).digest('hex');
+}
+
+// Native rehydration can change local timing/correlation, not transcript content.
+function retainedContent(row: MessageDto) {
+  const parts = row.parts?.map(part => {
+    if (part.type !== 'toolCall') return part;
+    const { startedAt: _time, ...content } = part;
+    return content;
+  });
+  return { id: row.id, role: row.role, text: row.text, status: row.status, isError: 'isError' in row && row.isError,
+    errorMessage: row.errorMessage, attachments: row.attachments, historicalInput: row.historicalInput, parts };
 }
 
 export async function planEdit(handle: SessionHandle, target: SessionOperationTargetDto) {
@@ -48,7 +67,7 @@ export async function planEdit(handle: SessionHandle, target: SessionOperationTa
   if (!selected || !selected.operationTargets?.edit || target.sessionId !== handle.sessionId || !handle.rewind) {
     throw new PromptNotSubmittedError('The conversation changed or cannot be edited. Reload and choose the message again.');
   }
-  const prefix = rows.slice(0, rows.indexOf(selected));
+  const prefix = structuredClone(rows.slice(0, rows.indexOf(selected)).map(retainedContent));
   const reference = selected.operationTargets.edit.reference;
   const rewind = handle.rewind.bind(handle);
   return {
@@ -58,7 +77,7 @@ export async function planEdit(handle: SessionHandle, target: SessionOperationTa
       // The driver validates native history. Independently reject an unchanged,
       // reordered or truncated presentation before dispatching the correction.
       const retained = await handle.messages();
-      if (retained.length !== prefix.length || retained.some((row, i) => row.id !== prefix[i]?.id || row.role !== prefix[i]?.role || row.text !== prefix[i]?.text)) {
+      if (!isDeepStrictEqual(retained.map(retainedContent), prefix)) {
         throw new Error('The driver did not confirm the selected conversation prefix');
       }
     },

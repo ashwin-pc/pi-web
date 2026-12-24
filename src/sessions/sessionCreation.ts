@@ -9,7 +9,7 @@ export interface CreationHarness {
  /** Whether the host owns an empty draft until the first prompt. */
  deferred?: boolean;
  unavailableReason?: string;
- capabilities?: { lifecycle?: { coldOpen?: { status: 'supported' | 'deferred' | 'unsupported' } } };
+ capabilities?: { lifecycle?: { coldOpen?: { status: 'supported' | 'deferred' | 'unsupported'; reason?: string } } };
 }
 const choiceKey = 'pi-web.creation-harness.v1';
 const selectable = (h: CreationHarness) => h.available && h.enabled !== false;
@@ -46,7 +46,11 @@ export function createSessionCreation(options: {
    const coldOpen = descriptor?.capabilities?.lifecycle?.coldOpen;
    notice.hidden = !editable || !coldOpen || coldOpen.status === 'supported';
    if (notice.hidden) select.removeAttribute('aria-describedby');
-   else select.setAttribute('aria-describedby', notice.id);
+   else {
+    const explanation = coldOpen?.reason?.trim() || 'This conversation can’t be reopened after a server restart.';
+    if (notice.textContent !== explanation) notice.textContent = explanation;
+    select.setAttribute('aria-describedby', notice.id);
+   }
   }
  }
  async function loadCatalog() {

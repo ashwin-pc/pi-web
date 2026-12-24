@@ -10,8 +10,9 @@ import {permission,selection,type Permission} from './permissions.js';
 import {modelCatalog,type ModelCatalog} from './models.js';
 import {thinkingConfig} from './thinking.js';
 export type {AntigravityOptions} from './launch.js';
-const deferred={status:'deferred' as const,reason:'Native discovery and complete load replay are not yet validated; only the owned live session is available'};
-function capabilities(id:string):HarnessCapabilitiesDto{return {harness:id,queue:false,steering:false,followUp:false,thinkingLevel:false,tree:false,compaction:false,retry:false,bash:false,extensions:false,interactions:true,executionPhases:true,cwdChange:false,historyRemoval:'binding',models:false,context:false,attachments:false,historyFork:false,lifecycle:{discovery:{...deferred},coldOpen:{...deferred},completeHistory:{...deferred}}};}
+const deferred={status:'deferred' as const,reason:'Native discovery and unrestricted history replay are not supported'};
+const coldOpen={status:'deferred' as const,reason:'After a server restart, only verified text conversations can reopen. Tool use or interruptions prevent recovery.'};
+function capabilities(id:string):HarnessCapabilitiesDto{return {harness:id,queue:false,steering:false,followUp:false,thinkingLevel:false,tree:false,compaction:false,retry:false,bash:false,extensions:false,interactions:true,executionPhases:true,cwdChange:false,historyRemoval:'binding',models:false,context:false,attachments:false,historyFork:false,lifecycle:{discovery:{...deferred},coldOpen:{...coldOpen},completeHistory:{...deferred}}};}
 class AntigravityHandle implements SessionHandle {
   readonly harnessId:string; readonly sessionId:string;
   private snapshot:SessionSnapshotDto;

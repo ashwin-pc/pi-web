@@ -6,12 +6,12 @@ import { validateHandle, type ExpectedIdentity } from '../harnesses/identity.js'
 import { SessionServiceError } from './errors.js';
 import { PreparedDrafts, type PreparedDraft } from './preparedDrafts.js';
 import { PromptNotSubmittedError } from './promptNotSubmitted.js';
-import { editTargets, planEdit } from './historyEdit.js';
+import { editFingerprint, editTargets, planEdit } from './historyEdit.js';
 import type { SessionAdapter, SessionHandle } from './native/adapter.js';
 import type { NativeSessionRefDto, SessionSnapshotDto } from './native/dto.js';
 import type { BaseSessionStateDto, InteractionResponseDto, JsonValue, MessageDto, SessionInfoDto, SessionServiceEvent } from './dto.js';
 
-interface Binding { landing?: true; draft?: boolean; retired?: boolean; revision?: number; materializing?: boolean; firstSubmissionId?: string; draftModel?: import('./dto.js').ModelDto; admissions?: Record<string, 'pending' | 'accepted'>; selectedModel?: string; selectedThinkingLevel?: string; id: string; harnessId: string; nativeSession: NativeSessionRefDto; cwd: string; name?: string; firstMessage?: string; created: string; modified: string }
+interface Binding { editReceipts?: Record<string, string>; landing?: true; draft?: boolean; retired?: boolean; revision?: number; materializing?: boolean; firstSubmissionId?: string; draftModel?: import('./dto.js').ModelDto; admissions?: Record<string, 'pending' | 'accepted'>; selectedModel?: string; selectedThinkingLevel?: string; id: string; harnessId: string; nativeSession: NativeSessionRefDto; cwd: string; name?: string; firstMessage?: string; created: string; modified: string }
 type NativeInput = Omit<import('./dto.js').SessionPromptInput, 'mode'> & { mode?: string };
 interface FollowUps { after: string; ready: boolean; scheduled: boolean; items: NativeInput[] }
 export interface SessionIdentity { sessionId: string; sessionFile: string; cwd: string }
@@ -44,6 +44,8 @@ export class HarnessRegistry {
    if (row.landing !== undefined && row.landing !== true) throw new Error('Invalid startup draft metadata');
    if ((row.draft !== undefined && typeof row.draft !== 'boolean') || (row.retired !== undefined && typeof row.retired !== 'boolean') || (row.materializing !== undefined && typeof row.materializing !== 'boolean') || (row.draft && (!Number.isSafeInteger(row.revision) || row.revision < 0 || !row.admissions))) throw new Error('Invalid deferred session metadata');
    if (row.admissions !== undefined && (!row.admissions || typeof row.admissions !== 'object' || Array.isArray(row.admissions) || Object.keys(row.admissions).length > 4096 || Object.entries(row.admissions).some(([key, status]) => !key || key.length > 128 || !['pending', 'accepted'].includes(String(status))))) throw new Error('Invalid durable session admission ledger');
+   if (row.editReceipts !== undefined && (!row.editReceipts || typeof row.editReceipts !== 'object' || Array.isArray(row.editReceipts) ||
+       Object.entries(row.editReceipts).some(([key, hash]) => row.admissions?.[key] !== 'accepted' || typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)))) throw new Error('Invalid edit receipt');
    if (row.firstSubmissionId !== undefined && (typeof row.firstSubmissionId !== 'string' || !row.firstSubmissionId || row.firstSubmissionId.length > 128 || !Object.prototype.hasOwnProperty.call(row.admissions || {}, row.firstSubmissionId))) throw new Error('Invalid first-admission receipt');
    if (row.selectedThinkingLevel !== undefined && (!row.selectedModel || typeof row.selectedThinkingLevel !== 'string' || !row.selectedThinkingLevel || row.selectedThinkingLevel.length > 128)) throw new Error('Invalid saved reasoning level');
    this.bindings.set(row.id, structuredClone(row));
@@ -383,9 +385,15 @@ export class HarnessRegistry {
  private async admit(id: string, input: NativeInput, executionId: string) {
    let b = this.binding(id);
    const receiptId = input.clientMessageId;
+   const fingerprint = input.editTarget ? editFingerprint(input.editTarget, input.message) : undefined;
    if (b.admissions) {
-    if (!receiptId) throw new SessionServiceError('A clientMessageId is required for deferred-session admission', 400);
-    if (b.admissions[receiptId] === 'accepted') return { sessionId: id, admission: 'confirmed' as const };
+    // Legacy directly-created sessions still accept ordinary id-less sends.
+    if (!receiptId && (b.draft || b.firstSubmissionId)) throw new SessionServiceError('A clientMessageId is required for deferred-session admission', 400);
+    if (receiptId && b.admissions[receiptId] === 'accepted') {
+     const prior = b.editReceipts && Object.hasOwn(b.editReceipts, receiptId) ? b.editReceipts[receiptId] : undefined;
+     if (prior !== fingerprint) throw new PromptNotSubmittedError('That submission ID is already used for a different request. Check the conversation.');
+     return { sessionId: id, admission: 'confirmed' as const };
+    }
     if (Object.values(b.admissions).includes('pending') || b.materializing) throw new SessionServiceError('Previous admission is pending or uncertain; do not resubmit', 409);
     if (!b.draft && input.creationRevision !== undefined) throw new SessionServiceError('The first prompt is already admitted; refresh before submitting a new prompt', 409);
     if (Object.keys(b.admissions).length >= 4096) throw new SessionServiceError('Admission history is full; create a new session', 409);
@@ -430,14 +438,21 @@ export class HarnessRegistry {
      throw new PromptNotSubmittedError('Could not verify the history change. The replacement was not sent. Reopen the conversation to check its history.');
     }
    }
-   if (edit?.replacesFirst || (b.admissions && b.admissions[receiptId!] !== 'pending')) await this.persist(rows => {
+   if (receiptId && (edit || b.admissions && b.admissions[receiptId] !== 'pending')) await this.persist(rows => {
     const row = rows.get(id)!;
     if (edit?.replacesFirst) delete row.firstMessage;
-    if (row.admissions) row.admissions = { ...row.admissions, [receiptId!]: 'pending' };
+    row.admissions = { ...row.admissions, [receiptId]: 'pending' };
    });
    await h.prompt({ message: input.message, mode: 'prompt', attachments: [], executionId, clientMessageId: input.clientMessageId, sourceClientId: input.sourceClientId });
    try {
-    await this.persist(rows => { const b = rows.get(id)!; b.modified = new Date().toISOString(); b.firstMessage ??= input.message.slice(0, 240); b.nativeSession = structuredClone(validateHandle(h, this.expected(b)).nativeSession); if (b.admissions && receiptId) b.admissions = { ...b.admissions, [receiptId]: 'accepted' }; });
+    await this.persist(rows => {
+     const b = rows.get(id)!;
+     b.modified = new Date().toISOString();
+     b.firstMessage ??= input.message.slice(0, 240);
+     b.nativeSession = structuredClone(validateHandle(h, this.expected(b)).nativeSession);
+     if (b.admissions && receiptId) b.admissions = { ...b.admissions, [receiptId]: 'accepted' };
+     if (fingerprint && receiptId) b.editReceipts = { ...b.editReceipts, [receiptId]: fingerprint };
+    });
     await this.publish(h); return { sessionId: id, admission: 'confirmed' as const };
    } catch { this.quarantined.add(id); throw new SessionServiceError('Native prompt may have been accepted but metadata persistence failed. Do not resubmit; explicitly reopen to reconcile.', 500); }
  }
