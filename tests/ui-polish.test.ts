@@ -452,7 +452,8 @@ describe("compact inactive composer styling", () => {
   it("sets or restores the compact inactive state during composer initialization", () => {
     const composer = readFileSync(new URL("../src/composer/composer.ts", import.meta.url), "utf8");
     expect(composer).toContain("function updateCompactInactive()");
-    expect(composer).toContain("applyCompactInactive(unfocused && !elements.promptEl.value.trim());");
+    // Keep the warning and Cancel available even if a staged edit is cleared.
+    expect(composer).toContain("applyCompactInactive(unfocused && !elements.promptEl.value.trim() && !drafts.get(ownedSessionId).editing);");
     expect(composer).toContain("if (restoreFocus) applyCompactInactive(false);\n    else updateCompactInactive();");
   });
 
