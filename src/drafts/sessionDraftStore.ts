@@ -10,7 +10,10 @@ export type StoredQuoteDraft = {
   endOffset: number;
 };
 
+export type EditTarget = { sessionId: string; reference: string };
+
 export type SessionDraft = {
+  editing?: { target: EditTarget; previousText: string; error?: string };
   /** Recovery only; never automatically submitted. */
   pendingSubmission?: { id: string; text: string; restored?: boolean };
   text: string;
@@ -65,6 +68,7 @@ export function createSessionDraftStore(storage: Pick<Storage, "getItem" | "setI
 
   function normalize(value: Partial<SessionDraft> | undefined): SessionDraft {
     return {
+      ...(value?.editing && typeof value.editing.target?.sessionId === "string" && typeof value.editing.target.reference === "string" && typeof value.editing.previousText === "string" ? { editing: value.editing } : {}),
       text: typeof value?.text === "string" ? value.text : "",
       attachments: Array.isArray(value?.attachments) ? value.attachments.filter(validAttachment) : [],
       quoteReplies: Array.isArray(value?.quoteReplies) ? value.quoteReplies.filter(validQuote) : [],
@@ -163,6 +167,7 @@ export function createSessionDraftStore(storage: Pick<Storage, "getItem" | "setI
     for (const field of fields) {
       if (field === "text") draft.text = "";
       else if (field === 'pendingSubmission') delete draft.pendingSubmission;
+      else if (field === 'editing') delete draft.editing;
       else draft[field] = [];
     }
     sessions.set(sessionId, draft);
@@ -196,10 +201,11 @@ export function createSessionDraftStore(storage: Pick<Storage, "getItem" | "setI
           if (field === "text") merged.text = current.text;
           else if (field === "attachments") merged.attachments = current.attachments;
           else if (field === 'pendingSubmission') { if (current.pendingSubmission) merged.pendingSubmission = current.pendingSubmission; else delete merged.pendingSubmission; }
+          else if (field === "editing") { if (current.editing) merged.editing = current.editing; else delete merged.editing; }
           else merged.quoteReplies = current.quoteReplies;
         }
         // Drop fully-empty drafts so sent/discarded sessions do not accumulate forever.
-        if (!merged.text && !merged.attachments.length && !merged.quoteReplies.length && !merged.pendingSubmission) delete record[id];
+        if (!merged.text && !merged.attachments.length && !merged.quoteReplies.length && !merged.pendingSubmission && !merged.editing) delete record[id];
         else record[id] = merged;
       }
       if (malformedStoredState) {
@@ -216,5 +222,14 @@ export function createSessionDraftStore(storage: Pick<Storage, "getItem" | "setI
   }
 
   window.addEventListener("pagehide", flush);
-  return { attachInitialSession, get, update, discard, flush };
+  function stageEdit(sessionId: string, target: EditTarget, text: string) {
+    if (target.sessionId !== sessionId) throw new Error("This edit belongs to another session.");
+    const previous = get(sessionId);
+    update(sessionId, { text, editing: { target, previousText: previous.editing?.previousText ?? previous.text } }, true);
+  }
+  function cancelEdit(sessionId: string) {
+    const editing = get(sessionId).editing;
+    if (editing) update(sessionId, { text: editing.previousText, editing: undefined }, true);
+  }
+  return { attachInitialSession, get, update, discard, flush, stageEdit, cancelEdit };
 }

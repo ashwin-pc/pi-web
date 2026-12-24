@@ -362,6 +362,10 @@ async function navigateMessageActionTarget(context: MessageActionContext, scope:
 }
 
 async function handleMessageAction(context: MessageActionContext) {
+  if (context.action === "edit" && context.editTarget) {
+    composer.stageEdit(context.editTarget, context.text);
+    return;
+  }
   const scope = captureConversationNavigation(state, () => sessions.navigationGeneration());
   try {
     const data = await navigateMessageActionTarget(context, scope);
@@ -889,8 +893,10 @@ sessions = createSessions({
   copySessionDraft: (sourceId, targetId) => {
     sessionDrafts.flush();
     const target = sessionDrafts.get(targetId);
-    if (target.text || target.attachments.length || target.quoteReplies.length || target.pendingSubmission) throw new Error('The destination already has a draft; no draft was overwritten.');
-    const { pendingSubmission: _recovery, ...draft } = sessionDrafts.get(sourceId);
+    if (target.editing || target.text || target.attachments.length || target.quoteReplies.length || target.pendingSubmission) throw new Error('The destination already has a draft; no draft was overwritten.');
+    const source = sessionDrafts.get(sourceId);
+    if (source.editing) throw new Error("Cancel the earlier-message edit before copying this draft to another session.");
+    const { pendingSubmission: _recovery, ...draft } = source;
     sessionDrafts.update(targetId, draft, true);
   },
 });

@@ -10,7 +10,7 @@ import { openImagePreview } from "../components/imageActions.js";
 import { createAttachmentPreviews } from "./attachmentPreviews.js";
 import { bindCompactInactiveAction } from "./compactInteractions.js";
 import type { QuoteRepliesController, QuoteReplySubmission } from "../quotes/quoteReplies.js";
-import type { SessionDraftStore } from "../drafts/sessionDraftStore.js";
+import type { EditTarget, SessionDraft, SessionDraftStore } from "../drafts/sessionDraftStore.js";
 import { capturedTextInsertion, createComposerCapture, type ComposerCaptureDescriptor } from "./composerCapture.js";
 
 const restoreFocusStorageKey = "pi-web-composer-restore-focus";
@@ -22,6 +22,7 @@ export type ComposerController = {
   switchSession: (sessionId: string) => void;
   hasSessionDraft: (sessionId: string) => boolean;
   setPromptText: (text: string) => void;
+  stageEdit: (target: EditTarget, text: string) => void;
   setCaptureContributions: (contributions: ComposerCaptureDescriptor[]) => void;
   /** Whether a dictation contribution is registered for the composer. */
   canDictate: () => boolean;
@@ -72,6 +73,40 @@ export function createComposer(options: {
   let pendingFollowUp: string[] = [];
   const optimisticUserMessages = new Set<string>();
   let ownedSessionId = "";
+  const editInFlight = new Set<string>();
+  let editNotice: HTMLDivElement | undefined;
+  let cancelEditButton: HTMLButtonElement | undefined;
+  let editExplanation: HTMLSpanElement | undefined;
+  function renderEditNotice(editing: SessionDraft["editing"]) {
+    if (editing && !editNotice) {
+      editNotice = document.createElement("div");
+      editNotice.className = "composerEditNotice";
+      editExplanation = document.createElement("span");
+      cancelEditButton = document.createElement("button");
+      cancelEditButton.type = "button";
+      cancelEditButton.textContent = "Cancel edit";
+      cancelEditButton.addEventListener("click", () => {
+        if (editInFlight.has(ownedSessionId)) return;
+        composerCapture.cancel();
+        drafts.cancelEdit(ownedSessionId);
+        setPromptText(drafts.get(ownedSessionId).text);
+        updateCompactInactive();
+      });
+      editNotice.append(editExplanation, cancelEditButton);
+      elements.formEl.prepend(editNotice);
+    }
+    if (editExplanation) editExplanation.textContent = "Editing an earlier message. Send replaces this message and the later conversation. Existing draft attachments and linked replies stay saved; only this text is sent." + (editing?.error ? ` Last send failed: ${editing.error}` : "");
+    if (editNotice) editNotice.hidden = !editing;
+    if (cancelEditButton) cancelEditButton.disabled = editInFlight.has(ownedSessionId);
+  }
+
+  function stageEdit(target: EditTarget, text: string) {
+    if (target.sessionId !== ownedSessionId || target.sessionId !== state.currentSessionId || editInFlight.has(ownedSessionId)) return;
+    persistDraft(true);
+    drafts.stageEdit(ownedSessionId, target, text);
+    setPromptText(text);
+    applyCompactInactive(false);
+  }
   let promptRevision = 0;
   const attachmentPreviews = createAttachmentPreviews({
     images: () => state.attachedImages,
@@ -166,11 +201,15 @@ export function createComposer(options: {
 
   function updatePrimaryAction() {
     reconcilePendingSubmission();
+    const editing = drafts.get(ownedSessionId).editing;
+    renderEditNotice(editing);
+    elements.promptEl.disabled = editInFlight.has(ownedSessionId);
+    elements.formEl.classList.toggle("editingEarlierMessage", !!editing);
     const hasInput = !!elements.promptEl.value.trim() || state.attachedImages.length > 0 || contextAttachments.length > 0 || quoteReplies.hasDrafts();
     const initialRealtimeReady = state.initialSyncComplete && state.wsHasOpened;
     const runtime = sessionRuntime(state);
     const canSendWhileRunning = activeSessionState(state)?.capabilities?.queue !== false;
-    elements.primaryButton.disabled = !hasInput || !initialRealtimeReady || activeSessionState(state)?.creationLocked === true || activeSessionState(state)?.modelSelectionInvalid === true || elements.formEl.dataset?.modelSelectionPending === 'true' || runtime.isRunning && !canSendWhileRunning;
+    elements.primaryButton.disabled = editInFlight.has(ownedSessionId) || !!editing && (runtime.isRunning || runtime.isStreaming || runtime.isRetrying) || !hasInput || !initialRealtimeReady || activeSessionState(state)?.creationLocked === true || activeSessionState(state)?.modelSelectionInvalid === true || elements.formEl.dataset?.modelSelectionPending === 'true' || runtime.isRunning && !canSendWhileRunning;
     elements.primaryButton.title = initialRealtimeReady ? "Send" : "Connecting live updates…";
     elements.stopButton.style.display = runtime.isStreaming || runtime.isRetrying ? "" : "none";
   }
@@ -194,7 +233,7 @@ export function createComposer(options: {
     const active = document.activeElement;
     // Model settings are a separate interaction, not an intent to edit a draft.
     const unfocused = !active || !elements.formEl.contains(active) || elements.modelControl.contains(active);
-    applyCompactInactive(unfocused && !elements.promptEl.value.trim());
+    applyCompactInactive(unfocused && !elements.promptEl.value.trim() && !drafts.get(ownedSessionId).editing);
   }
 
   async function stopStreaming() {
@@ -264,6 +303,7 @@ export function createComposer(options: {
 
   function slashCommandQuery() {
     const value = elements.promptEl.value;
+    if (drafts.get(ownedSessionId).editing) return undefined;
     if (!value.startsWith("/") || state.attachedImages.length > 0 || contextAttachments.length > 0) return undefined;
     const withoutSlash = value.slice(1);
     if (/\s/.test(withoutSlash) || withoutSlash.includes("\n")) return undefined;
@@ -640,21 +680,27 @@ export function createComposer(options: {
       if (activeSessionState(state)?.creationLocked || activeSessionState(state)?.modelSelectionInvalid || elements.formEl.dataset?.modelSelectionPending === 'true') return;
       if ((activeRuntime.isStreaming || activeRuntime.isRetrying) && !elements.promptEl.value.trim() && state.attachedImages.length === 0 && contextAttachments.length === 0 && !quoteReplies.hasDrafts()) return;
 
+      const editing = drafts.get(ownedSessionId).editing;
+      if (editing && (editing.target.sessionId !== ownedSessionId || ownedSessionId !== state.currentSessionId || activeRuntime.isRunning || activeRuntime.isStreaming || activeRuntime.isRetrying || editInFlight.has(ownedSessionId))) return;
       const rawMessage = elements.promptEl.value;
+      if (editing && /^[!/]/.test(rawMessage.trim())) {
+        addMessage("system", "Earlier-message edits must be ordinary messages, not commands. Cancel edit to run a command.", "error");
+        return;
+      }
       const sessionId = ownedSessionId;
       const creationRevision = activeSessionState(state)?.isCreationDraft ? activeSessionState(state)?.creationRevision : undefined;
       const promptMessage = rawMessage.trim();
       const contexts = [...contextAttachments];
       let quoteSubmission: QuoteReplySubmission | undefined;
       try {
-        quoteSubmission = quoteReplies.prepareSubmission(promptMessage);
+        quoteSubmission = editing ? undefined : quoteReplies.prepareSubmission(promptMessage);
       } catch (error) {
         addMessage("system", error instanceof Error ? error.message : String(error), "error");
         return;
       }
       const message = quoteSubmission?.message ?? promptMessage;
       const submittedAttachments = [...state.attachedImages];
-      const attachments = [
+      const attachments = editing ? [] : [
         ...submittedAttachments.map(({ type, id, name, mediaType, bytes, path, contentUrl }) => ({ type, id, name, mediaType, bytes, path, contentUrl })),
         ...contexts,
         ...(quoteSubmission?.attachments || []),
@@ -717,12 +763,17 @@ export function createComposer(options: {
       const clientMessageId = creationRevision !== undefined && recovery?.restored && recovery.text === rawMessage ? recovery.id : crypto.randomUUID?.() || `message-${Date.now()}-${Math.random().toString(16).slice(2)}`;
       if (creationRevision !== undefined) drafts.update(sessionId, { pendingSubmission: { id: clientMessageId, text: rawMessage, restored: false } }, true);
       composerCapture.cancel();
-      elements.promptEl.value = "";
-      promptRevision += 1;
-      clearDraft();
+      if (editing) {
+        editInFlight.add(sessionId);
+        persistDraft(true);
+      } else {
+        elements.promptEl.value = "";
+        promptRevision += 1;
+        clearDraft();
+        state.attachedImages = [];
+        contextAttachments = [];
+      }
       hideSlashCommands();
-      state.attachedImages = [];
-      contextAttachments = [];
       rememberContextAttachments(sessionId);
       renderAttachments();
       const clearedPromptRevision = promptRevision;
@@ -736,17 +787,18 @@ export function createComposer(options: {
         isRetrying: false,
       }, { kind: "start", label: "starting" });
       beginStreamFollow?.();
-      if (!submittedWhileRunning && !extensionCommand) {
+      updatePrimaryAction();
+      if (!editing && !submittedWhileRunning && !extensionCommand) {
         optimisticUserMessages.add(clientMessageId);
         addMessage("user", message || "", "", attachments);
       }
 
       let notSubmitted = false;
       try {
-        const res = await fetch("/api/prompt", {
+        const res = await fetch(editing ? "/api/prompt/edit" : "/api/prompt", {
           method: "POST",
           headers: api.headers(),
-          body: JSON.stringify({ sessionId, clientMessageId, message, mode, expectedExecutionId, attachments, ...(creationRevision !== undefined ? { creationRevision } : {}), ...(extensionCommand ? { commandEcho: true } : {}) }),
+          body: JSON.stringify({ sessionId, clientMessageId, message, ...(editing ? { editTarget: editing.target } : { mode, expectedExecutionId }), attachments, ...(creationRevision !== undefined ? { creationRevision } : {}), ...(extensionCommand ? { commandEcho: true } : {}) }),
         });
         if (!res.ok) {
           const text = await res.text();
@@ -755,6 +807,14 @@ export function createComposer(options: {
           throw new Error(text);
         }
         if (drafts.get(sessionId).pendingSubmission?.id === clientMessageId) drafts.update(sessionId, { pendingSubmission: undefined }, true);
+        if (editing) {
+          editInFlight.delete(sessionId);
+          const currentEdit = drafts.get(sessionId).editing;
+          if (currentEdit?.target.reference === editing.target.reference && currentEdit.target.sessionId === sessionId) {
+            drafts.cancelEdit(sessionId);
+            if (ownedSessionId === sessionId) setPromptText(drafts.get(sessionId).text);
+          }
+        }
         if (quoteSubmission) quoteReplies.commitSubmission(quoteSubmission);
         updatePrimaryAction();
         // Only collapse the draft that was sent, never a new draft (or another
@@ -774,6 +834,11 @@ export function createComposer(options: {
           }
         }
       } catch (error) {
+        editInFlight.delete(sessionId);
+        const currentEdit = drafts.get(sessionId).editing;
+        if (editing && currentEdit?.target.reference === editing.target.reference && currentEdit.target.sessionId === sessionId) {
+          drafts.update(sessionId, { editing: { ...currentEdit, error: error instanceof Error ? error.message : String(error) } }, true);
+        }
         const receipt = state.sessionsById[sessionId]?.creationSubmission;
         if (creationRevision !== undefined && receipt?.id === clientMessageId && receipt.status === 'accepted') { drafts.update(sessionId, { pendingSubmission: undefined }, true); updatePrimaryAction(); return; }
         optimisticUserMessages.delete(clientMessageId);
@@ -965,11 +1030,12 @@ export function createComposer(options: {
     switchSession,
     hasSessionDraft: (sessionId) => {
       const draft = drafts.get(sessionId);
-      return Boolean(draft.pendingSubmission || draft.text.trim() || draft.attachments.length || draft.quoteReplies.length
+      return Boolean(draft.editing || draft.pendingSubmission || draft.text.trim() || draft.attachments.length || draft.quoteReplies.length
         || sessionContextAttachments.get(sessionId)?.length
         || (sessionId === ownedSessionId && (elements.promptEl.value.trim() || state.attachedImages.length || contextAttachments.length || quoteReplies.hasDrafts())));
     },
     setPromptText,
+    stageEdit,
     stopStreaming,
     updatePrimaryAction,
     updateQueueToggle,

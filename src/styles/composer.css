@@ -1122,3 +1122,16 @@ button:disabled:hover { border-color: var(--border); }
     inset 0 0 0 3px rgba(207, 137, 142, .2),
     inset 0 1px 0 rgba(255, 255, 255, .08);
 }
+
+/* In-flow replacement warning keeps cancellation reachable on touch layouts. */
+.composerEditNotice:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  font-size: 12px;
+  line-height: 1.35;
+  border-bottom: 1px solid var(--border);
+}
+.composerEditNotice span { flex: 1; min-width: 0; }
+.composerEditNotice button { flex: 0 0 auto; min-height: 44px; padding: 6px 10px; }

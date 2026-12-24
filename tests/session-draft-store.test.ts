@@ -20,6 +20,24 @@ const quote = { id: 3, quote: "excerpt", question: "why?", sourceMessageId: "mes
 const attachment = { type: "file" as const, id: "file-1", name: "draft.png", mediaType: "image/png", bytes: 12, path: "/tmp/draft.png", contentUrl: "/api/attachments/file-1" };
 
 describe("session draft store", () => {
+  it("keeps replacement ownership and the unsent draft through reload and cancellation", () => {
+    const storage = new MemoryStorage(), store = createSessionDraftStore(storage);
+    store.update("a", { text: "unsent" }, true);
+    store.stageEdit("a", { sessionId: "a", reference: "opaque" }, "original");
+    const reopened = createSessionDraftStore(storage);
+    expect(reopened.get("a")).toMatchObject({ text: "original", editing: { target: { sessionId: "a", reference: "opaque" }, previousText: "unsent" } });
+    expect(reopened.get("b").editing).toBeUndefined();
+    reopened.update("a", { text: "revised" }, true);
+    reopened.cancelEdit("a");
+    expect(reopened.get("a").text).toBe("unsent");
+    expect(reopened.get("a").editing).toBeUndefined();
+  });
+  it("rejects edit targets owned by another session without changing the draft", () => {
+    const store = createSessionDraftStore(new MemoryStorage());
+    store.update("a", { text: "safe" }, true);
+    expect(() => store.stageEdit("a", { sessionId: "b", reference: "opaque" }, "wrong")).toThrow();
+    expect(store.get("a").text).toBe("safe");
+  });
   it('retains native recovery without text, then clears only its receipt field without overwriting another tab', () => {
     const storage = new MemoryStorage(), first = createSessionDraftStore(storage), other = createSessionDraftStore(storage);
     first.update('native', { pendingSubmission: { id: 'owned', text: 'recover this' } });

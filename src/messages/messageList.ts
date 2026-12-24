@@ -3,7 +3,8 @@ import { createMessagePresentation, createThinkingPresentation, renderThinkingBo
 import type { ApiHeaders } from "../app/api.js";
 import { iconElement, type IconName } from "../app/icons.js";
 import { sessionCitationFromHref, type AttachedImage, type Role, type SessionCitation } from "../app/types.js";
-import type { MessageDto } from "../../server/session/dto.js";
+import type { EditTarget } from "../drafts/sessionDraftStore.js";
+import type { MessageDto as ServerMessageDto } from "../../server/session/dto.js";
 import { attachImageActions } from "../components/imageActions.js";
 import type { MarkdownRenderer } from "../markdown/render.js";
 import { createActivitySummaries, liveThinkingPreview, setActivityCardMetadata } from "./activitySummary.js";
@@ -21,6 +22,8 @@ import { copyTextToClipboard } from "../app/clipboard.js";
 import { parseNotices, placeNotices, type SessionNotice } from "./notices.js";
 import { createNoticeView } from "./noticeView.js";
 
+type MessageDto = ServerMessageDto & { editTarget?: EditTarget };
+
 export type AddToolHistoryCard = (toolName: string, isError: boolean, result: unknown, args?: Record<string, unknown>) => void;
 export type AddPendingToolCard = (toolCallId: string | undefined, toolName: string, args: Record<string, unknown>, startedAt?: string | number | Date) => void;
 export type AddRuntimeErrorCard = (presentation: RuntimeErrorPresentation) => HTMLDivElement;
@@ -28,11 +31,13 @@ export type MessageActionKind = "edit" | "rerun" | "continue";
 export type MessageActionContext = {
   action: MessageActionKind;
   entryId: string;
+  editTarget?: EditTarget;
   parentEntryId?: string;
   role: "user" | "assistant";
   text: string;
 };
 export type MessageMetadata = {
+  editTarget?: EditTarget;
   entryId?: string;
   parentEntryId?: string;
   copyText?: string;
@@ -664,7 +669,11 @@ export function createMessageList(options: {
     const actionText = () => copyText || body.textContent || "";
     const entryId = metadata.entryId?.trim();
     if (entryId) messageEl.dataset.entryId = entryId;
-    if (entryId && onMessageAction && options.canUseHistoryActions?.() !== false) {
+    if (role === "user" && metadata.editTarget && onMessageAction) {
+      appendMessageActionButton(actions, "square-pen", "Edit message from here", "Edit", () => {
+        void onMessageAction({ action: "edit", entryId: entryId || "", editTarget: metadata.editTarget, role, text: actionText() });
+      });
+    } else if (entryId && onMessageAction && options.canUseHistoryActions?.() !== false) {
       const runAction = (action: MessageActionKind) => {
         void onMessageAction({ action, entryId, parentEntryId: metadata.parentEntryId?.trim(), role, text: actionText() });
       };
@@ -1298,7 +1307,7 @@ export function createMessageList(options: {
         if (presentation.kind !== "prose") return;
         const text = presentation.text;
         const attachments = message.attachments || imagesFromRawContent(rawContent(message));
-        if (text || attachments.length) addMessage("user", text, presentation.extraClass, attachments, { entryId: message.entryId, parentEntryId: message.parentEntryId, timestamp: message.timestamp });
+        if (text || attachments.length) addMessage("user", text, presentation.extraClass, attachments, { editTarget: message.editTarget, entryId: message.entryId, parentEntryId: message.parentEntryId, timestamp: message.timestamp });
         return;
       }
       case "system":
