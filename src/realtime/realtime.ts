@@ -9,7 +9,7 @@ import { reconnectDelayMs } from "../app/types.js";
 import type { ComposerController } from "../composer/composer.js";
 import { messageText } from "../messages/content.js";
 import type { MessageList, TranscriptRuntimeState, TranscriptIncomplete } from "../messages/messageList.js";
-import type { ModelSettings } from "../models/modelSettings.js";
+import { modelKey, type ModelSettings } from "../models/modelSettings.js";
 import type { SessionsController } from "../sessions/sessionDrawer.js";
 import type { SettingsController } from "../settings/settings.js";
 import type { StatusBar } from "../status/statusBar.js";
@@ -800,7 +800,9 @@ export function createRealtime(options: {
         sessionState.applySnapshot(data, { activate: state.mainView.kind === "conversation" && data.type === "hello" && !state.currentSessionId });
         if (state.mainView.kind === "overview" || !state.currentSessionId || (data.sessionId && data.sessionId !== state.currentSessionId)) return;
         if (data.thinkingLevels) models.updateThinkingOptions(data.thinkingLevels);
-        if (elements.modelSelectEl.options.length) elements.modelSelectEl.value = state.currentModelKey;
+        // Native selections belong to the next turn until admission. Keep the
+        // editable control on that pending model, not the last observed one.
+        if (elements.modelSelectEl.options.length) elements.modelSelectEl.value = modelKey(activeSessionState(state)?.pendingModel) || state.currentModelKey;
         if (data.type === "state_changed" && !isReplay && data.sourceClientId !== api.clientId) {
           refreshMessages()
             .then(() => {
@@ -833,7 +835,7 @@ export function createRealtime(options: {
         return;
       }
       if (data.type === "models_updated") {
-        if (state.mainView.kind === "conversation" && state.currentSessionId && (!data.sessionId || data.sessionId === state.currentSessionId)) models.populateModelSelect(data.models || [], state.currentModelKey);
+        if (state.mainView.kind === "conversation" && state.currentSessionId && (!data.sessionId || data.sessionId === state.currentSessionId)) models.populateModelSelect(data.models || [], modelKey(activeSessionState(state)?.pendingModel) || state.currentModelKey);
         return;
       }
       if (data.type === "session_stats_changed") {
