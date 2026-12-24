@@ -26,7 +26,8 @@ async function fixture(harness: Harness) {
       },
       finish: async () => { await app.idle(id); }, restart: () => app.restart(), close: () => app.close() };
   }
-  let app = await startAntigravityHostApp({ PI_WEB_CODEX_PEER_COMPLETE_HISTORY_TOOL: '1' });
+  let app = await startAntigravityHostApp({ PI_WEB_CODEX_PEER_COMPLETE_HISTORY_TOOL: '1' }, undefined, { replay: true });
+  const retired: number[] = [];
   const initial = (await app.request('/api/state')).body.sessionId;
   const created = await app.request('/api/sessions/new', { sessionId: initial, cwd: app.cwd, harnessId: harness });
   expect(created.status).toBe(200);
@@ -44,7 +45,12 @@ async function fixture(harness: Harness) {
         previousTurn = turn.turnId;
         await controlPeer(peer, { action: 'complete', status: 'completed' });
       } else {
-        const peer = await waitAntigravityPeerReady(app.peers);
+        const peer = await waitAntigravityPeerReady(app.peers, { excludePids: retired });
+        if (retired.length) {
+          const journal = await readAntigravityPeerJournal(peer.directory);
+          expect(journal.filter(r => r.event === 'session_load')).toHaveLength(1);
+          expect(journal.some(r => r.event === 'session_new')).toBe(false);
+        }
         await waitAntigravityPeerJournal(peer.directory, row => row.event === 'prompt_received');
         await expect.poll(async () => (await readAntigravityPeerJournal(peer.directory)).filter(row => row.event === 'prompt_received').length).toBe(completed + 1);
         await commandAntigravityPeer(peer.directory, { action: 'emitUpdate', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'History acceptance reply' } } });
@@ -53,7 +59,13 @@ async function fixture(harness: Harness) {
       completed++;
       await expect.poll(async () => (await app.request(`/api/state?sessionId=${id}`)).body.isStreaming).toBe(false);
     },
-    restart: async () => { app = await app.restart(); }, close: () => app.stop() };
+    restart: async () => {
+      if (harness === 'antigravity') {
+        retired.push((await waitAntigravityPeerReady(app.peers)).pid);
+        completed = 0; // The new peer owns its own request log.
+      }
+      app = await app.restart();
+    }, close: () => app.stop() };
 }
 
 /** Native touchstart/end, including fold/tablet widths; never mouse-hover hidden actions.

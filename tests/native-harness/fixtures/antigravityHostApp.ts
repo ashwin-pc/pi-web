@@ -65,7 +65,7 @@ async function freePort(except?: number): Promise<number> {
 
 /** Normal application composition. Only the trusted native executable is synthetic. */
 export async function startAntigravityHostApp(overrides: NodeJS.ProcessEnv = {}, setup?: (home: string) => Promise<void>,
-  { retainedRoot, consumer }: { retainedRoot?: string; consumer?: string } = {}) {
+  { retainedRoot, consumer, replay = false }: { retainedRoot?: string; consumer?: string; replay?: boolean } = {}) {
   const allocatedRoot = retainedRoot ?? await mkdtemp(join(tmpdir(), 'pi-web-ag-composition-'));
   let retainRoot = false;
   let child: ChildProcess | undefined;
@@ -95,7 +95,7 @@ export async function startAntigravityHostApp(overrides: NodeJS.ProcessEnv = {},
         PI_WEB_NATIVE_BINDINGS_FILE: join(root, 'bindings.json'), PI_WEB_MULTI_HARNESS: '1',
         PI_WEB_CODEX_COMMAND: process.execPath, PI_WEB_CODEX_ARGS: JSON.stringify([join(import.meta.dirname, 'codex-0166-app-server-peer.mjs')]), PI_WEB_CODEX_PEER_DIR: join(root, 'codex-peer'),
         PI_WEB_ANTIGRAVITY_COMMAND: process.execPath,
-        PI_WEB_ANTIGRAVITY_ARGS: JSON.stringify([antigravityPeerPath, `--control-dir=${peers}`, '--mode=controlHold', '--cancel-behavior=hold']),
+        PI_WEB_ANTIGRAVITY_ARGS: JSON.stringify([antigravityPeerPath, `--control-dir=${peers}`, '--mode=controlHold', '--cancel-behavior=hold', ...(replay ? ['--replay'] : [])]),
         PI_WEB_ANTIGRAVITY_GEMINI_DIR: join(root, 'gemini'), ...overrides,
         ...(consumer ? { PATH: '', PI_WEB_CHILD_PORT: String(await freePort(port)) } : {}) },
     });
@@ -123,7 +123,7 @@ export async function startAntigravityHostApp(overrides: NodeJS.ProcessEnv = {},
     return { root, home, cwd, peers, origin, request, stop, restart: async (changes: NodeJS.ProcessEnv = {}) => {
       retainRoot = true;
       await stop();
-      return startAntigravityHostApp({ ...overrides, ...changes }, undefined, { retainedRoot: root, consumer });
+      return startAntigravityHostApp({ ...overrides, ...changes }, undefined, { retainedRoot: root, consumer, replay });
     } };
   } catch (error) {
     return failAntigravityAppStartup(error, stop, allocatedRoot, child?.pid);
