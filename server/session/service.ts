@@ -18,6 +18,8 @@ import type { ResilientResourceLoader } from "../extensions/resilientLoader.js";
 import { mapPiEvent } from "./piEventMap.js";
 import { ResponsePreviewReader } from "./responsePreview.js";
 import { PiSessionHandle } from "./piHandle.js";
+import { piBranchEdit, resolvePiBranchEdit, staleBranchEdit } from "./piEdit.js";
+import { PromptNotSubmittedError } from "./promptNotSubmitted.js";
 import { PromptLifecycle, withSettleTimeout } from "./promptLifecycle.js";
 import { SessionNoticeBook, type SessionNoticeDto } from "./notices.js";
 import { randomUUID } from "node:crypto";
@@ -113,6 +115,7 @@ type LiveSessionEntry = {
   viewerClientIds: Set<string>;
   workLeases: Map<symbol, WorkLease>;
   prompts: PromptLifecycle;
+  branching?: boolean;
   disposeTimer?: ReturnType<typeof setTimeout>;
   disposing?: boolean;
 };
@@ -598,7 +601,20 @@ export class LocalSessionService implements SessionService {
       if (!value.sessionManager.getBranch) throw new SessionServiceError("Active session branch is unavailable", 503);
       return jsonSafe(branchMessages(value.sessionManager.getBranch()));
     }
-    return jsonSafe(this.runtimeFor(value).messages());
+    const messages = this.runtimeFor(value).messages();
+    for (const row of messages) {
+      if (row.role !== 'user' || !row.entryId) continue;
+      const edit = piBranchEdit(value, row.entryId);
+      if (edit) row.editTarget = edit.editTarget;
+    }
+    return jsonSafe(messages);
+  }
+
+  /** The tree shows truncated previews and may include inactive branches. */
+  async branchEdit(sessionId: string, entryId: string) {
+    const edit = piBranchEdit(await this.require(sessionId), entryId);
+    if (!edit) throw staleBranchEdit();
+    return { text: edit.text, editTarget: edit.editTarget };
   }
 
   async transcriptImage(sessionId: string, imageId: string): Promise<{ data: Buffer; mimeType: string } | undefined> {
@@ -734,14 +750,42 @@ export class LocalSessionService implements SessionService {
     this.emit({ type: "wire", value: { ...wire, payload: { ...payload, ...(notice ? { noticeId: notice.id } : {}) } } as JsonValue });
   }
 
+  private checkBranchAdmission(value: PiWebSession) {
+    const entry = this.liveSessions.get(sessionPathKey(value));
+    if (!entry || entry.disposing || entry.branching) throw new PromptNotSubmittedError('Wait for the current history change to finish.');
+    return entry;
+  }
+
   async prompt(sessionId: string, input: SessionPromptInput) {
     const value = await this.require(sessionId);
-    const admission = await this.startSessionPrompt(value, input);
+    const entry = this.checkBranchAdmission(value);
+    const admission = input.editTarget ? await this.branchAndPrompt(value, entry, input) : await this.startSessionPrompt(value, input);
     return { sessionId: value.sessionId, ...(admission ? { admission } : {}) };
+  }
+
+  private async branchAndPrompt(value: PiWebSession, entry: LiveSessionEntry, input: SessionPromptInput) {
+    const selected = resolvePiBranchEdit(value, input);
+    const busy = () => value.isStreaming || value.isCompacting || value.isRetrying || value.isIdle === false ||
+      value.pendingMessageCount || value.agent.hasQueuedMessages?.();
+    if (entry.workLeases.size || busy()) throw new PromptNotSubmittedError('Wait for the current response to finish before editing.');
+    // Reserve this session synchronously through the SDK's asynchronous tree
+    // hooks and prompt preflight. Stop may clear leases but still wins the epoch.
+    const epoch = entry.prompts.epoch;
+    entry.branching = true;
+    try {
+      return await this.withWorkLease(value, 'branch-edit', 'general', async () => {
+        const result = await this.navigatePi(value, selected.id, {});
+        if (result.cancelled || result.aborted || entry.prompts.epoch !== epoch) throw new PromptNotSubmittedError('Branch edit canceled. The replacement was not sent.');
+        // session_tree extensions can redirect the leaf or start their own run.
+        if (busy() || this.liveById.get(selected.editTarget.sessionId) !== value || value.sessionManager.getLeafId?.() !== selected.parentId) throw staleBranchEdit();
+        return this.startSessionPrompt(value, { ...input, waitFor: 'admission' });
+      });
+    } finally { entry.branching = false; }
   }
 
   async sendAgentMessage(sessionId: string, senderSessionId: string, input: AgentMessageInput) {
     const value = await this.require(sessionId);
+    this.checkBranchAdmission(value);
     if (!value.sendCustomMessage) throw new SessionServiceError("Typed agent messages are unavailable", 501);
     if (value.isCompacting) throw new SessionServiceError("Recipient is compacting; no message submitted", 409);
     // The extension owns durable intent, replay and saved-record confirmation.
@@ -795,15 +839,18 @@ export class LocalSessionService implements SessionService {
 
   async navigate(sessionId: string, targetId: string, options: Record<string, unknown>): Promise<NavigationResult> {
     const value = await this.require(sessionId);
+    this.checkBranchAdmission(value);
     if (value.isStreaming) throw new SessionServiceError("Wait for the current response to finish before navigating the tree", 409);
     if (value.isCompacting) throw new SessionServiceError("Wait for the current compaction to finish before navigating the tree", 409);
+    return this.withWorkLease(value, "navigate", "general", () => this.navigatePi(value, targetId, options));
+  }
+
+  private async navigatePi(value: PiWebSession, targetId: string, options: Record<string, unknown>) {
     if (!value.navigateTree) throw new SessionServiceError("Tree navigation is not available");
-    return this.withWorkLease(value, "navigate", "general", async () => {
-      const result = await value.navigateTree!(targetId, options as any);
-      const state = this.projectState(value);
-      this.emit({ type: "state", state, includeThinkingLevels: true });
-      return { ...jsonSafe(result as Record<string, JsonValue>), leafId: value.sessionManager.getLeafId?.() || null, state };
-    });
+    const result = await value.navigateTree(targetId, options);
+    const state = this.projectState(value);
+    this.emit({ type: "state", state, includeThinkingLevels: true });
+    return { ...jsonSafe(result), leafId: value.sessionManager.getLeafId?.() || null, state };
   }
 
   async storeCapture(sessionId: string | undefined, key: unknown, registrationId: unknown, input: { mimeType: string; durationMs: number; bytes: Uint8Array }) {

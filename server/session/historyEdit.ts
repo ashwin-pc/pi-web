@@ -3,20 +3,22 @@ import { isDeepStrictEqual } from 'node:util';
 import { PromptNotSubmittedError } from './promptNotSubmitted.js';
 import type { SessionHandle } from './native/adapter.js';
 import type { MessageDto, SessionOperationTargetDto } from './native/dto.js';
+import type { EditTarget } from './views.js';
 
-export function parseEditTarget(replace: boolean, body: Record<string, unknown>): SessionOperationTargetDto | undefined {
-  if (!replace && body.editTarget === undefined) return;
-  const target = body.editTarget as Partial<SessionOperationTargetDto> | null;
-  if (!replace || !target || typeof body.sessionId !== 'string' || !body.sessionId || body.sessionId !== target.sessionId ||
-      typeof target.reference !== 'string' || !target.reference || target.reference.length > 128 ||
+export function parseEditTarget(edit: boolean, body: Record<string, unknown>): EditTarget | undefined {
+  if (!edit && body.editTarget === undefined) return;
+  const target = body.editTarget as Partial<EditTarget> | null;
+  if (!edit || !target || typeof body.sessionId !== 'string' || !body.sessionId || body.sessionId !== target.sessionId ||
+      (target.effect !== undefined && target.effect !== 'branch' && target.effect !== 'replace') ||
+      typeof target.reference !== 'string' || !target.reference || target.reference.length > (target.effect === 'branch' ? 144 : 128) ||
       typeof body.clientMessageId !== 'string' || !/^[a-zA-Z0-9_.:-]{1,120}$/.test(body.clientMessageId) ||
-      typeof body.message !== 'string' || !body.message.trim() || body.message.length > 64000 ||
+      typeof body.message !== 'string' || !body.message.trim() || /^[!/]/.test(body.message.trim()) || body.message.length > 64000 ||
       body.expectedExecutionId !== undefined || body.waitFor !== undefined || body.creationRevision !== undefined ||
       body.commandEcho !== undefined || body.mode !== undefined || body.images !== undefined ||
       (body.attachments !== undefined && (!Array.isArray(body.attachments) || body.attachments.length))) {
-    throw new PromptNotSubmittedError('Replacing a message requires a current target and a single plain-text prompt.', 400);
+    throw new PromptNotSubmittedError('Editing a message requires a current target and a single plain-text prompt.', 400);
   }
-  return { sessionId: body.sessionId, reference: target.reference };
+  return { sessionId: body.sessionId, reference: target.reference, ...(target.effect ? { effect: target.effect } : {}) };
 }
 
 /** Never send browser-provided entry IDs directly to a driver. Bind its current

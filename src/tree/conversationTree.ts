@@ -338,9 +338,8 @@ export function createConversationTree(options: {
   sessionState: SessionStateController;
   navigationGeneration: () => number;
   refreshMessages: () => Promise<void>;
-  addMessage: (role: "system", text: string, extraClass?: string) => void;
 }): ConversationTreeController {
-  const { state, elements, api, rightPanels, composer, sessionState, refreshMessages, addMessage } = options;
+  const { state, elements, api, rightPanels, composer, sessionState, refreshMessages } = options;
 
   let treeData: ConversationTreeResponse | null = null;
   let selectedId = "";
@@ -497,6 +496,10 @@ export function createConversationTree(options: {
     summary.textContent = parts.join(" · ");
   }
 
+  function editsPrompt(node: ConversationTreeNode) {
+    return node.role === "user" || node.type === "custom_message";
+  }
+
   function renderSelection(visibleIds?: Set<string>) {
     const node = selectedNode();
     selection.hidden = !node || Boolean(visibleIds && !visibleIds.has(node.id));
@@ -507,7 +510,7 @@ export function createConversationTree(options: {
     const meta = [formatTimestamp(node.timestamp), node.label ? `#${node.label}` : "", node.isCurrentLeaf ? "current position" : ""].filter(Boolean).join(" · ");
     selectionMeta.textContent = meta;
 
-    const actionText = node.role === "user" || node.role === "custom" ? "Edit from here" : "Continue from here";
+    const actionText = editsPrompt(node) ? "Edit from here" : "Continue from here";
     jumpButton.textContent = node.isCurrentLeaf ? "Current position" : actionText;
     const streaming = sessionRuntime(state).isStreaming;
     jumpButton.disabled = loading || streaming || node.isCurrentLeaf;
@@ -754,11 +757,26 @@ export function createConversationTree(options: {
     const node = selectedNode();
     if (!node || loading || node.isCurrentLeaf) return;
     const scope = captureConversationNavigation(state, options.navigationGeneration);
-    if (!scope.owns()) return;
+    if (!scope.owns() || treeData?.sessionId !== scope.sessionId) return;
     statusPolicy.beginAction();
     setLoading(true);
-    setStatus(navigateOptions.summarize ? "Summarizing branch and navigating…" : "Navigating…");
     try {
+      if (!navigateOptions.summarize && editsPrompt(node)) {
+        // The selected branch need not be active. Read the complete original
+        // prompt without asking the SDK to move its leaf or run tree hooks.
+        setStatus("Loading prompt…");
+        const query = new URLSearchParams({ sessionId: scope.sessionId, entryId: node.id });
+        const res = await fetch(`/api/session/tree/edit?${query}`, { headers: api.headers() });
+        const data = await res.json().catch(() => ({}));
+        if (!scope.owns() || !isOpen() || selectedId !== node.id) return;
+        if (!res.ok || data.editTarget?.sessionId !== scope.sessionId || data.editTarget.effect !== 'branch' ||
+            typeof data.editTarget.reference !== 'string' || typeof data.text !== 'string') throw new Error(data.error || 'Could not load this prompt.');
+        setStatus("");
+        if (isMobileViewport()) setOpen(false);
+        composer.stageEdit(data.editTarget, data.text);
+        return;
+      }
+      setStatus(navigateOptions.summarize ? "Summarizing branch and navigating…" : "Navigating…");
       const request = sessionState.captureSnapshotRequest(scope.sessionId);
       const res = await fetch("/api/session/tree/navigate", {
         method: "POST",
@@ -787,8 +805,7 @@ export function createConversationTree(options: {
       if (!scope.owns()) return;
       await refreshTree();
       if (!scope.owns()) return;
-      if (typeof data.editorText === "string") addMessage("system", "Loaded an earlier prompt — edit and send to create a new branch.");
-      else setStatus("Moved to the selected point.");
+      setStatus("Moved to the selected point.");
       if (isMobileViewport()) setOpen(false);
     } catch (error) {
       if (scope.owns()) setStatus(error instanceof Error ? error.message : String(error), true);

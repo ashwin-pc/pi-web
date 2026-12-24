@@ -362,20 +362,15 @@ async function navigateMessageActionTarget(context: MessageActionContext, scope:
 }
 
 async function handleMessageAction(context: MessageActionContext) {
-  if (context.action === "edit" && context.editTarget) {
-    composer.stageEdit(context.editTarget, context.text);
+  // An Edit is always a local draft, never an implicit tree jump.
+  if (context.action === "edit") {
+    if (context.editTarget) composer.stageEdit(context.editTarget, context.text);
     return;
   }
   const scope = captureConversationNavigation(state, () => sessions.navigationGeneration());
   try {
     const data = await navigateMessageActionTarget(context, scope);
     if (!scope.owns() || !data || data.cancelled) return;
-
-    if (context.action === "edit") {
-      composer.setPromptText(typeof data.editorText === "string" ? data.editorText : context.text);
-      messages.addMessage("system", "Loaded an earlier prompt — edit and send to create a new branch.");
-      return;
-    }
 
     if (context.action === "rerun") {
       await submitPromptFromMessageAction(typeof data.editorText === "string" ? data.editorText : context.text);
@@ -950,7 +945,6 @@ conversationTree = createConversationTree({
   sessionState,
   navigationGeneration: () => sessions.navigationGeneration(),
   refreshMessages,
-  addMessage: messages.addMessage,
 });
 
 realtime = createRealtime({

@@ -359,7 +359,7 @@ export class HarnessRegistry {
  }
  async prompt(id: string, input: NativeInput): Promise<{ sessionId: string; admission?: 'confirmed' }> {
   return this.serial(id, async () => {
-   if (input.editTarget && (input.editTarget.sessionId !== id || this.isDraft(id) || !input.clientMessageId || input.attachments.length ||
+   if (input.editTarget && (input.editTarget.effect === 'branch' || input.editTarget.sessionId !== id || this.isDraft(id) || !input.clientMessageId || input.attachments.length ||
        input.expectedExecutionId !== undefined || input.waitFor || input.creationRevision !== undefined || input.commandEcho || input.message.length > 64000)) {
     throw new PromptNotSubmittedError('This message cannot replace a previous turn.', 400);
    }

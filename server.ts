@@ -1099,6 +1099,12 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         return sendJson(res, 200, await sessionService.features(id).tree(id));
       }
 
+      if (method === "GET" && url.pathname === "/api/session/tree/edit") {
+        const id = resolveSessionId(url.searchParams.get('sessionId'));
+        const entryId = url.searchParams.get('entryId') || '';
+        return sendJson(res, 200, await sessionService.features(id).branchEdit(id, entryId));
+      }
+
       if (method === "POST" && url.pathname === "/api/session/tree/navigate") {
         const body = await readBody(req) as { sessionId?: unknown; targetId?: unknown; summarize?: unknown; customInstructions?: unknown; replaceInstructions?: unknown; label?: unknown };
         const requestedSessionId = resolveSessionId(body.sessionId);

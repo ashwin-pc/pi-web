@@ -24,7 +24,7 @@ test("reports a committed server leaf when its response cannot be applied", asyn
   // Draft after the panel opens: on the mobile viewport a taller composer shows
   // "Jump to latest", which covers this launcher item (unrelated to this case).
   await page.locator("#prompt").fill("Do not overwrite this draft");
-  // Only an explicit Continue now commits navigation from the panel; Edit is local.
+  // An explicit Continue still commits navigation from the panel; Edit is local.
   await panel.getByRole("treeitem", { name: /Use a bottom sheet/i }).click();
   const returned = page.waitForResponse("**/api/session/tree/navigate");
   await panel.getByRole("button", { name: "Continue from here" }).click();
@@ -54,8 +54,8 @@ test("tree actions are usable again after leaving the session mid-navigation", a
   try {
     await openLauncherAction(page, "Conversation tree");
     const panel = page.locator(".conversationTreePanel");
-    await panel.getByRole("treeitem", { name: /Use a bottom sheet/i }).click();
-    const action = panel.getByRole("button", { name: "Continue from here" });
+    await panel.getByRole("treeitem", { name: /Actually, make the attachment picker mobile-first/i }).click();
+    const action = panel.getByRole("button", { name: "Summarize & jump", exact: true });
     await action.click(); await seen;
     await expect(panel).toHaveClass(/loading/); await expect(action).toBeDisabled();
     await page.locator('.sessionBarTab[data-session-id="mock-older"] .sessionBarTabOpen').click();

@@ -10,7 +10,7 @@ export type StoredQuoteDraft = {
   endOffset: number;
 };
 
-export type EditTarget = { sessionId: string; reference: string };
+export type EditTarget = import('../../server/session/views.js').EditTarget;
 
 export type SessionDraft = {
   editing?: { target: EditTarget; previousText: string; error?: string };

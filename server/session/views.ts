@@ -83,9 +83,12 @@ export type AttachmentDto = {
   };
 };
 
+/** The owner determines the effect. Older managed targets without a hint replace. */
+export type EditTarget = SessionOperationTargetDto & { effect?: 'branch' | 'replace' };
+
 type MessageDtoBase = {
-  /** Host-scoped, revision-bound replacement action, independent of tree navigation. */
-  editTarget?: SessionOperationTargetDto;
+  /** Host-scoped action bound to the observed conversation. */
+  editTarget?: EditTarget;
   entryId?: string;
   parentEntryId?: string;
   text?: string;
@@ -238,7 +241,7 @@ export type NavigationResult = {
 };
 
 export interface SessionPromptInput {
-  editTarget?: SessionOperationTargetDto;
+  editTarget?: EditTarget;
   /** A queued native follow-up may only target the turn observed by the sender. */
   expectedExecutionId?: string;
   creationRevision?: number;

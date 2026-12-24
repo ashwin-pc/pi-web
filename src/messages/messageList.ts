@@ -673,12 +673,12 @@ export function createMessageList(options: {
       appendMessageActionButton(actions, "square-pen", "Edit message from here", "Edit", () => {
         void onMessageAction({ action: "edit", entryId: entryId || "", editTarget: metadata.editTarget, role, text: actionText() });
       });
-    } else if (entryId && onMessageAction && options.canUseHistoryActions?.() !== false) {
-      const runAction = (action: MessageActionKind) => {
+    }
+    if (entryId && onMessageAction && options.canUseHistoryActions?.() !== false) {
+      const runAction = (action: 'rerun' | 'continue') => {
         void onMessageAction({ action, entryId, parentEntryId: metadata.parentEntryId?.trim(), role, text: actionText() });
       };
       if (role === "user") {
-        appendMessageActionButton(actions, "square-pen", "Edit message from here", "Edit", () => runAction("edit"));
         appendMessageActionButton(actions, "rotate-ccw", "Rerun message from here", "Rerun", () => runAction("rerun"));
       } else {
         appendMessageActionButton(actions, "corner-down-right", "Continue from this assistant message", "Continue", () => runAction("continue"));
