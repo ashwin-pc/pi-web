@@ -35,6 +35,8 @@ export interface PiWebSession {
     getSessionDir?(): string;
     getLeafId?(): string | null;
     getEntry?(id: string): unknown;
+    /** Every entry in the order the session file stores it. */
+    getEntries?(): unknown[];
     getBranch?(fromId?: string): unknown[];
     getTree?(): unknown[];
     getLabel?(id: string): string | undefined;

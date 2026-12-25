@@ -592,6 +592,37 @@ describe("LocalSessionService contract", () => {
     expect((await service.list()).find((info) => info.id === "current")?.name).toBeUndefined();
   });
 
+  it("titles every listed session with the rule an open session uses", async () => {
+    const modified = new Date("2026-01-02T00:00:00Z");
+    const longPrompt = "word ".repeat(40).trim();
+    const { service, initial, fixture } = await fixtureService({
+      list: async (listedCwd) => [
+        { id: "current", path: join(listedCwd, "current.jsonl"), firstMessage: "What the file says", created: modified, modified, cwd: listedCwd },
+        { id: "named", path: join(listedCwd, "named.jsonl"), name: "Named", firstMessage: "Ignored", created: modified, modified, cwd: listedCwd },
+        { id: "unnamed", path: join(listedCwd, "unnamed.jsonl"), firstMessage: longPrompt, created: modified, modified, cwd: listedCwd },
+        { id: "empty", path: join(listedCwd, "empty.jsonl"), created: modified, modified, cwd: listedCwd },
+      ],
+    });
+    const titles = async () => Object.fromEntries((await service.list()).map((info) => [info.id, info.title]));
+
+    expect(await titles()).toEqual({ current: "Fixture", named: "Named", unnamed: `${longPrompt.slice(0, 79)}…`, empty: "New session" });
+
+    // An open session is titled from the session itself, so the list and its state agree.
+    fixture.session.sessionName = undefined;
+    await fixture.session.prompt("First fixture prompt");
+    expect(service.projectState(fixture.session).sessionTitle).toBe("First fixture prompt");
+    expect((await titles()).current).toBe("First fixture prompt");
+
+    // Once it is closed, the list falls back to what the file says, and a remembered rename still wins.
+    await service.rename(initial.sessionId, "Renamed");
+    await service.disposeAll("reset");
+    expect((await titles()).current).toBe("Renamed");
+    await service.open("current");
+    await service.rename("current", "");
+    await service.disposeAll("reset");
+    expect((await titles()).current).toBe("What the file says");
+  });
+
   it("runs the host post-create finalizer before extension-created state publication", async () => {
     const order: string[] = [];
     const { service, fixture } = await fixtureService({

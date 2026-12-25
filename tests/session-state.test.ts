@@ -395,4 +395,15 @@ describe("HTTP snapshot runtime and pending-queue freshness", () => {
     expect(pin).toContain("moveToLane(item.id, \"pinned\"");
     expect(pin).not.toContain("mergeSessionInfo(");
   });
+
+  it("keeps one title per session, written by the list and by a snapshot alike", () => {
+    const state = stateWithActive("session-b");
+    const listed = { id: "session-a", name: "A name", firstMessage: "A first message", title: "Listed title", created: "", modified: "", isCurrent: false };
+    expect(mergeSessionInfo(state, listed)?.title).toBe("Listed title");
+    expect(reduceSessionSnapshot(state, { sessionId: "session-a", sessionName: "Renamed", sessionTitle: "Renamed" })?.title).toBe("Renamed");
+    expect(mergeSessionInfo(state, { ...listed, title: "Listed again" })?.title).toBe("Listed again");
+    // A list from a server that does not send titles yet leaves the known title alone.
+    const { title: _title, ...untitled } = listed;
+    expect(mergeSessionInfo(state, untitled)?.title).toBe("Listed again");
+  });
 });

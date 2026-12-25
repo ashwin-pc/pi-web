@@ -674,7 +674,7 @@ export function createSessionInfo(options: {
       }
     }
 
-    sessionTitle.textContent = view?.name?.trim() || view?.title?.trim() || "New session";
+    sessionTitle.textContent = view?.title || "New session";
     runtimeBadge.textContent = runtime.label;
     runtimeBadge.dataset.tone = runtime.tone;
     statValues.get("cost")!.textContent = formatCost(stats?.cost);

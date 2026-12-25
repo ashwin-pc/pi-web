@@ -594,9 +594,6 @@ export function createRealtime(options: {
 
   function handlePiEvent(event: PiEvent, isReplay = false, envelope?: { clientMessageId?: string; sourceClientId?: string }) {
     switch (event.type) {
-      case "session_info_changed":
-        if ("name" in event) sessionState.applySnapshot({ sessionId: state.currentSessionId, sessionName: event.name });
-        break;
       case "agent_start":
         runAborted = false;
         clearTransientFailureUi();

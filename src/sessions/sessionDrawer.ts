@@ -53,6 +53,7 @@ export type SessionsController = {
   sessionChoices: () => Array<{ id: string; title: string; cwd: string; current: boolean; running: boolean }>;
   updateSessionRuntime: (sessionId: string, runtime: SessionInfo["runtime"]) => void;
   updateSessionName: (sessionId: string, name: string) => void;
+  renderSessionTitles: () => void;
   removeSession: (sessionId: string) => void;
   beginTranscriptLoading: () => void;
   updateEmptyCwdChooser: () => void;
@@ -89,10 +90,6 @@ function formatRelativeTime(value: string) {
   const months = Math.floor(days / 30);
   if (months < 12) return `${months}mo ago`;
   return `${Math.floor(days / 365)}y ago`;
-}
-
-function sessionTitle(session: SessionInfo) {
-  return session.name || session.firstMessage?.trim() || "New session";
 }
 
 function folderPathParts(path: string) {
@@ -365,7 +362,7 @@ export function createSessions(options: {
   function isStale(entry: SessionLaneEntry) { return entry.lane === "parked" && Date.now() - new Date(entry.since).getTime() > 14 * 864e5; }
   const sessionInspector = buildSessionInspector({
     laneDefinitions: () => state.laneDefinitions,
-    item: (sessionId) => { const live = cachedSessions.find((entry) => entry.id === sessionId); return { sessionId, name: live ? sessionTitle(live) : titleForSessionId(sessionId), lane: laneOf(sessionId), bucket: markerForSession(sessionId)?.color, note: noteForSession(sessionId), unread: Boolean(unreadStateForSession(sessionId)) }; },
+    item: (sessionId) => ({ sessionId, name: titleForSessionId(sessionId), lane: laneOf(sessionId), bucket: markerForSession(sessionId)?.color, note: noteForSession(sessionId), unread: Boolean(unreadStateForSession(sessionId)) }),
     moveToLane: (sessionId, lane) => moveToLane(sessionId, lane, { cwd: cachedSessions.find((entry) => entry.id === sessionId)?.cwd || laneEntry(sessionId)?.cwd || state.currentCwd }),
     setBucket: (sessionId, color) => setSessionMarker(sessionId, color),
     bucketColors: () => bucketColors().map((color) => ({ id: color.id, label: markerColorLabel(color.id) })),
@@ -756,15 +753,15 @@ export function createSessions(options: {
     // just-spawned session is named before it appears in a list refresh, and
     // without this its links would fall back to showing a raw id fragment.
     if (name) knownSessionNames.set(sessionId, name);
-    let changed = false;
-    cachedSessions = cachedSessions.map((session) => {
-      if (session.id !== sessionId) return session;
-      changed = true;
-      return { ...session, name: name || undefined };
-    });
-    sessionState.applySnapshot({ sessionId, sessionName: name });
-    if (changed) scheduleSessionListRender();
-    else void refreshSessionsSoon(); // bring the new session into the list
+    // The new title is not worked out here. The server sends the session's
+    // state after every rename, and that state carries the name and the title.
+    if (!cachedSessions.some((session) => session.id === sessionId)) void refreshSessionsSoon(); // bring the new session into the list
+    renderSessionTitles();
+  }
+
+  /** Redraw every place that shows a session title. */
+  function renderSessionTitles() {
+    scheduleSessionListRender();
     renderSessionBar();
     options.onDerivedSessionStateChanged?.();
   }
@@ -939,7 +936,7 @@ export function createSessions(options: {
    */
   function describeWorker(childId: string, metadata?: ReadonlyMap<string, SessionInfo>) {
     const cached = metadata ? metadata.get(childId) : cachedSessions.find((item) => item.id === childId);
-    const cachedName = (cached ? sessionTitle(cached) : "").replace(/^[⑂⤑]\s*/, "");
+    const cachedName = (cached ? titleForSessionId(childId) : "").replace(/^[⑂⤑]\s*/, "");
     return {
       name: cachedName || knownSessionNames.get(childId) || "",
       cwd: cached?.cwd,
@@ -1451,11 +1448,10 @@ export function createSessions(options: {
     else pinFolder(cwd);
   }
 
+  /** The server decides every title. It arrives with the list and with each session's state, and both land here. */
   function titleForSessionId(sessionId: string) {
-    if (sessionId === state.currentSessionId) return state.currentSessionTitle || "New session";
     const session = state.sessionsById[sessionId];
-    if (session) return sessionTitle(session as SessionInfo);
-    return "Session";
+    return session ? session.title || "New session" : "Session";
   }
 
   function discardMissingSession(sessionId: string) {
@@ -1673,7 +1669,7 @@ export function createSessions(options: {
       .sort((a, b) => (b.modified || "").localeCompare(a.modified || ""))
       .map((session) => ({
         id: session.id,
-        title: sessionTitle(session),
+        title: titleForSessionId(session.id),
         cwd: session.cwd || "",
         current: session.id === state.currentSessionId,
         running: Boolean(session.runtime?.isRunning),
@@ -2011,7 +2007,7 @@ export function createSessions(options: {
         const live = sessionsById.get(entry.sessionId);
         const unread = Boolean(unreadIds.has(entry.sessionId) || live?.unread);
         const running = isSessionRunning(entry.sessionId, Boolean(live?.runtime?.isRunning), sessionsById);
-        return { id: entry.sessionId, title: live ? sessionTitle(live) : titleForSessionId(entry.sessionId),
+        return { id: entry.sessionId, title: titleForSessionId(entry.sessionId),
           firstMessage: live?.firstMessage, note: notesById.get(entry.sessionId), cwd: live?.cwd || entry.cwd,
           age: live?.modified ? formatRelativeTime(live.modified) : undefined, stale: isStale(entry),
           marker: markersById.get(entry.sessionId), unread,
@@ -2133,7 +2129,7 @@ export function createSessions(options: {
         const indicator = sessionIndicator(sessionId, { running, unread: live?.unread });
         return {
           sessionId,
-          title: live ? sessionTitle(live) : titleForSessionId(sessionId),
+          title: titleForSessionId(sessionId),
           cwd: live?.cwd || laneEntries.find((entry) => entry.id === sessionId)?.cwd || state.currentCwd,
           running,
           indicator: indicator.kind,
@@ -2284,7 +2280,7 @@ export function createSessions(options: {
         separator.setAttribute("aria-hidden", "true");
         bar.append(separator);
       }
-      appendTab(displayId, live ? sessionTitle(live) : titleForSessionId(displayId), live?.cwd || state.currentCwd, {
+      appendTab(displayId, titleForSessionId(displayId), live?.cwd || state.currentCwd, {
         laned: false,
         running: (state.sessionsById[displayId]?.runtime ?? live?.runtime)?.isRunning ?? sessionRuntime(state, displayId).isRunning,
         unread: live?.unread,
@@ -2307,7 +2303,7 @@ export function createSessions(options: {
     if (item.id === state.currentSessionId) throw new Error("Switch to another session before deleting the current session.");
     if (item.runtime?.isRunning) throw new Error("Wait for the session to finish before deleting it.");
 
-    const title = sessionTitle(item);
+    const title = titleForSessionId(item.id);
     if (!window.confirm(`Delete session “${title}”?`)) return;
 
     const res = await fetch("/api/sessions/delete", {
@@ -2547,7 +2543,7 @@ export function createSessions(options: {
       if (allowedMarkerColors.size > 0 && !allowedMarkerColors.has(marker?.color as SessionMarkerColorId)) return false;
       if (unreadFilterActive && !isSessionUnread(item.id, Boolean(item.unread), Boolean(item.runtime?.isRunning))) return false;
       if (!query) return true;
-      return [sessionTitle(item), item.cwd || "", item.firstMessage || ""]
+      return [titleForSessionId(item.id), item.cwd || "", item.firstMessage || ""]
         .some((value) => value.toLowerCase().includes(query));
     };
     const filterActive = Boolean(query || laneFilter !== "all" || allowedMarkerColors.size > 0 || unreadFilterActive);
@@ -2857,7 +2853,7 @@ export function createSessions(options: {
     titleRow.className = "sessionItemTitleRow";
     const title = document.createElement("span");
     title.className = "sessionItemTitle";
-    title.textContent = sessionTitle(item);
+    title.textContent = titleForSessionId(item.id);
     titleRow.append(title);
 
     if (unread) {
@@ -3061,6 +3057,7 @@ export function createSessions(options: {
     finishTranscriptLoading,
     updateSessionRuntime,
     updateSessionName,
+    renderSessionTitles,
     removeSession,
     renderSessionBar,
     renderCurrentSessionBucketButton,

@@ -540,6 +540,8 @@ export type SessionInfo = {
   id: string;
   name?: string;
   firstMessage?: string;
+  /** Decided by the server. The client shows it and never works a title out from `name` or `firstMessage`. */
+  title?: string;
   created: string;
   modified: string;
   messageCount?: number;
@@ -575,7 +577,6 @@ export type SessionQueueState = {
 export type SessionViewState = SessionRecord & {
   snapshotLoaded?: boolean;
   sessionFile?: string;
-  title?: string;
   model?: SessionModel;
   thinkingLevel?: string;
   thinkingLevels?: string[];

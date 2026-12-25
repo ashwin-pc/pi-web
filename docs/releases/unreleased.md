@@ -22,6 +22,11 @@
 - Pi's prompt-cache warming between runs (`"cacheWarming": "idle"`, Pi's new default) stays off in pi-web unless you set it in Pi's global `settings.json`. pi-web keeps many finished sessions open, such as every tab and every worker, and each of them would go on paying for refreshes. Warming during a run is unchanged.
 - The tokens and cost shown for a session are now the figures Pi reports for it, and pi-web no longer adds them up itself. The total includes what Pi records outside assistant messages: compaction and branch summaries, cache refreshes, and usage reported by tools and extensions. It also includes spend on branches you have navigated away from, so going back to an earlier point no longer lowers the shown cost; the message counts beside it still describe the visible branch. A session that was compacted can show a slightly higher cost than before; it never shows a lower one.
 - The model sees Pi 1.10.0's built-in system prompt, which is shorter and names the model it is sent to, and `find` path patterns are now relative to the search directory: `src/*.ts` no longer matches `pkg/src/a.ts`; use `**/src/*.ts`.
+- A session has one title everywhere. The server now decides it in one place (the name, else the start of the first message, else "New session") and sends it with the session list as `title`; the browser shows it and no longer works one out. This fixes tabs and list rows that said "New session" until the session was opened, which happened whenever the system prompt saved at the top of the session file was larger than 32 KiB. Four things change with it:
+  - A session without a name shows at most 80 characters of its first message in the list and on its tab, as the header already did.
+  - A session without a name keeps its first message as the title after it is compacted. The header used to switch to the first message that was still in the model's context.
+  - A first message that is only an image no longer gives the title "[image]". The next message with text is used.
+  - The first session list after pi-web starts reads further into files whose first message lies beyond 32 KiB, up to 1 MiB each. On a corpus of 3,999 sessions that took 2.2 s where it took 1.3 s. Later lists are unchanged, because a file is read again only when it changes.
 
 ## New
 
