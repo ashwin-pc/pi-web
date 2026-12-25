@@ -2,12 +2,15 @@ import { expect, test } from "@playwright/test";
 import { build } from "esbuild";
 import { readFileSync } from "node:fs";
 
+const longMessage = "Cannot read local configuration. " + "The configured service endpoint is unavailable and the requested status could not be retrieved. ".repeat(8);
+const longSuggestion = "Open help and check the service configuration, then retry status. " + "Verify the endpoint and local permissions before proceeding. ".repeat(6);
+
 for (const density of ["comfortable", "compact", "minimal"]) {
   test(`failed tool cards preserve invocation and show a separate error in ${density}`, async ({ page }) => {
     const bundle = await build({
       stdin: { contents: `import {createToolCards} from './src/tools/toolCards.ts';
         const tools = createToolCards(document.querySelector('#messages'), () => {});
-        const error = {message: 'Cannot read local config', suggestion: 'See help for setup', technical: 'Original diagnostic'};
+        const error = {message: ${JSON.stringify(longMessage)}, suggestion: ${JSON.stringify(longSuggestion)}, technical: 'Original diagnostic'};
         tools.startTool('status', 'snapmaker', {args: ['status']});
         tools.endTool('status', 'snapmaker', true, error);
         tools.addToolHistoryCard('snapmaker', true, error, {args: ['status']});
@@ -28,7 +31,7 @@ for (const density of ["comfortable", "compact", "minimal"]) {
       const card = cards.nth(index);
       await expect(card.locator(".toolCardName")).toHaveText("snapmaker");
       await expect(card.locator(".toolCardSubtitle")).toHaveText("status");
-      await expect(card.locator(".toolCardErrorSummary")).toHaveText("Cannot read local config · See help for setup");
+      await expect(card.locator(".toolCardErrorSummary")).toHaveText(`${longMessage.trim()} · ${longSuggestion.trim()}`);
       await expect(card.locator(".toolCardErrorSummary")).toBeVisible();
       await expect.poll(async () => Math.round((await card.boundingBox())!.height)).toBe(30);
       const toggle = card.getByRole("button", { name: "Show tool details", exact: true });
@@ -37,11 +40,28 @@ for (const density of ["comfortable", "compact", "minimal"]) {
       await toggle.focus();
       await page.keyboard.press("Enter");
       await expect(card.getByRole("button", { name: "Hide tool details", exact: true })).toHaveAttribute("aria-expanded", "true");
+      const summary = card.locator(".toolCardErrorSummary");
+      await expect(summary).toHaveCount(1);
+      await expect(summary).toBeVisible();
+      await expect(summary).toHaveText(`${longMessage.trim()} · ${longSuggestion.trim()}`);
+      await expect(summary).toHaveCSS("white-space", "pre-line");
+      await expect(summary).toHaveCSS("overflow", "visible");
+      const geometry = await summary.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        const header = element.parentElement!.getBoundingClientRect();
+        const range = document.createRange(); range.selectNodeContents(element);
+        const text = range.getBoundingClientRect();
+        return { multiline: rect.height > 40, fitsHeader: rect.bottom <= header.bottom + 1,
+          fitsText: text.left >= rect.left - 1 && text.right <= rect.right + 1 && text.bottom <= rect.bottom + 1 };
+      });
+      expect(geometry).toEqual({ multiline: true, fitsHeader: true, fitsText: true });
       await expect(card.locator(".toolCardArgs")).toContainText("status");
       await expect(card.locator(".toolCardBody")).toContainText("Original diagnostic");
       await card.getByRole("button", { name: "Hide tool details", exact: true }).click();
       await expect(card.locator(".toolCardBody")).toBeHidden();
       await expect(card.locator(".toolCardErrorSummary")).toBeVisible();
+      await expect(card.locator(".toolCardErrorSummary")).toHaveCSS("white-space", "nowrap");
+      await expect.poll(async () => Math.round((await card.boundingBox())!.height)).toBe(30);
     }
     await expect(cards.nth(2).locator(".toolCardSubtitle")).toHaveText('fusion read --json "{\\"queryType\\":\\"active command\\"}" ""');
     await expect(cards.nth(2).locator(".toolCardErrorSummary")).toHaveText("<script>unsafe</script>");

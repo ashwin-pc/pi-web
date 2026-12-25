@@ -84,6 +84,21 @@
   min-width: 0;
 }
 
+/* Disclosure gives the same summary its own readable row before arguments
+   and original diagnostics. Keep one text node, not competing copies. */
+.toolCard--error:not(.runtimeErrorCard):not(.toolCard--compactCollapsed) .toolCardHeader {
+  height: auto;
+  flex-wrap: wrap;
+}
+.toolCard--error:not(.runtimeErrorCard):not(.toolCard--compactCollapsed) .toolCardErrorSummary {
+  order: 1;
+  flex: 1 0 100%;
+  white-space: pre-line;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+}
+
 /* Keep the join clean and planar, with a short champagne stitch centered on
    the divider rather than shaping the entire edge. */
 .toolCard + .toolCard {
