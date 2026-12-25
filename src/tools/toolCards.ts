@@ -36,7 +36,7 @@ function toolSubtitle(args: Record<string, unknown>): string {
   }
   // CLI-backed tools expose argv rather than a shell command. Preserve token
   // boundaries without implying that this display string can be executed.
-  if (Array.isArray(args.args) && args.args.every((arg) => typeof arg === "string")) {
+  if (Array.isArray(args.args) && args.args.length > 0 && args.args.every((arg) => typeof arg === "string")) {
     return args.args.map((arg: string) => !arg || /\s|["'\\]/.test(arg) ? JSON.stringify(arg) : arg).join(" ");
   }
   for (const val of Object.values(args)) {
@@ -202,6 +202,9 @@ function addCardHeader(card: HTMLDivElement, title: string, subtitleText = "") {
   header.addEventListener("click", (event) => {
     const target = event.target instanceof HTMLElement ? event.target : undefined;
     if ((!isCompactDensity() && !card.classList.contains("toolCard--error")) || target?.closest("button, a, input, summary")) return;
+    // Expanded friendly errors are readable/selectable prose, not a disclosure
+    // target. Keep collapsed row clicks and the explicit toggle unchanged.
+    if (!card.classList.contains("toolCard--compactCollapsed") && target?.closest(".toolCardErrorSummary")) return;
     setCompactCollapsed(card, !card.classList.contains("toolCard--compactCollapsed"));
   });
 

@@ -72,7 +72,8 @@
 }
 
 .toolCard--error .toolCardErrorSummary {
-  flex: 1 1 50%;
+  flex: 1 1 0;
+  font-size: 12px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -80,7 +81,8 @@
   color: var(--danger);
 }
 .toolCard--error:has(.toolCardErrorSummary) .toolCardLabel {
-  flex: 1 1 50%;
+  flex: 0 1 auto;
+  max-width: 50%;
   min-width: 0;
 }
 
@@ -487,7 +489,7 @@ details[open] > .toolCardSummary::before { content: "▼ "; }
 :is(:root[data-density="compact"], :root[data-density="minimal"], [data-transcript-density="minimal"]) .toolCardName {
   font-size: 12px;
 }
-:is(:root[data-density="compact"], :root[data-density="minimal"], [data-transcript-density="minimal"]) .toolCardSubtitle {
+:is(:root[data-density="compact"], :root[data-density="minimal"], [data-transcript-density="minimal"]) :is(.toolCardSubtitle, .toolCardErrorSummary) {
   font-size: 11px;
 }
 :is(:root[data-density="compact"], :root[data-density="minimal"], [data-transcript-density="minimal"]) .toolCardProgress {

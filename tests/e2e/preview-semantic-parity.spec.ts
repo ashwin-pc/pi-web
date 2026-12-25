@@ -62,6 +62,14 @@ for (const fixture of fixtures) test(`canonical saved minimal session versus pas
     await expect(passive.locator(".toolCardErrorSummary")).toHaveAttribute("title", "Could not read file · Check permissions");
     // Overview uniformly scales the transcript to 50%; its layout row stays 30px.
     await expect(passive).toHaveCSS("height", "30px");
+    await expect(passive.locator(".toolCardErrorSummary")).toHaveCSS("font-size", "11px");
+    const widths = await passive.evaluate((card) => ({
+      label: card.querySelector(".toolCardLabel")!.getBoundingClientRect().width,
+      name: card.querySelector(".toolCardName")!.getBoundingClientRect().width,
+      error: card.querySelector(".toolCardErrorSummary")!.getBoundingClientRect().width,
+    }));
+    expect(widths.label).toBeLessThanOrEqual(widths.name + 1);
+    expect(widths.error).toBeGreaterThan(widths.label * 2);
   }
   if (fixture.name === "opaque-assistant-error") { expect(fullText.join(" ")).toContain("PRIVATE_SIGNATURE"); await expect(passive.locator(".toolCardSubtitle")).toHaveText("Assistant error (details omitted)"); }
   if (["opaque-user-fallback-", "opaque-system-fallback-", "opaque-unknown-fallback-"].some(prefix => fixture.name.startsWith(prefix))) { expect(fullText.join(" ")).toContain("PRIVATE_SIGNATURE"); await expect(passive.locator(".body")).toHaveText("Assistant error (details omitted)"); }

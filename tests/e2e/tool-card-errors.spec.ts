@@ -18,7 +18,9 @@ for (const density of ["comfortable", "compact", "minimal"]) {
         tools.addToolHistoryCard('bash', true, 'Permission denied', {command: 'restricted command'});
         tools.addToolHistoryCard('read', true, 'Missing file', {path: 'missing.txt'});
         tools.addToolHistoryCard('custom', true, 'Failed', {args: [1, 'status'], title: 'fallback'});
-        tools.addRuntimeErrorCard({title: 'Runtime error', technicalDetails: 'Visible runtime details'});`, resolveDir: process.cwd() },
+        tools.addRuntimeErrorCard({title: 'Runtime error', technicalDetails: 'Visible runtime details'});
+        tools.addToolHistoryCard('custom', true, 'Empty argv failed', {args: [], target: 'fallback-target'});
+        tools.addToolHistoryCard('read', true, 'A name-only error needs the available row width', {count: 2});`, resolveDir: process.cwd() },
       bundle: true, write: false, format: "iife", platform: "browser",
     });
     await page.route("**/tool-error-fixture", (route) => route.fulfill({
@@ -46,15 +48,30 @@ for (const density of ["comfortable", "compact", "minimal"]) {
       await expect(summary).toHaveText(`${longMessage.trim()} · ${longSuggestion.trim()}`);
       await expect(summary).toHaveCSS("white-space", "pre-line");
       await expect(summary).toHaveCSS("overflow", "visible");
-      const geometry = await summary.evaluate((element) => {
+      await expect.poll(() => summary.evaluate((element) => {
         const rect = element.getBoundingClientRect();
         const header = element.parentElement!.getBoundingClientRect();
         const range = document.createRange(); range.selectNodeContents(element);
         const text = range.getBoundingClientRect();
         return { multiline: rect.height > 40, fitsHeader: rect.bottom <= header.bottom + 1,
           fitsText: text.left >= rect.left - 1 && text.right <= rect.right + 1 && text.bottom <= rect.bottom + 1 };
-      });
-      expect(geometry).toEqual({ multiline: true, fitsHeader: true, fitsText: true });
+      })).toEqual({ multiline: true, fitsHeader: true, fitsText: true });
+      await summary.click({ position: { x: 15, y: 8 } });
+      await expect(card).not.toHaveClass(/toolCard--compactCollapsed/);
+      await summary.dblclick({ position: { x: 15, y: 8 } });
+      expect(await page.evaluate(() => window.getSelection()?.toString().length)).toBeGreaterThan(0);
+      await expect(card).not.toHaveClass(/toolCard--compactCollapsed/);
+      // Clear the word selection so the next gesture selects rather than drags it.
+      await page.evaluate(() => window.getSelection()?.removeAllRanges());
+      // A drag selection must remain available to copy after its ending click.
+      await summary.evaluate((element) => element.scrollIntoView({ block: "start" }));
+      const selectionBox = (await summary.boundingBox())!;
+      await page.mouse.move(selectionBox.x + 2, selectionBox.y + 8);
+      await page.mouse.down();
+      await page.mouse.move(selectionBox.x + 140, selectionBox.y + 8, { steps: 8 });
+      await page.mouse.up();
+      expect(await page.evaluate(() => window.getSelection()?.toString().length)).toBeGreaterThan(5);
+      await expect(card).not.toHaveClass(/toolCard--compactCollapsed/);
       await expect(card.locator(".toolCardArgs")).toContainText("status");
       await expect(card.locator(".toolCardBody")).toContainText("Original diagnostic");
       await card.getByRole("button", { name: "Hide tool details", exact: true }).click();
@@ -72,5 +89,24 @@ for (const density of ["comfortable", "compact", "minimal"]) {
     await expect(cards.nth(5).locator(".toolCardSubtitle")).toHaveText("fallback");
     await expect(cards.nth(6).locator(".toolCardName")).toHaveText("Runtime error");
     await expect(cards.nth(6).locator(".toolCardErrorSummary")).toHaveCount(0);
+    await expect(cards.nth(7).locator(".toolCardSubtitle")).toHaveText("fallback-target");
+    const nameOnly = cards.nth(8);
+    await expect(nameOnly.locator(".toolCardSubtitle")).toHaveCount(0);
+    const sizing = await nameOnly.evaluate((card) => {
+      const label = card.querySelector<HTMLElement>(".toolCardLabel")!;
+      const summary = card.querySelector<HTMLElement>(".toolCardErrorSummary")!;
+      const name = card.querySelector<HTMLElement>(".toolCardName")!;
+      return { label: label.getBoundingClientRect().width, name: name.getBoundingClientRect().width,
+        remaining: summary.getBoundingClientRect().width, font: getComputedStyle(summary).fontSize };
+    });
+    expect(sizing.label).toBeLessThanOrEqual(sizing.name + 2);
+    expect(sizing.remaining).toBeGreaterThan(sizing.label * 2);
+    expect(sizing.font).toBe(density === "comfortable" ? "12px" : "11px");
+    await expect(nameOnly).toHaveCSS("height", "30px");
+    // Collapsed summary clicks still disclose the friendly error.
+    await nameOnly.locator(".toolCardErrorSummary").click();
+    await expect(nameOnly).not.toHaveClass(/toolCard--compactCollapsed/);
+    await nameOnly.getByRole("button", { name: "Hide tool details", exact: true }).click();
+    await expect(nameOnly).toHaveClass(/toolCard--compactCollapsed/);
   });
 }
