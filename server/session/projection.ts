@@ -536,8 +536,15 @@ export function sessionDisplayName(targetSession: PiWebSession) {
  */
 function firstUserMessageText(targetSession: PiWebSession) {
   const entries = targetSession.sessionManager.getEntries?.() as Array<{ type?: string; message?: unknown }> | undefined;
-  const messages = entries ? entries.map((entry) => entry?.type === "message" ? entry.message : undefined) : targetSession.messages;
-  for (const message of messages) {
+  if (entries) {
+    for (const entry of entries) {
+      const text = entry?.type === "message" ? userMessageText(entry.message) : "";
+      if (text) return text;
+    }
+    return undefined;
+  }
+  // A harness without an entry log is titled from the messages it has.
+  for (const message of targetSession.messages) {
     const text = userMessageText(message);
     if (text) return text;
   }

@@ -50,7 +50,7 @@ export type SessionsController = {
    */
   changeNewSessionFolder: (typing?: boolean) => void;
   /** Known sessions, most recently modified first, for the quick switcher. */
-  sessionChoices: () => Array<{ id: string; title: string; cwd: string; current: boolean; running: boolean }>;
+  sessionChoices: () => Array<{ id: string; title: string; firstMessage?: string; cwd: string; current: boolean; running: boolean }>;
   updateSessionRuntime: (sessionId: string, runtime: SessionInfo["runtime"]) => void;
   updateSessionName: (sessionId: string, name: string) => void;
   renderSessionTitles: () => void;
@@ -1670,6 +1670,7 @@ export function createSessions(options: {
       .map((session) => ({
         id: session.id,
         title: titleForSessionId(session.id),
+        firstMessage: session.firstMessage,
         cwd: session.cwd || "",
         current: session.id === state.currentSessionId,
         running: Boolean(session.runtime?.isRunning),

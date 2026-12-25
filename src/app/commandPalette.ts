@@ -9,6 +9,8 @@ export type PaletteItem = {
   group: string;
   /** Secondary text, such as a session's folder. */
   detail?: string;
+  /** Text the search also matches but the row does not show, such as a session's first message. */
+  keywords?: string;
   /** Key combinations that run the same action without the palette. */
   bindings?: string[][];
   /** Listed for discovery but cannot run in the current state. */
@@ -36,7 +38,7 @@ export function rankPaletteItems(actions: PaletteItem[], searchOnly: PaletteItem
   if (!trimmed) return [...actions.filter((item) => !item.disabled), ...actions.filter((item) => item.disabled)];
   return [...actions, ...searchOnly]
     .map((item, index) => {
-      const score = Math.max(matchScore(item.title, trimmed) * 2, matchScore(`${item.title} ${item.group} ${item.detail || ""}`, trimmed));
+      const score = Math.max(matchScore(item.title, trimmed) * 2, matchScore(`${item.title} ${item.group} ${item.detail || ""} ${item.keywords || ""}`, trimmed));
       return { item, index, score };
     })
     .filter((entry) => entry.score > 0)

@@ -34,7 +34,7 @@ export function paletteActions(shortcuts: Shortcut[], environment: ShortcutEnvir
 
 /** Sessions the action search can jump to; shown only while searching. */
 export function paletteSessions(
-  choices: Array<{ id: string; title: string; cwd: string; current: boolean; running: boolean }>,
+  choices: Array<{ id: string; title: string; firstMessage?: string; cwd: string; current: boolean; running: boolean }>,
   open: (sessionId: string) => void,
 ): PaletteItem[] {
   return choices.filter((session) => !session.current).map((session) => ({
@@ -42,6 +42,8 @@ export function paletteSessions(
     title: session.title,
     group: "Go to session",
     detail: [session.cwd.split(/[\\/]+/).filter(Boolean).at(-1), session.running ? "running" : ""].filter(Boolean).join(" · "),
+    // A title holds at most the start of the first message; the search still reaches all of it.
+    keywords: session.firstMessage,
     run: () => open(session.id),
   }));
 }
