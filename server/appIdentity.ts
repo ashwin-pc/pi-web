@@ -202,6 +202,9 @@ export function identityManifest(settings: PiWebSettings, selectedIcon?: Buffer)
     id: "/",
     start_url: "/",
     scope: "/",
+    // Desktop Chromium installs draw the app into the title bar and float the
+    // window buttons over it; every other browser falls back to standalone.
+    display_override: ["window-controls-overlay"],
     display: "standalone",
     name,
     short_name: shortName,

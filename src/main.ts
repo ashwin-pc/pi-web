@@ -9,8 +9,9 @@ import "./styles/debugDiagnostics.css";
 import "highlight.js/styles/github-dark.css";
 import { createApiClient } from "./app/api.js";
 import { captureConversationNavigation, unappliedServerNavigation, type ConversationNavigationScope } from "./app/conversationNavigation.js";
-import { getAppElements, initAppHeightSync } from "./app/elements.js";
+import { getAppElements, initAppHeightSync, syncAppHeight } from "./app/elements.js";
 import { initSwAutoReload } from "./app/sw-update.js";
+import { commandBarPlacement, initWindowControlsOverlay } from "./app/windowControlsOverlay.js";
 import { initDebugDiagnostics } from "./app/debugDiagnostics.js";
 import { iconElement, setIcon } from "./app/icons.js";
 import { createCommandPalette, type CommandPaletteController } from "./app/commandPalette.js";
@@ -18,7 +19,7 @@ import { createExtensionShortcuts, type ContributedCapture, type ContributedPane
 import { createKeyboardActions, paletteKey, shortcutGroups } from "./app/keyboardActions.js";
 import { installShortcutDiscovery, paletteActions, paletteSessions } from "./app/shortcutDiscovery.js";
 import { createShortcutHelp, createSingleKeyPreference, type ShortcutHelpController } from "./app/shortcutHelp.js";
-import { initKeyboardShortcuts } from "./app/shortcuts.js";
+import { initKeyboardShortcuts, shortcutKeys } from "./app/shortcuts.js";
 import { createZenMode } from "./app/zenMode.js";
 import { createRightPanelManager } from "./layout/rightPanel.js";
 import {
@@ -58,7 +59,10 @@ import { createComposer, type ComposerController } from "./composer/composer.js"
 import { initActionLauncher, type ActionLauncherController } from "./app/actionLauncher.js";
 import { createContextMeter, type ContextMeterController } from "./composer/contextMeter.js";
 import { createActiveWorkerDock, type ActiveWorkerDockController } from "./composer/activeWorkerDock.js";
+import { createBarActions } from "./extensions/barActions.js";
+import { createBarPopover } from "./extensions/barPopover.js";
 import { createWebHeaderActions } from "./extensions/webHeaderActions.js";
+import { createWebTitleBar } from "./extensions/webTitleBar.js";
 import { renderWebFooters } from "./extensions/webFooter.js";
 import { createWebPanels, type WebPanelsController } from "./extensions/webPanels.js";
 import { createWorkspaceTrust, type WorkspaceTrustController } from "./extensions/workspaceTrust.js";
@@ -88,6 +92,7 @@ try {
 }
 
 initAppHeightSync();
+initWindowControlsOverlay(window, syncAppHeight);
 initSwAutoReload();
 
 const elements = getAppElements();
@@ -418,11 +423,31 @@ messages = createMessageList({
 });
 const tools = createToolCards(elements.messagesEl, messages.scrollToBottom, api.headers, (sessionId) => void sessions.openSessionById(sessionId), messages.reconcileActivity, () => state.currentSessionId);
 
-const webHeaderActions = createWebHeaderActions({
-  container: elements.headerActionsEl,
+// Status bar actions and title bar items are both bar actions: one popover,
+// and one way of calling their extension and showing its answer.
+const barPopover = createBarPopover(markdown);
+const barActions = createBarActions({
+  popover: barPopover,
   headers: api.headers,
   getSessionId: () => state.currentSessionId,
-  markdown,
+  openPanel: (key) => webPanels?.open(key),
+  openCommandPalette: () => commandPalette.open(true),
+});
+const webHeaderActions = createWebHeaderActions({
+  container: elements.headerActionsEl,
+  popover: barPopover,
+  actions: barActions,
+  getSessionId: () => state.currentSessionId,
+});
+const webTitleBar = createWebTitleBar({
+  bar: elements.titleBarEl,
+  left: elements.titleBarLeftEl,
+  centre: elements.titleBarCentreEl,
+  right: elements.titleBarRightEl,
+  popover: barPopover,
+  actions: barActions,
+  paletteKeys: shortcutKeys(paletteKey),
+  openCommandPalette: () => commandPalette.open(true),
   openPanel: (key) => webPanels?.open(key),
 });
 
@@ -492,6 +517,7 @@ function renderActiveSessionMetadata() {
   composerSuggestions?.contributions(inSlot("composer-suggestion").filter(entry => entry.kind === "rendered" && typeof entry.key === "string") as { key: string }[]);
   renderWebFooters(elements.extensionFooterEl, inSlot("footer").map(({ key, view: footer }) => ({ key, footer })));
   webHeaderActions.render(inSlot("header-action"));
+  webTitleBar.render(inSlot("title-bar"));
   setArtifactPreviewActions(inSlot("artifact-action").map((entry) => ({ ...entry, ...entry.match })));
   setArtifactPreviews(inSlot("artifact-preview"));
   gitPanel?.setExtensionTabs(inSlot("git-tab"));
@@ -1007,11 +1033,14 @@ extensionShortcuts = createExtensionShortcuts({
 /** Core's shortcuts first, so a core key can never be taken over. */
 const allShortcuts = () => [...keyboardActions.shortcuts, ...extensionShortcuts!.shortcuts()];
 commandPalette = createCommandPalette({
-  getActions: () => paletteActions(allShortcuts(), keyboardActions.environment),
+  getActions: () => [...paletteActions(allShortcuts(), keyboardActions.environment), ...webTitleBar.paletteItems()],
   getSearchItems: () => paletteSessions(sessions.sessionChoices(), (sessionId) => void sessions.openSessionById(sessionId)),
   // The session list is only fetched when something needs it; the palette does.
   refreshSearchItems: () => sessions.refreshSessions(),
   touchHint: "Tip: press and hold the launcher to open this search.",
+  // With a search box in the title bar, the palette opens in its place.
+  placement: (reposition) => commandBarPlacement(webTitleBar.paletteField(), reposition),
+  onOpenChange: (open) => webTitleBar.paletteField()?.setAttribute("aria-expanded", String(open)),
 });
 shortcutHelp = createShortcutHelp(allShortcuts, {
   references: keyboardActions.references,

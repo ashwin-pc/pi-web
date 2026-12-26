@@ -7,6 +7,7 @@ import { readQuoteSelection, type PendingSelection } from "./quoteSelection.js";
 import { releaseRetainedMarks, restoreMark } from "./quoteMarkRestoration.js";
 import type { AttachedImage, QuoteReplyAttachment } from "../app/types.js";
 import type { SessionDraftStore, StoredQuoteDraft } from "../drafts/sessionDraftStore.js";
+import { appTop } from "../app/elements.js";
 
 export type QuoteReplySubmission = {
   sessionId: string;
@@ -161,7 +162,7 @@ export function createQuoteReplies(options: {
       // construct a range around generated markdown nodes.
     }
 
-    const lineTop = Math.max(safeEdge, Math.min(innerHeight - actionRect.height - safeEdge, rect.top + (rect.height - actionRect.height) / 2));
+    const lineTop = Math.max(appTop() + safeEdge, Math.min(innerHeight - actionRect.height - safeEdge, rect.top + (rect.height - actionRect.height) / 2));
     const rightBoundary = Math.min(innerWidth - safeEdge, blockRect.right);
     const leftBoundary = Math.max(safeEdge, blockRect.left);
     const maxSideTether = 112;

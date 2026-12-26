@@ -1,6 +1,6 @@
 .conversationTreeBackdrop {
   position: fixed;
-  inset: 0;
+  inset: var(--app-top) 0 0;
   z-index: 30;
   background: rgba(0, 0, 0, .42);
 }
@@ -10,7 +10,7 @@
   --tree-line: color-mix(in srgb, var(--muted) 44%, transparent);
   --tree-line-active: color-mix(in srgb, var(--accent) 72%, transparent);
   position: fixed;
-  inset: 0 0 0 auto;
+  inset: var(--app-top) 0 0 auto;
   z-index: 31;
   display: flex;
   width: min(520px, calc(100vw - 28px));

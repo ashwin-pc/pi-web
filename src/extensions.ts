@@ -42,6 +42,8 @@ export type PiWebFooter =
 
 export type PiWebEffect =
   | { type: "open-panel"; key: string }
+  /** Opens pi-web's action search. Bar actions only: header actions and title bar items. */
+  | { type: "open-command-palette" }
   | { type: "insert-composer-text"; text: string; placement?: "selection" | "cursor" | "end" };
 
 export type PiWebCaptureResult = {
@@ -97,6 +99,7 @@ export type PiWebShortcut = { key: string; mod?: boolean; shift?: boolean };
 
 export type PiWebContribution =
   | { slot: "footer"; kind: "static"; view: PiWebFooter }
+  | ({ slot: "title-bar"; kind: "static" } & PiWebTitleBarItem)
   | { slot: "fab"; kind: "static"; title: string; label?: string; icon?: string; opens: string }
   | {
       slot: "composer-input";
@@ -138,18 +141,28 @@ export type PiWebContribution =
       render: (event?: PiWebContributionEvent) => PiWebContributionView | Promise<PiWebContributionView>;
     };
 
-export type PiWebHeaderActionResult = {
-  /** Markdown rendered in the shared dismissible popover. */
+/**
+ * What a bar action shows after a click. A bar action is an extension's
+ * control in one of pi-web's bars: a status bar header action or a title bar
+ * item. Both answer a click with this one result, and pi-web shows it the
+ * same way for both. A click must show or open something.
+ */
+export type PiWebBarActionResult = {
+  /** Markdown rendered in a dismissible popover. */
   markdown?: string;
-  /** Typed host side effects, applied after a successful invocation. */
+  /** Host side effects, applied after a successful call: `open-panel` and `open-command-palette`. */
   effects?: PiWebEffect[];
 };
 
+/** The earlier name of {@link PiWebBarActionResult}. */
+export type PiWebHeaderActionResult = PiWebBarActionResult;
+
 export type PiWebHeaderAction = {
+  /** Any icon pi-web ships, by its lucide name. An unknown name falls back to a star. */
   icon?: string;
   title: string;
   label?: string;
-  invoke: () => Promise<PiWebHeaderActionResult> | PiWebHeaderActionResult;
+  invoke: () => Promise<PiWebBarActionResult> | PiWebBarActionResult;
 };
 
 export type PiWebArtifactContext = {
@@ -288,6 +301,69 @@ export type PiWebSystemInfo = {
   title: string;
   label?: string;
   render: (event?: PiWebPanelEvent) => Promise<PiWebPanelView> | PiWebPanelView;
+};
+
+/** How a title bar item's text is coloured. */
+export type PiWebTitleBarTone = "neutral" | "accent" | "success" | "warning" | "danger";
+
+/** The three parts of the title bar row. They never take space from each other. */
+export type PiWebTitleBarRegion = "left" | "center" | "right";
+
+/**
+ * A host effect a title bar item runs straight from a click, in the browser,
+ * with no round trip to the extension. It is the same effect a handler can
+ * return in `effects`.
+ */
+export type PiWebTitleBarEffect = Extract<PiWebEffect, { type: "open-command-palette" }>;
+
+/**
+ * One item in the title bar row that pi-web adds when it is installed as a
+ * desktop app with its title bar hidden (Window Controls Overlay in Chrome or
+ * Edge). Nowhere else shows these items: a browser tab or a phone has no title
+ * bar row, so use a header action for a button that must work everywhere.
+ *
+ * You say what the item shows and what a click does; pi-web draws it.
+ *
+ * What it shows:
+ * - `view.text`, with or without an `icon`: a status item.
+ * - An `icon` and no text: a button. `title` is its tooltip.
+ * - `view.type: "search"`: a search box in the centre, with `view.text` as its
+ *   placeholder. In a narrow window or a side region it is a search button.
+ *
+ * What a click does, at most one of:
+ * - `opens`: opens the panel registered under that key.
+ * - `invoke`: runs your handler, which answers with a {@link PiWebBarActionResult},
+ *   exactly as a header action does.
+ * - `effect`: runs a pi-web action in the browser.
+ * A status item may have none of them; a button and a search box need one.
+ *
+ * Full contract: docs/pi-web-extensions.md, "Title bar item API".
+ */
+export type PiWebTitleBarItem = {
+  /** Tooltip and accessible name. Also the item's label in the overflow menu and the action search. */
+  title: string;
+  /** Any icon pi-web ships, by its lucide name. An unknown name is rejected. */
+  icon?: string;
+  view?: {
+    /** One line; longer than 40 characters is cut. */
+    text?: string;
+    tone?: PiWebTitleBarTone;
+    type?: "search";
+  };
+  /**
+   * Default: "right", or "center" for a search box. The centre holds one
+   * item, and one too wide for it joins the right region.
+   */
+  region?: PiWebTitleBarRegion;
+  /**
+   * Higher comes first in its region and is the last to move, whole, into
+   * the region's overflow menu. Default 0; the key breaks ties.
+   */
+  priority?: number;
+  /** Key of the panel surface (setPanel) a click opens. */
+  opens?: string;
+  invoke?: () => Promise<PiWebBarActionResult> | PiWebBarActionResult;
+  effect?: PiWebTitleBarEffect;
 };
 
 export type PiWebFabAction = {

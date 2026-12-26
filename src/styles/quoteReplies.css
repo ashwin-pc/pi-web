@@ -182,7 +182,7 @@
   align-items: center;
   gap: 7px;
   max-width: calc(100vw - 24px);
-  max-height: calc(100dvh - 24px);
+  max-height: calc(100dvh - var(--app-top) - 24px);
   box-sizing: border-box;
   overflow: auto;
   margin: 0;

@@ -22,14 +22,14 @@
 .appPanelBackdrop,
 .appRightPanelBackdrop {
   position: fixed;
-  inset: 0;
+  inset: var(--app-top) 0 0;
   z-index: 30;
   background: rgba(0, 0, 0, .42);
 }
 
 .appSidePanel {
   position: fixed;
-  inset: 0;
+  inset: var(--app-top) 0 0;
   z-index: 31;
   width: 100vw;
   max-width: 100vw;
@@ -47,7 +47,7 @@
 .conversationTreePanel,
 .gitPanel,
 .sessionDrawer {
-  inset: 0;
+  inset: var(--app-top) 0 0;
   width: 100vw;
   max-width: 100vw;
   height: var(--app-height);
@@ -111,7 +111,7 @@
 
   .appSidePanel--left,
   .sessionDrawer.appSidePanel--left {
-    inset: 0 auto 0 0;
+    inset: var(--app-top) auto 0 0;
     width: min(var(--app-side-left-active-width), 100vw);
     border-right: 1px solid var(--border);
   }
@@ -120,7 +120,7 @@
   .settingsPanel.appSidePanel--right,
   .conversationTreePanel.appSidePanel--right,
   .gitPanel.appSidePanel--right {
-    inset: 0 0 0 auto;
+    inset: var(--app-top) 0 0 auto;
     width: min(var(--app-side-right-active-width), 100vw);
     border-left: 1px solid var(--border);
   }
@@ -149,7 +149,7 @@
     --resize-zone-after: 5px;
     --resize-line-x: var(--resize-zone-before);
     position: fixed;
-    top: 0;
+    top: var(--app-top);
     z-index: 32;
     display: block;
     width: calc(var(--resize-zone-before) + 1px + var(--resize-zone-after));
@@ -183,7 +183,7 @@
   }
 
   .appSidePanel.appSidePanel--maximized {
-    inset: 0;
+    inset: var(--app-top) 0 0;
     z-index: 60;
     width: 100vw;
     max-width: 100vw;
@@ -235,7 +235,7 @@
 
   .settingsPanel.appSidePanel--right,
   .systemInfoPanel.appSidePanel--right {
-    inset: 0;
+    inset: var(--app-top) 0 0;
     width: 100vw;
     max-width: 100vw;
     border-left: 0;

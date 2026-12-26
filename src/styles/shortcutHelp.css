@@ -21,7 +21,7 @@
 /* Shortcut help: every shortcut at a glance, grouped, in as many columns as fit. */
 .shortcutHelp {
   width: min(860px, calc(100vw - 16px));
-  max-height: min(680px, calc(100dvh - 16px));
+  max-height: min(680px, calc(100dvh - var(--app-top) - 16px));
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--border);
@@ -231,7 +231,7 @@
 /* Command palette: search every action and session, run with Enter. */
 .commandPalette {
   width: min(600px, calc(100vw - 16px));
-  max-height: calc(100dvh - 16px);
+  max-height: calc(100dvh - var(--app-top) - 16px);
   margin-top: min(12dvh, 96px);
   padding: 0;
   overflow: hidden;

@@ -72,7 +72,7 @@ describe("app identity", () => {
     expect(updated.identity.revision).toBe(1);
     expect(resolveAvatarBundle(updated.identity).icon).toBe("/avatars/fox/icon.png");
     const manifest = identityManifest(updated);
-    expect(manifest).toMatchObject({ id: "/", start_url: "/", name: "My App" });
+    expect(manifest).toMatchObject({ id: "/", start_url: "/", name: "My App", display: "standalone", display_override: ["window-controls-overlay"] });
     expect(manifest.icons).toEqual([{ src: "/identity/icon.png?v=1", sizes: "512x512", type: "image/png", purpose: "any" }]);
   });
   it("accepts only bounded PNG uploads", async () => {
