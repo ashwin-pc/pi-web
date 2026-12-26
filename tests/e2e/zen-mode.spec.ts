@@ -10,7 +10,7 @@ async function openApp(page: Page) {
   await seedSessionUiState(page, { pinnedSessions: [{ id: "mock-current" }, { id: "mock-older" }] });
   await page.goto("/?sessionId=mock-current");
   await expect(page.locator("#connectionStatus")).toBeHidden();
-  await expect(page.locator(".sessionBarTab.pinned")).toHaveCount(2);
+  await expect(page.locator(".sessionBarTab.laned")).toHaveCount(2);
 }
 
 /** Single keys only run while the user is not typing. */
