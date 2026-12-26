@@ -515,7 +515,7 @@ test.describe("visual regression", () => {
       json: { id: "visual-grant", secret: "single-use-visual-grant", expiresAt: Date.now() + 120_000, url: "https://demo.pi-web.dev/api/auth/device?grant=single-use-visual-grant" },
     }));
     await prepareNeutralWorkspace(page, testInfo.project.name);
-    await openSessionDrawerFooterAction(page, "System");
+    await openSessionDrawerFooterAction(page, "Preferences");
     await page.locator("#settingsNavAccess").click();
     await page.getByRole("button", { name: "＋ Connect a device", exact: true }).click();
     await page.getByRole("button", { name: "Create add-device link" }).click();
@@ -839,7 +839,7 @@ test.describe("visual regression", () => {
 
     await page.goto("/");
     await openSessionDrawerFooterAction(page, "System");
-    if (!await page.locator("#systemInfoPanel").isVisible()) await page.locator("#settingsNavOverview").click();
+    await page.locator('[data-status-item="server"] > summary').click();
     await expect(page.locator("#systemInfoPanel")).toBeVisible();
     await expect(page.locator("#systemInfoPanel").getByRole("heading", { name: "Host machine" })).toBeVisible();
 

@@ -11,6 +11,7 @@ import { createRestartSettings } from "./restartSettings.js";
 import { createSettingsShell, type SettingsShellController } from "./settingsShell.js";
 import { edgeScrollVelocity, insertionIndex, prefersReducedReorderMotion } from "../components/reorderMotion.js";
 import { createSecuritySettings, type AuthMode } from "./securitySettings.js";
+import { createSystemStatus, systemStatusDestination } from "./systemStatus.js";
 import type { UiIntent } from "../sessions/sessionUiSync.js";
 
 export type SettingsController = {
@@ -135,6 +136,20 @@ export function createSettings(options: {
   let restartSettings: ReturnType<typeof createRestartSettings> | undefined;
   let extensionHealth: "loading" | "ready" | "degraded" = "loading";
   const systemStatusButton = elements.sessionDrawerInfoButton;
+  let serverVersion = "";
+  const systemStatus = createSystemStatus({
+    trigger: systemStatusButton, api,
+    onOpen: () => {
+      void refreshExtensionStatus().catch(renderExtensionStatusError);
+      void restartSettings?.refreshCapability();
+      renderExtensionLinks();
+    },
+    onServerVisibility: active => onSystemInfoVisibilityChange?.(active),
+    openPreferences: pageId => {
+      openSettings();
+      if (pageId) settingsShell?.selectPage(pageId, true);
+    },
+  });
 
   function updateSystemStatus() {
     const disconnected = !elements.connectionStatusEl.hidden && (elements.connectionStatusEl.classList.contains("offline") || elements.connectionStatusEl.classList.contains("reconnecting") || elements.connectionStatusEl.classList.contains("syncRequired"));
@@ -144,8 +159,13 @@ export function createSettings(options: {
     systemStatusButton.dataset.status = status;
     systemStatusButton.setAttribute("aria-label", accessibleName);
     systemStatusButton.title = accessibleName;
-    const icon = systemStatusButton.querySelector<HTMLElement>(".systemStatusIcon");
-    if (icon) setIcon(icon, status === "disconnected" ? "wifi-off" : status === "extension-issue" ? "triangle-alert" : status === "connected" ? "circle-check" : "loader-circle");
+    const text = systemStatusButton.querySelector<HTMLElement>(".systemStatusText");
+    if (text) text.textContent = serverVersion && status === "connected" ? `v${serverVersion}` : label;
+    systemStatus.setSummary(label);
+    systemStatus.setValue("connection", disconnected ? "Disconnected" : "Connected");
+    document.querySelector("#systemStatusConnection")!.textContent = disconnected
+      ? elements.connectionStatusEl.textContent?.trim() || "Disconnected. Waiting to reconnect."
+      : "Connected to the pi-web server. Session updates are live.";
   }
 
   const runNotifications = createRunNotifications({
@@ -329,8 +349,7 @@ export function createSettings(options: {
       elements.extensionStatusDetails.append(row);
     }
     elements.extensionStatusDetails.hidden = status.state === "ready" && status.errors.length === 0 && !status.runtimeErrors?.length;
-    settingsShell?.setBadge("extension-health", status.state === "loading" ? "…" : status.state === "ready" ? "Ready" : "Issue", status.state === "ready" ? "ready" : status.state === "degraded" ? "danger" : "neutral");
-    settingsShell?.setSummary("extension-health", `${status.extensionCount} loaded · ${status.state === "ready" ? "Healthy" : status.state === "degraded" ? "Needs attention" : "Checking"}`);
+    systemStatus.setValue("extensions", `${status.extensionCount} loaded · ${status.state === "ready" ? "Ready" : status.state === "degraded" ? "Degraded" : "Loading"}`);
   }
 
   function renderExtensionStatusError(error: unknown) {
@@ -342,8 +361,7 @@ export function createSettings(options: {
     elements.extensionStatusMessage.textContent = error instanceof Error ? error.message : String(error);
     elements.extensionStatusDetails.hidden = true;
     elements.extensionReloadButton.disabled = false;
-    settingsShell?.setBadge("extension-health", "Issue", "danger");
-    settingsShell?.setSummary("extension-health", "Status unavailable");
+    systemStatus.setValue("extensions", "Status unavailable");
   }
 
   async function refreshExtensionStatus() {
@@ -653,7 +671,7 @@ export function createSettings(options: {
 
   function prepareOpenSettings() {
     renderBucketNames();
-    const activeTrigger = elements.settingsPanel.dataset.scope === "system" ? elements.sessionDrawerInfoButton : elements.sessionDrawerSettingsButton;
+    const activeTrigger = elements.sessionDrawerSettingsButton;
     activeTrigger.setAttribute("aria-expanded", "true");
     activeTrigger.classList.add("active");
     settingsShell?.prepareOpen();
@@ -662,7 +680,7 @@ export function createSettings(options: {
     elements.extensionStatusBadge.textContent = "Checking…";
     elements.extensionStatusMessage.textContent = "Checking extension status…";
     elements.extensionStatusDetails.hidden = true;
-    settingsShell?.setBadge("extension-health", "…", "neutral");
+
     void restartSettings?.refreshCapability();
     void fetch("/api/auth/info", { headers: api.headers(), credentials: "same-origin" }).then(async response => {
       if (!response.ok) throw new Error(`Security info unavailable (${response.status})`);
@@ -682,7 +700,7 @@ export function createSettings(options: {
 
   function prepareCloseSettings() {
     settingsShell?.setOpen(false);
-    for (const trigger of [elements.sessionDrawerSettingsButton, elements.sessionDrawerInfoButton]) {
+    for (const trigger of [elements.sessionDrawerSettingsButton]) {
       trigger.setAttribute("aria-expanded", "false");
       trigger.classList.remove("active");
     }
@@ -690,18 +708,16 @@ export function createSettings(options: {
     settingsShell?.prepareClose();
   }
 
-  function setPanelScope(scope: "preferences" | "system") {
-    settingsShell?.setScope(scope);
-    elements.settingsPanel.dataset.scope = scope;
-    elements.settingsPanel.querySelector<HTMLElement>(".settingsDesktopTitle")!.textContent = scope === "system" ? "System" : "Preferences";
-    elements.settingsPanel.querySelector<HTMLElement>(".settingsDesktopSubtitle")!.textContent = scope === "system" ? "Status, security, and diagnostics" : "Personalize pi-web";
-    elements.settingsPanel.setAttribute("aria-label", scope === "system" ? "System" : "Preferences");
-    const search = elements.settingsPanel.querySelector<HTMLInputElement>("#settingsSearchInput");
-    if (search) search.placeholder = scope === "system" ? "Search system" : "Search preferences";
+  function setPanelScope() {
+    settingsShell?.setScope("preferences");
+    elements.settingsPanel.dataset.scope = "preferences";
   }
 
   function openSettings(scope: "preferences" | "system" = "preferences") {
-    setPanelScope(scope);
+    if (scope === "system") { systemStatus.open(); return; }
+    systemStatus.close(false);
+    setPanelScope();
+    if (!elements.settingsPanel.hidden) return;
     if (settingsPanelHandle) {
       settingsPanelHandle.open();
       return;
@@ -713,11 +729,30 @@ export function createSettings(options: {
     afterOpenSettings();
   }
 
-  // Single routing seam for extension source tags. System status replaces this
-  // implementation in the next change; renderers do not know its presentation.
+  // Source tags never need to know how System status is presented.
   function openExtensionHealth() {
-    openSettings("system");
-    settingsShell?.selectPage("extension-health", true);
+    systemStatus.open("extensions");
+  }
+
+  function renderExtensionLinks() {
+    const list = document.querySelector("#systemStatusExtensionLinks")!;
+    const schemas = new Map(state.webSettingsSchemas.map(schema => [schema.id, schema]));
+    const ids = [...new Set([...schemas.keys(), ...Object.keys(state.settings.extensions || {})])];
+    ids.sort((a, b) => (schemas.get(a)?.title || a).localeCompare(schemas.get(b)?.title || b));
+    list.replaceChildren(...ids.map(id => {
+      const item = document.createElement("li");
+      const link = document.createElement("button");
+      link.type = "button";
+      link.textContent = `${schemas.get(id)?.title || id}${schemas.has(id) ? "" : " · Not loaded"} › Settings`;
+      link.addEventListener("click", () => {
+        systemStatus.close(false);
+        openSettings();
+        const destination = extSettings?.destination(id);
+        if (destination) settingsShell?.revealTarget(destination.pageId, destination.target);
+      });
+      item.append(link);
+      return item;
+    }));
   }
 
   function closeSettings() {
@@ -734,7 +769,6 @@ export function createSettings(options: {
   function init() {
     populateBucketColorSelect(elements.settingDefaultBucketColorSelect, state);
     settingsShell = createSettingsShell(elements.settingsPanel, pageId => {
-      onSystemInfoVisibilityChange?.(pageId === "overview");
       securitySettings?.setActive(pageId === "access");
     });
     identitySettings = createIdentitySettings(elements.settingsPanel, api, value => applySettings(value as PiWebSettings), message => setSettingsStatus(message, true), message => setSettingsStatus(message, false));
@@ -743,13 +777,12 @@ export function createSettings(options: {
       if (!elements.settingsPanel.hidden && !elements.settingsPanel.contains(document.activeElement)) renderBucketNames();
     });
     securitySettings = createSecuritySettings({ container: elements.securitySettings, api, setStatus: setSettingsStatus, openSession: onOpenSession });
-    const restartContainer = elements.settingsPanel.querySelector<HTMLElement>("#settingsPageServer");
-    const restartNavButton = elements.settingsPanel.querySelector<HTMLButtonElement>("#settingsNavServer");
-    if (!restartContainer || !restartNavButton) throw new Error("Missing restart settings page");
-    restartSettings = createRestartSettings({ container: restartContainer, navButton: restartNavButton, api, setStatus: setSettingsStatus });
+    const restartContainer = document.querySelector<HTMLElement>("#systemStatusRestart")!;
+    restartSettings = createRestartSettings({ container: restartContainer, api, setStatus: setSettingsStatus });
+    settingsShell.setAdditionalSearchResults(systemStatus.searchResults);
     extSettings = createExtensionSettings({
       container: elements.extensionSettingsContainer,
-      onStructureChange: () => settingsShell?.refreshEntries(),
+      onStructureChange: () => { settingsShell?.refreshEntries(); renderExtensionLinks(); },
       openExtensionHealth,
       api,
       state,
@@ -778,7 +811,7 @@ export function createSettings(options: {
       maxWidth: 980,
       closeOnEscape: false,
       onBeforeOpen: () => {
-        setPanelScope(elements.settingsPanel.dataset.scope === "system" ? "system" : "preferences");
+        setPanelScope();
         prepareOpenSettings();
       },
       onOpen: afterOpenSettings,
@@ -786,13 +819,28 @@ export function createSettings(options: {
       focusOnClose: elements.sessionButton,
     });
     elements.settingsButton.addEventListener("click", () => openSettings("preferences"));
-    document.addEventListener("pi-web-open-settings", (event) => openSettings((event as CustomEvent<{ scope?: "preferences" | "system" }>).detail?.scope || "preferences"));
+    document.addEventListener("pi-web-open-settings", event => {
+      const detail = (event as CustomEvent<{ scope?: "preferences" | "system"; page?: string; pageId?: string }>).detail;
+      const page = detail?.page || detail?.pageId;
+      if (page === "access" || page === "security") { openSettings(); settingsShell?.selectPage("access", true); return; }
+      if (detail?.scope === "system") {
+        systemStatus.open(systemStatusDestination(page));
+      } else { openSettings(); if (page) settingsShell?.selectPage(page, true); }
+    });
+    document.addEventListener("pi-web-system-info", event => {
+      serverVersion = (event as CustomEvent<{ version: string }>).detail.version;
+      systemStatus.setValue("server", `v${serverVersion}`);
+      updateSystemStatus();
+    });
     if (!settingsPanelHandle) {
       elements.settingsCloseButton.addEventListener("click", closeSettings);
       elements.settingsBackdrop.addEventListener("click", closeSettings);
     }
     document.addEventListener("keydown", (event) => {
       if (event.key !== "Escape") return;
+      // Native modal surfaces (including nested diagnostics/confirmation) own
+      // Escape. Never navigate or close the Preferences panel underneath them.
+      if (document.querySelector("dialog[open]")) return;
       if (isAccentPopoverOpen()) {
         closeAccentPopover();
         return;
@@ -895,6 +943,7 @@ export function createSettings(options: {
   function applyWebSettingsSchemas(schemas: WebSettingsSchema[]) {
     state.webSettingsSchemas = Array.isArray(schemas) ? schemas : [];
     extSettings?.render();
+    renderExtensionLinks();
   }
 
   return { init, refreshSettings, applySettings, applyWebSettingsSchemas };

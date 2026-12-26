@@ -17,6 +17,8 @@
 
 ## Changed behavior
 
+- The drawer’s System button is now a live status chip. It opens **System status**, a compact expandable card on wide layouts and a bottom sheet on narrow ones, not a second Preferences scope. Connection, runtime, extension health, connected devices, and diagnostics remain reachable. Restart still requires a cancellable confirmation. Drag the header down on touch screens to dismiss; Close and Escape work too. Security management now lives in **Preferences → Security**. Preferences search separates status results from settings; extension status links jump back to the exact settings section. Existing `pi-web-open-settings` events keep working. No stored settings change.
+
 - Moving a session to another window, or starting a new session, no longer changes which window is in front. A session you move away stays open as a loose tab; a new session (with "pin new sessions" on) joins the window in front instead of Pinned, and an empty tab is reused only from that window. Closing the session overview returns to the conversation that was open and keeps the window you chose there. Reloading the page resumes the window that was in front in that tab. Opening a session still brings its own window in front. Every window is treated alike: with Parked or Bookmarks in front, a new session joins that window too.
 - The pin button and `Ctrl/Cmd+Shift+P` add the open session to, or remove it from, the window in front. In Pinned this is what they always did.
 - The session bar looks the same in every window. Tabs are no longer dimmed, and the overview button no longer tinted, when a window other than Pinned is in front.

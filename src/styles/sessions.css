@@ -195,7 +195,9 @@
     min-width: 44px;
   }
 }
-.systemStatusButton .systemStatusIcon { display: grid; place-items: center; }
+.sessionDrawerFooterButton.systemStatusButton { flex: 0 1 auto; align-self: center; min-width: 0; min-height: 0; gap: 6px; border: 1px solid var(--border); border-radius: 999px; padding: 4px 9px; background: var(--panel-2); font-size: 11px; }
+.systemStatusButton .systemStatusText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.systemStatusButton .systemStatusIcon { display: block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; color: #77d7a8; }
 .systemStatusButton[data-status="extension-issue"] .systemStatusIcon { color: var(--warning, #e2b15f); }
 .systemStatusButton[data-status="disconnected"] .systemStatusIcon { color: var(--danger, #ef767a); }
 .systemStatusButton[data-status="checking"] .systemStatusIcon svg { animation: sessionSpin .9s linear infinite; }

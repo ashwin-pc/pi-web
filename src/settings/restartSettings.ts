@@ -30,7 +30,7 @@ function responseError(status: number, error?: string): string {
 
 export function createRestartSettings(options: {
   container: HTMLElement;
-  navButton: HTMLButtonElement;
+  navButton?: HTMLButtonElement;
   api: ApiClient;
   setStatus: (message: string, isError?: boolean) => void;
 }) {
@@ -45,8 +45,10 @@ export function createRestartSettings(options: {
   let restarting = false;
 
   function show(visible: boolean) {
-    navButton.dataset.settingsAvailable = String(visible);
-    navButton.hidden = !visible;
+    if (navButton) {
+      navButton.dataset.settingsAvailable = String(visible);
+      navButton.hidden = !visible;
+    }
     container.hidden = !visible;
   }
 

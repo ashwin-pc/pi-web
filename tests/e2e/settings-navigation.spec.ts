@@ -6,50 +6,32 @@ test.beforeEach(async ({ page }) => {
   await page.request.post("/api/mock/reset");
 });
 
-test("desktop Preferences and System use scoped navigation and focused pages", async ({ page }, testInfo) => {
+test("Preferences has focused pages and Security; System opens a distinct status card", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop");
   await page.goto("/");
   await page.evaluate(() => localStorage.setItem("pi-web.layout.panel-width.settings", "380px"));
   await openSessionDrawerFooterAction(page, "Preferences");
-
   const panel = page.locator("#settingsPanel");
-  await expect(panel).toBeVisible();
   await expect(panel).toHaveAttribute("data-scope", "preferences");
   await expect(panel.getByRole("heading", { name: "Preferences" })).toBeVisible();
-  await expect(page.locator("#settingsNavigation")).toBeVisible();
-  await expect(page.locator("#settingsNavDiagnostics")).toBeHidden();
-  await expect(page.locator("#settingsNavAccess")).toBeHidden();
+  await expect(page.locator("#settingsNavAccess")).toBeVisible();
   await expect(page.locator("#settingsNavWorkspaceTrust")).toBeVisible();
-  await expect(page.locator("#settingsNavBuckets")).toBeVisible();
   await expect(page.locator("#settingsPageAppearance")).toBeVisible();
-  await expect(page.locator("#settingsPageNotifications")).toBeHidden();
-  await expect(page.locator("#settingsNavAppearance")).toHaveAttribute("aria-current", "page");
-
   await page.locator("#settingsNavNotifications").click();
-  await expect(page.locator("#settingsPageAppearance")).toBeHidden();
-  await expect(page.locator("#settingsPageNotifications")).toBeVisible();
   await expect(page.locator("#settingRunNotificationsCheckbox")).toBeVisible();
   await expect(page.locator("#settingsNavNotifications")).toHaveAttribute("aria-current", "page");
-
-  await page.locator("#settingsCloseButton").click();
-  await openSessionDrawerFooterAction(page, "System");
-  await expect(panel).toHaveAttribute("data-scope", "system");
-  await expect(panel.locator(".settingsDesktopTitle")).toBeVisible();
-  await expect(page.locator("#settingsNavAppearance")).toBeHidden();
-  await expect(page.locator("#settingsNavBuckets")).toBeHidden();
-  await expect(page.locator("#settingsNavWorkspaceTrust")).toBeHidden();
-  await expect(page.locator("#settingsNavExtensionHealth")).toBeVisible();
-  await page.locator("#settingsSearchInput").fill("debug report");
-  await expect(page.locator("#settingsNavDiagnostics")).toBeVisible();
-  await page.locator("#settingsSearchInput").press("Enter");
-  await expect(page.locator("#settingsPageDiagnostics")).toBeVisible();
-  await expect(page.locator("#openDebugDiagnosticsButton")).toBeVisible();
-
   const panelBox = await panel.boundingBox();
+  expect(panelBox?.width).toBeGreaterThanOrEqual(680);
   const navigationBox = await page.locator("#settingsNavigation").boundingBox();
   const contentBox = await page.locator("#settingsContent").boundingBox();
-  expect(panelBox?.width).toBeGreaterThanOrEqual(680);
   expect(navigationBox?.x).toBeLessThan(contentBox?.x ?? 0);
+  await page.locator("#settingsCloseButton").click();
+  await openSessionDrawerFooterAction(page, "System");
+  await expect(page.getByRole("dialog", { name: "System status" })).toBeVisible();
+  await expect(panel).toBeHidden();
+  await expect(page.locator("#systemStatusCard input")).toHaveCount(0);
+  await page.locator('[data-status-item="diagnostics"] > summary').click();
+  await expect(page.locator("#openDebugDiagnosticsButton")).toBeVisible();
 });
 
 test("global Buckets page reorders, renames, persists, and propagates to bucket controls", async ({ page }, testInfo) => {

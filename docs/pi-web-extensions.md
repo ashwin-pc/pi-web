@@ -146,7 +146,7 @@ compacting, then becomes available when it settles. A failed trust-policy reload
 leaves the desired and applied decisions mismatched, so the notice remains
 pending. A granted workspace also remains pending when loading falls back to
 the extension-free loader, because no project extensions were applied.
-Unrelated extension load failures remain visible in **Extension health** and
+Unrelated extension load failures remain visible in **System status → Extensions** and
 do not keep a workspace trust notice open after the policy itself was applied.
 User-global extensions under
 `~/.pi/web/extensions`, user-global pi resources, and bundled pi-web extensions
@@ -680,10 +680,14 @@ canonical descriptor, so two valid but different placements for one id conflict.
 Older extensions need no changes and stored values need no migration.
 
 Each section names its extension (the schema id before the first dot). Its tag
-opens **System → Extension health**. A schema currently has no reliable source
+opens **System status → Extensions**. A schema currently has no reliable source
 identity linking it to per-file health errors, so tags do not infer a health
 claim from its name. Preferences search finds built-in setting labels and
 extension fields, shows their page and section, and jumps to the matching row.
+System status matches appear separately as **Not a setting**. The Extensions item
+reports aggregate state and per-file load and runtime errors, offers Reload, and
+links each registered schema or retained id back to its exact Preferences section.
+It does not claim health for an individual schema.
 
 Field types are `toggle`, `text`, `textarea`, `number`, `select`, and `list`
 (a repeater with `itemFields`). Constraints include `required`, `min`/`max`,

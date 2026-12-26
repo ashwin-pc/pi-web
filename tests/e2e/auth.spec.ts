@@ -10,7 +10,7 @@ async function openSecurity(page: Page) {
   await page.goto("/");
   await expect(page.locator("#statusTitle")).toHaveText("Current mock session");
   await page.locator("#sessionButton").click();
-  await openSessionDrawerFooterAction(page, "System");
+  await openSessionDrawerFooterAction(page, "Preferences");
   await page.locator("#settingsNavAccess").click();
   return page.locator("#securitySettings");
 }

@@ -662,6 +662,51 @@
   font-size: 13px;
 }
 .settingsCheckbox input { accent-color: var(--accent); }
+
+/* A read-mostly status surface, deliberately unlike the Preferences workspace. */
+.systemStatusCard { position: fixed; inset: auto; left: 8px; bottom: 56px; margin: 0; width: min(410px, calc(100vw - 16px)); max-width: none; max-height: calc(100dvh - 24px); padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); color: var(--text); box-shadow: 0 16px 64px #0008; font-size: 12px; transition: transform .16s ease-out; overflow: hidden; }
+.systemStatusCard[open] { display: flex; flex-direction: column; }
+.systemStatusCard::backdrop { background: #0005; }
+.systemStatusHeader { position: relative; display: flex; align-items: center; justify-content: space-between; flex: none; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--border); touch-action: none; }
+.systemStatusHeader > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.systemStatusHeader h2 { margin: 0; font-size: 13px; font-weight: 650; }
+.systemStatusHeader h2:focus { outline: none; }
+.systemStatusHeader span { color: var(--muted); font-size: 10px; }
+.systemStatusHeader small { display: none; }
+.systemStatusHeader #systemStatusClose { flex: none; padding: 0 4px; border: 0; background: transparent; color: var(--muted); font-size: 20px; }
+.systemStatusBody { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.systemStatusBody > details { border-bottom: 1px solid var(--border); }
+.systemStatusBody summary { display: grid; grid-template-columns: 98px minmax(0, 1fr) 10px; align-items: center; gap: 8px; cursor: pointer; padding: 9px 12px; list-style: none; }
+.systemStatusBody summary::-webkit-details-marker { display: none; }
+.systemStatusBody summary::after { content: '›'; color: var(--muted); }
+.systemStatusBody details[open] > summary::after { content: '⌄'; }
+.systemStatusBody summary > span:first-child { color: var(--muted); }
+.systemStatusBody [data-status-value] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.systemStatusDetail { padding: 0 12px 12px; overflow-wrap: anywhere; }
+.systemStatusDetail p { margin: 0 0 8px; }
+.systemStatusCard button { min-height: 0; height: auto; padding: 4px 8px; font-size: 11px; }
+.systemStatusCard footer { display: flex; align-items: center; justify-content: space-between; flex: none; padding: 8px 12px; color: var(--muted); font-size: 11px; }
+.systemStatusCard footer button, .systemStatusLinks button { border: 0; background: transparent; padding: 0; color: var(--accent); text-align: left; }
+.systemStatusLinks { padding: 0; margin: 8px 0; list-style: none; }
+.systemStatusLinks li { margin: 0; padding: 5px 0; }
+.systemStatusCard .systemInfoHeader { min-height: 0; justify-content: flex-end; padding: 0 0 4px; border: 0; }
+.systemStatusCard .systemInfoHeader [hidden], .systemStatusCard .systemInfoIdentity { display: none; }
+.systemStatusCard .systemInfoHeader .iconButton { width: 24px; min-width: 0; height: 24px; min-height: 0; padding: 2px; }
+.systemStatusCard .systemInfoBody { padding: 0; }
+.systemStatusCard .systemInfoContent { gap: 8px; padding: 0; overflow: visible; }
+.systemStatusCard .systemInfoOverview { gap: 8px; padding: 6px 8px; border-radius: 6px; }
+.systemStatusCard .systemInfoMark { width: 28px; height: 28px; border-radius: 6px; }
+.systemStatusCard .systemInfoOverviewCopy strong { font-size: 16px; }
+.systemStatusCard .systemInfoSection { padding: 0; border: 0; border-radius: 0; background: transparent; }
+.systemStatusCard .systemInfoSection h3 { margin: 0; padding: 4px 0; font-size: 11px; }
+.systemStatusCard .systemInfoRow { grid-template-columns: 100px minmax(0, 1fr); gap: 8px; padding: 4px 0; font-size: 11px; }
+.systemStatusCard .systemInfoRow dd { overflow-wrap: anywhere; }
+.systemStatusCard .systemInfoStatus { min-height: 0; padding: 4px 0; font-size: 10px; margin: 0 0 6px; }
+.systemStatusCard .extensionStatusDetails { margin: 8px 0; }
+.systemStatusDragging { transition: none; }
+@media (pointer: coarse) { .systemStatusHeader { padding-top: 18px; } .systemStatusHeader small { display: block; position: absolute; top: 3px; left: 12px; color: var(--muted); font-size: 9px; } }
+@media (max-width: 640px) { .systemStatusCard { left: 0 !important; right: 0; bottom: 0 !important; width: 100%; max-height: calc(100dvh - 12px); border-radius: 14px 14px 0 0; padding-bottom: env(safe-area-inset-bottom); } }
+@media (prefers-reduced-motion: reduce) { .systemStatusCard { transition: none; } }
 .settingsHint {
   margin: 0;
   color: var(--muted);

@@ -558,7 +558,7 @@ export function createExtensionSettings(options: {
     const tag = el("button", { type: "button", class: "extSettingsSourceTag" }, [notLoaded ? `${name} · Not loaded` : name]);
     // Schemas do not carry a source path. Runtime health paths cannot reliably
     // identify their registrant, so never infer health from an id prefix.
-    tag.setAttribute("aria-label", `${name}, ${notLoaded ? "not loaded" : "health unavailable"}. Open extension health in System`);
+    tag.setAttribute("aria-label", `${name}, ${notLoaded ? "not loaded" : "health unavailable"}. Open System status, Extensions`);
     tag.addEventListener("click", openExtensionHealth);
     return tag;
   }

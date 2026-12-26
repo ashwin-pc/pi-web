@@ -39,9 +39,14 @@ test("places ordered extension sections after core settings and saves through th
   expect(saved.ok(), await saved.text()).toBe(true);
   await expect.poll(async () => (await (await page.request.get("/api/settings")).json()).settings.extensions?.[schemas[0].id]?.values.model).toBe("smart");
   await expect(suggested.locator(".extSettingsSourceTag")).toHaveText("suggested-reply");
-  await expect(suggested.locator(".extSettingsSourceTag")).toHaveAccessibleName("suggested-reply, health unavailable. Open extension health in System");
+  await expect(suggested.locator(".extSettingsSourceTag")).toHaveAccessibleName("suggested-reply, health unavailable. Open System status, Extensions");
+  const scrollTop = await page.locator("#settingsContent").evaluate(node => node.scrollTop);
   await suggested.locator(".extSettingsSourceTag").click();
-  await expect(page.locator("#settingsPageExtensionHealth")).toBeVisible();
+  await expect(page.locator('#systemStatusCard [data-status-item="extensions"]')).toBeVisible();
+  await expect(page.locator("#systemStatusExtensionLinks").getByRole("button", { name: "unloaded.settings · Not loaded › Settings", exact: true })).toBeVisible();
+  await page.locator("#systemStatusClose").click();
+  await expect(suggested.locator(".extSettingsSourceTag")).toBeFocused();
+  expect(await page.locator("#settingsContent").evaluate(node => node.scrollTop)).toBe(scrollTop);
 });
 
 test("keeps older extensions in own entries and retains unloaded data with reset", async ({ page }) => {

@@ -290,7 +290,7 @@
         <div id="sessionList" class="sessionList" aria-live="polite"></div>
         <div class="sessionDrawerFooter">
           <button id="sessionDrawerSettingsButton" class="sessionDrawerFooterButton" type="button" aria-controls="settingsPanel" aria-expanded="false"><span data-icon="settings" aria-hidden="true"></span><span>Preferences</span></button>
-          <button id="sessionDrawerInfoButton" class="sessionDrawerFooterButton systemStatusButton" type="button" aria-label="System: Disconnected" title="System: Disconnected" aria-controls="settingsPanel" aria-expanded="false" data-status="disconnected"><span class="systemStatusIcon" data-icon="wifi-off" aria-hidden="true"></span><span>System</span></button>
+          <button id="sessionDrawerInfoButton" class="sessionDrawerFooterButton systemStatusButton" type="button" aria-label="System: Disconnected" title="System: Disconnected" aria-controls="systemStatusCard" aria-haspopup="dialog" aria-expanded="false" data-status="disconnected"><span class="systemStatusIcon" aria-hidden="true"></span><span class="systemStatusText">Disconnected</span></button>
         </div>
       </aside>
 
@@ -357,23 +357,11 @@
               <section id="extensionSettingsNavigation" class="settingsNavGroup" data-settings-nav-group data-settings-scope="preferences" hidden>
                 <h3>Extension settings</h3>
               </section>
-              <section class="settingsNavGroup" data-settings-nav-group data-settings-scope="system">
-                <h3>System</h3>
-                <button id="settingsNavOverview" class="settingsNavButton" type="button" data-settings-page-target="overview" data-settings-search="system information version runtime status" aria-controls="settingsPageOverview"><span class="settingsNavIcon" data-settings-icon="server" aria-hidden="true"></span><span class="settingsNavCopy"><span class="settingsNavTitle">Overview</span><span class="settingsNavSummary">Runtime information</span></span><span class="settingsNavChevron" aria-hidden="true">›</span></button>
-                <button id="settingsNavServer" class="settingsNavButton" type="button" data-settings-page-target="server" data-settings-search="server restart supervisor reconnect sessions" aria-controls="settingsPageServer" hidden>
-                  <span class="settingsNavIcon" data-settings-icon="server" aria-hidden="true"></span>
-                  <span class="settingsNavCopy"><span class="settingsNavTitle">Server</span><span class="settingsNavSummary">Supervised restart</span></span>
-                  <span class="settingsNavChevron" aria-hidden="true">›</span>
-                </button>
-                <button id="settingsNavExtensionHealth" class="settingsNavButton" type="button" data-settings-page-target="extension-health" data-settings-search="extensions plugins runtime health retry recovery errors" aria-controls="settingsPageExtensionHealth"><span class="settingsNavIcon" data-settings-icon="triangle-alert" aria-hidden="true"></span><span class="settingsNavCopy"><span class="settingsNavTitle">Extension health</span><span class="settingsNavSummary">Runtime and recovery</span></span><span class="settingsNavBadge" data-tone="neutral" hidden></span><span class="settingsNavChevron" aria-hidden="true">›</span></button>
+              <section class="settingsNavGroup" data-settings-nav-group data-settings-scope="preferences">
+                <h3>Security</h3>
                 <button id="settingsNavAccess" class="settingsNavButton" type="button" data-settings-page-target="access" data-settings-search="security authentication passkey sessions devices api token grant qr identity mode" aria-controls="settingsPageAccess">
                   <span class="settingsNavIcon" data-settings-icon="key-round" aria-hidden="true"></span>
                   <span class="settingsNavCopy"><span class="settingsNavTitle">Security</span><span class="settingsNavSummary">Credentials and devices</span></span>
-                  <span class="settingsNavChevron" aria-hidden="true">›</span>
-                </button>
-                <button id="settingsNavDiagnostics" class="settingsNavButton" type="button" data-settings-page-target="diagnostics" data-settings-search="diagnostics debug report troubleshooting lifecycle attachments mobile reload" aria-controls="settingsPageDiagnostics">
-                  <span class="settingsNavIcon" data-settings-icon="scroll-text" aria-hidden="true"></span>
-                  <span class="settingsNavCopy"><span class="settingsNavTitle">Diagnostics</span><span class="settingsNavSummary">Debugging tools</span></span>
                   <span class="settingsNavChevron" aria-hidden="true">›</span>
                 </button>
               </section>
@@ -566,60 +554,14 @@
                 </div>
               </section>
             </section>
-            <section id="settingsPageOverview" class="settingsPage" data-settings-page="overview" aria-labelledby="settingsPageOverviewTitle" hidden>
-              <header class="settingsPageHeader"><span>System</span><h3 id="settingsPageOverviewTitle" class="settingsPageTitle" tabindex="-1">Overview</h3><p>Connection, pi-web, pi, host runtime, and extension information.</p></header>
-              <div id="systemInfoInline"></div>
-            </section>
-            <section id="settingsPageServer" class="settingsPage" data-settings-page="server" aria-labelledby="settingsPageServerTitle" hidden>
-              <header class="settingsPageHeader">
-                <span>System</span>
-                <h3 id="settingsPageServerTitle" class="settingsPageTitle" tabindex="-1">Server</h3>
-                <p>Manage this supervised pi-web server.</p>
-              </header>
-              <section class="settingsSection">
-                <h4>Restart server</h4>
-                <p class="settingsHint">Restarts pi-web for everyone. All sessions may be interrupted while browsers reconnect.</p>
-                <p id="restartServerState" class="settingsHint" aria-live="polite">Checking restart availability…</p>
-                <div class="settingsActions">
-                  <button id="restartServerButton" class="settingsDangerButton" type="button">Restart server…</button>
-                </div>
-              </section>
-            </section>
-            <section id="settingsPageDiagnostics" class="settingsPage" data-settings-page="diagnostics" aria-labelledby="settingsPageDiagnosticsTitle" hidden>
-              <header class="settingsPageHeader">
-                <span>System</span>
-                <h3 id="settingsPageDiagnosticsTitle" class="settingsPageTitle" tabindex="-1">Diagnostics</h3>
-                <p>Inspect durable browser events when something goes wrong.</p>
-              </header>
-              <section class="settingsSection">
-                <h4>Debug report</h4>
-          <p class="settingsHint">Capture durable browser lifecycle and attachment events for troubleshooting mobile reloads.</p>
-          <div class="settingsActions">
-            <button id="openDebugDiagnosticsButton" type="button">Open debug report</button>
-          </div>
-              </section>
-            </section>
             <section id="settingsPageWorkspaceTrust" class="settingsPage" data-settings-page="workspace-trust" aria-labelledby="settingsPageWorkspaceTrustTitle" hidden>
               <header class="settingsPageHeader"><span>Preferences</span><h3 id="settingsPageWorkspaceTrustTitle" class="settingsPageTitle" tabindex="-1">Workspace trust</h3><p>Review project extension permissions.</p></header>
               <section id="workspaceExtensionTrustSettings" class="workspaceExtensionTrustSettings" aria-label="Workspace extension trust"></section>
             </section>
             <div id="extensionSettingsContainer" class="extensionSettingsPages"></div>
-            <section id="settingsPageExtensionHealth" class="settingsPage" data-settings-page="extension-health" aria-labelledby="settingsPageExtensionHealthTitle" hidden><header class="settingsPageHeader"><span>System</span><h3 id="settingsPageExtensionHealthTitle" class="settingsPageTitle" tabindex="-1">Extension health</h3><p>Review runtime failures and retry extension loading.</p></header>
-              <section class="settingsSection settingsExtensions">
-          <div class="settingsExtensionHeader">
-            <h4>Runtime</h4>
-            <span id="extensionStatusBadge" class="extensionStatusBadge loading">Checking…</span>
-          </div>
-          <p id="extensionStatusMessage" class="settingsHint">Checking extension status…</p>
-          <div id="extensionStatusDetails" class="extensionStatusDetails" hidden></div>
-          <div class="settingsActions">
-            <button id="extensionReloadButton" type="button">Retry extensions</button>
-          </div>
-              </section>
-            </section>
             <section id="settingsPageAccess" class="settingsPage" data-settings-page="access" aria-labelledby="settingsPageAccessTitle" hidden>
               <header class="settingsPageHeader">
-                <span>System</span>
+                <span>Preferences</span>
                 <h3 id="settingsPageAccessTitle" class="settingsPageTitle" tabindex="-1">Security</h3>
                 <p>Manage authentication, trusted devices, passkeys, and automation credentials.</p>
               </header>
@@ -686,5 +628,16 @@
       <div id="sessionBar" class="sessionBar" hidden></div>
     </main>
     <script type="module" src="/src/main.ts"></script>
-  </body>
+  <dialog id="systemStatusCard" class="systemStatusCard" aria-labelledby="systemStatusTitle">
+    <header class="systemStatusHeader"><div><h2 id="systemStatusTitle" tabindex="-1">System status</h2><span id="systemStatusSummary">Checking</span></div><button id="systemStatusClose" type="button" aria-label="Close System status">×</button><small>Drag down to close</small></header>
+    <div class="systemStatusBody">
+      <details data-status-item="connection"><summary><span>Connection</span><span data-status-value="connection">Checking</span></summary><div class="systemStatusDetail"><p id="systemStatusConnection">Checking connection…</p></div></details>
+      <details data-status-item="server"><summary><span>Server</span><span data-status-value="server">Version and runtime</span></summary><div class="systemStatusDetail"><div id="systemInfoInline"></div><section id="systemStatusRestart" hidden><p id="restartServerState" class="settingsHint" aria-live="polite">Checking restart availability…</p><button id="restartServerButton" class="settingsDangerButton" type="button">Restart server…</button></section></div></details>
+      <details data-status-item="extensions"><summary><span>Extensions</span><span data-status-value="extensions">Checking</span></summary><div class="systemStatusDetail"><div class="settingsExtensionHeader"><strong>Aggregate health</strong><span id="extensionStatusBadge" class="extensionStatusBadge loading">Checking…</span></div><p id="extensionStatusMessage" class="settingsHint">Checking extension status…</p><div id="extensionStatusDetails" class="extensionStatusDetails" hidden></div><ul id="systemStatusExtensionLinks" class="systemStatusLinks"></ul><button id="extensionReloadButton" type="button">Reload extensions</button></div></details>
+      <details data-status-item="devices"><summary><span>Devices</span><span data-status-value="devices">Checking</span></summary><div class="systemStatusDetail"><ul id="systemStatusDevices" class="systemStatusLinks"></ul><button type="button" data-security>Preferences › Security</button></div></details>
+      <details data-status-item="diagnostics"><summary><span>Diagnostics</span><span data-status-value="diagnostics">Debug report</span></summary><div class="systemStatusDetail"><p class="settingsHint">Capture durable browser lifecycle and attachment events for troubleshooting.</p><button id="openDebugDiagnosticsButton" type="button">Open debug report</button></div></details>
+    </div>
+    <footer>Settings live in <button type="button" data-preferences>Preferences ›</button></footer>
+</dialog>
+</body>
 </html>

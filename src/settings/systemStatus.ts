@@ -1,0 +1,175 @@
+import type { ApiClient } from "../app/api.js";
+import type { ConnectedClient } from "../../server/connectedClients.js";
+import { deviceCountLabel, deviceListModel, type DeviceSignIn } from "./deviceList.js";
+import type { SettingsSearchResult } from "./settingsSearch.js";
+
+export type StatusItem = "connection" | "server" | "extensions" | "devices" | "diagnostics";
+
+/** Legacy System pages and current item ids share a single destination map. */
+export function systemStatusDestination(page?: string): StatusItem | undefined {
+  const destinations: Record<string, StatusItem> = { overview: "server", server: "server", "extension-health": "extensions", diagnostics: "diagnostics", connection: "connection", extensions: "extensions", devices: "devices" };
+  return page && Object.hasOwn(destinations, page) ? destinations[page] : undefined;
+}
+
+export function shouldDismissStatusDrag(distance: number, cancelled: boolean) {
+  return !cancelled && distance >= 80;
+}
+
+const items: Array<{ id: StatusItem; label: string; keywords: string }> = [
+  { id: "connection", label: "Connection", keywords: "connected disconnected reconnect websocket" },
+  { id: "server", label: "Server version and runtime", keywords: "restart server supervisor pi-web pi node host information" },
+  { id: "extensions", label: "Extension health and reload", keywords: "extensions plugins errors retry recovery reload extensions" },
+  { id: "devices", label: "Connected devices", keywords: "connected devices browsers sessions security" },
+  { id: "diagnostics", label: "Debug report", keywords: "diagnostics debug report troubleshooting" },
+];
+
+export function createSystemStatus(options: {
+  trigger: HTMLButtonElement;
+  api: ApiClient;
+  onOpen: () => void;
+  onServerVisibility: (active: boolean) => void;
+  openPreferences: (pageId?: string) => void;
+}) {
+  const { trigger, api } = options;
+  // Native dialogs are the app's existing modal primitive. The browser owns
+  // focus containment, nested confirmation dialogs, Escape, and background inertness.
+  const card = document.querySelector<HTMLDialogElement>("#systemStatusCard")!;
+  const header = card.querySelector<HTMLElement>(".systemStatusHeader")!;
+  const heading = card.querySelector<HTMLElement>("h2")!;
+  const sections = new Map(items.map(item => [item.id, card.querySelector<HTMLDetailsElement>(`[data-status-item="${item.id}"]`)!]));
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let generation = 0;
+  let previousFocus: HTMLElement | undefined;
+  let drag: { pointerId: number; y: number; distance: number } | undefined;
+
+  function setValue(item: StatusItem, value: string) {
+    card.querySelector<HTMLElement>(`[data-status-value="${item}"]`)!.textContent = value;
+  }
+
+  function position() {
+    if (!card.open) return;
+    if (window.matchMedia("(max-width: 640px)").matches) {
+      card.style.maxHeight = "";
+      return;
+    }
+    const rect = trigger.getBoundingClientRect();
+    const left = Math.min(Math.max(8, rect.left), window.innerWidth - card.offsetWidth - 8);
+    const bottom = rect.width ? Math.max(8, window.innerHeight - rect.top + 8) : 56;
+    card.style.left = `${left}px`;
+    card.style.bottom = `${bottom}px`;
+    card.style.maxHeight = `${Math.max(100, window.innerHeight - bottom - 8)}px`;
+  }
+
+  function notifyServerVisibility() {
+    options.onServerVisibility(card.open && sections.get("server")!.open);
+  }
+  sections.get("server")!.addEventListener("toggle", notifyServerVisibility);
+
+  async function refreshDevices() {
+    const owner = ++generation;
+    const read = async <T,>(path: string) => {
+      const response = await fetch(path, { headers: api.headers(), credentials: "same-origin" });
+      if (!response.ok) throw new Error(`Devices unavailable (${response.status})`);
+      return response.json() as Promise<T>;
+    };
+    const [security, connections] = await Promise.allSettled([
+      read<{ sessions: DeviceSignIn[] }>("/api/auth/security"),
+      read<{ clients: ConnectedClient[] }>("/api/connected-clients"),
+    ]);
+    if (!card.open || generation !== owner) return;
+    const list = card.querySelector<HTMLElement>("#systemStatusDevices")!;
+    if (security.status === "rejected") {
+      setValue("devices", "Unavailable");
+      list.textContent = security.reason instanceof Error ? security.reason.message : "Devices unavailable";
+      return;
+    }
+    const model = deviceListModel(security.value.sessions || [], connections.status === "fulfilled" ? connections.value.clients : undefined);
+    setValue("devices", deviceCountLabel(model));
+    list.replaceChildren(...model.rows.map(row => {
+      const item = document.createElement("li");
+      item.textContent = `${row.name}${row.current ? " (this device)" : ""} · ${row.connected ? "Connected" : model.known ? "Not connected" : "Connection unknown"}${row.session ? ` · ${row.session.title}` : ""}`;
+      return item;
+    }));
+    if (!model.rows.length) list.textContent = model.known ? "No connected devices" : "Connected devices unavailable";
+  }
+
+  function close(restoreFocus = true) {
+    if (!card.open) return;
+    card.close();
+    // The drawer stays mounted/open beneath the modal so its chip remains a
+    // real focus target even on narrow layouts.
+    if (restoreFocus) {
+      const target = trigger.getClientRects().length ? trigger : previousFocus;
+      target?.focus({ preventScroll: true });
+    }
+  }
+  function open(item?: StatusItem) {
+    if (item) sections.get(item)!.open = true;
+    if (!card.open) {
+      previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+      card.showModal();
+      trigger.setAttribute("aria-expanded", "true");
+      trigger.classList.add("active");
+      options.onOpen();
+      void refreshDevices();
+      timer = setInterval(() => { if (document.visibilityState === "visible") void refreshDevices(); }, 12_000);
+    }
+    position();
+    notifyServerVisibility();
+    if (item) sections.get(item)!.querySelector("summary")!.focus({ preventScroll: true });
+    else heading.focus({ preventScroll: true });
+  }
+  card.addEventListener("close", () => {
+    generation++;
+    if (timer) clearInterval(timer);
+    timer = undefined;
+    card.style.transform = "";
+    drag = undefined;
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.classList.remove("active");
+    notifyServerVisibility();
+  });
+  card.addEventListener("cancel", event => { event.preventDefault(); close(); });
+  card.addEventListener("keydown", event => { if (event.key === "Escape") event.stopPropagation(); });
+  card.addEventListener("click", event => {
+    if (event.target !== card) return;
+    const rect = card.getBoundingClientRect();
+    if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) close();
+  });
+  card.querySelector("#systemStatusClose")!.addEventListener("click", () => close());
+  for (const [selector, page] of [["[data-preferences]", undefined], ["[data-security]", "access"]] as const) {
+    card.querySelector(selector)!.addEventListener("click", () => { close(false); options.openPreferences(page); });
+  }
+  header.addEventListener("pointerdown", event => {
+    if (event.pointerType === "mouse" || !event.isPrimary || (event.target as Element).closest("button")) return;
+    drag = { pointerId: event.pointerId, y: event.clientY, distance: 0 };
+    header.setPointerCapture(event.pointerId);
+    card.classList.add("systemStatusDragging");
+  });
+  header.addEventListener("pointermove", event => {
+    if (drag?.pointerId !== event.pointerId) return;
+    drag.distance = Math.max(0, event.clientY - drag.y);
+    card.style.transform = `translateY(${drag.distance}px)`;
+  });
+  function finishDrag(event: PointerEvent, cancelled = false) {
+    if (drag?.pointerId !== event.pointerId) return;
+    const dismiss = shouldDismissStatusDrag(drag.distance, cancelled);
+    drag = undefined;
+    card.classList.remove("systemStatusDragging");
+    card.style.transform = "";
+    if (header.hasPointerCapture(event.pointerId)) header.releasePointerCapture(event.pointerId);
+    if (dismiss) close();
+  }
+  header.addEventListener("pointerup", event => finishDrag(event));
+  header.addEventListener("pointercancel", event => finishDrag(event, true));
+  header.addEventListener("lostpointercapture", event => finishDrag(event, true));
+  window.addEventListener("resize", position);
+  return {
+    open, close, setValue,
+    setSummary: (value: string) => { card.querySelector("#systemStatusSummary")!.textContent = value; },
+    searchResults: (): SettingsSearchResult[] => items.map(item => ({
+      kind: "status", id: `status:${item.id}`, label: item.label,
+      location: "System status", keywords: item.keywords, activate: () => open(item.id),
+    })),
+  };
+}

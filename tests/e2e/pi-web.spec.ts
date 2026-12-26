@@ -1374,7 +1374,7 @@ test.describe("attachments and prompt", () => {
     await expect(page.locator(".attachmentChip")).toContainText("debug.png");
     await page.reload();
     await openSessionDrawerFooterAction(page, "System");
-    await page.locator("#settingsNavDiagnostics").click();
+    await page.locator('[data-status-item="diagnostics"] > summary').click();
     await page.locator("#openDebugDiagnosticsButton").click();
 
     const report = page.locator(".debugDiagnostics textarea");
