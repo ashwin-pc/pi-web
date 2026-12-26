@@ -131,7 +131,9 @@ export function createZenMode(options: {
     store(active);
     // The control that was used disappears. Keyboard focus is carried to the one that takes its
     // place; focus left behind by a mouse click is not, or Space, pressed to read on, would press it.
-    // A prompt that had focus means the keyboard too: zen mode was turned on from the action search.
+    // The same goes for a composer that is about to be hidden while it has the caret (for example,
+    // action search was opened from it and has handed focus back): keyboard focus moves to the way
+    // out rather than stay on a hidden field.
     const focused = document.activeElement;
     const keyboardOnControl = (focused === zenButton || focused === zenExitButton) && focused.matches(":focus-visible");
     keepReadingPlace(() => {
