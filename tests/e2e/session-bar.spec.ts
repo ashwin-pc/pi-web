@@ -563,7 +563,7 @@ test.describe("session quick bar", () => {
     await seedServerPinned(page, { id: "mock-current" });
     await page.goto("/");
     await page.locator('.sessionBarTab[data-session-id="mock-current"]').click({ button: "right" });
-    await page.getByRole("button", { name: "Move to Parked" }).click();
+    await page.getByRole("button", { name: /^Window: / }).click(); await page.getByRole("option", { name: "Parked", exact: true }).click();
 
     await expect.poll(async () => {
       const value = await (await page.request.get("/api/session-ui-state")).json();
@@ -633,7 +633,7 @@ test.describe("session quick bar", () => {
     await expectStoredNote("Parked note");
 
     await openTabInspector();
-    await page.getByRole("button", { name: "Move to Parked" }).click();
+    await page.getByRole("button", { name: /^Window: / }).click(); await page.getByRole("option", { name: "Parked", exact: true }).click();
     await expectStoredLane("parked");
     await expect(page.locator(".sessionNoteEditorBackdrop")).toHaveCount(0);
 
@@ -723,7 +723,7 @@ test.describe("session quick bar", () => {
     await expect.poll(pinnedOrder).toEqual(expected.slice(0, 2));
     await page.getByRole("tab", { name: "Parked", exact: true }).click();
     await page.locator('.sessionLaneDrawerSection[data-lane="parked"] [data-session-id="mock-older"] .sessionLaneDrawerActions').click();
-    await page.getByRole("button", { name: "Move to Pinned" }).click();
+    await page.getByRole("button", { name: /^Window: / }).click(); await page.getByRole("option", { name: "Pinned", exact: true }).click();
     await expect.poll(pinnedOrder).toEqual(expected);
     await expect.poll(async () => {
       const response = await page.request.get("/api/session-ui-state");
@@ -747,7 +747,7 @@ test.describe("session quick bar", () => {
     await openAllLaneOverview(page);
     const row = page.locator('.sessionLaneDrawerCard[data-session-id="mock-older"]');
     await row.locator(".sessionLaneDrawerActions").click();
-    await page.getByRole("button", { name: "Move to Bookmarks" }).click();
+    await page.getByRole("button", { name: /^Window: / }).click(); await page.getByRole("option", { name: "Bookmarks", exact: true }).click();
     try {
       await expect(page.locator('.sessionLaneDrawerSection[data-lane="bookmarks"] [data-session-id="mock-older"]')).toHaveCount(1);
     } finally {
@@ -886,7 +886,7 @@ test.describe("session quick bar", () => {
     await page.getByRole("tab", { name: "Parked", exact: true }).click();
     let row = page.locator('.sessionLaneDrawerCard[data-session-id="remote-session"]');
     await row.click({ button: "right" });
-    await page.getByRole("button", { name: "Move to Bookmarks" }).click();
+    await page.getByRole("button", { name: /^Window: / }).click(); await page.getByRole("option", { name: "Bookmarks", exact: true }).click();
     await expect.poll(async () => {
       const value = await (await page.request.get("/api/session-ui-state")).json();
       return value.sessionUiState.lanes.find((entry: { sessionId: string }) => entry.sessionId === "remote-session");
@@ -980,7 +980,7 @@ test.describe("session quick bar", () => {
     let current = page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"]');
     await current.locator(".sessionLaneDrawerActions").click();
     const parked = page.waitForResponse(response => response.ok() && response.url().endsWith("/api/session-ui-state") && response.request().method() === "PATCH" && response.request().postDataJSON().lanes?.some((entry: { sessionId: string; lane: string }) => entry.sessionId === "mock-current" && entry.lane === "parked"));
-    await page.getByRole("button", { name: "Move to Parked" }).click();
+    await page.getByRole("button", { name: /^Window: / }).click(); await page.getByRole("option", { name: "Parked", exact: true }).click();
     await expect(page.locator(".sessionNoteEditorBackdrop")).toHaveCount(0);
     await (await parked).finished();
     await expect(page.locator('.sessionLaneDrawerSection[data-lane="parked"] .sessionLaneDrawerCard[data-session-id="mock-current"]')).toHaveCount(1);
@@ -995,7 +995,7 @@ test.describe("session quick bar", () => {
     current = page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"]');
     await current.locator(".sessionLaneDrawerActions").click();
     const bookmarked = page.waitForResponse(response => response.ok() && response.url().endsWith("/api/session-ui-state") && response.request().method() === "PATCH" && response.request().postDataJSON().lanes?.some((entry: { sessionId: string; lane: string }) => entry.sessionId === "mock-current" && entry.lane === "bookmarks"));
-    await page.getByRole("button", { name: "Move to Bookmarks" }).click();
+    await page.getByRole("button", { name: /^Window: / }).click(); await page.getByRole("option", { name: "Bookmarks", exact: true }).click();
     await (await bookmarked).finished();
     // Only parking opens an optional note. Escape here would genuinely leave overview.
     await expect(page.locator(".sessionNoteEditorBackdrop")).toHaveCount(0);
@@ -1154,7 +1154,7 @@ test.describe("session quick bar", () => {
     await page.goto("/"); await page.locator("#sessionButton").click(); const older = page.locator(".sessionItem").filter({ hasText: "Older mock session" }); const slot = older.locator(".sessionItemMarkerBtn");
     // Outside quick-bucket mode the leading slot is not a control, and it is empty for a session in no window.
     await expect(slot).toHaveJSProperty("tagName", "SPAN"); await expect(slot.locator("svg")).toHaveCount(0); await expect(older).not.toHaveClass(/inWindow/);
-    await older.locator(".sessionItemActionsBtn").click(); await page.locator(".sessionActionsMenuItem", { hasText: "Move to Parked" }).click();
+    await older.locator(".sessionItemActionsBtn").click(); await page.locator(".sessionActionsMenuItem", { hasText: "Move to window" }).click(); await page.getByRole("option", { name: "Parked", exact: true }).click();
     await expect(older).toHaveClass(/inWindow/); await expect(slot).toHaveAttribute("title", "In Parked"); await expect(slot.locator("svg")).toHaveAttribute("data-window-icon", "pause");
     await slot.click(); await expect(older).toHaveClass(/inWindow/);
     await older.locator(".sessionItemActionsBtn").click(); await page.locator(".sessionActionsMenuItem", { hasText: "Remove from Parked" }).click();
@@ -1164,7 +1164,7 @@ test.describe("session quick bar", () => {
   test("session drawer row shows its bucket dot beside the window icon", async ({ page }) => {
     await page.goto("/"); await page.locator("#sessionButton").click(); const older = page.locator(".sessionItem").filter({ hasText: "Older mock session" });
     await older.locator(".sessionItemActionsBtn").click(); await page.locator(".sessionActionsMarkerButton.marker-green").click(); await expect(older.locator(".sessionItemMarkerDot")).toHaveCount(1);
-    await older.locator(".sessionItemActionsBtn").click(); await page.locator(".sessionActionsMenuItem", { hasText: "Move to Pinned" }).click();
+    await older.locator(".sessionItemActionsBtn").click(); await page.locator(".sessionActionsMenuItem", { hasText: "Move to window" }).click(); await page.getByRole("option", { name: "Pinned", exact: true }).click();
     await expect(older).toHaveClass(/inWindow/); await expect(older.locator(".sessionItemMarkerDot")).toHaveCount(1); await expect(older.locator(".sessionItemMarkerBtn svg")).toHaveAttribute("data-window-icon", "pin");
   });
 
@@ -1196,12 +1196,14 @@ test.describe("session quick bar", () => {
     expect(filterButtonBox!.y + filterButtonBox!.height).toBeLessThanOrEqual(filterBox!.y + filterBox!.height);
 
     await filters.locator(".sessionColorFilterButton").click();
-    // The filter lists every window, not a fixed three.
-    await expect(page.getByRole("menuitemradio")).toHaveText(["All windows", "Pinned", "Parked", "Bookmarks"]);
-    await page.getByRole("menuitemradio", { name: "Parked" }).click();
+    // The filter has one entry for the window, which opens a list of every window, not a fixed three.
+    await page.getByRole("menuitem", { name: "Window: All windows", exact: true }).click();
+    await expect(page.locator(".windowPickerName")).toHaveText(["All windows", "Pinned", "Parked", "Bookmarks"]);
+    await page.getByRole("option", { name: "Parked", exact: true }).click();
     await expect(page.locator(".sessionItem")).toHaveCount(0);
     await filters.locator(".sessionColorFilterButton").click();
-    await page.getByRole("menuitemradio", { name: "All windows" }).click();
+    await page.getByRole("menuitem", { name: "Window: Parked", exact: true }).click();
+    await page.getByRole("option", { name: "All windows", exact: true }).click();
 
     const parent = page.locator('.sessionItem[data-session-id="mock-current"]');
     const markerIcon = parent.locator(".sessionItemMarkerBtn svg");
@@ -1359,7 +1361,7 @@ test.describe("session quick bar", () => {
     const olderItem = page.locator(".sessionItem").filter({ hasText: "Older mock session" });
     await olderItem.locator(".sessionItemActionsBtn").click();
     await expect(page.locator(".sessionActionsMenuItem", { hasText: /tab bar/ })).toHaveCount(0);
-    await page.locator(".sessionActionsMenuItem", { hasText: "Move to Pinned" }).click();
+    await page.locator(".sessionActionsMenuItem", { hasText: "Move to window" }).click(); await page.getByRole("option", { name: "Pinned", exact: true }).click();
 
     await expect(olderItem).toHaveClass(/\binWindow\b/);
     await expect(page.locator(".sessionBarTab.laned").filter({ hasText: "Older mock session" })).toBeVisible();

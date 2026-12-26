@@ -605,6 +605,9 @@
 .sessionColorFilterMenuItem.selected::after {
   content: "✓";
 }
+.sessionColorFilterMenuItem.lane::after { content: none; }
+.sessionColorFilterMenuItem.lane svg { flex: none; width: 14px; height: 14px; color: var(--muted); }
+.sessionColorFilterMenuItem.lane span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sessionColorFilterMenuSwatch {
   flex: 0 0 auto;
   width: 10px;
@@ -1258,7 +1261,7 @@ body.hasPinnedSessions .app {
 .sessionInspectorBackdrop{position:fixed;inset:0;z-index:1500;background:rgba(0,0,0,.22);opacity:0;transition:opacity .12s}.sessionInspectorBackdrop.open{opacity:1}
 .sessionInspector{position:fixed;box-sizing:border-box;width:min(300px,calc(100vw - 16px));border:1px solid #353735;border-radius:13px;background:color-mix(in srgb,var(--panel) 98%,black);box-shadow:0 18px 45px rgba(0,0,0,.6);overflow:hidden;color:var(--text)}
 .sessionInspector>header{height:36px;display:flex;align-items:center;padding:0 11px;border-bottom:1px solid var(--border)}.sessionInspector>header strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:650}
-.sessionInspectorRow{display:flex;align-items:center;gap:7px;padding:7px 9px}.sessionInspectorRow>span{flex:0 0 43px;color:var(--muted);font-size:10px}.sessionInspectorLanes{flex:1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px}.sessionInspectorLanes button{height:29px!important;min-height:29px!important;padding:0!important;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--muted);display:grid;place-items:center}.sessionInspectorLanes button:hover{background:var(--bg-hover);color:var(--text)}.sessionInspectorLanes button.selected{border-color:#575a56;background:rgba(255,255,255,.05);color:var(--text)}.sessionInspectorLanes svg{width:14px;height:14px}
+.sessionInspectorRow{display:flex;align-items:center;gap:7px;padding:7px 9px}.sessionInspectorRow>span{flex:0 0 43px;color:var(--muted);font-size:10px}.sessionInspectorWindow{flex:1;display:flex;align-items:center;gap:7px;min-width:0;height:29px!important;min-height:29px!important;padding:0 7px 0 9px!important;border:1px solid var(--border);border-radius:7px;background:rgba(255,255,255,.04);color:var(--text);font-size:12px;font-weight:600;text-align:left}.sessionInspectorWindow:hover{border-color:#575a56;background:var(--bg-hover)}.sessionInspectorWindow svg{flex:none;width:14px;height:14px}.sessionInspectorWindow span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sessionInspectorWindow svg:last-child{width:12px;height:12px;color:var(--muted)}.sessionInspectorWindow.empty span{color:var(--muted);font-weight:500}
 .sessionInspectorBuckets{display:flex;align-items:center;gap:10px}.sessionInspectorBuckets button{box-sizing:border-box;width:15px!important;height:15px!important;min-width:15px!important;min-height:15px!important;padding:0!important;border:2px solid color-mix(in srgb,var(--panel) 94%,black);border-radius:50%;background:var(--session-marker-color);box-shadow:0 0 0 1px color-mix(in srgb,var(--text) 26%,transparent)}.sessionInspectorBuckets button.selected{box-shadow:0 0 0 2px white}
 .sessionInspectorNoteSection{padding:2px 9px 9px}.sessionInspectorNoteLabel{display:block;margin:0 2px 5px;color:var(--muted);font-size:10px}.sessionInspectorNote{box-sizing:border-box;width:100%;height:auto!important;min-height:42px!important;padding:7px 8px;border:1px solid color-mix(in srgb,var(--border) 78%,transparent);border-radius:7px;background:color-mix(in srgb,var(--bg) 76%,transparent);color:var(--text);display:flex;align-items:flex-start;gap:8px;text-align:left;font:11px inherit;line-height:1.4}.sessionInspectorNote:hover,.sessionInspectorNote:focus-visible{border-color:color-mix(in srgb,var(--accent,#d8a657) 45%,var(--border));background:var(--bg-hover)}.sessionInspectorNote.empty{min-height:36px!important;color:var(--muted)}.sessionInspectorNoteText{flex:1;min-width:0;max-height:72px;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere}.sessionInspectorNoteEdit{flex:0 0 auto;color:var(--accent,#d8a657);font-size:10px;font-weight:650}
 .sessionInspector>footer{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-top:1px solid var(--border)}.sessionInspector>footer[data-action-count="3"]{grid-template-columns:repeat(3,minmax(0,1fr))}.sessionInspector>footer button{box-sizing:border-box;min-width:0;height:34px!important;min-height:34px!important;padding:0 5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;border-right:1px solid var(--border);background:transparent;color:var(--muted);font:inherit}.sessionInspector>footer button:last-child{border:0}.sessionInspector>footer button:hover:not(:disabled){background:var(--bg-hover);color:var(--text)}.sessionInspector>footer button.danger{color:var(--danger)}.sessionInspector>footer button:disabled{opacity:.35}
@@ -1292,9 +1295,10 @@ body[data-main-view="overview"] .app::before,body[data-main-view="overview"] .ap
 .sessionOverviewTabs [aria-selected="true"] .sessionOverviewTabCount { color:var(--accent);opacity:1 }
 .sessionOverviewTabs .swipe-target { color:var(--text);box-shadow:inset 0 2px 0 color-mix(in srgb,var(--accent) 55%,transparent) }
 .sessionOverviewTabs .drop-target { color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent);box-shadow:inset 0 0 0 1px var(--accent) }
-.sessionOverviewNewWindow { flex:0 0 30px;display:grid;place-items:center;width:30px;min-width:30px;height:100%;min-height:0;padding:0;border:0;border-radius:0;background:transparent;color:var(--muted) }
-.sessionOverviewNewWindow svg,.sessionBoardAddWindow svg { width:14px;height:14px }
-.sessionOverviewNewWindow:hover:not(:disabled),.sessionBoardAddWindow:hover:not(:disabled) { color:var(--text);background:color-mix(in srgb,var(--text) 6%,transparent) }
+.sessionOverviewNewWindow,.sessionOverviewAllWindows { flex:0 0 30px;display:grid;place-items:center;width:30px;min-width:30px;height:100%;min-height:0;padding:0;border:0;border-radius:0;background:transparent;color:var(--muted) }
+.sessionOverviewNewWindow svg,.sessionBoardAddWindow svg,.sessionOverviewAllWindows svg { width:14px;height:14px }
+.sessionOverviewAllWindows { border-right:1px solid var(--border) }.sessionOverviewAllWindows[hidden] { display:none }
+:is(.sessionOverviewNewWindow,.sessionOverviewAllWindows):hover:not(:disabled),.sessionBoardAddWindow:hover:not(:disabled) { color:var(--text);background:color-mix(in srgb,var(--text) 6%,transparent) }
 :is(.sessionOverviewNewWindow,.sessionBoardAddWindow):disabled { opacity:.35;cursor:default }
 /* View modes: a quiet segmented control in the header. */
 .sessionLaneDrawer>header .sessionOverviewModes { display:flex;flex:none;border:1px solid var(--border);border-radius:6px;overflow:hidden }
@@ -1408,11 +1412,6 @@ body[data-main-view="overview"] .app::before,body[data-main-view="overview"] .ap
   /* The bucket menu hangs from the whole controls row, so it cannot open past either screen edge. */
   .sessionLaneDrawerControls { position:relative }.sessionOverviewBuckets { position:static }.sessionOverviewBuckets .sessionLaneDrawerBucketFilters { left:8px;right:8px;top:calc(100% - 4px);width:auto } }
 .sessionOverviewSize[hidden] { display:none }
-.sessionInspectorLanes { max-height:154px;overflow-y:auto;overscroll-behavior:contain }
-/* Every window is a named choice with its icon, two to a row. */
-.sessionInspectorLanes button { display:flex!important;align-items:center;justify-content:flex-start;gap:6px;min-width:0;padding:0 7px!important;font-size:11px;font-weight:600 }
-.sessionInspectorLanes button svg { flex:none }
-.sessionInspectorLanes button span { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
 html.overviewFocusTransition, html.overviewFocusTransition * { view-transition-name:none !important }
 html.overviewFocusTransition::view-transition { pointer-events:none }
 html.overviewFocusTransition::view-transition-group(overview-conversation),
@@ -1451,14 +1450,37 @@ html[data-overview-direction="overview"]::view-transition-old(overview-conversat
 .sessionOverviewNotice .sessionOverviewNoticeDismiss { display:grid;place-items:center;width:20px;min-width:20px;padding:0;color:var(--muted) }
 .sessionOverviewNoticeDismiss svg { width:11px;height:11px }
 .sessionNoteEditorInput.single { min-height:0;height:34px;resize:none }
-/* The icon choices of a window: one compact wrapping row under its name. */
-.sessionNoteEditor>.windowIconChooser { display:grid;grid-template-columns:repeat(8,30px);justify-content:start;gap:3px;margin-top:10px }
-.sessionNoteEditor .windowIconChooser button { display:grid;place-items:center;width:30px;min-width:30px;height:30px!important;min-height:30px!important;padding:0;border-color:transparent;border-radius:7px;background:transparent;color:var(--muted) }
-.sessionNoteEditor .windowIconChooser button:hover { color:var(--text);background:var(--bg-hover) }
-.sessionNoteEditor .windowIconChooser button[aria-checked="true"] { color:var(--accent);border-color:color-mix(in srgb,var(--accent) 55%,var(--border));background:color-mix(in srgb,var(--accent) 10%,transparent) }
-.windowIconChooser svg { width:15px;height:15px }
-.sessionInspectorRow:has(.sessionInspectorLanes) { align-items:flex-start }
-.sessionInspectorRow:has(.sessionInspectorLanes)>span { line-height:29px }
+/* Editing a window. The name field shows the chosen icon in front of the name, the way the tab will. */
+.windowEditor>.windowEditorTitle { display:block;margin:0 0 9px;font-size:13px;font-weight:650 }
+.windowEditor>.windowEditorName { display:block;position:relative;margin:0 }
+.windowEditorName.has-icon input { padding-left:34px }
+.windowEditorNameIcon { position:absolute;left:11px;top:50%;width:15px;height:15px;transform:translateY(-50%);color:var(--accent);pointer-events:none }
+.windowEditor>.windowEditorIconHead { justify-content:flex-start;align-items:baseline;gap:6px;margin:12px 1px 6px;color:var(--muted);font-size:11px;font-weight:650 }
+.windowEditorIconName { color:var(--text);font-weight:500 }
+.windowEditorIconName::before { content:"·";margin-right:6px;color:var(--muted) }
+/* The icons are one palette as wide as the dialog: eight to a row, each cell a quiet tile. */
+.windowEditor>.windowIconChooser { display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px;margin:0 }
+.windowEditor .windowIconChooser button { display:grid;place-items:center;width:auto;min-width:0;height:32px!important;min-height:32px!important;padding:0;border:1px solid transparent;border-radius:7px;background:color-mix(in srgb,var(--text) 4%,transparent);color:var(--muted);transition:background-color .12s,color .12s,border-color .12s }
+.windowEditor .windowIconChooser button:hover { color:var(--text);background:color-mix(in srgb,var(--text) 10%,transparent) }
+.windowEditor .windowIconChooser button[aria-checked="true"] { color:var(--accent);border-color:color-mix(in srgb,var(--accent) 60%,var(--border));background:color-mix(in srgb,var(--accent) 13%,transparent) }
+.windowIconChooser svg { width:16px;height:16px }
+/* A short screen, such as a folded phone on its side, scrolls the dialog instead of cutting it off. */
+@media(max-height:420px) { .sessionNoteEditorBackdrop { align-items:start;padding-top:8px;padding-bottom:8px }.sessionNoteEditor { max-height:calc(100dvh - 16px);overflow:auto } }
+/* The list of every window: one line each, scrolling, with a field to narrow it when there are many. */
+.windowPicker { position:fixed;z-index:1750;box-sizing:border-box;display:flex;flex-direction:column;width:max-content;min-width:200px;max-width:min(280px,calc(100vw - 16px));padding:4px;border:1px solid var(--border);border-radius:9px;background:color-mix(in srgb,var(--panel) 98%,black);box-shadow:0 14px 40px rgba(0,0,0,.5);color:var(--text) }
+.windowPickerFind { flex:none;box-sizing:border-box;width:100%;height:28px;min-height:28px;margin:0 0 4px;padding:0 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font:inherit;font-size:12px }
+.windowPickerList { flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin }
+.windowPickerFind:focus { outline:0;border-color:color-mix(in srgb,var(--accent) 60%,var(--border)) }
+.windowPicker.more .windowPickerList { -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 24px),transparent);mask-image:linear-gradient(to bottom,#000 calc(100% - 24px),transparent) }
+.windowPickerOption { display:flex;align-items:center;gap:8px;width:100%;height:28px!important;min-height:28px!important;padding:0 8px!important;border:0;border-radius:6px;background:transparent;color:var(--text);font-size:12.5px;font-weight:500;text-align:left }
+.windowPickerOption[hidden] { display:none }
+.windowPickerOption:hover,.windowPickerOption:focus-visible { background:color-mix(in srgb,var(--text) 8%,transparent);outline:0 }
+.windowPickerOption>svg { flex:none;width:14px;height:14px;color:var(--muted) }
+.windowPickerName { flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
+.windowPickerCount { flex:none;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums }
+.windowPickerOption[aria-selected="true"] { font-weight:650 }
+.windowPickerOption>.windowPickerCheck { width:13px;height:13px;color:var(--accent) }
+.windowPickerEmpty { padding:7px 8px;color:var(--muted);font-size:12px }
 /* Board: every window is a column of one-line rows, for arranging sessions across windows. */
 .sessionLaneDrawer[data-board="true"] .sessionLaneDrawerBody { display:flex;align-items:stretch;gap:8px;overflow-x:auto;overflow-y:hidden;padding:0 12px 10px;scroll-snap-type:x proximity;scroll-padding-inline:12px }
 .sessionLaneDrawer[data-board="true"] .sessionLaneDrawerSection { flex:1 0 clamp(220px,72vw,260px);max-width:340px;min-width:0;margin:0;display:flex;flex-direction:column;overflow-x:hidden;overflow-y:auto;overscroll-behavior-y:contain;border:1px solid var(--border);border-radius:8px;background:color-mix(in srgb,var(--panel) 97%,black);scroll-snap-align:start;transition:border-color .12s ease,background .12s ease }

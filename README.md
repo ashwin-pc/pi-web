@@ -142,7 +142,7 @@ The session UI is built for small screens first, then scales up to desktop. Sess
 
 The tab bar shows one window at a time, and the window tabs at the bottom of the session overview switch it. The overview's Board view lays every window out as a column, so sessions can be dragged from one window to another. Moving a session or starting a new one never changes the window in front. The setting "Keep new sessions in the window" decides whether a new session stays in the window in front or opens as a loose tab.
 
-Right-click a session—or long-press it on touch devices—to open the Inspector Card and change its window, bucket, or optional note. Keyboard shortcuts cover keeping the open session in the window in front or removing it (`Ctrl/Cmd+Shift+P`), and moving through that window's sessions (`Ctrl/Cmd+Shift+←/→`, `[` and `]`, or `1`–`9`).
+Right-click a session—or long-press it on touch devices—to open the Inspector Card and change its window, bucket, or optional note. Wherever a window is chosen, one list shows them all; with many windows it scrolls and can be narrowed by typing. Keyboard shortcuts cover keeping the open session in the window in front or removing it (`Ctrl/Cmd+Shift+P`), and moving through that window's sessions (`Ctrl/Cmd+Shift+←/→`, `[` and `]`, or `1`–`9`).
 
 ### Keyboard first
 

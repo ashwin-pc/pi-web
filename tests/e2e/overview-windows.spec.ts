@@ -20,7 +20,7 @@ test("windows never activate conversations; lifecycle retains sessions", async (
   await expect(page.locator(".sessionOverviewButton")).toHaveAttribute("aria-label", "Session overview — Window 1");
   await page.screenshot({ path: `.pi/web/artifacts/overview-complete/windows-${page.viewportSize()!.width}.png` });
   const id = await page.getByRole("tab", { name: "Window 1", exact: true }).getAttribute("data-lane");
-  await page.getByRole("button", { name: "Edit window: Window 1", exact: true }).click(); await page.getByRole("textbox", { name: "Edit window" }).fill("Reading"); await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("button", { name: "Edit window: Window 1", exact: true }).click(); await page.getByRole("textbox", { name: "Window name" }).fill("Reading"); await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("tab", { name: "Reading", exact: true })).toHaveAttribute("data-lane", id!);
   page.once("dialog", dialog => dialog.accept()); await page.getByRole("button", { name: "Delete window: Reading", exact: true }).click();
   await expect(page.getByRole("tab", { name: "Reading", exact: true })).toHaveCount(0); await expect(page.getByRole("tab", { name: "Pinned", exact: true })).toHaveAttribute("aria-selected", "true"); expect(opens).toEqual([]);

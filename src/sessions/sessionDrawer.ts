@@ -13,7 +13,9 @@ import { SessionUiCoordinator, type UiIntent } from "./sessionUiSync.js";
 import { activeWorkersFrom, runningChildIdsOf, sessionIndicatorKind, waitingInfoFrom, type ActiveWorker, type WaitingInfo } from "./lineage.js";
 import { buildSpawnWorkerForest, deriveWorkerBranchView, type WorkerBranchView } from "./workerBranches.js";
 import { buildSessionInspector } from "./sessionInspector.js";
-import { sessionLaneIcon, windowIconChooser } from "./lanes.js";
+import { sessionLaneIcon } from "./lanes.js";
+import { openWindowEditor } from "./windowEditor.js";
+import { openWindowPicker, type WindowChoice } from "./windowPicker.js";
 import { createOverviewTransition } from "./overviewTransition.js";
 import { installOverviewGesture } from "./overviewGesture.js";
 import { laneIcon, laneListReadableBy, laneName, type SessionLaneDefinition } from "../../server/shared/sessionLanes.js";
@@ -300,6 +302,12 @@ export function createSessions(options: {
   function noteForSession(sessionId: string) { return state.sessionNotes.find((entry) => entry.sessionId === sessionId)?.note; }
   function sessionsInLane(lane: SessionLaneId) { return state.lanes.filter((entry) => entry.lane === lane); }
   const laneDefinition = (id: SessionLaneId) => state.laneDefinitions.find(value => value.id === id);
+  /** Every window as a choice in a window list, with how many sessions it keeps. */
+  function windowChoices(): WindowChoice[] {
+    const counts = new Map<SessionLaneId, number>();
+    for (const entry of state.lanes) counts.set(entry.lane, (counts.get(entry.lane) || 0) + 1);
+    return state.laneDefinitions.map(value => ({ id: value.id, name: value.name, icon: laneIcon(value), count: counts.get(value.id) }));
+  }
   // The sessions shown as tabs are those kept in the window in front. When another window
   // comes forward, derived state (the tabs' waiting indicators) is refreshed for its sessions.
   let projectedLane: SessionLaneId | undefined;
@@ -321,17 +329,15 @@ export function createSessions(options: {
     commitSessionNotes();
   }
   let closeSessionNoteEditor: (() => void) | undefined;
-  function openSessionNoteEditor(title: string, initial: string, onCommit: (note: string) => void, validate?: (value: string) => string | undefined, kind: "note" | "name" = "note", extra?: HTMLElement) {
+  function openSessionNoteEditor(title: string, initial: string, onCommit: (note: string) => void) {
     closeSessionNoteEditor?.();
     const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : undefined;
     const backdrop = document.createElement("div"); backdrop.className = "sessionNoteEditorBackdrop";
     const prompt = document.createElement("form"); prompt.className = "sessionNoteEditor"; prompt.setAttribute("role", "dialog"); prompt.setAttribute("aria-modal", "true"); prompt.setAttribute("aria-label", title);
     const label = document.createElement("label"); label.textContent = title;
-    // A name is one short line; only a note gets the multi-line editor.
-    const input = document.createElement(kind === "name" ? "input" : "textarea"); input.className = `sessionNoteEditorInput${kind === "name" ? " single" : ""}`; input.value = initial;
-    if (input instanceof HTMLTextAreaElement) { input.placeholder = "Add a note…"; input.rows = 5; } else { input.type = "text"; input.maxLength = 40; input.autocomplete = "off"; input.enterKeyHint = "done"; }
+    const input = document.createElement("textarea"); input.className = "sessionNoteEditorInput"; input.value = initial; input.placeholder = "Add a note…"; input.rows = 5;
     label.append(input);
-    const actions = document.createElement("div"); actions.className = "sessionNoteEditorActions"; const cancel = document.createElement("button"); cancel.type = "button"; cancel.textContent = "Cancel"; const save = document.createElement("button"); save.type = "submit"; save.textContent = "Save"; actions.append(cancel, save); prompt.append(label, ...(extra ? [extra] : []), actions); backdrop.append(prompt); document.body.append(backdrop);
+    const actions = document.createElement("div"); actions.className = "sessionNoteEditorActions"; const cancel = document.createElement("button"); cancel.type = "button"; cancel.textContent = "Cancel"; const save = document.createElement("button"); save.type = "submit"; save.textContent = "Save"; actions.append(cancel, save); prompt.append(label, actions); backdrop.append(prompt); document.body.append(backdrop);
     const onEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); return; }
       if (event.key !== "Tab") return;
@@ -348,10 +354,9 @@ export function createSessions(options: {
     closeSessionNoteEditor = close;
     document.addEventListener("keydown", onEscape, true);
     cancel.addEventListener("click", close); backdrop.addEventListener("click", (event) => { if (event.target === backdrop) close(); });
-    prompt.addEventListener("submit", (event) => { event.preventDefault(); const note = input.value.trim(); const error = validate?.(note); input.setCustomValidity(error || ""); if (error) { input.reportValidity(); return; } close(); onCommit(note); });
-    input.addEventListener("input", () => input.setCustomValidity(""));
-    input.addEventListener("keydown", (event) => { const key = event as KeyboardEvent; if (key.key === "Enter" && (key.metaKey || key.ctrlKey)) { key.preventDefault(); prompt.requestSubmit(); } });
-    requestAnimationFrame(() => { if (backdrop.isConnected) { input.focus(); if (kind === "name") input.select(); input.scrollIntoView({ block: "nearest" }); } });
+    prompt.addEventListener("submit", (event) => { event.preventDefault(); close(); onCommit(input.value.trim()); });
+    input.addEventListener("keydown", (event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); prompt.requestSubmit(); } });
+    requestAnimationFrame(() => { if (backdrop.isConnected) { input.focus(); input.scrollIntoView({ block: "nearest" }); } });
   }
   function editSessionNote(sessionId: string) { openSessionNoteEditor("Session note", noteForSession(sessionId) || "", (note) => setSessionNote(sessionId, note)); }
   /** Moving or adding a session never changes which window is in front; only navigation does. */
@@ -374,7 +379,7 @@ export function createSessions(options: {
   function windowForNewSession(): SessionLaneId { return laneOrder().includes(focusedLane) ? focusedLane : laneOrder()[0]; }
   function removeFromLanes(sessionId: string) { if (!uiSync.ready) return; const next = state.lanes.filter((entry) => entry.sessionId !== sessionId); if (next.length === state.lanes.length) return; const lane = laneOf(sessionId); state.lanes = next; if (lane && focusedSessionByLane[lane] === sessionId) delete focusedSessionByLane[lane]; saveLaneFocus(); commitLanes(); }
   const sessionInspector = buildSessionInspector({
-    laneDefinitions: () => state.laneDefinitions,
+    windows: () => windowChoices(),
     item: (sessionId) => ({ sessionId, name: titleForSessionId(sessionId), lane: laneOf(sessionId), bucket: markerForSession(sessionId)?.color, note: noteForSession(sessionId), unread: Boolean(unreadStateForSession(sessionId)) }),
     moveToLane: (sessionId, lane) => moveToLane(sessionId, lane, { cwd: cachedSessions.find((entry) => entry.id === sessionId)?.cwd || laneEntry(sessionId)?.cwd || state.currentCwd }),
     setBucket: (sessionId, color) => setSessionMarker(sessionId, color),
@@ -1279,23 +1284,24 @@ export function createSessions(options: {
     laneTitle.textContent = "Window";
     menu.append(laneTitle);
 
-    const laneButtons: Array<{ lane: SessionLaneId | "all"; button: HTMLButtonElement }> = [];
-    for (const lane of ["all", ...laneOrder()]) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "sessionColorFilterMenuItem lane";
-      button.setAttribute("role", "menuitemradio");
-      const label = document.createElement("span");
-      label.textContent = lane === "all" ? "All windows" : laneLabel(lane);
-      button.append(label);
-      button.addEventListener("click", () => {
-        laneFilter = lane;
-        renderSessionList(cachedSessions);
-        closeOpenSessionColorFilterMenu();
+    // One entry for any number of windows: it names the window shown and opens the list of windows.
+    const laneButton = document.createElement("button");
+    laneButton.type = "button";
+    laneButton.className = "sessionColorFilterMenuItem lane";
+    laneButton.setAttribute("role", "menuitem");
+    laneButton.setAttribute("aria-haspopup", "listbox");
+    const laneButtonLabel = document.createElement("span");
+    laneButtonLabel.textContent = laneFilter === "all" ? "All windows" : laneLabel(laneFilter);
+    laneButton.setAttribute("aria-label", `Window: ${laneButtonLabel.textContent}`);
+    laneButton.append(iconElement(laneFilter === "all" ? "layers" : laneIcon(laneDefinition(laneFilter))), laneButtonLabel, iconElement("chevron-right"));
+    laneButton.addEventListener("click", () => {
+      closeOpenSessionColorFilterMenu();
+      openWindowPicker({
+        anchor, label: "Show sessions in", choices: [{ id: "all", name: "All windows", icon: "layers" }, ...windowChoices()], selected: laneFilter,
+        onPick: lane => { laneFilter = lane; renderSessionList(cachedSessions); },
       });
-      laneButtons.push({ lane, button });
-      menu.append(button);
-    }
+    });
+    menu.append(laneButton);
 
     const stateTitle = document.createElement("div");
     stateTitle.className = "sessionColorFilterTitle";
@@ -1327,11 +1333,6 @@ export function createSessions(options: {
 
     const colorButtons: Array<{ color: SessionMarkerColorId; button: HTMLButtonElement }> = [];
     const updateMenuState = () => {
-      for (const item of laneButtons) {
-        const selected = laneFilter === item.lane;
-        item.button.classList.toggle("selected", selected);
-        item.button.setAttribute("aria-checked", String(selected));
-      }
       const allSelected = allowedMarkerColors.size === 0;
       allButton.classList.toggle("selected", allSelected);
       allButton.setAttribute("aria-checked", String(allSelected));
@@ -2028,10 +2029,11 @@ export function createSessions(options: {
     createLane: createWindow,
     renameLane: id => {
       // A server that has not been restarted yet stores no icons, so none is offered.
-      const icons = uiSync.formatVersion >= 5 ? windowIconChooser(laneIcon(laneDefinition(id))) : undefined;
-      openSessionNoteEditor("Edit window", laneLabel(id), name => {
-        changeWindows(state.laneDefinitions.map(value => value.id === id ? { ...value, name: laneName(name)!, ...(icons ? { icon: icons.value() } : {}) } : value));
-      }, value => laneName(value) ? undefined : "Use 1–40 characters without control characters.", "name", icons?.element);
+      openWindowEditor({
+        name: laneLabel(id), icon: uiSync.formatVersion >= 5 ? laneIcon(laneDefinition(id)) : undefined,
+        validate: value => laneName(value) ? undefined : "Use 1–40 characters without control characters.",
+        onSave: (name, icon) => changeWindows(state.laneDefinitions.map(value => value.id === id ? { ...value, name: laneName(name)!, ...(icon ? { icon } : {}) } : value)),
+      });
     },
     deleteLane: id => {
       // One window always remains: the session bar always has a window to show.
@@ -2341,7 +2343,7 @@ export function createSessions(options: {
     addMessage("system", data.disposition === "trashed" ? "Session moved to trash." : "Session deleted.");
   }
 
-  function getSessionActions(item: SessionInfo, cwd: string): SessionAction[] {
+  function getSessionActions(item: SessionInfo, cwd: string, anchor: HTMLElement): SessionAction[] {
     const deleteDisabledReason = item.id === state.currentSessionId
       ? "Switch to another session before deleting the current session"
       : item.runtime?.isRunning
@@ -2354,7 +2356,16 @@ export function createSessions(options: {
         label: unreadStateForSession(item.id) ? "Mark as read" : "Mark as unread",
         run: () => unreadStateForSession(item.id) ? markSessionRead(item.id) : markSessionUnread(item.id),
       },
-      ...laneOrder().map((target) => ({ id: `lane-${target}`, label: `${lane === target ? "✓ " : ""}Move to ${laneLabel(target)}`, icon: laneIcon(laneDefinition(target)) as IconName, run: () => moveToLane(item.id, target, { cwd: item.cwd || cwd }) })),
+      // One entry for any number of windows: it opens the list of windows where the menu was.
+      { id: "move-to-window", label: "Move to window…", icon: "app-window" as IconName, run: () => openWindowPicker({
+        anchor, label: "Move to window", choices: windowChoices(), selected: lane, align: "end",
+        onPick: target => {
+          if (target === lane) return;
+          moveToLane(item.id, target, { cwd: item.cwd || cwd });
+          // The list is drawn again after a move, so focus goes to the same row's actions button in the new list.
+          elements.sessionListEl.querySelector<HTMLElement>(`.sessionItem[data-session-id="${CSS.escape(item.id)}"] .sessionItemActionsBtn`)?.focus({ preventScroll: true });
+        },
+      }) },
       { id: "edit-session-note", label: noteForSession(item.id) ? "Edit note" : "Add note", run: () => editSessionNote(item.id) },
       ...(lane ? [
         { id: "drop-lane", label: `Remove from ${laneLabel(lane)}`, run: () => removeFromLanes(item.id) },
@@ -2427,7 +2438,7 @@ export function createSessions(options: {
     menu.setAttribute("role", "menu");
     menu.append(buildSessionMarkerActionRow(item));
 
-    for (const action of getSessionActions(item, cwd)) {
+    for (const action of getSessionActions(item, cwd, anchor)) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = `sessionActionsMenuItem${action.danger ? " danger" : ""}`;

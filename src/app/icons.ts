@@ -1,4 +1,4 @@
-import { AppWindow, Archive, ArrowLeft, Bell, BookOpen, Bookmark, Brain, Check, CheckCircle, ChevronRight, Code, Columns3, Copy, CornerDownRight, createElement, Flag, FlaskConical, FolderTree, Funnel, GitBranch, GitFork, Heart, Hourglass, Info, Keyboard, KeyRound, Laptop, LayoutGrid, List, LoaderCircle, LogOut, Maximize2, Mic, Minimize2, Menu, MessageCircle, MoreVertical, NotebookPen, Paperclip, Pause, Pencil, Pin, Plus, Rocket, RotateCcw, Route, ScrollText, Search, SendHorizontal, Server, Settings, Smartphone, Square, SquarePen, Star, StickyNote, Tablet, Trash2, TriangleAlert, WifiOff, X, Zap } from "lucide";
+import { AppWindow, Archive, ArrowLeft, Bell, Bookmark, BookOpen, Brain, Bug, Check, CheckCircle, ChevronRight, ChevronsUpDown, Clock, Code, Columns3, Copy, CornerDownRight, createElement, Flag, FlaskConical, FolderTree, Funnel, GitBranch, GitFork, Heart, Hourglass, Inbox, Info, Keyboard, KeyRound, Laptop, Layers, LayoutGrid, Lightbulb, List, LoaderCircle, LogOut, Maximize2, Menu, MessageCircle, Mic, Minimize2, MoreVertical, NotebookPen, Paperclip, Pause, Pencil, Pin, Plus, Rocket, RotateCcw, Route, ScrollText, Search, SendHorizontal, Server, Settings, Smartphone, Square, SquarePen, Star, StickyNote, Tablet, Terminal, Trash2, TriangleAlert, WifiOff, Wrench, X, Zap } from "lucide";
 
 const iconNodes = {
   "app-window": AppWindow,
@@ -10,6 +10,14 @@ const iconNodes = {
   pause: Pause,
   rocket: Rocket,
   zap: Zap,
+  inbox: Inbox,
+  clock: Clock,
+  bug: Bug,
+  wrench: Wrench,
+  terminal: Terminal,
+  lightbulb: Lightbulb,
+  layers: Layers,
+  "chevrons-up-down": ChevronsUpDown,
   "arrow-left": ArrowLeft,
   bell: Bell,
   bookmark: Bookmark,

@@ -28,14 +28,21 @@ test("a starter window is edited like any other: its name and its icon", async (
   await expect(launcher(page).locator("svg")).toHaveAttribute("data-window-icon", "pin");
   await openBoard(page);
   await page.getByRole("button", { name: "Edit window: Parked", exact: true }).click();
-  const name = page.getByRole("textbox", { name: "Edit window" });
+  const name = page.getByRole("textbox", { name: "Window name" });
   await expect(name).toHaveValue("Parked");
   const icons = page.getByRole("radiogroup", { name: "Icon" });
   await expect(icons.getByRole("radio", { name: "Pause", exact: true })).toHaveAttribute("aria-checked", "true");
   // The icon choices are one radio group: arrow keys move the selection.
   await icons.getByRole("radio", { name: "Pause", exact: true }).focus(); await page.keyboard.press("ArrowRight");
   await expect(icons.getByRole("radio", { name: "Bookmark", exact: true })).toHaveAttribute("aria-checked", "true");
+  // The icons are a grid of eight columns: Down moves one row, and stops at the last row.
+  await page.keyboard.press("ArrowDown"); await expect(icons.getByRole("radio", { name: "Flask", exact: true })).toBeFocused();
+  await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowDown");
+  await expect(icons.getByRole("radio", { name: "Wrench", exact: true })).toHaveAttribute("aria-checked", "true");
   await icons.getByRole("radio", { name: "Rocket", exact: true }).click();
+  // The name field shows the chosen icon in front of the name, as the tab will.
+  await expect(page.locator(".windowEditorName svg")).toHaveCount(1);
+  await expect(page.locator(".windowEditorIconName")).toHaveText("Rocket");
   await name.fill("Later"); await name.press("Enter");
 
   const tab = page.getByRole("tab", { name: "Later", exact: true });
@@ -50,8 +57,9 @@ test("a starter window is edited like any other: its name and its icon", async (
   await page.reload();
   await expect(launcher(page).locator("svg")).toHaveAttribute("data-window-icon", "rocket");
   await page.locator('.sessionBarTab[data-session-id="mock-older"]').click({ button: "right" });
-  await expect(page.getByRole("button", { name: "Move to Later", exact: true }).locator("svg")).toHaveAttribute("data-window-icon", "rocket");
-  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Window: Later", exact: true }).click();
+  await expect(page.getByRole("option", { name: "Later", exact: true }).locator("svg").first()).toHaveAttribute("data-window-icon", "rocket");
+  await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
   // Changing only the icon, with the name kept, reaches the overview button as well.
   await openBoard(page);
   await page.getByRole("button", { name: "Edit window: Later", exact: true }).click();
@@ -97,7 +105,7 @@ test("no window is special: no parking note, no stale badge, and the setting onl
   await expect(older).toBeVisible(); await expect(older).not.toContainText("stale");
   await expect(older.locator(".sessionItemMarkerBtn")).toHaveAttribute("title", "In Parked");
   const current = page.locator(".sessionItem").filter({ hasText: "Current mock session" });
-  await current.locator(".sessionItemActionsBtn").click(); await page.locator(".sessionActionsMenuItem", { hasText: "Move to Parked" }).click();
+  await current.locator(".sessionItemActionsBtn").click(); await page.locator(".sessionActionsMenuItem", { hasText: "Move to window" }).click(); await page.getByRole("option", { name: "Parked", exact: true }).click();
   await expect.poll(async () => (await state(page)).lanes.find(entry => entry.sessionId === "mock-current")?.lane).toBe("parked");
   await expect(page.locator(".sessionNoteEditorBackdrop")).toHaveCount(0);
   await expect(page.locator("label", { has: page.locator("#settingPinNewSessionsCheckbox") })).toContainText("Keep new sessions in the window");
@@ -106,7 +114,8 @@ test("no window is special: no parking note, no stale badge, and the setting onl
 test("the Recents filter returns to all windows when the window it points at is deleted", async ({ page }) => {
   await page.locator("#sessionButton").click();
   await page.locator(".sessionColorFilterButton").click();
-  await page.getByRole("menuitemradio", { name: "Bookmarks" }).click();
+  await page.getByRole("menuitem", { name: "Window: All windows", exact: true }).click();
+  await page.getByRole("option", { name: "Bookmarks", exact: true }).click();
   await expect(page.locator(".sessionItem")).toHaveCount(0);
   // The window is deleted elsewhere, for example in another tab.
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -116,8 +125,9 @@ test("the Recents filter returns to all windows when the window it points at is 
   }
   await expect(page.locator(".sessionItem").filter({ hasText: "Current mock session" })).toBeVisible();
   await page.locator(".sessionColorFilterButton").click();
-  await expect(page.getByRole("menuitemradio")).toHaveText(["All windows", "Pinned", "Parked"]);
-  await expect(page.getByRole("menuitemradio", { name: "All windows" })).toHaveAttribute("aria-checked", "true");
+  await page.getByRole("menuitem", { name: "Window: All windows", exact: true }).click();
+  await expect(page.locator(".windowPickerName")).toHaveText(["All windows", "Pinned", "Parked"]);
+  await expect(page.getByRole("option", { name: "All windows", exact: true })).toHaveAttribute("aria-selected", "true");
 });
 
 test("against a server still on the previous version, an edit it would refuse is explained instead of sent", async ({ page }) => {
@@ -141,7 +151,7 @@ test("against a server still on the previous version, an edit it would refuse is
   await page.getByRole("button", { name: "Edit window: Parked", exact: true }).click();
   // It stores no icons, so none is offered.
   await expect(page.getByRole("radiogroup", { name: "Icon" })).toHaveCount(0);
-  const name = page.getByRole("textbox", { name: "Edit window" }); await name.fill("Later"); await name.press("Enter");
+  const name = page.getByRole("textbox", { name: "Window name" }); await name.fill("Later"); await name.press("Enter");
   const notice = page.locator(".overviewNavigationError");
   await expect(notice).toContainText("once the pi-web server is restarted");
   page.once("dialog", dialog => dialog.accept());

@@ -25,15 +25,15 @@
 - **Pinned, Parked and Bookmarks are ordinary windows.** They are only the three a new installation starts with. Each can be renamed, given another icon or deleted like any window you add; one window always remains. What was tied to them is gone:
   - `Ctrl/Cmd+Shift+K` (park) and `Ctrl/Cmd+Shift+B` (bookmark) are removed. Move a session from its actions menu, the session inspector or the Board.
   - Moving a session into Parked no longer asks for a note, and a session parked for 14 days no longer shows a "stale" badge. A note is added from the session's actions menu as before.
-  - The pin control in the Recents list and "Pin to tab bar" in its menu are removed. A row shows the icon of the window that keeps the session; "Move to …" in the menu puts it in a window and "Remove from …" takes it out.
-  - The Recents filter lists every window, not only the first three.
+  - The pin control in the Recents list and "Pin to tab bar" in its menu are removed. A row shows the icon of the window that keeps the session; "Move to window…" in the menu opens the list of windows and "Remove from …" takes the session out.
+  - The Recents filter has one "Window" entry, which opens the list of every window, not only the first three.
   - When the window in front is deleted, the first window comes forward. It used to be Pinned.
   - A new window is named "Window N" with the lowest free number.
 - The setting "Pin new sessions by default" is now "Keep new sessions in the window". Its stored value is unchanged: on, a new session stays in the window in front; off, it opens as a loose tab.
 - In the session bar, the button on a loose tab reads "Keep in WINDOW" and the one on a kept tab "Remove from WINDOW", for every window. The overview button shows the icon of the window in front.
 - Overview rows no longer spell out "Read", "Unread", "Running" or "Waiting". A row is marked the way its tab is: nothing when read, a dot when unread, and the running and waiting effects.
 - The unread dot is the accent colour everywhere: the overview, the tab bar and the Recents list. It used to take the session's bucket colour in the tab bar and Recents.
-- The session inspector lists every window by name with its icon. Its row is labelled "Window".
+- The session inspector's row is labelled "Window". It is one control that names the session's window, with its icon, and opens the list of windows.
 - Stop pressed while a prompt is still being prepared (credential check, pre-run compaction, extension start hooks) now leaves that prompt in the transcript as a stopped turn. Pi 1.x treats the run as started from that point, so pi-web stops it through Pi before the first provider request instead of discarding the prompt with an error.
 - The session counts as busy from the moment a run starts preparing. A message sent during that time is queued into the run instead of failing with "Agent is already processing".
 - Pi's prompt-cache warming between runs (`"cacheWarming": "idle"`, Pi's new default) stays off in pi-web unless you set it in Pi's global `settings.json`. pi-web keeps many finished sessions open, such as every tab and every worker, and each of them would go on paying for refreshes. Warming during a run is unchanged.
@@ -48,7 +48,8 @@
 ## New
 
 - A new window takes one click: the "+" at the end of the window tabs creates "Window N" and brings it in front, with nothing to fill in. "New window" is also in action search (`Ctrl/Cmd+K`). Edit a window by double-clicking its tab (right-click or long-press also works) or with the pencil beside its heading; the bin beside the heading deletes it.
-- Every window has an icon you can change. The edit dialog holds the name, in a one-line field, and sixteen icons to choose from. The icon shows on the window's tab, its heading, the overview button, the session inspector and the Recents rows.
+- Every window has an icon you can change. The edit dialog holds the name, in a one-line field that shows the chosen icon in front of it, and a palette of 24 icons. The icon shows on the window's tab, its heading, the overview button, the session inspector and the Recents rows.
+- Any number of windows is handled by one list of windows. It is used to move a session (from the Recents menu and the session inspector), to filter Recents by window, and to go to a window from the session overview, where an "All windows" button appears beside the window tabs once they no longer fit. The list is one line per window, scrolls, and from nine windows on has a field that narrows it as you type.
 - The session overview has a Board view: every window is a column of one-line session rows. Drag a row by its handle to another column or onto a window tab, or focus the handle and use the arrow keys (up and down reorder, left and right move to the neighbouring window). Holding a row near the edge scrolls the board to windows that are off screen. The board lists read sessions too, since it is for arranging rather than triage.
 - On touch screens, swiping sideways on the overview's Cards or List turns to the neighbouring window. The content follows the finger and the destination tab lights up before release. The outer 24 pixels of the screen are left to the system's back gesture. Each touch gesture is named once in a small cue until it is used or dismissed.
 - An overview row whose session has a note shows a note icon right after its title, in Cards, List and Board. Resting the mouse on the icon shows the note and leaving hides it. A click, or a tap on a touch screen, keeps it open until the next press elsewhere or Escape; that press only dismisses the note. The note is also in the row's accessible description. Notes are still added and edited from the row's actions menu.

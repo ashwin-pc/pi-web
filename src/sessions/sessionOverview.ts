@@ -1,5 +1,7 @@
 import type { SessionLaneDefinition, SessionLaneEntry, SessionLaneId, SessionMarkerColorId } from "../app/types.js";
 import { sessionLaneIcon } from "./lanes.js";
+import { closeWindowPicker, openWindowPicker } from "./windowPicker.js";
+import { laneIcon } from "../../server/shared/sessionLanes.js";
 import { iconElement, setIcon, type IconName } from "../app/icons.js";
 import { renderSessionActivity, type SessionActivityIndicator } from "./sessionActivity.js";
 import { overviewCardSizes, readOverviewPreferences, writeOverviewPreferences, type OverviewLayout } from "./overviewPreferences.js";
@@ -199,9 +201,16 @@ export function createSessionOverview(actions: OverviewActions) {
       const next = event.key === "Home" ? 0 : event.key === "End" ? ids.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + ids.length) % ids.length;
       event.preventDefault(); choose(ids[next]);
     });
+    // With more windows than fit in the strip, this lists them all, so any window is one choice away without scrolling the strip.
+    const all = iconButton("All windows", "chevrons-up-down", () => {
+      const counts = new Map<SessionLaneId, number>(); for (const entry of snapshot.entries) counts.set(entry.lane, (counts.get(entry.lane) || 0) + 1);
+      openWindowPicker({ anchor: all, label: "Go to window", selected: lane, toggle: true, onPick: choose,
+        choices: snapshot.laneDefinitions.map(value => ({ id: value.id, name: value.name, icon: laneIcon(value), count: counts.get(value.id) })) });
+    });
+    all.className = "sessionOverviewAllWindows"; all.setAttribute("aria-haspopup", "listbox"); all.hidden = true;
     const create = iconButton("New window", "plus", actions.createLane); create.className = "sessionOverviewNewWindow"; create.dataset.createLane = "true";
     const line = document.createElement("div"); line.className = "sessionOverviewNotice"; line.setAttribute("role", "status"); line.hidden = true;
-    strip.append(tabs, create); drawer.append(strip, line);
+    strip.append(tabs, all, create); drawer.append(strip, line);
   }
   function buildControls(drawer: HTMLElement) {
     const controls = document.createElement("div"); controls.className = "sessionLaneDrawerControls";
@@ -355,6 +364,11 @@ export function createSessionOverview(actions: OverviewActions) {
       handle.title = reasons.length ? `${reasons.join("; ")} to drag; use arrow keys to reorder visible sessions when preferences are ready` : board ? "Drag or use arrow keys to reorder or move between windows" : "Drag to reorder or onto a window tab to move; arrow keys reorder";
       handle.setAttribute("aria-label", handle.title);
   }
+  /** The "All windows" control shows only while the strip holds more tabs than fit. */
+  function fitWindowStrip(drawer: HTMLElement) {
+    const tabs = drawer.querySelector<HTMLElement>(".sessionOverviewTabs")!;
+    drawer.querySelector<HTMLElement>(".sessionOverviewAllWindows")!.hidden = tabs.scrollWidth <= tabs.clientWidth;
+  }
   function renderSections(drawer: HTMLElement) {
     let total = 0;
     const board = layout === "board";
@@ -362,6 +376,7 @@ export function createSessionOverview(actions: OverviewActions) {
     for (const entry of snapshot.entries) totals.set(entry.lane, (totals.get(entry.lane) || 0) + 1);
     for (const tab of drawer.querySelectorAll<HTMLElement>("[role=tab][data-lane]")) tab.querySelector(".sessionOverviewTabCount")!.textContent = String(totals.get(tab.dataset.lane!) || "");
     drawer.querySelector<HTMLElement>(".sessionBoardAddWindow")!.hidden = !board;
+    fitWindowStrip(drawer);
     for (const section of drawer.querySelectorAll<HTMLElement>(".sessionLaneDrawerSection")) {
       section.hidden = !board && section.dataset.lane !== lane;
       section.classList.toggle("focused", section.dataset.lane === lane);
@@ -408,7 +423,8 @@ export function createSessionOverview(actions: OverviewActions) {
       preview: target => { for (const tab of drawer.querySelectorAll<HTMLElement>("[role=tab][data-lane]")) tab.classList.toggle("swipe-target", tab.dataset.lane === target); },
       choose: target => { hints.used("swipe"); chooseWindow(target, false); },
     });
-    window.addEventListener("keydown", onKey);
+    const onResize = () => fitWindowStrip(drawer);
+    window.addEventListener("keydown", onKey); window.addEventListener("resize", onResize);
     backdrop.addEventListener("pointerdown", () => { terminalDrag = undefined; }, true);
     backdrop.addEventListener("click", event => {
       if (terminalDrag?.surface === backdrop && isTerminalOverviewDragClick(event, terminalDrag.pointerId)) {
@@ -432,7 +448,7 @@ export function createSessionOverview(actions: OverviewActions) {
     }, { root: container });
     for (const card of container.querySelectorAll<HTMLElement>(".sessionLaneDrawerCard")) observer.observe(card);
     cleanup = () => {
-      removeGesture(); removeSwipe();
+      removeGesture(); removeSwipe(); closeWindowPicker(); window.removeEventListener("resize", onResize);
       observer?.disconnect(); observer = undefined;
       if (saveTimer !== undefined) clearTimeout(saveTimer);
       saveTimer = undefined;

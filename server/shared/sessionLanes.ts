@@ -1,7 +1,8 @@
 /** Pure window ("lane") contract shared by persistence and browser; windows never own runtimes. */
 export type SessionLaneId = string;
 /** The icons a window can carry. The browser's icon registry has every one of them. */
-export const sessionLaneIcons = ["app-window", "pin", "pause", "bookmark", "star", "flag", "bell", "heart", "zap", "rocket", "brain", "flask-conical", "code", "book-open", "archive", "search"] as const;
+export const sessionLaneIcons = ["app-window", "pin", "pause", "bookmark", "star", "flag", "bell", "heart", "zap", "rocket", "brain", "flask-conical", "code", "book-open", "archive", "search",
+  "inbox", "clock", "bug", "wrench", "terminal", "git-branch", "message-circle", "lightbulb"] as const;
 export type SessionLaneIcon = typeof sessionLaneIcons[number];
 export type SessionLaneDefinition = { id: SessionLaneId; name: string; icon?: SessionLaneIcon };
 /**

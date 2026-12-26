@@ -99,7 +99,7 @@ test("a new window takes one click and tabs look the same in every window", asyn
     .toEqual(["Pinned", "Parked", "Bookmarks", "Research", "Window 1", "Window 2"]);
   // Naming stays optional and in place: double-click the tab.
   await page.getByRole("tab", { name: "Window 2", exact: true }).dblclick();
-  await page.getByRole("textbox", { name: "Edit window" }).fill("Launch"); await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("textbox", { name: "Window name" }).fill("Launch"); await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("tab", { name: "Launch", exact: true })).toHaveAttribute("aria-selected", "true");
 });
 
@@ -200,16 +200,15 @@ test("a sideways swipe on Cards or List turns to the neighbouring window without
 
 test("the session inspector names every window and a window name is a one-line field", async ({ page }) => {
   await page.locator('.sessionBarTab[data-session-id="mock-current"]').click({ button: "right" });
-  const move = page.getByRole("button", { name: "Move to Research", exact: true });
-  await expect(move).toContainText("Research");
-  await expect(page.locator(".sessionInspectorLanes button")).toHaveText(["Pinned", "Parked", "Bookmarks", "Research"]);
   await expect(page.locator(".sessionInspectorRow").first()).toContainText("Window");
-  await move.click();
+  await page.getByRole("button", { name: "Window: Pinned", exact: true }).click();
+  await expect(page.locator(".windowPickerName")).toHaveText(["Pinned", "Parked", "Bookmarks", "Research"]);
+  await page.getByRole("option", { name: "Research", exact: true }).click();
   await expect.poll(() => laneOf(page, "mock-current")).toBe(research.id);
   await expect(launcher(page)).toHaveAttribute("aria-label", "Session overview — Pinned");
   await openOverview(page);
   await page.getByRole("tab", { name: "Research", exact: true }).dblclick();
-  const name = page.getByRole("textbox", { name: "Edit window" });
+  const name = page.getByRole("textbox", { name: "Window name" });
   await expect(name).toHaveJSProperty("tagName", "INPUT"); await expect(name).toHaveValue("Research");
   await name.fill("Reading"); await name.press("Enter");
   await expect(page.getByRole("tab", { name: "Reading", exact: true })).toBeVisible();
@@ -247,7 +246,7 @@ test("overview rows mark unread with the tab bar's amber dot and never spell out
 
 test("moving the open session to another window leaves the window in front alone", async ({ page }) => {
   await page.locator('.sessionBarTab[data-session-id="mock-current"]').click({ button: "right" });
-  await page.getByRole("button", { name: "Move to Bookmarks", exact: true }).click();
+  await page.getByRole("button", { name: /^Window: / }).click(); await page.getByRole("option", { name: "Bookmarks", exact: true }).click();
   await expect.poll(() => laneOf(page, "mock-current")).toBe("bookmarks");
   await expect(launcher(page)).toHaveAttribute("aria-label", "Session overview — Pinned");
   await expect(page.locator('.sessionBarTab.temporary[data-session-id="mock-current"]')).toBeVisible();
