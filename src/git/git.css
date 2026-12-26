@@ -1,6 +1,6 @@
 .gitPanel {
   position: fixed;
-  inset: 36px max(16px, calc((100vw - 1100px) / 2 + 16px)) 16px auto;
+  inset: calc(var(--app-top) + 36px) max(16px, calc((100vw - 1100px) / 2 + 16px)) 16px auto;
   z-index: 20;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
@@ -159,7 +159,7 @@
 /* Full-screen panels use one pane throughout the overlay layout. Keep the
    container query below for resized desktop side panels that become narrow. */
 @media (max-width: 1024px) {
-  .gitPanel { inset: 0; width: auto; border: 0; border-radius: 0; z-index: 100; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  .gitPanel { inset: var(--app-top) 0 0; width: auto; border: 0; border-radius: 0; z-index: 100; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .gitPanelHeader { padding: max(6px, env(safe-area-inset-top)) 8px 6px; gap: 6px; }
   .gitPanelHeader h2 { font-size: 13px; }
   .gitPanelHeader .iconButton { width: 30px; min-width: 30px; height: 30px; min-height: 30px; }

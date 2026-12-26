@@ -40,6 +40,10 @@ export type AppElements = {
   modelSelectEl: HTMLSelectElement;
   thinkingSelectEl: HTMLSelectElement;
   headerActionsEl: HTMLSpanElement;
+  titleBarEl: HTMLElement;
+  titleBarLeftEl: HTMLDivElement;
+  titleBarCentreEl: HTMLDivElement;
+  titleBarRightEl: HTMLDivElement;
   newSessionHeaderButton: HTMLButtonElement;
   conversationTreeButton: HTMLButtonElement;
   filesButton: HTMLButtonElement;
@@ -137,6 +141,10 @@ export function getAppElements(): AppElements {
     modelSelectEl: requiredElement<HTMLSelectElement>("#modelSelect"),
     thinkingSelectEl: requiredElement<HTMLSelectElement>("#thinkingSelect"),
     headerActionsEl: requiredElement<HTMLSpanElement>("#headerActions"),
+    titleBarEl: requiredElement<HTMLElement>("#titleBar"),
+    titleBarLeftEl: requiredElement<HTMLDivElement>("#titleBarLeft"),
+    titleBarCentreEl: requiredElement<HTMLDivElement>("#titleBarCentre"),
+    titleBarRightEl: requiredElement<HTMLDivElement>("#titleBarRight"),
     newSessionHeaderButton: requiredElement<HTMLButtonElement>("#newSessionHeaderButton"),
     conversationTreeButton: requiredElement<HTMLButtonElement>("#conversationTreeButton"),
     filesButton: requiredElement<HTMLButtonElement>("#filesButton"),
@@ -186,8 +194,23 @@ export function getAppElements(): AppElements {
   };
 }
 
+/**
+ * The height of whatever sits above the app, such as the installed app's
+ * title bar row; 0 everywhere else. It is --app-top in base.css, which the
+ * stylesheets use. A script that places something in window coordinates and
+ * keeps it on screen must keep it below this, not below the window's edge.
+ */
+export function appTop() {
+  try {
+    return Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--app-top")) || 0;
+  } catch {
+    return 0;
+  }
+}
+
 export function syncAppHeight() {
-  const height = window.visualViewport?.height || window.innerHeight;
+  // What sits above the app is not part of the app's height.
+  const height = (window.visualViewport?.height || window.innerHeight) - appTop();
   document.documentElement.style.setProperty("--app-height", `${height}px`);
 }
 

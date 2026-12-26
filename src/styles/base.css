@@ -12,6 +12,12 @@
   --assistant: #101010;
   --tool: #161616;
   --app-height: 100vh;
+  /* Height of whatever pi-web puts above the app, such as the installed app's
+     title bar row; 0 everywhere else. Every surface pinned to the top of the
+     window, or sized by the window's height, starts from it:
+     `top: var(--app-top)` and `calc(100dvh - var(--app-top))`.
+     --app-height already excludes it. */
+  --app-top: 0px;
 }
 
 * { box-sizing: border-box; }
@@ -55,12 +61,13 @@ body > * { visibility: visible; }
 html, body {
   width: 100%;
   max-width: 100%;
-  height: var(--app-height);
+  height: calc(var(--app-height) + var(--app-top));
   overflow: hidden;
 }
 body {
   margin: 0;
-  min-height: var(--app-height);
+  min-height: calc(var(--app-height) + var(--app-top));
+  padding-top: var(--app-top);
   background:
     radial-gradient(circle at 50% -12rem, rgba(54, 54, 54, .62) 0, rgba(28, 28, 28, .28) 22rem, transparent 44rem),
     linear-gradient(180deg, #090909 0%, var(--bg) 55%, #010101 100%);
@@ -139,4 +146,15 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .sessionWaitingPill svg { animation: none; }
   .auroraRibbon { animation: none; }
+}
+
+/* Modal dialogs centre in the space below the app's top offset, and their
+   backdrop leaves what is above it undimmed. :where() keeps this weaker than
+   any class, so a dialog that places itself is left alone. */
+:where(dialog:modal) {
+  top: var(--app-top);
+}
+
+:where(dialog:modal)::backdrop {
+  top: var(--app-top);
 }

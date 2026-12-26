@@ -129,6 +129,14 @@
       <i style="left: calc(50% + 4rem); width: 2px; height: 2px; animation-duration: 3.2s; animation-delay: 2.6s"></i>
       <span class="bootHint">restoring interface…</span>
     </div>
+    <!-- The installed desktop app's title bar, shown only while pi-web draws it
+         (Window Controls Overlay). Extensions fill its three regions through
+         the title-bar slot. -->
+    <header id="titleBar" class="titleBar" role="toolbar" aria-label="Title bar">
+      <div id="titleBarLeft" class="titleBarRegion titleBarRegion--left"></div>
+      <div id="titleBarCentre" class="titleBarRegion titleBarRegion--centre"></div>
+      <div id="titleBarRight" class="titleBarRegion titleBarRegion--right"></div>
+    </header>
     <main class="app">
       <div id="statusBar" class="statusBar">
         <button id="sessionButton" class="iconButton statusBarButton" type="button" aria-label="Sessions" title="Sessions">

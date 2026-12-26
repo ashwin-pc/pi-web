@@ -167,7 +167,7 @@ ctx.ui.web.contribute("worker-status", {
 });
 ```
 
-Rendered contributions receive the shared `{ action, payload, fields, context }` event envelope. Static contributions currently support the `footer` and `fab` slots; rendered contributions support `header-action`, `artifact-action`, `artifact-preview`, `git-tab`, `panel`, `system-info`, and `composer-suggestion`.
+Rendered contributions receive the shared `{ action, payload, fields, context }` event envelope. Static contributions currently support the `footer`, `title-bar`, and `fab` slots; rendered contributions support `header-action`, `artifact-action`, `artifact-preview`, `git-tab`, `panel`, `system-info`, and `composer-suggestion`.
 
 Independently distributed extensions should inspect `ctx.ui.web.capabilities` before using newer facilities. It reports the additive runtime contract: `apiVersion`, `slots`, `kinds`, and `effects`.
 
@@ -361,7 +361,7 @@ HTML is rendered as trusted extension-provided markup. pi-web extensions run wit
 
 ## Header action API
 
-`ctx.ui.web.setHeaderAction(key, action)` contributes an icon button to the status bar. Clicking it invokes your extension handler and renders returned Markdown in a shared dismissible popover.
+`ctx.ui.web.setHeaderAction(key, action)` contributes an icon button to the status bar. Clicking it invokes your extension handler and shows what it answers; see [Bar actions](#bar-actions-what-a-click-can-answer-with). `title` is the button's tooltip and accessible name, and `label` is the heading of what it opens (it defaults to `title`). `icon` is any icon pi-web ships (listed under [Title bar item API](#title-bar-item-api)); a name it does not know falls back to a star.
 
 ```ts
 ctx.ui.web.setHeaderAction("recap", {
@@ -379,6 +379,168 @@ ctx.ui.web.setHeaderAction("recap", undefined);
 ```
 
 For prompt-chip output rather than a header action, see the [Recap](../examples/pi-web-extensions/recap.ts) and [Suggested reply](../examples/pi-web-extensions/suggested-reply.ts) examples.
+
+## Bar actions: what a click can answer with
+
+A status bar [header action](#header-action-api) and a [title bar item](#title-bar-item-api) are both **bar actions**: a control of yours in one of pi-web's bars, whose click calls your handler and shows its answer. They share one result type, `PiWebBarActionResult`, and pi-web shows it the same way in either bar. pi-web draws the control; what opens from it is yours.
+
+Return at most one of `markdown`, `menu` and `html`, and optionally `effects`:
+
+| Return | What the user sees |
+|---|---|
+| `{ markdown }` | Text in a dismissible popover. |
+| `{ menu: [{ label, value, checked?, icon?, disabled? }] }` | A menu of choices under the control. pi-web draws it and handles the arrow keys, Escape and clicking away. Give `checked` on every entry to show one of them as the current choice. |
+| `{ html }` | Your own markup in the popover. Plain buttons and inputs get pi-web's compact look, and your own classes and styles override it. |
+| `{ effects: [{ type: "open-panel", key }] }` | That registered panel opens. |
+| `{ effects: [{ type: "open-command-palette" }] }` | pi-web's action search opens. |
+
+Your handler is called again when the user acts on what you showed, with an event that says what they did:
+
+| `event` | When |
+|---|---|
+| none | The user clicked the control. You must show or open something. |
+| `{ action: "pick", payload: { value } }` | The user picked a menu entry. |
+| `{ action, payload, fields }` | The user clicked a `data-web-action` control or submitted a form in your HTML. `payload` is the control's `data-web-payload` (parsed as JSON when it is JSON) and `fields` are the form's values, as in a [panel](#fab-and-right-panel-api). A `data-web-action` on a `<form>` runs when the form is submitted, after the browser's own validation, and not when something inside the form is clicked. |
+
+After a pick or an action you may return nothing, which closes what was open, or return a new `markdown`, `menu` or `html` to replace it.
+
+A menu, from a title bar item:
+
+```ts
+ctx.ui.web.contribute("acme.branch", {
+  slot: "title-bar", kind: "static",
+  title: "Git branch", icon: "git-branch", region: "left",
+  view: { text: current },
+  invoke: async (event) => {
+    if (event?.action === "pick") {
+      await checkout((event.payload as { value: string }).value);
+      return;
+    }
+    return { menu: branches.map((name) => ({ label: name, value: name, checked: name === current })) };
+  },
+});
+```
+
+Your own HTML, from a header action:
+
+```ts
+ctx.ui.web.setHeaderAction("acme.builds", {
+  title: "Builds", icon: "flag",
+  invoke: async (event) => {
+    if (event?.action === "rerun") await rerun((event.payload as { build: number }).build);
+    return { html: `<h4>Last builds</h4>${chart()}
+      <button data-web-action="rerun" data-web-payload='{"build":${latest}}'>Re-run</button>` };
+  },
+});
+```
+
+The limits:
+
+- A click must show or open something: an answer with none of these is an error, and so is a panel that is not registered.
+- A menu shows its first 50 entries. A `label` is one line, cut at 80 characters. A `value` is a non-empty string, handed back exactly as you gave it, so one longer than 500 characters is an error, not shortened.
+- `markdown` and `html` are each cut at 200,000 characters. HTML is rendered as trusted extension-provided markup, like a panel's.
+
+What the user can count on in either bar:
+
+- A handler that answers quickly is shown at once. One that takes longer than about a third of a second gets feedback in the meantime: a "Loading…" popover after a click or a pick, or your HTML dimmed, with what the user typed still in it, after an action inside it. A handler that throws shows its error in the popover.
+- Closing the popover drops an answer that is still on its way: it does not open later on its own. So does removing the control.
+- A second click on the control closes what the first one opened.
+
+The two bars differ in two ways:
+
+| | Status bar header action | Title bar item |
+|---|---|---|
+| Where the popover goes | The status bar's corner, until it is closed. | Under the item. It follows the item when the window is resized, and also closes on Escape or a click elsewhere. |
+| When the bar's controls change | What a header action opened closes. | What is open stays open, with the keyboard in it, while other items update. It goes only when its own item goes. |
+
+A menu always drops from its control.
+
+## Title bar item API
+
+When pi-web runs as an installed desktop app in Chrome or Edge with its title bar hidden (Window Controls Overlay), it adds a **title bar row** above the app. The window buttons sit in its corners, its empty space drags the window, and the rest of pi-web keeps its browser-tab layout below it. A `title-bar` contribution puts one item in that row.
+
+Nothing else shows these items. A browser tab or a phone has no title bar row, so use a [header action](#header-action-api) for a button that must be reachable everywhere.
+
+You say **what the item shows** and **what a click does**. pi-web draws it, so the row always reads as one bar.
+
+```ts
+ctx.ui.web.contribute("acme.branch", {
+  slot: "title-bar",
+  kind: "static",
+  title: "Git branch",          // tooltip and accessible name
+  icon: "git-branch",
+  view: { text: branch },
+  invoke: async () => ({ markdown: `**${ahead}** commits ahead of main` }),
+});
+```
+
+### What it shows
+
+| You give | pi-web draws |
+|---|---|
+| `view.text`, with or without an `icon` | A status item: short text, coloured by `view.tone`. |
+| An `icon` and no text | A button. `title` is its tooltip. |
+| `view.type: "search"` and `view.text` | A search box in the centre, with the text as its placeholder. In a narrow window, or in the left or right region, it is drawn as a search button instead. |
+
+- `view.text` is one line. Line breaks collapse to spaces, and text longer than 40 characters is cut.
+- `view.tone` is `neutral` (default), `accent`, `success`, `warning`, or `danger`. It colours the item's text and icon, and nothing else.
+- `icon` is any icon pi-web ships, by its lucide name: `app-window`, `archive`, `book-open`, `code`, `flask-conical`, `heart`, `pause`, `rocket`, `zap`, `inbox`, `clock`, `bug`, `wrench`, `terminal`, `lightbulb`, `layers`, `chevrons-up-down`, `arrow-left`, `bell`, `bookmark`, `brain`, `check`, `circle-check`, `chevron-right`, `columns-3`, `copy`, `corner-down-right`, `expand`, `ellipsis`, `flag`, `folder-tree`, `funnel`, `git-branch`, `git-fork`, `info`, `hourglass`, `key-round`, `keyboard`, `laptop`, `log-out`, `smartphone`, `tablet`, `loader-circle`, `layout-grid`, `list`, `menu`, `mic`, `message-circle`, `more-vertical`, `notebook-pen`, `paperclip`, `pencil`, `pin`, `plus`, `rotate-ccw`, `route`, `scroll-text`, `search`, `send-horizontal`, `server`, `settings`, `shrink`, `square`, `square-pen`, `star`, `sticky-note`, `trash-2`, `triangle-alert`, `wifi-off`, `maximize-2`, `minimize-2`, `x`.
+
+### What a click does
+
+Give at most one of these. A status item may have none, and is then plain text. A button and a search box need one.
+
+| Field | Click |
+|---|---|
+| `opens: "<panel key>"` | Opens that registered panel. |
+| `invoke` | Runs your handler, which answers as any [bar action](#bar-actions-what-a-click-can-answer-with) does. The popover opens under the item. |
+| `effect: { type: "open-command-palette" }` | Runs that effect straight from the click, in the browser, with no call to your extension. It is the same effect a handler can return. While a search box with this effect is in the centre, Ctrl/Cmd+K also opens the action search in the box's place instead of in the middle of the window, and the box shows those keys. |
+
+### Where it goes
+
+The row has three regions, with empty bar between them:
+
+| `region` | Where | Good for |
+|---|---|---|
+| `"left"` | From the left edge, beside the macOS window buttons. | Where the user is: a workspace or a branch. |
+| `"center"` | Midway between the window buttons. | The one main thing, usually a search box. |
+| `"right"` (default) | From the right edge. | State and actions. |
+
+A search box goes to the centre unless you say otherwise. These rules hold whatever extensions are installed:
+
+- **The centre does not move.** Its position and width depend only on the window, never on what is in it or beside it. It holds one item: if several ask for it, the highest `priority` gets it and the others join the right region. An item wider than the centre joins the right region too; a search box always fits, because it fills the centre.
+- **Regions never take space from each other.** Left and right share the remaining width equally. On Windows, where the window buttons are all on the right, the centre is midway between the left edge and those buttons.
+- **Order is by `priority`.** Within a region the higher number comes first; the default is 0 and the key breaks ties. The order does not depend on when extensions registered or updated their items.
+- **Nothing is squeezed or lost.** An item that does not fit moves, whole, into its region's overflow menu (⋯), lowest priority first. That holds even for an item alone in its region: its text is never shortened to make it fit. In the menu it keeps its click, a plain-text item can still be read, and a row's tooltip has its full text.
+- **The keyboard reaches everything.** The row is one tab stop, and the arrow keys move along it. Tab goes from an item into the popover it opened, and closing a popover or picking from a menu puts the keyboard back on the item. Every clickable item is also listed in the action search under "Title bar", except an item whose click opens the action search itself.
+
+To change an item, call `contribute` again with the same key. Pass `undefined` to remove it.
+
+### Mistakes are caught when you register
+
+`contribute` throws, with a message that says what to change, for an item that could not work: an unknown icon, tone or region, a button or a search box with nothing to do, more than one of `opens`, `invoke` and `effect`, or no text and no icon. Text that varies at run time is never an error; it is shortened.
+
+Check that `ctx.ui.web.capabilities.slots` includes `title-bar`, and for the palette effect that `capabilities.effects` includes `open-command-palette`, before registering.
+
+### Example: the command bar
+
+The opt-in [command bar example](../examples/pi-web-extensions/command-bar.ts) is a complete extension in one contribution. It adds a search box to the centre of the title bar row that opens the command palette:
+
+```ts
+ctx.ui.web.contribute("command-bar.search", {
+  slot: "title-bar",
+  kind: "static",
+  title: "Search actions and sessions",
+  view: { type: "search", text: "Search actions and sessions" },
+  effect: { type: "open-command-palette" },
+});
+```
+
+Install it for every workspace with:
+
+```bash
+ln -s "$(pwd)/examples/pi-web-extensions/command-bar.ts" ~/.pi/web/extensions/command-bar.ts
+```
 
 ## FAB and right-panel API
 

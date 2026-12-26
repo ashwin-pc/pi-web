@@ -4,6 +4,7 @@ import { deviceCountLabel, deviceListModel, type DeviceSignIn } from "./deviceLi
 import type { SettingsSearchResult } from "./settingsSearch.js";
 import { createRestartSettings } from "./restartSettings.js";
 import { extensionInventoryRows, type ExtensionInventoryStatus } from "./extensionInventory.js";
+import { appTop } from "../app/elements.js";
 
 export type ExtensionLoadStatus = ExtensionInventoryStatus & {
   state: "loading" | "ready" | "degraded";
@@ -187,7 +188,7 @@ export function createSystemStatus(options: {
     const bottom = rect.width ? Math.max(8, window.innerHeight - rect.top + 8) : 56;
     card.style.left = `${left}px`;
     card.style.bottom = `${bottom}px`;
-    card.style.maxHeight = `${Math.max(100, window.innerHeight - bottom - 8)}px`;
+    card.style.maxHeight = `${Math.max(100, window.innerHeight - appTop() - bottom - 8)}px`;
   }
 
   function notifyServerVisibility() {

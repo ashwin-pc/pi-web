@@ -1,6 +1,7 @@
 import type { SessionLaneId, SessionMarkerColorId } from "../app/types.js";
 import { iconElement } from "../app/icons.js";
 import { closeWindowPicker, openWindowPicker, type WindowChoice } from "./windowPicker.js";
+import { appTop } from "../app/elements.js";
 
 export type SessionInspectorItem = {
   sessionId: string;
@@ -88,7 +89,8 @@ export function buildSessionInspector(options: InspectorOptions) {
     requestAnimationFrame(() => {
       const rect = card.getBoundingClientRect(); const margin = 8;
       const left = Math.max(margin, Math.min(window.innerWidth - rect.width - margin, clientX - rect.width / 2));
-      const top = clientY + rect.height + 8 <= window.innerHeight ? clientY + 8 : Math.max(margin, clientY - rect.height - 8);
+      // Below the pointer when it fits, else above it; never above the app's top edge.
+      const top = clientY + rect.height + 8 <= window.innerHeight ? clientY + 8 : Math.max(appTop() + margin, clientY - rect.height - 8);
       card.style.left = `${left}px`; card.style.top = `${top}px`; backdrop?.classList.add("open");
     });
     backdrop.addEventListener("pointerdown", (event) => { if (event.target === backdrop) close(); });

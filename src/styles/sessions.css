@@ -4,13 +4,13 @@
 
 .sessionBackdrop {
   position: fixed;
-  inset: 0;
+  inset: var(--app-top) 0 0;
   z-index: 20;
   background: rgba(0, 0, 0, .42);
 }
 .sessionDrawer {
   position: fixed;
-  inset: 0 auto 0 0;
+  inset: var(--app-top) auto 0 0;
   z-index: 21;
   display: flex;
   width: min(var(--session-drawer-width), calc(100vw - 32px));
@@ -1256,11 +1256,11 @@ body.hasPinnedSessions .app {
 .sessionLaneFilters .sessionLaneFilter { min-height:26px !important;max-height:26px }
 .sessionLaneFilters .sessionBucketFilter { box-sizing:border-box;min-width:12px !important;max-width:12px;min-height:12px !important;max-height:12px;padding:0 !important;aspect-ratio:1;border-radius:50% }
 /* One fullscreen overview, shared by every lane and both view modes. */
-.sessionNoteEditorBackdrop{position:fixed;inset:0;z-index:1700;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.64)}
-@media(max-width:640px){.sessionNoteEditorBackdrop{align-items:start;padding-top:max(16px,8dvh)}.sessionNoteEditor{max-height:calc(100dvh - 32px);overflow:auto}}
+.sessionNoteEditorBackdrop{position:fixed;inset:var(--app-top) 0 0;z-index:1700;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.64)}
+@media(max-width:640px){.sessionNoteEditorBackdrop{align-items:start;padding-top:max(16px,8dvh)}.sessionNoteEditor{max-height:calc(100dvh - var(--app-top) - 32px);overflow:auto}}
 .sessionNoteEditor{box-sizing:border-box;width:min(520px,100%);padding:14px;border:1px solid var(--border);border-radius:12px;background:var(--panel);box-shadow:0 18px 50px rgba(0,0,0,.5)}.sessionNoteEditor label{display:flex;flex-direction:column;gap:9px;color:var(--text);font-size:13px;font-weight:650}.sessionNoteEditorInput{box-sizing:border-box;width:100%;min-height:120px;padding:9px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font:inherit;line-height:1.45;resize:vertical}.sessionNoteEditor>div{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}.sessionNoteEditor button{min-height:32px!important;height:32px!important;padding:0 12px;border:1px solid var(--border);border-radius:8px;background:var(--bg-hover);color:var(--text)}.sessionNoteEditor button[type=submit]{border-color:color-mix(in srgb,var(--accent,#d8a657) 55%,var(--border));color:var(--accent,#d8a657)}
 /* Compact session inspector */
-.sessionInspectorBackdrop{position:fixed;inset:0;z-index:1500;background:rgba(0,0,0,.22);opacity:0;transition:opacity .12s}.sessionInspectorBackdrop.open{opacity:1}
+.sessionInspectorBackdrop{position:fixed;inset:var(--app-top) 0 0;z-index:1500;background:rgba(0,0,0,.22);opacity:0;transition:opacity .12s}.sessionInspectorBackdrop.open{opacity:1}
 .sessionInspector{position:fixed;box-sizing:border-box;width:min(300px,calc(100vw - 16px));border:1px solid #353735;border-radius:13px;background:color-mix(in srgb,var(--panel) 98%,black);box-shadow:0 18px 45px rgba(0,0,0,.6);overflow:hidden;color:var(--text)}
 .sessionInspector>header{height:36px;display:flex;align-items:center;padding:0 11px;border-bottom:1px solid var(--border)}.sessionInspector>header strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:650}
 .sessionInspectorRow{display:flex;align-items:center;gap:7px;padding:7px 9px}.sessionInspectorRow>span{flex:0 0 43px;color:var(--muted);font-size:10px}.sessionInspectorWindow{flex:1;display:flex;align-items:center;gap:7px;min-width:0;height:29px!important;min-height:29px!important;padding:0 7px 0 9px!important;border:1px solid var(--border);border-radius:7px;background:rgba(255,255,255,.04);color:var(--text);font-size:12px;font-weight:600;text-align:left}.sessionInspectorWindow:hover{border-color:#575a56;background:var(--bg-hover)}.sessionInspectorWindow svg{flex:none;width:14px;height:14px}.sessionInspectorWindow span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sessionInspectorWindow svg:last-child{width:12px;height:12px;color:var(--muted)}.sessionInspectorWindow.empty span{color:var(--muted);font-weight:500}
@@ -1467,7 +1467,7 @@ html[data-overview-direction="overview"]::view-transition-old(overview-conversat
 .windowEditor .windowIconChooser button[aria-checked="true"] { color:var(--accent);border-color:color-mix(in srgb,var(--accent) 60%,var(--border));background:color-mix(in srgb,var(--accent) 13%,transparent) }
 .windowIconChooser svg { width:16px;height:16px }
 /* A short screen, such as a folded phone on its side, scrolls the dialog instead of cutting it off. */
-@media(max-height:420px) { .sessionNoteEditorBackdrop { align-items:start;padding-top:8px;padding-bottom:8px }.sessionNoteEditor { max-height:calc(100dvh - 16px);overflow:auto } }
+@media(max-height:420px) { .sessionNoteEditorBackdrop { align-items:start;padding-top:8px;padding-bottom:8px }.sessionNoteEditor { max-height:calc(100dvh - var(--app-top) - 16px);overflow:auto } }
 /* The list of every window: one line each, scrolling, with a field to narrow it when there are many. */
 .windowPicker { position:fixed;z-index:1750;box-sizing:border-box;display:flex;flex-direction:column;width:max-content;min-width:200px;max-width:min(280px,calc(100vw - 16px));padding:4px;border:1px solid var(--border);border-radius:9px;background:color-mix(in srgb,var(--panel) 98%,black);box-shadow:0 14px 40px rgba(0,0,0,.5);color:var(--text) }
 .windowPickerFind { flex:none;box-sizing:border-box;width:100%;height:28px;min-height:28px;margin:0 0 4px;padding:0 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font:inherit;font-size:12px }

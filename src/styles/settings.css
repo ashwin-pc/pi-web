@@ -1,17 +1,17 @@
 .settingsBackdrop {
   position: fixed;
-  inset: 0;
+  inset: var(--app-top) 0 0;
   z-index: 30;
   background: rgba(0, 0, 0, .42);
 }
 .settingsPanel {
   position: fixed;
-  inset: 0 0 0 auto;
+  inset: var(--app-top) 0 0 auto;
   z-index: 31;
   display: grid;
   width: min(820px, 100vw);
   max-width: 100vw;
-  max-height: 100dvh;
+  max-height: calc(100dvh - var(--app-top));
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
   border-left: 1px solid var(--border);
@@ -664,7 +664,7 @@
 .settingsCheckbox input { accent-color: var(--accent); }
 
 /* A read-mostly status surface, deliberately unlike the Preferences workspace. */
-.systemStatusCard { position: fixed; inset: auto; left: 8px; bottom: 56px; margin: 0; width: min(410px, calc(100vw - 16px)); max-width: none; max-height: calc(100dvh - 24px); padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); color: var(--text); box-shadow: 0 16px 64px #0008; font-size: 12px; transition: transform .16s ease-out; overflow: hidden; }
+.systemStatusCard { position: fixed; inset: auto; left: 8px; bottom: 56px; margin: 0; width: min(410px, calc(100vw - 16px)); max-width: none; max-height: calc(100dvh - var(--app-top) - 24px); padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); color: var(--text); box-shadow: 0 16px 64px #0008; font-size: 12px; transition: transform .16s ease-out; overflow: hidden; }
 .systemStatusCard[open] { display: flex; flex-direction: column; }
 .systemStatusCard::backdrop { background: #0005; }
 .systemStatusHeader { position: relative; display: flex; align-items: center; justify-content: space-between; flex: none; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--border); touch-action: pan-x; }
@@ -705,7 +705,7 @@
 .systemStatusCard .extensionStatusDetails { margin: 8px 0; }
 .systemStatusDragging { transition: none; }
 @media (pointer: coarse) { .systemStatusHeader { padding-top: 18px; } .systemStatusHeader small { display: block; position: absolute; top: 3px; left: 12px; color: var(--muted); font-size: 9px; } }
-@media (max-width: 640px) { .systemStatusCard { left: 0 !important; right: 0; bottom: 0 !important; width: 100%; max-height: calc(100dvh - 12px); border-radius: 14px 14px 0 0; padding-bottom: env(safe-area-inset-bottom); } }
+@media (max-width: 640px) { .systemStatusCard { left: 0 !important; right: 0; bottom: 0 !important; width: 100%; max-height: calc(100dvh - var(--app-top) - 12px); border-radius: 14px 14px 0 0; padding-bottom: env(safe-area-inset-bottom); } }
 @media (prefers-reduced-motion: reduce) { .systemStatusCard { transition: none; } }
 .settingsHint {
   margin: 0;

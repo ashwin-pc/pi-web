@@ -1,7 +1,7 @@
 import type { ApiClient } from "../app/api.js";
 import { createSessionOverview } from "./sessionOverview.js";
 import { renderSessionActivity } from "./sessionActivity.js";
-import type { AppElements } from "../app/elements.js";
+import { appTop, type AppElements } from "../app/elements.js";
 import { iconElement, setIcon, type IconName } from "../app/icons.js";
 import { blurActiveEditableOnMobile } from "../app/focus.js";
 import type { RightPanelHandle, RightPanelManager } from "../layout/rightPanel.js";
@@ -1243,7 +1243,7 @@ export function createSessions(options: {
     const below = rect.bottom + 4;
     const top = below + menuRect.height <= window.innerHeight - margin
       ? below
-      : Math.max(margin, rect.top - menuRect.height - 4);
+      : Math.max(appTop() + margin, rect.top - menuRect.height - 4);
     menu.style.left = `${left}px`;
     menu.style.top = `${top}px`;
   }

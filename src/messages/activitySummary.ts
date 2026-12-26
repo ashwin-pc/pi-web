@@ -2,6 +2,7 @@ import { minimalActivityLabel, planMinimalActivity, type MinimalActivityItem } f
 import { isMinimalDensity } from "../app/appearance.js";
 import { iconElement } from "../app/icons.js";
 import { createSessionRefChip, createSessionRefPresentation, maxSessionRefs, type SessionRef } from "../app/sessionRefs.js";
+import { appTop } from "../app/elements.js";
 
 /** Explicit render metadata, not a parser for tool output or referenced-session state. */
 export type ActivityCardMetadata = { key?: string; refs?: readonly SessionRef[] };
@@ -144,7 +145,7 @@ export function createActivitySummaries(options: {
     group.menu.style.left = `${Math.max(12, Math.min(anchor.right - width, window.innerWidth - width - 12))}px`;
     const height = group.menu.getBoundingClientRect().height;
     const top = anchor.bottom + 4 + height <= window.innerHeight - 12 ? anchor.bottom + 4 : anchor.top - height - 4;
-    group.menu.style.top = `${Math.max(12, top)}px`;
+    group.menu.style.top = `${Math.max(appTop() + 12, top)}px`;
   }
 
   function sessionLink(ref: SessionRef) {
