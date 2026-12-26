@@ -19,7 +19,7 @@ test.beforeEach(async ({ page }) => {
   await page.request.post("/api/mock/reset");
 });
 
-test("signed-in devices show what each has on screen, in one line each, and can be signed out", async ({ page }) => {
+test("signed-in devices show what each has on screen, in one line each, and can be signed out", async ({ page }, testInfo) => {
   const now = Date.now();
   const sessions = [
     { id: "mac", identity: owner, method: "passkey", device: mac, createdAt: now, lastSeenAt: now - 60_000, expiresAt: now + 86_400_000, current: true },
@@ -55,6 +55,19 @@ test("signed-in devices show what each has on screen, in one line each, and can 
   await expect(rows.nth(0).locator(".deviceOpen")).toBeHidden();
   // Another connected device: its session is a link. A device that is not connected: when it was last here.
   await expect(rows.nth(1).getByRole("button", { name: "Older mock session", exact: true })).toBeVisible();
+  // That link opens a session; it is not a setting. Search must not offer it, because its text and
+  // target change in place whenever the connected list refreshes. (On phones the search field is on
+  // the category list, behind this page; the index is the same code.)
+  if (testInfo.project.name !== "mobile") {
+    const search = page.locator("#settingsSearchInput");
+    await search.fill("sign out");
+    await expect(page.locator("#settingsSearchResults .settingsSearchResult").first()).toBeVisible();
+    await search.fill("Older mock session");
+    await expect(page.locator("#settingsSearchEmpty")).toBeVisible();
+    await expect(page.locator("#settingsSearchResults .settingsSearchResult", { hasText: "Older mock session" })).toHaveCount(0);
+    await search.fill("");
+    await expect(page.locator("#settingsSearchResults")).toBeHidden();
+  }
   await expect(rows.nth(1).locator(".securityPill")).toBeHidden();
   await expect(rows.nth(2)).not.toHaveClass(/\bconnected\b/);
   await expect(rows.nth(2).locator(".deviceStatus:visible")).toHaveText(/2h ago$/);

@@ -705,6 +705,9 @@ export function createSecuritySettings({ container, api, setStatus, openSession,
       const controls = root.matches("a") ? [root] : Array.from(root.querySelectorAll<HTMLElement>("input, select, textarea, button, a"));
       controls.forEach((control, index) => {
         if (control.dataset.securityView) return;
+        // A device's session link is live status, not a setting: connected-list refreshes change its
+        // text, visibility and target in place without rebuilding these results.
+        if (control.classList.contains("deviceOpen")) return;
         // Ignore hidden outputs, but not the inactive overview or detached panels.
         for (let node: HTMLElement | null = control; node && node !== root; node = node.parentElement) {
           if (node.hidden) return;
