@@ -522,6 +522,26 @@ To change an item, call `contribute` again with the same key. Pass `undefined` t
 
 Check that `ctx.ui.web.capabilities.slots` includes `title-bar`, and for the palette effect that `capabilities.effects` includes `open-command-palette`, before registering.
 
+### Example: the command bar
+
+The opt-in [command bar example](../examples/pi-web-extensions/command-bar.ts) is a complete extension in one contribution. It adds a search box to the centre of the title bar row that opens the command palette:
+
+```ts
+ctx.ui.web.contribute("command-bar.search", {
+  slot: "title-bar",
+  kind: "static",
+  title: "Search actions and sessions",
+  view: { type: "search", text: "Search actions and sessions" },
+  effect: { type: "open-command-palette" },
+});
+```
+
+Install it for every workspace with:
+
+```bash
+ln -s "$(pwd)/examples/pi-web-extensions/command-bar.ts" ~/.pi/web/extensions/command-bar.ts
+```
+
 ## FAB and right-panel API
 
 `ctx.ui.web.setPanel(key, panel)` registers an extension **panel surface**: trusted
