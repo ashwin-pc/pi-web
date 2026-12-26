@@ -313,6 +313,152 @@
 .toolCardSummary::-webkit-details-marker { display: none; }
 .toolCardSummary::before { content: "▶ "; font-size: 9px; opacity: .6; }
 details[open] > .toolCardSummary::before { content: "▼ "; }
+/* Extension actions (the tool-action slot). They share the Arguments row, so a
+   card gains no row and no height; the answer opens under the arguments. */
+.toolCardDetails--actions { position: relative; }
+.toolCardActions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+}
+.toolCardDetails > .toolCardActions {
+  position: absolute;
+  top: 0;
+  /* Straight after the "Arguments" label, never at the far edge: the buttons
+     then hold still when the answer opens beside the arguments and narrows
+     this column. The offset is the row's padding, its marker, and the label. */
+  left: calc(12px + 14px + 9ch + .54em + 8px);
+  /* The Arguments row: one 11px line at the page's 1.5 line height, plus its padding. */
+  height: calc(11px * 1.5 + 10px);
+  /* Several labelled actions on a narrow card shorten their labels instead of running off the row. */
+  max-width: calc(100% - (12px + 14px + 9ch + .54em + 8px) - 6px);
+  font-size: 11px;
+}
+.toolCardHeader > .toolCardActions { max-width: 50%; }
+.toolCardActions { min-width: 0; overflow: hidden; }
+.toolCardActions > .toolCardAction { flex: 0 1 auto; }
+.toolCardDetails:not([open]) > .toolCardActions { display: none; }
+/* Comfortable density shows no Arguments row, so the header carries the buttons there. */
+:is(:root[data-density="compact"], :root[data-density="minimal"], [data-transcript-density="minimal"]) .toolCardHeader > .toolCardActions {
+  display: none;
+}
+.toolCardAction {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 22px;
+  max-width: 14ch;
+  height: 20px;
+  min-height: 0;
+  padding: 0 4px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: 600 11px/1 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color .12s ease, background-color .12s ease;
+}
+.toolCardAction svg { flex: 0 0 auto; width: 13px; height: 13px; }
+.toolCardAction span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.toolCardAction:hover,
+.toolCardAction:focus-visible {
+  border: none;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: var(--text);
+}
+.toolCardAction:focus-visible { outline: 1px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; }
+.toolCardAction[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  color: var(--accent);
+}
+.toolCardAction[aria-busy="true"] svg { animation: toolCardActionBusy .9s ease-in-out infinite; }
+@keyframes toolCardActionBusy { 50% { opacity: .25; } }
+
+.toolCardActionResult {
+  min-width: 0;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--accent) 5%, var(--panel));
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 65%, transparent);
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  touch-action: pan-y;
+  /* Revealing the answer must clear the composer, which overlaps the transcript's end. */
+  scroll-margin-bottom: 96px;
+  animation: toolCardActionResultIn .2s ease-out both;
+}
+@keyframes toolCardActionResultIn { from { opacity: 0; transform: translateY(-3px); } }
+.toolCardActionResultHeader {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 24px;
+  padding: 0 6px 0 12px;
+}
+.toolCardActionResultTitle {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.toolCardActionResultHint {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-right: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.toolCardActionResultBody {
+  padding: 0 12px 9px;
+  color: color-mix(in srgb, var(--text) 86%, var(--muted));
+  font-size: 12.5px;
+  line-height: 1.45;
+  /* Break a long token only when it cannot fit; a wide table scrolls instead of crushing its columns. */
+  overflow-wrap: break-word;
+}
+.toolCardActionResultBody.markdownBody :is(th, td) { padding: 3px 6px; }
+.toolCardActionResultBody.markdownBody :is(p, ul, ol, pre, blockquote, table) { margin: 0 0 5px; }
+.toolCardActionResultBody.markdownBody :is(ul, ol) { padding-left: 1.5em; }
+.toolCardActionResultBody.markdownBody li { margin: 1px 0; }
+.toolCardActionResultBody.markdownBody > :last-child { margin-bottom: 0; }
+.toolCardActionResult[data-status="error"] .toolCardActionResultBody { color: var(--danger); white-space: pre-wrap; }
+.toolCardActionResultPending {
+  display: block;
+  height: 8px;
+  margin: 6px 0;
+  border-radius: 4px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--text) 9%, transparent), color-mix(in srgb, var(--accent) 22%, transparent), color-mix(in srgb, var(--text) 9%, transparent)) 0 0 / 200% 100%;
+  animation: toolCardActionPending 1.1s linear infinite;
+}
+.toolCardActionResultPending:nth-child(1) { width: 88%; }
+.toolCardActionResultPending:nth-child(2) { width: 70%; }
+.toolCardActionResultPending:nth-child(3) { width: 52%; }
+@keyframes toolCardActionPending { to { background-position: -200% 0; } }
+
+/* A card wide enough for two readable columns puts the answer beside the
+   arguments: one track below 640px of card width, never more than two above.
+   Only where the Arguments row is shown; comfortable density has none. The
+   card is marked by a class, not :has(), which would be re-evaluated for
+   every card on every change to the transcript. */
+:is(:root[data-density="compact"], :root[data-density="minimal"], [data-transcript-density="minimal"]) .toolCard--answerBesideArgs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(320px, 34%)), 1fr));
+}
+.toolCard--answerBesideArgs > :not(.toolCardDetails, .toolCardActionResult) { grid-column: 1 / -1; }
+
 .toolCardArgs {
   display: flex;
   flex-direction: column;
@@ -517,6 +663,9 @@ details[open] > .toolCardSummary::before { content: "▼ "; }
   .toolCard--stateChanging .toolCardIcon,
   .toolCard--stateChanging .toolCardBody,
   .toolCard--stateChanging .toolCardImage { animation: none !important; }
+  .toolCardActionResult,
+  .toolCardAction[aria-busy="true"] svg,
+  .toolCardActionResultPending { animation: none; }
 }
 
 /* ── Script card: a tool that runs a script and calls other tools from it ── */

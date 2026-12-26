@@ -127,6 +127,18 @@ export type PiWebContribution =
       render: (event?: PiWebContributionEvent) => PiWebComposerSuggestionView | void | Promise<PiWebComposerSuggestionView | void>;
     }
   | {
+      slot: "tool-action";
+      kind: "rendered";
+      /** Tooltip and accessible name of the button. */
+      title: string;
+      /** Text shown on the button. Omit it, and give an `icon`, for an icon-only button. */
+      label?: string;
+      icon?: string;
+      /** Limit the action to these tool names. Omit to offer it on every tool call. */
+      match?: { tools?: string[] };
+      render: (event: PiWebToolActionEvent) => PiWebToolActionView | Promise<PiWebToolActionView>;
+    }
+  | {
       slot: "header-action" | "artifact-action" | "git-tab" | "panel" | "system-info";
       kind: "rendered";
       title: string;
@@ -137,6 +149,25 @@ export type PiWebContribution =
       shortcut?: PiWebShortcut | PiWebShortcut[];
       render: (event?: PiWebContributionEvent) => PiWebContributionView | Promise<PiWebContributionView>;
     };
+
+/** The tool call a `tool-action` was invoked on, as the browser shows it. */
+export type PiWebToolCallContext = {
+  toolCallId: string;
+  toolName: string;
+  args: Record<string, unknown>;
+  state: "running" | "success" | "error";
+};
+
+export type PiWebToolActionEvent = {
+  context: PiWebToolCallContext;
+  /** Aborted when the browser stops waiting, so a slow handler can stop too. */
+  signal: AbortSignal;
+};
+
+export type PiWebToolActionView = {
+  /** Markdown shown inside the tool card, under its arguments. */
+  markdown?: string;
+};
 
 export type PiWebHeaderActionResult = {
   /** Markdown rendered in the shared dismissible popover. */

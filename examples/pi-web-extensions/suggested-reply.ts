@@ -4,6 +4,22 @@ import type { PiWebExtensionAPI, PiWebExtensionContext } from "@ashwin-pc/pi-web
 
 const KEY = "suggested-reply.chip";
 const SETTINGS_ID = "suggested-reply.settings";
+/**
+ * One model for every helper feature. Settings are stored by id, and extensions
+ * that register the same id with the same schema share one card and one value,
+ * so this object must stay identical in every extension that uses it. The value
+ * is read when it is needed; no extension relies on a change notification.
+ */
+const HELPER_MODEL = {
+  id: "helper.model",
+  title: "Helper model",
+  schemaVersion: 1,
+  fields: [{
+    key: "model", type: "select" as const, optionsSource: "models" as const, default: "",
+    label: "Model for helper features",
+    description: "Used by Suggested reply and Explain. Leave empty to use each session's own model.",
+  }],
+};
 const SYSTEM_PROMPT = `You suggest the next message a user could send to a coding agent.
 You are given the end of their conversation.
 If the agent's last message asks the user a question, offers to do something, or proposes options, write the reply the user would most plausibly send to move forward.
@@ -34,8 +50,8 @@ function parseSuggestion(text: string): View {
 }
 
 export default function suggestedReplyExtension(pi: PiWebExtensionAPI) {
-  // Retain only the current leaf, including in-flight and empty results.
-  let cache: { leaf: string | null; work: Promise<View> } | undefined;
+  // Retain only the current leaf and helper model, including in-flight and empty results.
+  let cache: { leaf: string | null; model: string; work: Promise<View> } | undefined;
   let controller: AbortController | undefined;
   let revision = 0;
   let settingsRevision = 0;
@@ -54,8 +70,11 @@ export default function suggestedReplyExtension(pi: PiWebExtensionAPI) {
     const { values } = await ctx.ui.web.getSettings(SETTINGS_ID);
     // A settings read can finish after a change or shutdown. Never start stale work.
     if (!registered || readRevision !== settingsRevision || values.suggestReply !== true) return { suggestions: [] };
+    const helper = (await ctx.ui.web.getSettings(HELPER_MODEL.id)).values.model;
+    if (!registered || readRevision !== settingsRevision) return { suggestions: [] };
+    const selected = typeof helper === "string" ? helper : "";
     const leaf = ctx.sessionManager.getLeafId();
-    if (cache?.leaf !== leaf) invalidate(false);
+    if (cache?.leaf !== leaf || cache.model !== selected) invalidate(false);
     const workRevision = revision;
     const current = (view: View): View => registered && workRevision === revision ? view : { suggestions: [] };
     if (cache) return current(await cache.work);
@@ -70,7 +89,6 @@ export default function suggestedReplyExtension(pi: PiWebExtensionAPI) {
       .slice(-6)
       .map(({ role, text }) => `${role === "user" ? "User" : "Agent"}: ${text.length > 2_000 ? `…${text.slice(-2_000)}` : text}`)
       .join("\n\n");
-    const selected = typeof values.model === "string" ? values.model : "";
     const separator = selected.indexOf(":");
     const model = (separator > 0 ? ctx.modelRegistry.find(selected.slice(0, separator), selected.slice(separator + 1)) : undefined) ?? ctx.model;
     if (!model) return { suggestions: [] };
@@ -101,7 +119,7 @@ export default function suggestedReplyExtension(pi: PiWebExtensionAPI) {
         if (controller === activeController) controller = undefined;
       }
     })();
-    cache = { leaf, work };
+    cache = { leaf, model: selected, work };
     return current(await work);
   }
 
@@ -112,16 +130,18 @@ export default function suggestedReplyExtension(pi: PiWebExtensionAPI) {
       id: SETTINGS_ID,
       title: "Suggested reply",
       placement: { page: "composer" },
-      schemaVersion: 1,
+      // Version 2 moved the model to the shared Helper model setting.
+      schemaVersion: 2,
       fields: [
         { key: "suggestReply", type: "toggle", default: false, label: "Suggest a reply when a session opens" },
-        { key: "model", type: "select", optionsSource: "models", default: "", label: "Model for suggestions" },
       ],
+      migrate: (old) => ({ suggestReply: old.suggestReply === true }),
       onChange: () => {
         invalidate();
         if (registered) ctx.ui.web.update(KEY);
       },
     });
+    await ctx.ui.web.registerSettings(HELPER_MODEL);
     ctx.ui.web.contribute(KEY, {
       slot: "composer-suggestion",
       kind: "rendered",

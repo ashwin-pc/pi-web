@@ -167,7 +167,7 @@ ctx.ui.web.contribute("worker-status", {
 });
 ```
 
-Rendered contributions receive the shared `{ action, payload, fields, context }` event envelope. Static contributions currently support the `footer` and `fab` slots; rendered contributions support `header-action`, `artifact-action`, `artifact-preview`, `git-tab`, `panel`, `system-info`, and `composer-suggestion`.
+Rendered contributions receive the shared `{ action, payload, fields, context }` event envelope. Static contributions currently support the `footer` and `fab` slots; rendered contributions support `header-action`, `artifact-action`, `artifact-preview`, `git-tab`, `panel`, `system-info`, `composer-suggestion`, and `tool-action`.
 
 Independently distributed extensions should inspect `ctx.ui.web.capabilities` before using newer facilities. It reports the additive runtime contract: `apiVersion`, `slots`, `kinds`, and `effects`.
 
@@ -273,7 +273,70 @@ Run `/reload` or restart pi-web after installation. Project-local installation r
 
 **Preferences → Extension settings → Recap** owns `recap.settings.catchUpAfterHours`: default **4 hours**, **0 = Never**, maximum **8760 hours**, with fractional values rounded to whole hours. Changes apply immediately to every live registration. Recap reads the current branch through public SDK transcript helpers; empty sessions and messages with unusable timestamps never qualify. Its own bounded, non-process-blocking timer refreshes a session left open at the staleness crossing, and turn completion, branch navigation and compaction recompute it. Shutdown clears the timer. No host timer or global composer preference is involved. Previous `composer.catchUpAfterHours` values do not migrate into this independent opt-in setting.
 
-The separate [Suggested reply example](../examples/pi-web-extensions/suggested-reply.ts) demonstrates an opt-in, cached model-backed suggestion. Install it independently using the same directories, then enable its own **Suggested reply** extension setting and optionally select a model. It remains distinct from Recap and does not automatically generate replies after every turn.
+The separate [Suggested reply example](../examples/pi-web-extensions/suggested-reply.ts) demonstrates an opt-in, cached model-backed suggestion. Install it independently using the same directories, then enable its own **Suggested reply** extension setting. It remains distinct from Recap and does not automatically generate replies after every turn. Its model is the shared **Helper model** setting described under [Tool actions](#tool-actions).
+
+### Tool actions
+
+A `tool-action` / `rendered` contribution puts a button on tool cards in the transcript. Choosing it calls the extension with that tool call, and the Markdown it returns is shown inside the card, under the arguments. Check `ctx.ui.web.capabilities.slots` before registering on older hosts.
+
+```ts
+ctx.ui.web.contribute("acme.explain", {
+  slot: "tool-action",
+  kind: "rendered",
+  title: "Explain",            // tooltip, accessible name, and heading of the answer
+  icon: "sparkles",            // icon-only button; add `label` to show text as well
+  match: { tools: ["bash"] },  // omit to offer the action on every tool call
+  render: async ({ context, signal }) => ({
+    markdown: await explain(context.args.command, signal),
+  }),
+});
+```
+
+| Field | Meaning |
+| --- | --- |
+| `title` | Required. The button's tooltip and accessible name. Also the heading of the answer when there is no `label`. |
+| `label` | Optional text on the button. |
+| `icon` | Optional icon name from pi-web's icon set. With an `icon` and no `label` the button is icon-only. With neither, the button shows the `title`. |
+| `match.tools` | Optional list of 1 to 50 tool names. The action is offered only on calls to those tools. |
+
+The handler receives `{ context, signal }`:
+
+- `context` is `{ toolCallId, toolName, args, state }`, where `state` is `"running"`, `"success"` or `"error"`. These are the values the browser shows on the card. pi-web checks their shape and size (identifiers up to 200 characters, `args` up to 200,000 characters of JSON) but does not compare them with the session. Look the call up through `ctx.sessionManager` when the handler needs the recorded call or its result.
+- `signal` is aborted when the browser stops waiting, for example because the user hid the answer while it was loading. Pass it to slow work.
+
+The handler returns `{ markdown }`, at most 50,000 characters. Anything else in the result is ignored. Returning no Markdown, or throwing, shows the error in the card with a **Try again** button, so do not cache a failure.
+
+Where the button appears:
+
+- Compact and minimal density: in the card's Arguments row, straight after the word "Arguments", once the card is expanded. A card gains no extra row.
+- Comfortable density, which has no Arguments row: at the right of the card header.
+- A card shows at most four actions, in registration order; later ones are left out. When labelled actions do not fit the row, their labels are shortened, so prefer an icon alone or a one-word label.
+- Only cards for the agent's tool calls get actions. A shell command the user ran from the composer has no tool call, and the script tool's card has no Arguments row in compact and minimal density.
+
+How the answer behaves:
+
+- It opens under the arguments. On a card at least 640 pixels wide, in compact and minimal density, it opens beside them.
+- The button is a toggle: choosing it again hides the answer. The answer also has a **Hide** button, and on a touch screen a swipe to the left hides it. The answer's header names the swipe until it has been used once in that browser.
+- One answer shows per card. Choosing another action on the same card replaces it.
+- A hidden answer is kept by the browser, per tool call and action, until the page is reloaded, so the button shows it again without calling the extension. The extension is called again only after a failure or a reload. Cache on the extension side, by `toolCallId`, when the work is expensive.
+- An answer belongs to its tool call, so it stays open when the transcript is redrawn.
+- Opening or closing an answer does not move the card on screen. The transcript scrolls only when the top of the answer would otherwise be out of view, and then only far enough to show it.
+- A wide table or code block scrolls sideways inside the answer.
+
+The browser receives metadata only (`version`, `key`, `slot`, `kind`, `title`, optional `label`, `icon` and `match`) and calls `POST /api/web-contributions/invoke` with body `{ sessionId, slot: "tool-action", key, event: { context } }`. The response is `{ ok: true, label, markdown }`. An unknown key returns 404; an invalid tool call, or a tool the action does not match, returns 400.
+
+#### Opt-in Explain example and the shared Helper model
+
+The [Explain example](../examples/pi-web-extensions/explain-command.ts) adds an icon-only **Explain** button to `bash` cards. It makes one model call per command, only when asked, and caches the answer for the session. The model is given the working directory, what the agent wrote and thought just before the call, and the command; it answers with a one-sentence summary, why the agent ran it, the steps in order, and what the command changes. Install it like the other examples:
+
+```sh
+mkdir -p ~/.pi/web/extensions
+cp examples/pi-web-extensions/explain-command.ts ~/.pi/web/extensions/explain-command.ts
+```
+
+Explain and Suggested reply use one model, chosen under **Preferences → Extension settings → Helper model** (`helper.model`). Leave it empty to use each session's own model. The setting is shared because both examples register the same settings id with an identical schema, which pi-web shows as one card and stores as one value. An extension of your own can join by registering the same schema, copied exactly, and reading the value with `ctx.ui.web.getSettings("helper.model")` each time it needs a model. Read it on use, not in `onChange`: when two extensions in one session register the same id, only one of them is notified of a change.
+
+Suggested reply used to have its own model field. Its settings moved to schema version 2, which keeps the on/off toggle and drops that field, so choose the model again under Helper model after upgrading.
 
 ### Composer audio capture
 

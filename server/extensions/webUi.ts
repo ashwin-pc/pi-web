@@ -72,6 +72,7 @@ type WebContribution =
   | { version: 1; key: string; slot: "panel"; kind: "rendered"; source: PiWebPanel }
   | { version: 1; key: string; slot: "system-info"; kind: "rendered"; source: PiWebPanel }
   | { version: 1; key: string; slot: "composer-suggestion"; kind: "rendered"; source: Extract<PiWebContribution, { slot: "composer-suggestion" }> }
+  | { version: 1; key: string; slot: "tool-action"; kind: "rendered"; source: Extract<PiWebContribution, { slot: "tool-action" }>; tools: string[] }
   | { version: 1; key: string; slot: "fab"; kind: "static"; source: PiWebFabAction }
   | { version: 1; key: string; slot: "composer-input"; kind: "capture"; source: Extract<PiWebContribution, { slot: "composer-input" }>; policy: AudioCapturePolicy; registrationId: string };
 
@@ -424,6 +425,43 @@ function normalizePiWebFooter(value: unknown): PiWebFooter | undefined {
 
 const cleanIcon = (value: unknown) => cleanHeaderActionText(value, 80);
 
+const MAX_TOOL_ACTION_TOOLS = 50;
+const MAX_TOOL_NAME_LENGTH = 200;
+const MAX_TOOL_CALL_ARGS_LENGTH = 200_000;
+const toolCallStates = ["running", "success", "error"] as const;
+
+/** One printable line, or undefined. Tool names and call ids are identifiers, never prose. */
+function cleanToolIdentifier(value: unknown) {
+  if (typeof value !== "string" || !value || value.length > MAX_TOOL_NAME_LENGTH || value !== value.trim()) return undefined;
+  return /[\u0000-\u001F\u007F]/.test(value) ? undefined : value;
+}
+
+function normalizeToolActionTools(match: unknown): string[] {
+  if (match === undefined) return [];
+  const tools = match && typeof match === "object" ? (match as { tools?: unknown }).tools : null;
+  if (tools === undefined) return [];
+  if (!Array.isArray(tools) || tools.length === 0 || tools.length > MAX_TOOL_ACTION_TOOLS) {
+    throw new TypeError(`match.tools must list between 1 and ${MAX_TOOL_ACTION_TOOLS} tool names`);
+  }
+  return [...new Set(tools.map((tool) => {
+    const name = cleanToolIdentifier(tool);
+    if (!name) throw new TypeError("match.tools entries must be tool names");
+    return name;
+  }))];
+}
+
+function cleanToolCallContext(input: unknown): import("../../src/extensions.js").PiWebToolCallContext {
+  const context = input && typeof input === "object" ? input as Record<string, unknown> : {};
+  const toolCallId = cleanToolIdentifier(context.toolCallId);
+  const toolName = cleanToolIdentifier(context.toolName);
+  const state = toolCallStates.find((candidate) => candidate === context.state);
+  const args = context.args && typeof context.args === "object" && !Array.isArray(context.args) ? context.args as Record<string, unknown> : undefined;
+  let argsLength = Infinity;
+  try { argsLength = args ? JSON.stringify(args).length : Infinity; } catch { /* not JSON */ }
+  if (!toolCallId || !toolName || !state || !args || argsLength > MAX_TOOL_CALL_ARGS_LENGTH) throw new HttpError("Invalid tool call context", 400);
+  return { toolCallId, toolName, args, state };
+}
+
 function normalizeAudioMimeTypes(value: unknown): string[] {
   if (!Array.isArray(value)) throw new TypeError("capture.mimeTypes must be a non-empty array");
   if (value.length === 0 || value.length > 20) throw new TypeError("capture.mimeTypes must contain between 1 and 20 entries");
@@ -495,6 +533,11 @@ const contributionPolicies = {
   "composer-suggestion": {
     allowedKinds: ["rendered"], viewFields: ["suggestions"], viewBudget: 8_000,
     descriptor: (_entry: Extract<WebContribution, { slot: "composer-suggestion" }>) => ({}),
+  },
+  "tool-action": {
+    allowedKinds: ["rendered"], viewFields: ["markdown"], viewBudget: 50_000,
+    // An empty list means every tool, so it is left out of the descriptor.
+    descriptor: (entry: Extract<WebContribution, { slot: "tool-action" }>) => (entry.tools.length ? { match: { tools: entry.tools } } : {}),
   },
   "composer-input": {
     allowedKinds: ["capture"], viewFields: [], effects: ["insert-composer-text"], viewBudget: 100_000,
@@ -585,6 +628,10 @@ function normalizedPublicContribution(key: string, spec: PiWebContribution): Web
   }
   if (spec.slot === "composer-suggestion" && spec.kind === "rendered" && typeof spec.render === "function") {
     return { version: 1, key, slot: "composer-suggestion", kind: "rendered", source: spec };
+  }
+  if (spec.slot === "tool-action" && spec.kind === "rendered" && typeof spec.render === "function") {
+    if (!cleanHeaderActionText(spec.title)) throw new TypeError("Tool action requires a title");
+    return { version: 1, key, slot: "tool-action", kind: "rendered", source: spec, tools: normalizeToolActionTools(spec.match) };
   }
   if ((spec.slot === "header-action" || spec.slot === "artifact-action" || spec.slot === "artifact-preview" || spec.slot === "git-tab" || spec.slot === "panel" || spec.slot === "system-info")
     && spec.kind === "rendered" && typeof spec.render === "function") {
@@ -1116,10 +1163,23 @@ async function bindWebExtensions(value: any) {
     }
   }
 
+  async function invokeToolAction(value: any, input: { key?: unknown; context?: unknown }, signal?: AbortSignal) {
+    const key = cleanContributionKey(input.key);
+    const contribution = key ? contributionState(value).get(contributionId("tool-action", key)) : undefined;
+    if (contribution?.slot !== "tool-action") throw new HttpError("Tool action not found", 404);
+    const context = cleanToolCallContext(input.context);
+    if (contribution.tools.length && !contribution.tools.includes(context.toolName)) throw new HttpError("Tool action does not match this tool", 400);
+    const result = await contribution.source.render({ context, signal: signal ?? new AbortController().signal });
+    const markdown = cleanFooterText(result?.markdown, contributionPolicies["tool-action"].viewBudget);
+    if (!markdown) throw new Error("Tool action returned no result");
+    return { label: cleanHeaderActionText(contribution.source.label, 80) || cleanHeaderActionText(contribution.source.title) || key, markdown };
+  }
+
   async function invokeContribution(value: any, input: { slot?: unknown; key?: unknown; event?: unknown }, signal?: AbortSignal) {
     const slot = input.slot;
     const event = input.event && typeof input.event === "object" ? input.event as Record<string, unknown> : {};
     if (slot === "composer-suggestion") return invokeComposerSuggestions(value, input.key);
+    if (slot === "tool-action") return invokeToolAction(value, { key: input.key, context: event.context }, signal);
     if (slot === "header-action") return invokeHeaderAction(value, input.key);
     if (slot === "artifact-action" || slot === "artifact-preview") {
       const context = event.context && typeof event.context === "object" ? event.context as Record<string, unknown> : {};

@@ -79,6 +79,7 @@ import { createSystemInfo, type SystemInfoController } from "./systemInfo/system
 import { createStatusBar, type StatusBar } from "./status/statusBar.js";
 import { createSessionInfo, type SessionInfoController } from "./sessionInfo/sessionInfo.js";
 import { createToolCards } from "./tools/toolCards.js";
+import { configureToolActions, setToolActions } from "./tools/toolActions.js";
 import { createConversationTree, type ConversationTreeController } from "./tree/conversationTree.js";
 
 try {
@@ -418,6 +419,7 @@ messages = createMessageList({
 });
 const tools = createToolCards(elements.messagesEl, messages.scrollToBottom, api.headers, (sessionId) => void sessions.openSessionById(sessionId), messages.reconcileActivity, () => state.currentSessionId);
 
+configureToolActions({ headers: api.headers, getSessionId: () => state.currentSessionId, markdown });
 const webHeaderActions = createWebHeaderActions({
   container: elements.headerActionsEl,
   headers: api.headers,
@@ -494,6 +496,7 @@ function renderActiveSessionMetadata() {
   webHeaderActions.render(inSlot("header-action"));
   setArtifactPreviewActions(inSlot("artifact-action").map((entry) => ({ ...entry, ...entry.match })));
   setArtifactPreviews(inSlot("artifact-preview"));
+  setToolActions(inSlot("tool-action"));
   gitPanel?.setExtensionTabs(inSlot("git-tab"));
   webPanels?.setPanels(inSlot("panel"), state.currentSessionId);
   contributedCaptures = inSlot("composer-input").filter((entry): entry is ContributedCapture =>

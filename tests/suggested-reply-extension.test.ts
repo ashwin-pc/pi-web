@@ -11,14 +11,15 @@ function harness(slots = ["composer-suggestion"]) {
   let messages: any[] = [{ role: "assistant", content: [{ type: "text", text: "Shall I add tests?" }], stopReason: "stop" }];
   let leaf = "leaf-1";
   let answer = '{"label":"Add tests","prompt":"Yes, please add tests."}';
-  const values: Record<string, unknown> = { suggestReply: false, model: "" };
+  const values: Record<string, unknown> = { suggestReply: false };
+  const helper: Record<string, unknown> = { model: "" };
   const model = { provider: "session", id: "model" };
   const streamSimple = vi.fn(() => ({ result: async () => ({ content: [{ type: "text", text: answer }], stopReason: "stop" }) }));
   const web = {
     capabilities: { slots },
     contribute: vi.fn(), update: vi.fn(),
     registerSettings: vi.fn(async (_schema: any) => {}),
-    getSettings: vi.fn(async () => ({ values })),
+    getSettings: vi.fn(async (id: string) => ({ values: id === "helper.model" ? helper : values })),
   };
   const ctx = {
     ui: { web }, model,
@@ -27,7 +28,7 @@ function harness(slots = ["composer-suggestion"]) {
   };
   suggestedReplyExtension({ on: (event: string, handler: Function) => handlers.set(event, handler) } as any);
   return {
-    ctx, web, values, model, streamSimple,
+    ctx, web, values, helper, model, streamSimple,
     setMessages: (next: any[]) => { messages = next; },
     setLeaf: (next: string) => { leaf = next; },
     setAnswer: (next: string) => { answer = next; },
@@ -53,12 +54,23 @@ describe("Suggested reply example", () => {
     const h = harness();
     await h.start();
     expect(h.web.registerSettings).toHaveBeenCalledWith(expect.objectContaining({
-      id: "suggested-reply.settings", title: "Suggested reply", schemaVersion: 1,
+      id: "suggested-reply.settings", title: "Suggested reply", schemaVersion: 2,
       fields: [
         { key: "suggestReply", type: "toggle", default: false, label: "Suggest a reply when a session opens" },
-        { key: "model", type: "select", optionsSource: "models", default: "", label: "Model for suggestions" },
       ],
     }));
+    // The model moved to the shared setting; the toggle survives the upgrade.
+    const own = h.web.registerSettings.mock.calls[0][0] as any;
+    expect(own.migrate({ suggestReply: true, model: "custom:old" }, 1)).toEqual({ suggestReply: true });
+    expect(own.migrate({ model: "custom:old" }, 1)).toEqual({ suggestReply: false });
+    expect(h.web.registerSettings).toHaveBeenCalledWith({
+      id: "helper.model", title: "Helper model", schemaVersion: 1,
+      fields: [{
+        key: "model", type: "select", optionsSource: "models", default: "",
+        label: "Model for helper features",
+        description: "Used by Suggested reply and Explain. Leave empty to use each session's own model.",
+      }],
+    });
     expect(h.web.contribute).toHaveBeenCalledWith("suggested-reply.chip", expect.objectContaining({ slot: "composer-suggestion", kind: "rendered", title: "Suggested reply" }));
     h.stop();
     expect(h.web.contribute).toHaveBeenLastCalledWith("suggested-reply.chip", undefined);
@@ -114,14 +126,15 @@ describe("Suggested reply example", () => {
     const selected = { provider: "custom", id: "new" };
     h.ctx.modelRegistry.find.mockReturnValue(selected);
     h.setAnswer('{"label":"Proceed","prompt":"Please proceed."}');
-    h.changeSettings({ model: "custom:new" });
+    // The shared model is read on every pull; no change notification is needed.
+    h.helper.model = "custom:new";
     expect(await Promise.all([h.pull(), h.pull()])).toEqual([
       { suggestions: [{ label: "Proceed", prompt: "Please proceed." }] },
       { suggestions: [{ label: "Proceed", prompt: "Please proceed." }] },
     ]);
     expect(h.streamSimple).toHaveBeenCalledTimes(3);
     expect(h.streamSimple.mock.calls[2][0]).toBe(selected);
-    expect(h.web.update).toHaveBeenCalledTimes(4);
+    expect(h.web.update).toHaveBeenCalledTimes(3);
   });
 
   it.each(["settings", "shutdown"])("ignores a settings read completed after %s", async (change) => {
@@ -130,8 +143,8 @@ describe("Suggested reply example", () => {
     h.web.getSettings.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     const pending = h.pull();
     if (change === "shutdown") h.stop();
-    else h.changeSettings({ model: "custom:new" });
-    finish({ values: { suggestReply: true, model: "" } });
+    else h.changeSettings({ suggestReply: true });
+    finish({ values: { suggestReply: true } });
     expect(await pending).toEqual({ suggestions: [] });
     expect(h.streamSimple).not.toHaveBeenCalled();
   });
@@ -187,14 +200,14 @@ Otherwise answer with only this JSON and nothing else:
   it("uses a selected registry model, falling back for empty or missing models", async () => {
     const h = harness(); await h.start(); h.values.suggestReply = true;
     const selected = { provider: "custom", id: "model:version" };
-    h.values.model = "custom:model:version";
+    h.helper.model = "custom:model:version";
     h.ctx.modelRegistry.find.mockReturnValue(selected);
     await h.pull();
     expect(h.ctx.modelRegistry.find).toHaveBeenCalledWith("custom", "model:version");
     expect(h.streamSimple.mock.calls[0][0]).toBe(selected);
     h.setLeaf("next"); h.ctx.modelRegistry.find.mockReturnValue(undefined);
     await h.pull(); expect(h.streamSimple.mock.calls[1][0]).toBe(h.model);
-    h.setLeaf("third"); h.values.model = "";
+    h.setLeaf("third"); h.helper.model = "";
     await h.pull(); expect(h.streamSimple.mock.calls[2][0]).toBe(h.model);
   });
 
