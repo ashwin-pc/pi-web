@@ -12,14 +12,27 @@
 .toolCardActions > .toolCardAction { flex: 0 1 auto; }
 /* The buttons follow the "Arguments" label instead of sitting at the far edge:
    they then hold still when the answer opens beside the arguments and narrows
-   this column. The row keeps its height; the buttons borrow from its padding. */
-.toolCard--argumentActions > .toolCardDetails > .toolCardSummary {
-  display: flex;
-  /* The marker and the label keep the baseline they share without buttons. */
-  align-items: baseline;
-  gap: 6px;
+   this column. The group lies over the row and starts with an invisible copy
+   of the label, so it needs no offset or height of its own. Presses on the
+   copy fall through to the row. */
+.toolCard--argumentActions > .toolCardDetails { position: relative; }
+.toolCardDetails > .toolCardActions {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: 100%;
+  pointer-events: none;
 }
-.toolCardSummary > .toolCardActions { align-self: center; margin-block: -2px; }
+.toolCardDetails > .toolCardActions > .toolCardAction { pointer-events: auto; }
+/* A folded row hides its buttons outright, so they are neither focusable nor counted as on screen. */
+.toolCardDetails:not([open]) > .toolCardActions { display: none; }
+/* The copy takes the label's type from the rules it shares with .toolCardSummary in toolCards.css. */
+.toolCardActionsSpacer {
+  flex: 0 0 auto;
+  padding-right: 6px;
+  visibility: hidden;
+}
+.toolCardActionsSpacer::before { content: "▼ "; }
 /* A card shows one group. The header's copy serves comfortable density, which
    shows no Arguments row, and cards that have no Arguments row at all. */
 .toolCardHeader > .toolCardActions { max-width: 50%; }

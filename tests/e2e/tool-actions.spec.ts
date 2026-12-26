@@ -66,8 +66,26 @@ test("an action answers inside the card of a matching tool call, and its button 
   await expect(button).toHaveAttribute("aria-pressed", "true");
   // The browser names the call by id only; the server reads the call from the session.
   expect(calls).toEqual([{ key: "fixture.explain", context: { toolCallId: "bash-1" } }]);
-  // The button is inside the Arguments row, and pressing it did not fold the row.
+  // The button lies over the Arguments row without being part of it: pressing it
+  // does not fold the row, and the row's own button holds no other button.
   await expect(bash(page).locator(".toolCardArgs")).toBeVisible();
+  await expect(bash(page).locator(".toolCardSummary button")).toHaveCount(0);
+  // It starts where the label ends, and the row keeps the height it has without buttons.
+  const [label, group, plain] = await Promise.all([
+    bash(page).locator(".toolCardSummary").evaluate(node => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect().toJSON(); }),
+    bash(page).locator(".toolCardDetails > .toolCardActions").boundingBox(),
+    read(page).locator(".toolCardSummary").boundingBox(),
+  ]);
+  const first = (await button.boundingBox())!;
+  expect(first.x).toBeGreaterThanOrEqual(label.right);
+  expect(first.x - label.right).toBeLessThan(16);
+  expect(group!.height).toBe(plain!.height);
+  // The label still folds the row, which hides the buttons with the arguments.
+  await bash(page).locator(".toolCardDetails > .toolCardSummary").click();
+  await expect(bash(page).locator(".toolCardArgs")).toBeHidden();
+  await expect(button).toBeHidden();
+  await bash(page).locator(".toolCardDetails > .toolCardSummary").click();
+  await expect(button).toBeVisible();
 
   // The button hides the answer; choosing it again shows the kept answer with no new call.
   await button.click();
@@ -196,18 +214,26 @@ test("comfortable density, which has no Arguments row, offers the action in the 
   expect(shown!.width).toBeCloseTo(card!.width, 0);
 });
 
-test("keyboard: the button is reachable, and focus returns to it after hiding", async ({ page, isMobile }) => {
+test("keyboard: the button is reachable, and focus stays in the card after hiding", async ({ page, isMobile }) => {
   test.skip(isMobile, "Keyboard focus order is a desktop concern.");
   await open(page);
   const button = actions(bash(page));
   await button.focus();
   await page.keyboard.press("Enter");
   await expect(answer(bash(page))).toHaveAttribute("data-status", "done");
-  await expect(bash(page).locator(".toolCardArgs")).toBeVisible();
   await answer(bash(page)).getByRole("button", { name: "Hide" }).focus();
   await page.keyboard.press("Enter");
   await expect(answer(bash(page))).toHaveCount(0);
   await expect(button).toBeFocused();
+  // With the Arguments row folded no action button is on screen, so focus falls back to that row.
+  await page.keyboard.press("Enter");
+  await expect(answer(bash(page))).toHaveAttribute("data-status", "done");
+  await bash(page).locator(".toolCardDetails > .toolCardSummary").click();
+  await expect(button).toBeHidden();
+  await answer(bash(page)).getByRole("button", { name: "Hide" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(answer(bash(page))).toHaveCount(0);
+  await expect(bash(page).locator(".toolCardDetails > .toolCardSummary")).toBeFocused();
 });
 
 test("a card without an Arguments row offers the action in its header, and opening the answer unfolds the card", async ({ page }) => {

@@ -105,8 +105,6 @@ function actionButton(card: HTMLElement, call: ToolCall, action: ToolAction) {
     button.append(label);
   }
   button.addEventListener("click", (event) => {
-    // The Arguments row is a <summary>; a press on its button must not fold the row.
-    event.preventDefault();
     event.stopPropagation();
     toggle(card, call, action);
   });
@@ -115,7 +113,7 @@ function actionButton(card: HTMLElement, call: ToolCall, action: ToolAction) {
 
 /** Draw, or redraw, the action buttons and any open answer for one card. Safe to call repeatedly. */
 export function refreshToolActions(card: HTMLElement) {
-  card.querySelectorAll(":scope > .toolCardHeader > .toolCardActions, :scope > .toolCardDetails > .toolCardSummary > .toolCardActions").forEach((node) => node.remove());
+  card.querySelectorAll(":scope > .toolCardHeader > .toolCardActions, :scope > .toolCardDetails > .toolCardActions").forEach((node) => node.remove());
   const call = calls.get(card);
   const matching = call ? toolActionsFor(actions, call.toolName) : [];
   const summary = matching.length ? card.querySelector<HTMLElement>(":scope > .toolCardDetails > .toolCardSummary") : null;
@@ -134,10 +132,23 @@ export function refreshToolActions(card: HTMLElement) {
     container.append(...matching.map((action) => actionButton(card, call, action)));
     return container;
   };
+  if (summary) {
+    // The group lies over the Arguments row as the <summary>'s sibling. It is
+    // not placed inside it: a <summary> is itself a button, and a button
+    // inside a button is not reachable with a screen reader. An invisible
+    // copy of the label leads the group, so the buttons start exactly where
+    // the label ends, whatever its text, font or size.
+    const overlay = group();
+    const spacer = document.createElement("span");
+    spacer.className = "toolCardActionsSpacer";
+    spacer.setAttribute("aria-hidden", "true");
+    spacer.textContent = summary.textContent;
+    overlay.prepend(spacer);
+    summary.insertAdjacentElement("afterend", overlay);
+  }
   // Comfortable density shows no Arguments row, and some cards have none at
   // all, so the same buttons also sit in the header; the stylesheet shows
   // exactly one of the two groups.
-  summary?.append(group());
   const header = card.querySelector<HTMLElement>(":scope > .toolCardHeader");
   header?.insertBefore(group(), header.querySelector(".toolCardProgress, .toolCardExpandToggle"));
   renderAnswer(card);
@@ -208,9 +219,13 @@ function hide(card: HTMLElement, id: string, restoreFocus = true) {
   }
   renderAnswer(card);
   if (!restoreFocus) return;
-  // Continue from the button that opened the answer; one of its two copies is on screen.
-  [...card.querySelectorAll<HTMLElement>(`.toolCardActions [data-action-key="${CSS.escape(actionKey)}"]`)]
-    .find((button) => button.offsetParent !== null)?.focus({ preventScroll: true });
+  // Continue from the button that opened the answer. With the Arguments row
+  // folded its buttons are hidden, so fall back to the row, then to the card's toggle.
+  const visible = (node: HTMLElement | null): node is HTMLElement => Boolean(node && node.offsetParent !== null);
+  const target = [...card.querySelectorAll<HTMLElement>(`.toolCardActions [data-action-key="${CSS.escape(actionKey)}"]`)].find(visible)
+    ?? [":scope > .toolCardDetails > .toolCardSummary", ":scope > .toolCardHeader .toolCardExpandToggle"]
+      .map((selector) => card.querySelector<HTMLElement>(selector)).find(visible);
+  target?.focus({ preventScroll: true });
 }
 
 async function ask(card: HTMLElement, call: ToolCall, action: ToolAction) {

@@ -308,7 +308,7 @@ The handler returns `{ markdown }`, at most 50,000 characters. Anything else in 
 
 Where the button appears:
 
-- Compact and minimal density: in the card's Arguments row, straight after the word "Arguments", once the card is expanded. A card gains no extra row, and the buttons stay when the arguments are folded.
+- Compact and minimal density: in the card's Arguments row, straight after the word "Arguments", once the card is expanded. A card gains no extra row. Folding the arguments hides the buttons with them.
 - Comfortable density, which has no Arguments row, and any card that has no Arguments row (a call without arguments, or the script tool's card): at the right of the card header. Opening an answer from the header of a folded card unfolds it.
 - A card shows at most four actions, in registration order; later ones are left out. When labelled actions do not fit the row, their labels are shortened, so prefer an icon alone or a one-word label.
 - Only cards for the agent's tool calls get actions. A shell command the user ran from the composer has no tool call.
