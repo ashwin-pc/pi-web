@@ -238,20 +238,57 @@ test.describe("zen mode", () => {
     await expect(prompt).toBeFocused();
   });
 
-  test("an action that needs the composer leaves zen mode", async ({ page }) => {
-    await leaveComposer(page);
-    await page.keyboard.press("z");
-    await expectZen(page, true);
+  test("anything that needs the composer or the session title leaves zen mode, however it was started", async ({ page }) => {
+    const prompt = page.locator("#prompt");
+    const enterZen = async () => {
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await page.keyboard.press("z");
+      await expectZen(page, true);
+    };
+
+    // Keys.
+    await enterZen();
     await page.keyboard.press(".");
     await expectZen(page, false);
-    await expect(page.locator("#prompt")).toBeFocused();
+    await expect(prompt).toBeFocused();
 
-    await leaveComposer(page);
-    await page.keyboard.press("z");
-    await expectZen(page, true);
+    await enterZen();
     await page.keyboard.press("Control+Shift+M");
     await expectZen(page, false);
     await expect(page.locator("#modelSettingsPopover")).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await enterZen();
+    await page.keyboard.press("Control+Shift+E");
+    await expectZen(page, false);
+    await expect(page.locator("#promptForm")).toHaveClass(/expanded/);
+    await page.keyboard.press("Control+Shift+E");
+
+    await enterZen();
+    await page.keyboard.press("F2");
+    await expectZen(page, false);
+    await expect(page.locator(".statusTitleInput")).toBeFocused();
+    await page.keyboard.press("Escape");
+
+    // A button in the transcript: Edit loads the message into the composer, which must be there to receive it.
+    await enterZen();
+    const user = page.locator(".message.user", { hasText: "Can you add image attachments?" }).first();
+    if ((page.viewportSize()?.width ?? 0) <= 700) {
+      await user.scrollIntoViewIfNeeded();
+      const box = (await user.boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.waitForTimeout(650);
+      await page.mouse.up();
+      await page.locator(".messageActionMenu").getByRole("menuitem", { name: "Edit", exact: true }).click();
+    } else {
+      await user.hover();
+      await user.getByRole("button", { name: "Edit message from here" }).click();
+    }
+    await expectZen(page, false);
+    await expect(prompt).toBeVisible();
+    await expect(prompt).toHaveValue("Can you add image attachments?");
+    await expect(page.locator(".message.system", { hasText: "Loaded an earlier prompt" })).toBeVisible();
   });
 
   test("it stays on across a reload and another session, and an empty session ends it", async ({ page }) => {

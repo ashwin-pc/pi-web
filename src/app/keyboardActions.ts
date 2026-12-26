@@ -100,9 +100,9 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
     elements.thinkingSelectEl.value = levels[(index + 1) % levels.length].value;
     elements.thinkingSelectEl.dispatchEvent(new Event("change", { bubbles: true }));
   }
-  /** Bring the composer into view: out of zen mode, and from under a drawer or panel that covers the conversation. */
+  /** Bring the composer into view: out of a mode that hides it, and from under a drawer or panel that covers the conversation. */
   function revealComposer() {
-    zenMode.set(false);
+    composer.reveal();
     if (!elements.sessionDrawer.hidden && window.matchMedia(sessionDrawerAutoCloseQuery).matches) sessions.setSessionDrawerOpen(false);
     const panelsCoverConversation = () => window.matchMedia(panelOverlayModeQuery).matches;
     for (let remaining = 2; remaining > 0 && panelsCoverConversation() && rightPanels.activeId(); remaining -= 1) rightPanels.closeActive();
@@ -185,7 +185,7 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       mod: true,
       allowInEditable: true,
       when: ({ event }) => inConversation() && focusAllowsComposerAction(event),
-      run: () => { zenMode.set(false); elements.imageInput.click(); },
+      run: () => elements.imageInput.click(),
     },
     {
       id: "composer.toggleExpanded",
@@ -196,7 +196,7 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       shift: true,
       allowInEditable: true,
       when: ({ event }) => inConversation() && focusAllowsComposerAction(event),
-      run: () => { zenMode.set(false); elements.expandButton.click(); },
+      run: () => elements.expandButton.click(),
     },
     {
       id: "model.choose",
@@ -208,7 +208,6 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       allowInEditable: true,
       when: () => inConversation() && !elements.modelSettingsButton.disabled,
       run: (event) => {
-        zenMode.set(false);
         elements.modelSettingsButton.click();
         // The popover may open inside a view transition; put the caret in its search once it shows.
         let attempts = 0;
@@ -232,14 +231,14 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       allowInEditable: true,
       // The select is hidden for a session whose harness has no reasoning levels.
       when: () => inConversation() && !elements.thinkingSelectEl.hidden && !elements.thinkingSelectEl.disabled && thinkingLevels().length > 1,
-      run: () => { zenMode.set(false); cycleThinkingLevel(); },
+      run: cycleThinkingLevel,
     },
     {
       id: "composer.toggleQueueMode",
       description: "Switch queue mode (steer or follow up)",
       group: shortcutGroups.composer,
       when: () => inConversation() && !elements.queueToggle.hidden,
-      run: () => { zenMode.set(false); elements.queueToggle.click(); },
+      run: () => elements.queueToggle.click(),
     },
 
     // Comments on selected assistant text

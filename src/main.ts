@@ -917,6 +917,7 @@ composer = createComposer({
   refreshModels: () => modelSettings.refreshModels(),
   refreshMessages,
   refreshState,
+  onReveal: () => zenMode.set(false),
   startNewSession: () => sessions.startNewSession(),
   onSessionUiStateWarning: handleSessionUiStateWarning,
   beginTranscriptLoading: () => sessions.beginTranscriptLoading(),

@@ -145,6 +145,8 @@ export function createZenMode(options: {
     const keyboardOnControl = (focused === zenButton || focused === zenExitButton) && focused.matches(":focus-visible");
     if (active) {
       promptHadFocus = document.activeElement === promptEl;
+      // Not every engine takes focus off an element that stops being rendered; typing must not reach a composer nobody can see.
+      if (promptHadFocus) promptEl.blur();
       closePanels();
     }
     keepReadingPlace(() => {
@@ -187,6 +189,14 @@ export function createZenMode(options: {
     const top = messagesEl.getBoundingClientRect().top;
     if (event.clientY >= top && event.clientY - top < topEdgePx && zenExitButton.offsetParent) announce(remindMs);
   }, { passive: true });
+
+  // Zen mode hides the composer and the session title, so a click or a change on them does not
+  // come from a pointer: code is operating them for the user (a shortcut, the action search, an
+  // extension). They are about to be used and must be seen first. Filling or focusing the
+  // composer reaches the same place through its `onReveal`.
+  const leave = () => set(false);
+  for (const kind of ["click", "change"]) elements.formEl.addEventListener(kind, leave, true);
+  elements.statusTitleEl.addEventListener("click", leave, true);
 
   zenButton.addEventListener("click", () => set(!active, true));
   zenExitButton.addEventListener("click", () => set(false, true));
