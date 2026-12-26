@@ -108,6 +108,42 @@ test("search finds individual controls, shows their location, and jumps with key
   await expect(page.getByRole("textbox", { name: "Cyan bucket name", exact: true })).toBeFocused();
 });
 
+test("list-field search distinguishes item fields from default references with the same key", async ({ page }) => {
+  const schema: WebSettingsSchema = {
+    id: "coinciding.categories", title: "Coinciding categories", schemaVersion: 1,
+    placement: { page: "new-sessions" },
+    fields: [
+      { key: "categories", type: "list", label: "Categories", itemFields: [{ key: "name", type: "text", label: "Category name" }, { key: "model", type: "text", label: "Worker model" }] },
+      { key: "model", type: "select", label: "Default category", optionsFromField: "categories.model" },
+    ],
+  };
+  await page.request.post("/api/mock/reset", { data: { settingsSchemas: [schema] } });
+  await page.goto("/");
+  await openSessionDrawerFooterAction(page, "Preferences");
+  await page.locator("#settingsNavNewSessions").click();
+  const section = page.locator('[data-extension-settings-id="coinciding.categories"]');
+  await section.getByRole("button", { name: "+ Add category", exact: true }).click();
+  await section.getByRole("textbox", { name: "Category name", exact: true }).fill("Fast workers");
+  await section.getByRole("textbox", { name: "Worker model", exact: true }).fill("fast");
+  await section.locator(".extAccHead").click();
+  await expect(section.getByRole("textbox", { name: "Worker model", exact: true })).toHaveCount(0);
+  const search = page.locator("#settingsSearchInput");
+  if (!await page.locator("#settingsNavigation").isVisible()) await page.locator("#settingsBackButton").click();
+  await search.fill("worker model");
+  await expect(page.locator(".settingsSearchResult")).toHaveCount(1);
+  await search.press("Enter");
+  await expect(section.getByRole("textbox", { name: "Worker model", exact: true })).toBeFocused();
+  await expect(page.locator(".settingsSearchHighlight")).toContainText("Worker model");
+  await expect(section.locator(".extAccStar")).not.toHaveClass(/\bon\b/);
+  if (!await page.locator("#settingsNavigation").isVisible()) await page.locator("#settingsBackButton").click();
+  await search.fill("default category");
+  await expect(page.locator(".settingsSearchResult")).toHaveCount(1);
+  await search.press("Enter");
+  await expect(section.locator(".extAccStar")).toBeFocused();
+  await expect(section.locator(".extAccStar")).toHaveClass(/settingsSearchHighlight/);
+  await expect(section.locator(".extAccStar")).not.toHaveClass(/\bon\b/);
+});
+
 test("list-field search falls back to its group without creating an item", async ({ page }) => {
   await page.locator("#settingsSearchInput").fill("worker model");
   await page.locator("#settingsSearchInput").press("Enter");

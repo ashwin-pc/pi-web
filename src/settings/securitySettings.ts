@@ -82,6 +82,7 @@ export function createSecuritySettings({ container, api, setStatus, openSession,
   let connectedTimer: ReturnType<typeof setInterval> | undefined;
   let activeView = "overview";
   const panels = new Map<string, HTMLElement>();
+  let overviewSearchRoots: HTMLElement[] = [];
   let selectView: (view: string) => void = () => {};
   const feedback = document.createElement("p");
   feedback.className = "securityFeedback";
@@ -524,6 +525,8 @@ export function createSecuritySettings({ container, api, setStatus, openSession,
     };
     const openButton = (label: string, view: string) => {
       const trigger = button(label, async () => showView(view, true));
+      // The panel heading already supplies this navigation destination.
+      trigger.dataset.securityView = view;
       return trigger;
     };
     if (state.policy === "authenticated") {
@@ -619,6 +622,7 @@ export function createSecuritySettings({ container, api, setStatus, openSession,
       }
     };
     container.replaceChildren(feedback, overview, detail, reauth, reauthHint);
+    overviewSearchRoots = [overview, reauth];
     selectView = showView;
     showView(activeView);
     onSearchChange?.();
@@ -676,17 +680,49 @@ export function createSecuritySettings({ container, api, setStatus, openSession,
       container.removeAttribute("aria-busy");
     }
   }
+  /** Index the rendered controls, including panels detached from the current view. */
+  function searchResults(reveal: (page: string, target: HTMLElement) => void): SettingsSearchResult[] {
+    if (!current) return [];
+    const results: SettingsSearchResult[] = [];
+    const navigation = overviewSearchRoots.flatMap(root => Array.from(root.querySelectorAll<HTMLElement>("[data-security-view]")));
+    const destination = (id: string, label: string, location: string, view: string, target: HTMLElement, keywords?: string) => {
+      results.push({
+        id: `security:${id}`, kind: "setting", label, location: `Security › ${location}`, keywords,
+        activate: () => { selectView(view); reveal("access", target); },
+      });
+    };
+    const sources = [
+      ...[...panels].map(([view, root]) => ({ view, root })),
+      ...overviewSearchRoots.map(root => ({ view: "overview", root })),
+    ];
+    sources.forEach(({ view, root }, sourceIndex) => {
+      if (view !== "overview") {
+        const heading = root.querySelector<HTMLElement>("h4")!;
+        // A panel match must not silently choose its first (possibly destructive) action.
+        const aliases = navigation.filter(control => control.dataset.securityView === view).map(control => control.textContent).join(" ");
+        destination(`${view}:heading`, heading.textContent!, view, view, heading, aliases);
+      }
+      const controls = root.matches("a") ? [root] : Array.from(root.querySelectorAll<HTMLElement>("input, select, textarea, button, a"));
+      controls.forEach((control, index) => {
+        if (control.dataset.securityView) return;
+        // Ignore hidden outputs, but not the inactive overview or detached panels.
+        for (let node: HTMLElement | null = control; node && node !== root; node = node.parentElement) {
+          if (node.hidden) return;
+        }
+        const explicitLabel = control.getAttribute("aria-label");
+        const label = explicitLabel || (control instanceof HTMLInputElement ? Array.from(control.labels ?? []).map(label => label.textContent?.trim()).join(" ") || control.placeholder : control.textContent?.trim());
+        if (!label) return;
+        const rowTitle = control.closest(".securityRow")?.querySelector("strong")?.textContent?.trim();
+        const name = !explicitLabel && rowTitle ? `${label}: ${rowTitle}` : label;
+        const location = view === "overview" ? control.closest(".securityGroup")?.querySelector("h4")?.textContent || "Security" : view;
+        destination(`${sourceIndex}:${index}`, name, location, view, control);
+      });
+    });
+    return results;
+  }
   return {
     refresh,
-    /** Detached focused views still contribute destinations; unavailable views do not. */
-    searchResults: (reveal: (page: string, target: HTMLElement) => void): SettingsSearchResult[] => current ? [...panels].map(([view, section]) => ({
-      id: `security:${view}`, kind: "setting", label: view, location: `Security › ${view}`,
-      keywords: view === "Password" ? "change set password" : view === "Passkeys" ? "passkey add revoke" : view === "API tokens" ? "automation token name lifetime" : "sign-in authentication security",
-      activate: () => {
-        selectView(view);
-        reveal("access", section.querySelector<HTMLElement>("input, button, a") || section);
-      },
-    })) : [],
+    searchResults,
     /** Keeps the connected state fresh while the Security page is on screen. */
     setActive,
     reset: () => {
@@ -695,6 +731,7 @@ export function createSecuritySettings({ container, api, setStatus, openSession,
       clients = undefined;
       applyConnected = undefined;
       panels.clear();
+      overviewSearchRoots = [];
       feedback.textContent = "";
       container.replaceChildren(feedback);
       onSearchChange?.();

@@ -684,6 +684,9 @@ opens **System status → Extensions**. A schema currently has no reliable sourc
 identity linking it to per-file health errors, so tags do not infer a health
 claim from its name. Preferences search finds built-in setting labels and
 extension fields, shows their page and section, and jumps to the matching row.
+For list item fields, search opens the first item and focuses the named field;
+if the list is empty, it reveals the list without creating an item. Default-reference
+stars have their own search destinations, even when their key matches an item field.
 System status matches appear separately as **Not a setting**. The Extensions item
 reports aggregate state and per-file load and runtime errors, offers Reload, and
 lists loaded extensions independently of their settings. Each row has a short

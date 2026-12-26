@@ -290,7 +290,7 @@ export function createExtensionSettings(options: {
       const titleText = String((titleField && row[titleField.key]) || "").trim() || "(unnamed)";
       if (defaultRef) {
         const star = el("button", { type: "button", class: `extAccStar${isDefault ? " on" : ""}`, title: isDefault ? `Default ${defaultRef.label}` : `Make default ${defaultRef.label}` }, [isDefault ? "★" : "☆"]);
-        star.dataset.settingsListField = defaultRef.selectKey;
+        star.dataset.settingsListField = `reference:${defaultRef.selectKey}`;
         star.setAttribute("aria-label", `${isDefault ? "Default" : "Make default"} ${defaultRef.label}: ${titleText}`);
         star.setAttribute("aria-pressed", String(isDefault));
         if (defaultRef.required) star.setAttribute("aria-required", "true");
@@ -331,7 +331,7 @@ export function createExtensionSettings(options: {
             followsReference ? (next) => { ownerDraft[defaultRef!.selectKey] = next; } : undefined,
           );
           const itemRow = fieldRow(item.label, ctrl, item.description, errorAt(schema.id, `${field.key}[${i}].${item.key}`));
-          itemRow.dataset.settingsListField = item.key;
+          itemRow.dataset.settingsListField = `item:${item.key}`;
           body.append(itemRow);
         }
         const actions = el("div", { class: "extAccRowActions" });
@@ -519,9 +519,10 @@ export function createExtensionSettings(options: {
       if (field.type === "list") {
         const group: SettingsSearchFieldTarget = el("div", { class: "extSettingsFieldGroup" });
         const referenced = defaultRefByList.get(field.key);
+        // Item fields and top-level references have separately scoped schema keys.
         group.dataset.settingsSearchFields = JSON.stringify([
-          ...(field.itemFields ?? []).map(item => ({ key: item.key, label: item.label, keywords: `${item.key} ${item.description || ""}` })),
-          ...(referenced ? [{ key: referenced.selectKey, label: referenced.label, keywords: referenced.selectKey }] : []),
+          ...(field.itemFields ?? []).map(item => ({ key: `item:${item.key}`, label: item.label, keywords: `${item.key} ${item.description || ""}` })),
+          ...(referenced ? [{ key: `reference:${referenced.selectKey}`, label: referenced.label, keywords: referenced.selectKey }] : []),
         ]);
         group.resolveSettingsSearchField = key => {
           const rows = draft[field.key];
