@@ -190,12 +190,26 @@ test.describe("zen mode", () => {
     await expect(option.locator("kbd")).toHaveCount(0);
     await page.keyboard.press("Enter");
     await expectZen(page, true);
+    // The keyboard is in use, so focus goes to the way out: Enter there leaves, as Esc does.
+    const leave = page.locator("#zenExitButton");
+    await expect(leave).toBeFocused();
 
     await page.keyboard.press("Escape");
     await expectZen(page, false);
     // A touch screen would raise its keyboard, so the caret is only returned where there is a real one.
     if (await page.evaluate(() => matchMedia("(pointer: coarse)").matches)) return;
     await expect(prompt).toBeFocused();
+
+    await page.keyboard.type("a draft");
+    await page.keyboard.press("Control+K");
+    await page.keyboard.type("zen");
+    await page.keyboard.press("Enter");
+    await expectZen(page, true);
+    await expect(leave).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expectZen(page, false);
+    await expect(prompt).toBeFocused();
+    await expect(prompt).toHaveValue("a draft");
   });
 
   test("anything that needs the composer or the session title leaves zen mode, however it was started", async ({ page }) => {
