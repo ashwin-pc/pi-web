@@ -56,17 +56,22 @@ test.describe("zen mode", () => {
     const corner = (await enter.boundingBox())!;
     await enter.click();
     await expectZen(page, true);
+    // The click leaves no button focused, so the reading keys read: Space does not press the way out.
+    await page.keyboard.press("Space");
+    await page.keyboard.press("Enter");
+    await expectZen(page, true);
 
     const leave = page.getByRole("button", { name: "Leave zen mode", exact: true });
     await expect(leave).toHaveAttribute("title", "Leave zen mode (Esc)");
     // It says how to leave for a moment, then shrinks to the icon alone.
     await expect(leave).toHaveClass(/announcing/);
-    await expect(leave.locator(".zenExitHint")).toHaveText(/^(Esc|Pinch in) to leave$/);
-    await expect(leave).not.toHaveClass(/announcing/, { timeout: 6000 });
+    await expect(leave.locator(".zenExitHint")).toHaveText(/^Zen mode(Esc|Tap or pinch in )to leave$/);
+    // The way in was a click in this corner, so nothing is added elsewhere.
+    await expect(page.locator(".zenNotice")).not.toHaveClass(/on/);
+    await expect(leave).not.toHaveClass(/announcing/, { timeout: 8000 });
     await page.mouse.move(0, 200);
     await expect.poll(async () => (await leave.boundingBox())!.width).toBe(24);
-    // Hover and keyboard focus keep to the icon, so the words never sit on the transcript for long.
-    await leave.hover();
+    // Keyboard focus keeps to the icon, so the words never sit on the transcript for long.
     await leave.focus();
     await page.waitForTimeout(350);
     expect((await leave.boundingBox())!.width).toBe(24);
@@ -83,6 +88,17 @@ test.describe("zen mode", () => {
     await leave.click();
     await expectZen(page, false);
     await expect(enter).toHaveAttribute("aria-pressed", "false");
+
+    // From the keyboard, focus follows the control: Enter on the header button, then Enter again on the one in its place.
+    await page.locator("#sessionButton").focus();
+    await page.keyboard.press("Shift+Tab");
+    await enter.focus();
+    await page.keyboard.press("Enter");
+    await expectZen(page, true);
+    await expect(leave).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expectZen(page, false);
+    await expect(enter).toBeFocused();
   });
 
   test("Z turns it on and off, Esc leaves, and neither key acts while typing", async ({ page }) => {
@@ -101,6 +117,61 @@ test.describe("zen mode", () => {
     await page.keyboard.press("z");
     await expectZen(page, true);
     await page.keyboard.press("Escape");
+    await expectZen(page, false);
+  });
+
+  test("a user who is looking for the way out is shown it again", async ({ page }) => {
+    // Zen mode's own buttons were used a moment ago and one still has keyboard focus.
+    await page.getByRole("button", { name: "Zen mode", exact: true }).click();
+    await page.getByRole("button", { name: "Leave zen mode", exact: true }).click();
+    await expectZen(page, false);
+    await leaveComposer(page);
+    await page.mouse.move(100, 300);
+    // An accidental Z: the control names the mode and the key that undoes it.
+    await page.keyboard.press("z");
+    const entered = Date.now();
+    await expectZen(page, true);
+    const leave = page.locator("#zenExitButton");
+    await expect(leave).toHaveClass(/announcing/);
+    await expect(leave.locator(".zenExitHintName")).toHaveText("Zen mode");
+    // From the keyboard the eye is at the bottom, where the composer was: the same words appear there, clear of the edge.
+    const touchFirst = await page.evaluate(() => matchMedia("(pointer: coarse)").matches);
+    const notice = page.locator(".zenNotice");
+    if (!touchFirst) {
+      await expect(notice).toHaveClass(/on/);
+      await expect(notice).toHaveText("Zen modeEscto leave");
+      const box = (await notice.boundingBox())!;
+      const viewport = page.viewportSize()!;
+      expect(box.y).toBeGreaterThan(viewport.height * 0.6);
+      expect(box.y + box.height).toBeLessThan(viewport.height - 40);
+      expect(Math.abs(box.x + box.width / 2 - viewport.width / 2)).toBeLessThanOrEqual(2);
+    }
+    // Typing on does not cut the explanation short: it gets its full four seconds.
+    await page.keyboard.type("ebra", { delay: 60 });
+    await expect(leave).not.toHaveClass(/announcing/, { timeout: 8000 });
+    expect(Date.now() - entered).toBeGreaterThanOrEqual(3900);
+    await expect(notice).not.toHaveClass(/on/);
+
+    // Reading keys and keys that do something are not a sign of being lost.
+    await page.keyboard.press("Space");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Control+c");
+    await expect(leave).not.toHaveClass(/announcing/);
+
+    // Typing that nothing receives is.
+    await page.keyboard.press("e");
+    await expect(leave).toHaveClass(/announcing/);
+    if (!touchFirst) await expect(notice).toHaveClass(/on/);
+    await expect(leave).not.toHaveClass(/announcing/, { timeout: 8000 });
+
+    // So is a mouse at the top edge, where the header was.
+    await page.mouse.move(120, 300);
+    await expect(leave).not.toHaveClass(/announcing/);
+    await page.mouse.move(120, (await page.locator("#messages").boundingBox())!.y + 12);
+    await expect(leave).toHaveClass(/announcing/);
+    await expect(notice).not.toHaveClass(/on/);
+
+    await page.keyboard.press("z");
     await expectZen(page, false);
   });
 

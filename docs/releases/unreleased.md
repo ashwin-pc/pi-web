@@ -61,6 +61,7 @@
 - **Zen mode** leaves only the transcript on screen. The header, the composer and its docks, the session tabs and any open side panel are put away until you leave, and a docked panel comes back when you do.
   - **In:** the new button at the right end of the header, `Z` while you are not typing, or "Zen mode" in the action search (`Ctrl/Cmd+K`).
   - **Out:** the quiet button that takes the same corner, `Esc`, `Z` again, or pinching in on the transcript. That pinch steps back one level at a time: out of zen mode first, then to the session overview. The button lights up as the fingers close.
+  - **If you got there by accident:** for a few seconds after it turns on, that corner reads "Zen mode · Esc to leave". When it was turned on from the keyboard, the same words also appear at the bottom, where the composer was. They come back when you type letters that nothing receives or move the mouse to the top edge.
   - Your place in the transcript is kept both ways: the same line stays where it was, and at the end the latest message stays in view.
   - It stays on across a reload and when you switch sessions, in that browser tab only. The session overview keeps its own controls. A session with no messages ends zen mode, because that view is its composer, and so does any action that needs the composer (focus composer, slash command, attach, choose model).
   - The header returns for as long as the connection badge has something to report.

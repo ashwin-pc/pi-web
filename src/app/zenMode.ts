@@ -1,6 +1,8 @@
 import type { AppElements } from "./elements.js";
 import { focusIfKeyboardFriendly } from "./focus.js";
 import { setIcon } from "./icons.js";
+import { keycaps } from "./shortcutHelp.js";
+import { isEditableTarget } from "./shortcuts.js";
 import { panelPaneModeQuery } from "../layout/responsive.js";
 import type { AppPanelSide, RightPanelManager } from "../layout/rightPanel.js";
 
@@ -8,7 +10,11 @@ import type { AppPanelSide, RightPanelManager } from "../layout/rightPanel.js";
 export const zenModeClass = "zenMode";
 const storageKey = "pi-web.zen-mode";
 /** How long the leave control spells out how to leave after zen mode turns on. */
-const announceMs = 2600;
+const announceMs = 4000;
+/** How long it does so again when the user seems to be looking for the way out. */
+const remindMs = 2600;
+/** A pointer this close to the top edge is looking for the header that is not there. */
+const topEdgePx = 56;
 const panelSides: AppPanelSide[] = ["left", "right"];
 /** True where the main way in is a finger, which has a pinch and no Esc key. */
 const touchFirstQuery = "(pointer: coarse)";
@@ -55,16 +61,47 @@ export function createZenMode(options: {
   let closedPanels: Array<{ side: AppPanelSide; id: string }> = [];
   let promptHadFocus = false;
   let announceTimer: number | undefined;
+  let announceUntil = 0;
+  // The same words where a keyboard user is looking: at the bottom, where the composer just was.
+  const noticeEl = document.createElement("div");
+  noticeEl.className = "zenNotice";
+  noticeEl.setAttribute("role", "status");
+  zenExitButton.after(noticeEl);
 
   const canEnter = () => emptyCwdChooserEl.hidden;
 
-  /** Spell out the way back for a moment, beside the control that is always there. */
-  function announce() {
-    // A touch screen has no Esc; its gesture is the pinch that otherwise steps back to the overview.
-    if (hintEl) hintEl.textContent = window.matchMedia(touchFirstQuery).matches ? "Pinch in to leave" : "Esc to leave";
-    window.clearTimeout(announceTimer);
+  /**
+   * Name the mode and spell out the way back for a moment, beside the control
+   * that is always there. Z is one key away from an accident, so a user who did
+   * not mean to be here must be able to read what happened and how to undo it.
+   */
+  function announce(duration = announceMs, nearComposer = false) {
+    const touchFirst = window.matchMedia(touchFirstQuery).matches;
+    const words = () => {
+      const name = document.createElement("span");
+      name.className = "zenExitHintName";
+      name.textContent = "Zen mode";
+      // A touch screen has no Esc: the control itself, or the pinch that otherwise steps back to the overview.
+      return touchFirst ? [name, "Tap or pinch in to leave"] : [name, keycaps(["Esc"]), "to leave"];
+    };
+    hintEl?.replaceChildren(...words());
     zenExitButton.classList.add("announcing");
-    announceTimer = window.setTimeout(() => zenExitButton.classList.remove("announcing"), announceMs);
+    // On a touch screen the way in was a tap in the corner, so the eye is already there.
+    if (nearComposer && !touchFirst) {
+      noticeEl.replaceChildren(...words());
+      noticeEl.classList.add("on");
+    }
+    // A reminder may extend the time the words stay, never cut it short.
+    announceUntil = Math.max(announceUntil, performance.now() + duration);
+    window.clearTimeout(announceTimer);
+    announceTimer = window.setTimeout(endAnnouncement, announceUntil - performance.now());
+  }
+
+  function endAnnouncement() {
+    window.clearTimeout(announceTimer);
+    announceUntil = 0;
+    zenExitButton.classList.remove("announcing");
+    noticeEl.classList.remove("on");
   }
 
   function closePanels() {
@@ -97,12 +134,15 @@ export function createZenMode(options: {
     else messagesEl.scrollTop += messagesEl.getBoundingClientRect().top - top;
   }
 
-  function set(next: boolean) {
+  /** `fromControl`: the user pressed zen mode's own button, so they meant it and are looking at its corner. */
+  function set(next: boolean, fromControl = false) {
     if (next === active || (next && !canEnter())) return;
     active = next;
     store(active);
-    // The control that was used disappears; carry keyboard focus to the one that takes its place.
-    const focusedControl = document.activeElement === zenButton || document.activeElement === zenExitButton;
+    // The control that was used disappears. Keyboard focus is carried to the one that takes its
+    // place; focus left behind by a mouse click is not, or Space, pressed to read on, would press it.
+    const focused = document.activeElement;
+    const keyboardOnControl = (focused === zenButton || focused === zenExitButton) && focused.matches(":focus-visible");
     if (active) {
       promptHadFocus = document.activeElement === promptEl;
       closePanels();
@@ -113,17 +153,17 @@ export function createZenMode(options: {
       zenButton.setAttribute("aria-pressed", String(active));
     });
     if (active) {
-      announce();
-      if (focusedControl) zenExitButton.focus({ preventScroll: true });
+      // Entered any other way, the user may not have meant it and is not looking at the corner.
+      announce(announceMs, !fromControl);
+      if (keyboardOnControl) zenExitButton.focus({ preventScroll: true });
       return;
     }
-    window.clearTimeout(announceTimer);
-    zenExitButton.classList.remove("announcing");
+    endAnnouncement();
     showPinchProgress(0);
     restorePanels();
     // Return the caret only to where it was taken from, so that Z can turn zen mode straight back on.
     if (promptHadFocus) focusIfKeyboardFriendly(promptEl);
-    else if (focusedControl) zenButton.focus({ preventScroll: true });
+    else if (keyboardOnControl) zenButton.focus({ preventScroll: true });
   }
 
   function showPinchProgress(fraction: number) {
@@ -133,8 +173,23 @@ export function createZenMode(options: {
     else zenExitButton.style.removeProperty("--zen-pinch");
   }
 
-  zenButton.addEventListener("click", () => set(!active));
-  zenExitButton.addEventListener("click", () => set(false));
+  // Two signs that the user is looking for a way out, each answered by showing it again:
+  // typing that nothing received, and a mouse at the top edge where the header was.
+  // On the window, so that a key some shortcut did handle has already been marked as handled.
+  window.addEventListener("keydown", (event) => {
+    if (!active || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+    // One printable character, other than Space, which scrolls the transcript.
+    if ([...event.key].length !== 1 || event.key === " " || isEditableTarget(event.target)) return;
+    if (zenExitButton.offsetParent) announce(remindMs, true);
+  });
+  window.addEventListener("pointermove", (event) => {
+    if (!active || event.pointerType !== "mouse" || zenExitButton.classList.contains("announcing")) return;
+    const top = messagesEl.getBoundingClientRect().top;
+    if (event.clientY >= top && event.clientY - top < topEdgePx && zenExitButton.offsetParent) announce(remindMs);
+  }, { passive: true });
+
+  zenButton.addEventListener("click", () => set(!active, true));
+  zenExitButton.addEventListener("click", () => set(false, true));
   // An empty session shows the new-session view, which is nothing without its composer.
   new MutationObserver(() => { if (active && !canEnter()) set(false); })
     .observe(emptyCwdChooserEl, { attributes: true, attributeFilter: ["hidden"] });
@@ -146,7 +201,7 @@ export function createZenMode(options: {
   return {
     isActive: () => active,
     canEnter,
-    set,
+    set: (next) => set(next),
     toggle: () => set(!active),
     showPinchProgress,
   };
