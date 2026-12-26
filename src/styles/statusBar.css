@@ -174,7 +174,7 @@
 }
 .webHeaderActionPopover {
   position: fixed;
-  top: 30px;
+  top: calc(var(--app-top) + 30px);
   right: 8px;
   z-index: 80;
   width: min(420px, calc(100vw - 16px));

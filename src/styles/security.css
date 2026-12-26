@@ -55,7 +55,7 @@
 .securityFeedback { color: var(--accent); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; position: sticky; top: 0; z-index: 1; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin: 0 0 14px; }
 .securityFeedback:empty { display: none; }
 .securityFeedback.error { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 42%, var(--border)); }
-.securityDialog { width: min(420px, calc(100% - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 14px; padding: 20px; font: inherit; box-shadow: 0 18px 50px rgba(0,0,0,.5); }
+.securityDialog { width: min(420px, calc(100% - 32px)); max-height: calc(100dvh - var(--app-top) - 32px); overflow-y: auto; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 14px; padding: 20px; font: inherit; box-shadow: 0 18px 50px rgba(0,0,0,.5); }
 .securityDialog::backdrop { background: rgba(0,0,0,.6); }
 .securityDialog h3 { font-size: 17px; line-height: 1.3; margin: 0; }
 .securityDialog p { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 12px 0; }

@@ -52,6 +52,7 @@ export type TranscriptTerminalFailure = {
 export { transcriptRuntimeState } from "../../server/shared/transcriptPresentation.js";
 export type { TranscriptIncomplete, TranscriptRuntimeState } from "../../server/shared/transcriptPresentation.js";
 import type { TranscriptRuntimeState } from "../../server/shared/transcriptPresentation.js";
+import { appTop } from "../app/elements.js";
 
 export type MessageList = {
   addMessage: (role: Role, text: string, extraClass?: string, images?: AttachedImage[], metadata?: MessageMetadata) => HTMLDivElement;
@@ -521,10 +522,12 @@ export function createMessageList(options: {
       window.innerWidth - menuRect.width - safeGap,
       Math.max(safeGap, centerX - menuRect.width / 2),
     );
+    // Above the message when there is room below the app's top edge, else below it.
+    const highest = appTop() + safeGap;
     let top = anchorRect.top - menuRect.height - safeGap;
-    if (top < safeGap) top = Math.min(window.innerHeight - menuRect.height - safeGap, anchorRect.bottom + safeGap);
+    if (top < highest) top = Math.min(window.innerHeight - menuRect.height - safeGap, anchorRect.bottom + safeGap);
     actionMenu.style.left = `${Math.round(Math.max(safeGap, left))}px`;
-    actionMenu.style.top = `${Math.round(Math.max(safeGap, top))}px`;
+    actionMenu.style.top = `${Math.round(Math.max(highest, top))}px`;
   }
 
   function showActionMenu(anchor: HTMLElement, actions: HTMLElement, clientX?: number) {

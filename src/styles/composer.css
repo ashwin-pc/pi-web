@@ -287,7 +287,7 @@ textarea:focus { border-bottom-color: var(--accent); }
 }
 .composer.expanded {
   position: fixed;
-  inset: 16px;
+  inset: calc(var(--app-top) + 16px) 16px 16px;
   z-index: 10;
   margin: 0;
   border-radius: 20px;
@@ -542,7 +542,7 @@ html[data-model-transition] .jumpToLatestButton { visibility: hidden; }
   content: "";
   position: fixed;
   z-index: 19;
-  inset: 0;
+  inset: var(--app-top) 0 0;
   pointer-events: none;
   background: rgba(0, 0, 0, .34);
   backdrop-filter: blur(2px);
@@ -573,7 +573,7 @@ html[data-model-transition] .jumpToLatestButton { visibility: hidden; }
     0 0 28px rgba(0, 0, 0, .22);
 }
 .modelSettingsPopover {
-  max-height: calc(100dvh - 120px);
+  max-height: calc(100dvh - var(--app-top) - 120px);
   /* Keep settings, model rows, and pagination in one scrollable surface. */
   overflow-y: auto;
   overscroll-behavior: contain;

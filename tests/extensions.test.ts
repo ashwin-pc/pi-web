@@ -348,9 +348,9 @@ describe("bundled extension path discovery", () => {
 
     expect(ui.web.capabilities).toEqual({
       apiVersion: 1,
-      slots: ["footer", "header-action", "artifact-action", "artifact-preview", "git-tab", "panel", "system-info", "fab", "composer-suggestion", "composer-input"],
+      slots: ["footer", "title-bar", "header-action", "artifact-action", "artifact-preview", "git-tab", "panel", "system-info", "fab", "composer-suggestion", "composer-input"],
       kinds: ["static", "rendered", "capture"],
-      effects: ["open-panel", "insert-composer-text"],
+      effects: ["open-panel", "open-command-palette", "insert-composer-text"],
     });
     expect(Object.isFrozen(ui.web.capabilities)).toBe(true);
     expect(Object.isFrozen(ui.web.capabilities.slots)).toBe(true);
@@ -644,6 +644,114 @@ describe("bundled extension path discovery", () => {
     ui.web.setHeaderAction("open-missing", { title: "Broken", invoke: () => ({ effects: [{ type: "open-panel", key: "nope" }] }) });
     await expect(bridge.invokeHeaderAction(session, "open-missing")).rejects.toThrow('unknown panel "nope"');
   });
+
+  it("publishes title bar items in their normalized shape and answers their clicks like header actions", async () => {
+    let ui: any;
+    const bridge = createWebUiBridge({
+      emit: () => undefined, clientCount: () => 1, withWorkLease: (_session: any, _label: string, operation: () => Promise<any>) => operation(),
+      createNewSession: async () => ({}), sessionCwd: () => process.cwd(), state: () => ({}),
+    } as any);
+    const session = {
+      sessionId: "session", sessionFile: "/tmp/session.jsonl", agent: { waitForIdle: async () => undefined },
+      bindExtensions: async (options: any) => { ui = options.uiContext; },
+    };
+    await bridge.bind(session);
+    const items = () => bridge.entries(session).webContributions.filter((entry: any) => entry.slot === "title-bar");
+    const add = (key: string, item: Record<string, unknown>) => ui.web.contribute(key, { slot: "title-bar", kind: "static", ...item });
+
+    ui.web.setPanel("notes", { title: "Notes", render: () => ({ html: "<p>notes</p>" }) });
+    // Text makes a status item; an icon alone makes a button; a search box is asked for by name.
+    add("acme.branch", { title: "Git branch", icon: "git-branch", region: "left", priority: 30, view: { text: "main" }, invoke: () => ({ markdown: "**3** commits ahead" }) });
+    add("acme.notes", { title: "Notes", icon: "notebook-pen", opens: "notes" });
+    add("acme.search", { title: "Search", view: { type: "search", text: "Search actions and sessions" }, effect: { type: "open-command-palette", extra: true } });
+    add("acme.clock", { title: "Clock", view: { text: "12:00", tone: "accent" } });
+    expect(items()).toEqual([
+      { version: 1, key: "acme.branch", slot: "title-bar", kind: "static", title: "Git branch", icon: "git-branch", view: { text: "main", tone: "neutral", type: "status" }, region: "left", priority: 30, invokes: true },
+      { version: 1, key: "acme.notes", slot: "title-bar", kind: "static", title: "Notes", icon: "notebook-pen", view: { tone: "neutral", type: "action" }, region: "right", priority: 0, opens: "notes", invokes: false },
+      { version: 1, key: "acme.search", slot: "title-bar", kind: "static", title: "Search", view: { text: "Search actions and sessions", tone: "neutral", type: "search" }, region: "center", priority: 0, effect: { type: "open-command-palette" }, invokes: false },
+      { version: 1, key: "acme.clock", slot: "title-bar", kind: "static", title: "Clock", view: { text: "12:00", tone: "accent", type: "status" }, region: "right", priority: 0, invokes: false },
+    ]);
+    expect(ui.web.capabilities.effects).toContain("open-command-palette");
+
+    await expect(bridge.invokeContribution(session, { slot: "title-bar", key: "acme.branch" }))
+      .resolves.toEqual({ label: "Git branch", markdown: "**3** commits ahead" });
+    await expect(bridge.invokeContribution(session, { slot: "title-bar", key: "acme.clock" })).rejects.toThrow("Title bar item not found");
+    // A header action answers with the same result, checked the same way.
+    ui.web.setHeaderAction("acme.search", { title: "Search", invoke: () => ({ effects: [{ type: "open-command-palette" }] }) });
+    await expect(bridge.invokeContribution(session, { slot: "header-action", key: "acme.search" })).resolves.toEqual({ label: "Search", effects: [{ type: "open-command-palette" }] });
+    ui.web.setHeaderAction("acme.search", undefined);
+
+    // A mistake is rejected when it is registered, with a message that says what to change.
+    expect(() => add("acme.bad", { title: "Icon", icon: "no-such-icon", view: { text: "x" } })).toThrow('unknown icon "no-such-icon"');
+    expect(() => add("acme.bad", { title: "Button", icon: "flag" })).toThrow("icon-only title bar item needs opens, invoke or effect");
+    expect(() => add("acme.bad", { title: "Both", view: { text: "x" }, opens: "notes", invoke: () => ({ markdown: "x" }) })).toThrow("one of opens, invoke and effect");
+    expect(() => add("acme.bad", { title: "Effect", view: { text: "x" }, effect: { type: "run-shell" } })).toThrow("unsupported effect");
+    expect(() => ui.web.contribute("acme.bad", { slot: "title-bar", kind: "rendered", title: "Rendered", render: () => ({}) })).toThrow("Unsupported contribution slot/kind");
+    expect(items().map((entry: any) => entry.key)).toEqual(["acme.branch", "acme.notes", "acme.search", "acme.clock"]);
+
+    ui.web.contribute("acme.clock", undefined);
+    expect(items().map((entry: any) => entry.key)).toEqual(["acme.branch", "acme.notes", "acme.search"]);
+  });
+
+  it("lets a title bar item answer with a menu or its own HTML, and tells it what the user did next", async () => {
+    let ui: any;
+    const bridge = createWebUiBridge({
+      emit: () => undefined, clientCount: () => 1, withWorkLease: (_session: any, _label: string, operation: () => Promise<any>) => operation(),
+      createNewSession: async () => ({}), sessionCwd: () => process.cwd(), state: () => ({}),
+    } as any);
+    const session = {
+      sessionId: "session", sessionFile: "/tmp/session.jsonl", agent: { waitForIdle: async () => undefined },
+      bindExtensions: async (options: any) => { ui = options.uiContext; },
+    };
+    await bridge.bind(session);
+    const events: any[] = [];
+    let answer: any;
+    ui.web.contribute("acme.branch", {
+      slot: "title-bar", kind: "static", title: "Git branch", view: { text: "main" },
+      invoke: (event: any) => { events.push(event); return answer; },
+    });
+    const invoke = (event?: Record<string, unknown>) => bridge.invokeContribution(session, { slot: "title-bar", key: "acme.branch", ...(event ? { event } : {}) });
+
+    // A click: the handler gets no event and offers choices.
+    answer = { menu: [{ label: "main", value: "main", checked: true }, { label: "dev", value: "dev", checked: false }] };
+    await expect(invoke()).resolves.toEqual({ label: "Git branch", menu: [{ label: "main", value: "main", checked: true }, { label: "dev", value: "dev", checked: false }] });
+    expect(events.at(-1)).toBeUndefined();
+
+    // A pick: the handler gets the value, and may answer with nothing.
+    answer = undefined;
+    await expect(invoke({ action: "pick", payload: { value: "dev" } })).resolves.toEqual({ label: "Git branch" });
+    expect(events.at(-1)).toEqual({ action: "pick", payload: { value: "dev" }, fields: undefined });
+
+    // Its own HTML, and an action inside it with form fields.
+    answer = { html: '<button data-web-action="rerun">Re-run</button>' };
+    await expect(invoke()).resolves.toEqual({ label: "Git branch", html: '<button data-web-action="rerun">Re-run</button>' });
+    await invoke({ action: "rerun", payload: { build: 482 }, fields: { note: "flaky", tags: ["a", 3, "b"], "": "dropped" } });
+    expect(events.at(-1)).toEqual({ action: "rerun", payload: { build: 482 }, fields: { note: "flaky", tags: ["a", "b"] } });
+
+    // A click has to show or open something, and one thing at a time.
+    answer = undefined;
+    await expect(invoke()).rejects.toThrow("Title bar item returned no result");
+    answer = {};
+    await expect(invoke()).rejects.toThrow("Title bar item returned no result");
+    answer = { markdown: "text", html: "<p>html</p>" };
+    await expect(invoke()).rejects.toThrow("more than one of markdown, menu and html");
+    answer = { menu: [] };
+    await expect(invoke()).rejects.toThrow("Title bar item menu has no entries");
+    answer = { effects: [{ type: "open-panel", key: "missing" }] };
+    await expect(invoke()).rejects.toThrow('unknown panel "missing"');
+
+    // A header action is the same bar action: the same answers, and the same events.
+    const headerEvents: any[] = [];
+    ui.web.setHeaderAction("acme.model", { title: "Model", invoke: (event: any) => { headerEvents.push(event); return event ? undefined : { menu: [{ label: "Fast", value: "fast" }] }; } });
+    const header = (event?: Record<string, unknown>) => bridge.invokeContribution(session, { slot: "header-action", key: "acme.model", ...(event ? { event } : {}) });
+    await expect(header()).resolves.toEqual({ label: "Model", menu: [{ label: "Fast", value: "fast" }] });
+    await expect(header({ action: "pick", payload: { value: "fast" } })).resolves.toEqual({ label: "Model" });
+    expect(headerEvents).toEqual([undefined, { action: "pick", payload: { value: "fast" }, fields: undefined }]);
+    // The canonical registration gets the same event.
+    ui.web.contribute("acme.note", { slot: "header-action", kind: "rendered", title: "Note", render: (event: any) => ({ html: `<p>${event?.action || "opened"}</p>` }) });
+    await expect(bridge.invokeContribution(session, { slot: "header-action", key: "acme.note", event: { action: "save" } })).resolves.toEqual({ label: "Note", html: "<p>save</p>" });
+  });
+
 
   it("re-emits a footer when the same session id gets a new runtime", async () => {
     vi.useFakeTimers();

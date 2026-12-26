@@ -20,5 +20,6 @@
 @import "./styles/shortcutHelp.css";
 @import "./styles/workspaceTrust.css";
 @import "./styles/zenMode.css";
+@import "./styles/windowControlsOverlay.css";
 
 @import "./styles/identity.css";
