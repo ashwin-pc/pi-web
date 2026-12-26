@@ -1,0 +1,321 @@
+import { expect, test, type CDPSession, type Page } from "@playwright/test";
+import { seedSessionUiState } from "./helpers/sessionUiState.js";
+
+const chrome = ["#statusBar", "#promptForm", "#sessionBar"];
+
+async function openApp(page: Page) {
+  await page.goto("about:blank");
+  await page.request.post("/api/mock/reset");
+  await page.request.patch("/api/settings", { data: { composer: { expanded: false } } });
+  await seedSessionUiState(page, { pinnedSessions: [{ id: "mock-current" }, { id: "mock-older" }] });
+  await page.goto("/?sessionId=mock-current");
+  await expect(page.locator("#connectionStatus")).toBeHidden();
+  await expect(page.locator(".sessionBarTab.pinned")).toHaveCount(2);
+}
+
+/** Single keys only run while the user is not typing. */
+async function leaveComposer(page: Page) {
+  await page.locator("#prompt").blur();
+}
+
+async function expectZen(page: Page, on: boolean) {
+  await expect(page.locator("body")).toHaveClass(on ? /(^|\s)zenMode(\s|$)/ : /^(?!.*\bzenMode\b)/);
+  for (const selector of chrome) {
+    if (on) await expect(page.locator(selector)).toBeHidden();
+    else await expect(page.locator(selector)).toBeVisible();
+  }
+  const leave = page.getByRole("button", { name: "Leave zen mode", exact: true });
+  if (on) await expect(leave).toBeVisible();
+  else await expect(leave).toBeHidden();
+  await expect(page.locator("#messages")).toBeVisible();
+}
+
+/** Two fingers on the transcript, `from` pixels apart, brought to each of `spreads` in turn. */
+async function pinch(page: Page, cdp: CDPSession, from: number, spreads: number[], release = true) {
+  const box = (await page.locator("#messages").boundingBox())!;
+  const x = box.x + box.width / 2, y = box.y + Math.min(160, box.height / 2);
+  const points = (spread: number) => [{ x: x - spread / 2, y, id: 1 }, { x: x + spread / 2, y, id: 2 }];
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: points(from) });
+  for (const spread of spreads) {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: points(spread) });
+    await page.waitForTimeout(20);
+  }
+  if (release) await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+
+const pinchIn = (page: Page, cdp: CDPSession) => pinch(page, cdp, 140, [125, 110, 95, 80, 65, 50]);
+
+test.beforeEach(async ({ page }) => {
+  await openApp(page);
+});
+
+test.describe("zen mode", () => {
+  test("the header control leaves only the transcript, and the control that takes its corner brings everything back", async ({ page }) => {
+    const enter = page.getByRole("button", { name: "Zen mode", exact: true });
+    await expect(enter).toHaveAttribute("title", "Zen mode (Z)");
+    const corner = (await enter.boundingBox())!;
+    await enter.click();
+    await expectZen(page, true);
+
+    const leave = page.getByRole("button", { name: "Leave zen mode", exact: true });
+    await expect(leave).toHaveAttribute("title", "Leave zen mode (Esc)");
+    // It says how to leave for a moment, then shrinks to the icon alone.
+    await expect(leave).toHaveClass(/announcing/);
+    await expect(leave.locator(".zenExitHint")).toHaveText(/^(Esc|Pinch in) to leave$/);
+    await expect(leave).not.toHaveClass(/announcing/, { timeout: 6000 });
+    await page.mouse.move(0, 200);
+    await expect.poll(async () => (await leave.boundingBox())!.width).toBe(24);
+    // Hover and keyboard focus keep to the icon, so the words never sit on the transcript for long.
+    await leave.hover();
+    await leave.focus();
+    await page.waitForTimeout(350);
+    expect((await leave.boundingBox())!.width).toBe(24);
+    const box = (await leave.boundingBox())!;
+    expect(Math.abs(box.x + box.width - (corner.x + corner.width))).toBeLessThanOrEqual(1);
+    expect(Math.abs(box.y - corner.y)).toBeLessThanOrEqual(1);
+
+    // The transcript has the whole height, and nothing scrolls sideways.
+    const viewport = page.viewportSize()!;
+    const messages = (await page.locator("#messages").boundingBox())!;
+    expect(messages.y + messages.height).toBeGreaterThanOrEqual(viewport.height - 1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+    await leave.click();
+    await expectZen(page, false);
+    await expect(enter).toHaveAttribute("aria-pressed", "false");
+  });
+
+  test("Z turns it on and off, Esc leaves, and neither key acts while typing", async ({ page }) => {
+    const prompt = page.locator("#prompt");
+    await prompt.focus();
+    await page.keyboard.type("z");
+    await expect(prompt).toHaveValue("z");
+    await expectZen(page, false);
+    await prompt.fill("");
+
+    await leaveComposer(page);
+    await page.keyboard.press("z");
+    await expectZen(page, true);
+    await page.keyboard.press("z");
+    await expectZen(page, false);
+    await page.keyboard.press("z");
+    await expectZen(page, true);
+    await page.keyboard.press("Escape");
+    await expectZen(page, false);
+  });
+
+  test("Esc closes a panel that was opened over the transcript before it leaves zen mode", async ({ page }) => {
+    await leaveComposer(page);
+    await page.keyboard.press("z");
+    await expectZen(page, true);
+
+    await page.keyboard.press("g");
+    await expect(page.locator("#gitPanel")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#gitPanel")).toBeHidden();
+    await expectZen(page, true);
+
+    await page.keyboard.press("Escape");
+    await expectZen(page, false);
+  });
+
+  test("the action search turns it on while typing, and leaving returns the caret to the composer", async ({ page }) => {
+    const prompt = page.locator("#prompt");
+    await prompt.focus();
+    await page.keyboard.press("Control+K");
+    await page.keyboard.type("zen");
+    const option = page.locator(".commandPalette").getByRole("option").first();
+    await expect(option).toContainText("Zen mode");
+    await expect(option.locator("kbd").last()).toHaveText("Z");
+    await page.keyboard.press("Enter");
+    await expectZen(page, true);
+
+    await page.keyboard.press("Escape");
+    await expectZen(page, false);
+    // A touch screen would raise its keyboard, so the caret is only returned where there is a real one.
+    if (await page.evaluate(() => matchMedia("(pointer: coarse)").matches)) return;
+    await expect(prompt).toBeFocused();
+  });
+
+  test("an action that needs the composer leaves zen mode", async ({ page }) => {
+    await leaveComposer(page);
+    await page.keyboard.press("z");
+    await expectZen(page, true);
+    await page.keyboard.press(".");
+    await expectZen(page, false);
+    await expect(page.locator("#prompt")).toBeFocused();
+
+    await leaveComposer(page);
+    await page.keyboard.press("z");
+    await expectZen(page, true);
+    await page.keyboard.press("Control+Shift+M");
+    await expectZen(page, false);
+    await expect(page.locator("#modelSettingsPopover")).toBeVisible();
+  });
+
+  test("it stays on across a reload and another session, and an empty session ends it", async ({ page }) => {
+    await leaveComposer(page);
+    await page.keyboard.press("z");
+    await expectZen(page, true);
+
+    await page.reload();
+    await expect(page.locator("#connectionStatus")).toBeHidden();
+    await expect(page.locator("#statusTitle")).toHaveText("Current mock session");
+    await expectZen(page, true);
+
+    await leaveComposer(page);
+    await page.keyboard.press("]");
+    await expect(page.locator("#statusTitle")).toHaveText("Older mock session");
+    await expect(page.locator("#messages .message").first()).toBeVisible();
+    await expectZen(page, true);
+
+    await page.keyboard.press("Control+Shift+O");
+    await expect(page.locator("#emptyCwdChooser")).toBeVisible();
+    await expectZen(page, false);
+    // There is nothing to read in an empty session, so there is no way in either.
+    await expect(page.getByRole("button", { name: "Zen mode", exact: true })).toBeHidden();
+    await leaveComposer(page);
+    await page.keyboard.press("z");
+    await expectZen(page, false);
+    await page.reload();
+    await expect(page.locator("#connectionStatus")).toBeHidden();
+    await expect(page.locator("#statusBar")).toBeVisible();
+  });
+
+  test("the overview keeps its own controls and returns to zen mode", async ({ page }) => {
+    await leaveComposer(page);
+    await page.keyboard.press("z");
+    await expectZen(page, true);
+
+    await page.keyboard.press("o");
+    await expect(page.getByRole("region", { name: "Session overview", exact: true })).toBeVisible();
+    await expect(page.locator("#statusBar")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Leave zen mode", exact: true })).toBeHidden();
+    await expect(page.getByRole("button", { name: "Zen mode", exact: true })).toBeHidden();
+
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("region", { name: "Session overview", exact: true })).toHaveCount(0);
+    await expectZen(page, true);
+  });
+
+  test("the reader keeps their place: the same line mid-transcript, the latest message at the end", async ({ page }) => {
+    const messages = page.locator("#messages");
+    await expect.poll(() => messages.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeGreaterThan(400);
+    await leaveComposer(page);
+
+    // Mid-transcript: the line under the reader's eyes does not move.
+    await messages.evaluate((element) => { element.scrollTop = Math.round((element.scrollHeight - element.clientHeight) / 2); });
+    const markLine = () => messages.evaluate((element) => {
+      const top = element.getBoundingClientRect().top + 60;
+      const line = Array.from(element.querySelectorAll<HTMLElement>("p, li, h1, h2, h3, pre")).find((node) => node.getBoundingClientRect().top >= top)!;
+      line.dataset.zenProbe = "1";
+      return line.getBoundingClientRect().top;
+    });
+    const lineTop = () => page.locator("[data-zen-probe]").evaluate((element) => element.getBoundingClientRect().top);
+    const before = await markLine();
+    await page.keyboard.press("z");
+    await expectZen(page, true);
+    expect(Math.abs(await lineTop() - before)).toBeLessThanOrEqual(1);
+    await page.keyboard.press("z");
+    await expectZen(page, false);
+    expect(Math.abs(await lineTop() - before)).toBeLessThanOrEqual(1);
+
+    // At the end: the latest message stays in view both ways, with no "jump to latest".
+    const fromEnd = () => messages.evaluate((element) => Math.round(element.scrollHeight - element.scrollTop - element.clientHeight));
+    await messages.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+    await expect(page.locator(".jumpToLatestButton")).toBeHidden();
+    await page.keyboard.press("z");
+    await expectZen(page, true);
+    expect(await fromEnd()).toBeLessThanOrEqual(1);
+    await page.keyboard.press("z");
+    await expectZen(page, false);
+    expect(await fromEnd()).toBeLessThanOrEqual(1);
+    await expect(page.locator(".jumpToLatestButton")).toBeHidden();
+
+    // Scrolled away in zen mode, "jump to latest" sits just above the bottom edge.
+    await page.keyboard.press("z");
+    await messages.evaluate((element) => { element.scrollTop = 0; });
+    const jump = page.locator(".jumpToLatestButton");
+    await expect(jump).toBeVisible();
+    const box = (await jump.boundingBox())!;
+    const viewport = page.viewportSize()!;
+    expect(box.y).toBeGreaterThan(viewport.height / 2);
+    expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
+  });
+
+  test("a docked sessions drawer is put away and comes back", async ({ page }) => {
+    test.skip((page.viewportSize()?.width ?? 0) < 1025, "Panels dock beside the conversation only at pane width.");
+    await page.keyboard.press("Control+B");
+    await expect(page.locator("#sessionDrawer")).toBeVisible();
+
+    await page.getByRole("button", { name: "Zen mode", exact: true }).click();
+    await expectZen(page, true);
+    await expect(page.locator("#sessionDrawer")).toBeHidden();
+    const messages = (await page.locator("#messages").boundingBox())!;
+    expect(messages.x).toBeLessThanOrEqual(1);
+
+    await page.getByRole("button", { name: "Leave zen mode", exact: true }).click();
+    await expectZen(page, false);
+    await expect(page.locator("#sessionDrawer")).toBeVisible();
+  });
+
+  test("pinching in steps back one level: out of zen mode, then to the overview", async ({ page, context }) => {
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 });
+    await leaveComposer(page);
+    await page.keyboard.press("z");
+    await expectZen(page, true);
+
+    // Part of the way, the leave control lights up to show the pinch is being followed; letting go changes nothing.
+    const leave = page.locator("#zenExitButton");
+    await pinch(page, cdp, 140, [136, 130, 124], false);
+    await expect(leave).toHaveClass(/pinching/);
+    const progress = Number(await leave.evaluate((element) => element.style.getPropertyValue("--zen-pinch")));
+    expect(progress).toBeGreaterThan(0.3);
+    expect(progress).toBeLessThan(1);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect(leave).not.toHaveClass(/pinching/);
+    await expectZen(page, true);
+
+    await pinchIn(page, cdp);
+    await expectZen(page, false);
+    await expect(leave).not.toHaveClass(/pinching/);
+    await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);
+
+    await pinchIn(page, cdp);
+    await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
+    await cdp.detach();
+  });
+
+  test("a connection problem brings the header back for as long as it lasts", async ({ page }) => {
+    await leaveComposer(page);
+    await page.keyboard.press("z");
+    await expectZen(page, true);
+
+    const setBadge = (visible: boolean) => page.evaluate((visible) => {
+      const badge = document.querySelector<HTMLElement>("#connectionStatus")!;
+      badge.className = visible ? "connectionStatus offline" : "connectionStatus";
+      badge.textContent = visible ? "Live updates unavailable" : "";
+      badge.hidden = !visible;
+    }, visible);
+    await setBadge(true);
+    await expect(page.locator("#statusBar")).toBeVisible();
+    await expect(page.locator("#connectionStatus")).toBeVisible();
+    // Still zen mode: one way out, in the transcript's corner, and no composer.
+    await expect(page.getByRole("button", { name: "Leave zen mode", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Zen mode", exact: true })).toBeHidden();
+    await expect(page.locator("#promptForm")).toBeHidden();
+
+    await setBadge(false);
+    await expectZen(page, true);
+  });
+
+  test("shortcut help lists both keys in one row", async ({ page }) => {
+    await leaveComposer(page);
+    await page.keyboard.press("?");
+    const row = page.locator(".shortcutHelp .shortcutHelpRow").filter({ hasText: "Zen mode" });
+    await expect(row).toBeVisible();
+    await expect(row.locator("kbd")).toHaveText(["Z", "Esc"]);
+    await expect(row).toContainText("to leave");
+  });
+});

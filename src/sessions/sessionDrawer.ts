@@ -211,6 +211,10 @@ export function createSessions(options: {
   /** Called whenever derived per-session state (e.g. waiting-on-spawned/active workers) may have changed. */
   onDerivedSessionStateChanged?: () => void;
   onUiStateUnavailable?: (warning: string) => void;
+  /** Lets a mode of the conversation use the pinch that opens the overview; return true when it did. */
+  interceptOverviewPinch?: () => boolean;
+  /** How far an inward pinch on the transcript is toward taking effect, from 0 to 1. */
+  onOverviewPinchProgress?: (fraction: number) => void;
 }): SessionsController {
   const initialSessionDeepLink = new URLSearchParams(window.location.search).get("sessionId")?.trim();
   const {
@@ -2961,7 +2965,7 @@ export function createSessions(options: {
       renderCurrentSessionBucketButton();
       renderSessionColorFilterButton();
     });
-    installOverviewGesture(elements.messagesEl, openLaneDrawer);
+    installOverviewGesture(elements.messagesEl, () => { if (!options.interceptOverviewPinch?.()) openLaneDrawer(); }, "in", options.onOverviewPinchProgress);
     new MutationObserver(updateEmptyCwdChooser).observe(elements.messagesEl, { childList: true });
     elements.emptyCwdButton.addEventListener("click", () => openFolderPicker(state.currentCwd));
     const drawerHeader = elements.sessionDrawer.querySelector(".sessionDrawerHeader");

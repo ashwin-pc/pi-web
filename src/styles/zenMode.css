@@ -1,0 +1,82 @@
+/* Zen mode: only the transcript stays on screen. See app/zenMode.ts.
+   The overview keeps its own chrome, so every rule is scoped to the conversation. */
+body.zenMode:not([data-main-view="overview"]) .app > :is(#pendingMessages, #waitingSessions, #composerSuggestions, #promptForm, #extensionFooter, #sessionBar),
+/* A connection problem is not chrome: the header returns for as long as it has one to report. */
+body.zenMode:not([data-main-view="overview"]) .app > #statusBar:not(:has(#connectionStatus:not([hidden]))) {
+  display: none !important;
+}
+body.zenMode:not([data-main-view="overview"]) .app { padding-bottom: env(safe-area-inset-bottom); }
+/* Its offset is measured from the composer, which is gone. */
+body.zenMode:not([data-main-view="overview"]) .jumpToLatestButton { bottom: max(12px, env(safe-area-inset-bottom)); }
+
+/* The way in: last in the header, so the way out can take the same corner. */
+body.zenMode #zenButton,
+body[data-main-view="overview"] #zenButton,
+.app:has(> #emptyCwdChooser:not([hidden])) #zenButton { display: none; }
+
+/* The way out shares the transcript's grid cell, so it follows the column when a panel docks beside it. */
+.zenExitButton {
+  grid-row: 2;
+  grid-column: 1;
+  justify-self: end;
+  align-self: start;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  width: auto;
+  min-width: 24px;
+  height: 24px;
+  min-height: 24px;
+  margin-right: 8px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+  opacity: .5;
+  transition: opacity .16s ease, color .16s ease, background-color .16s ease;
+}
+.zenExitButton[hidden],
+body[data-main-view="overview"] .zenExitButton { display: none; }
+.zenExitIcon { display: grid; place-items: center; width: 16px; height: 16px; }
+.zenExitIcon svg { width: 15px; height: 15px; }
+.zenExitHint {
+  max-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  opacity: 0;
+  transition: max-width .24s ease, opacity .16s ease, padding .24s ease;
+}
+/* Opaque, with a soft edge: transcript text fades out before the control and never shows through it. */
+.zenExitButton.announcing,
+.zenExitButton:focus-visible {
+  background: var(--panel);
+  box-shadow: 0 0 6px 5px var(--panel);
+  color: var(--text);
+  opacity: 1;
+}
+.zenExitButton:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+/* The words appear once, on the way in. Hover and focus keep to the icon; the tooltip has the key. */
+.zenExitButton.announcing .zenExitHint { max-width: 12em; padding: 0 4px 0 6px; opacity: 1; }
+/* An inward pinch lights the control as the fingers close, so the gesture is seen to be followed. */
+.zenExitButton.pinching {
+  background: var(--panel);
+  box-shadow: 0 0 0 calc(1px + var(--zen-pinch, 0) * 2px) color-mix(in srgb, var(--accent) 60%, transparent);
+  color: var(--accent);
+  opacity: calc(.6 + var(--zen-pinch, 0) * .4);
+  transition: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .zenExitButton:hover {
+    background: var(--panel);
+    box-shadow: 0 0 6px 5px var(--panel);
+    color: var(--accent);
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .zenExitButton,
+  .zenExitHint { transition: none; }
+}

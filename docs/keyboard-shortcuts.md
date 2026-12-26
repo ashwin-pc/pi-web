@@ -40,6 +40,7 @@ No shortcut acts while a dialog, the folder picker or a fullscreen view owns the
 | Keep the session in the window in front, or remove it | `Ctrl/Cmd+Shift+P` |
 | Rename the session | `F2` |
 | Git, Files, conversation tree, session details | `G`, `F`, `T`, `I` |
+| Zen mode: only the transcript | `Z` (and `Esc` to leave) |
 | Action search | `Ctrl/Cmd+K` |
 | Shortcut help | `Ctrl/Cmd+/` or `?` |
 

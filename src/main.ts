@@ -19,6 +19,7 @@ import { createKeyboardActions, paletteKey, shortcutGroups } from "./app/keyboar
 import { installShortcutDiscovery, paletteActions, paletteSessions } from "./app/shortcutDiscovery.js";
 import { createShortcutHelp, createSingleKeyPreference, type ShortcutHelpController } from "./app/shortcutHelp.js";
 import { initKeyboardShortcuts } from "./app/shortcuts.js";
+import { createZenMode } from "./app/zenMode.js";
 import { createRightPanelManager } from "./layout/rightPanel.js";
 import {
   absoluteSessionCitationHref,
@@ -113,6 +114,7 @@ const settlementDependencies = createSettlementDependencyStore(state.settlementD
 const sessionDrafts = createSessionDraftStore();
 initDebugDiagnostics(state);
 const rightPanels = createRightPanelManager();
+const zenMode = createZenMode({ elements, rightPanels });
 const api = createApiClient(state);
 configureArtifactPreviewActions({ headers: api.headers, getSessionId: panelSessionReference });
 configureArtifactPreviews({ headers: api.headers, getSessionId: panelSessionReference });
@@ -853,6 +855,13 @@ sessions = createSessions({
     return completeConversationHydration(hydration);
   },
   onUiStateUnavailable: handleSessionUiStateWarning,
+  // Pinching in steps back one level: out of zen mode first, then to the overview.
+  interceptOverviewPinch: () => {
+    if (!zenMode.isActive()) return false;
+    zenMode.set(false);
+    return true;
+  },
+  onOverviewPinchProgress: (fraction) => zenMode.showPinchProgress(fraction),
   onDerivedSessionStateChanged: () => {
     workspaceTrust.settle(state.currentSessionId);
     // Rehydrate the other tabs of the window in front too. Realtime dependency
@@ -979,7 +988,7 @@ const singleKeys = createSingleKeyPreference();
 let shortcutHelp: ShortcutHelpController;
 let commandPalette: CommandPaletteController;
 const keyboardActions = createKeyboardActions({
-  state, elements, composer, quoteReplies, sessions, sessionInfo, conversationTree, rightPanels, singleKeys,
+  state, elements, composer, quoteReplies, sessions, sessionInfo, conversationTree, rightPanels, zenMode, singleKeys,
   commandPalette: () => commandPalette,
   shortcutHelp: () => shortcutHelp,
   hasCaptures: () => Boolean(extensionShortcuts?.hasCaptures()),

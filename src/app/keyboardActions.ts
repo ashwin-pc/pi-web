@@ -5,6 +5,7 @@ import { sessionRuntime } from "./sessionState.js";
 import type { ShortcutHelpController, SingleKeyPreference } from "./shortcutHelp.js";
 import { isEditableTarget, type Shortcut, type ShortcutEnvironment, type ShortcutReference } from "./shortcuts.js";
 import type { AppState } from "./types.js";
+import type { ZenModeController } from "./zenMode.js";
 import type { ComposerController } from "../composer/composer.js";
 import { activeCapturePhase, cancelActiveCapture } from "../composer/composerCapture.js";
 import type { RightPanelManager } from "../layout/rightPanel.js";
@@ -27,6 +28,7 @@ export type KeyboardActionDeps = {
   sessionInfo: SessionInfoController;
   conversationTree: ConversationTreeController;
   rightPanels: RightPanelManager;
+  zenMode: ZenModeController;
   singleKeys: SingleKeyPreference;
   /** Created after the actions, because each needs the list of actions. */
   commandPalette: () => CommandPaletteController;
@@ -43,7 +45,7 @@ export type KeyboardActionDeps = {
  * conditions, so both kinds obey the same rules.
  */
 export function createKeyboardActions(deps: KeyboardActionDeps) {
-  const { state, elements, composer, quoteReplies, sessions, sessionInfo, conversationTree, rightPanels } = deps;
+  const { state, elements, composer, quoteReplies, sessions, sessionInfo, conversationTree, rightPanels, zenMode } = deps;
 
   const hasBlockingOverlay = () => Boolean(document.fullscreenElement
     || document.querySelector('dialog[open], [aria-modal="true"]:not([hidden]), .folderPickerBackdrop'));
@@ -86,8 +88,9 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
     elements.thinkingSelectEl.value = levels[(index + 1) % levels.length].value;
     elements.thinkingSelectEl.dispatchEvent(new Event("change", { bubbles: true }));
   }
-  /** Where the drawer or a panel covers the conversation, clear it so the composer is in view. */
+  /** Bring the composer into view: out of zen mode, and from under a drawer or panel that covers the conversation. */
   function revealComposer() {
+    zenMode.set(false);
     if (!elements.sessionDrawer.hidden && window.matchMedia(sessionDrawerAutoCloseQuery).matches) sessions.setSessionDrawerOpen(false);
     const panelsCoverConversation = () => window.matchMedia(panelOverlayModeQuery).matches;
     for (let remaining = 2; remaining > 0 && panelsCoverConversation() && rightPanels.activeId(); remaining -= 1) rightPanels.closeActive();
@@ -170,7 +173,7 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       mod: true,
       allowInEditable: true,
       when: ({ event }) => inConversation() && focusAllowsComposerAction(event),
-      run: () => elements.imageInput.click(),
+      run: () => { zenMode.set(false); elements.imageInput.click(); },
     },
     {
       id: "composer.toggleExpanded",
@@ -181,7 +184,7 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       shift: true,
       allowInEditable: true,
       when: ({ event }) => inConversation() && focusAllowsComposerAction(event),
-      run: () => elements.expandButton.click(),
+      run: () => { zenMode.set(false); elements.expandButton.click(); },
     },
     {
       id: "model.choose",
@@ -193,6 +196,7 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       allowInEditable: true,
       when: () => inConversation() && !elements.modelSettingsButton.disabled,
       run: (event) => {
+        zenMode.set(false);
         elements.modelSettingsButton.click();
         // The popover may open inside a view transition; put the caret in its search once it shows.
         let attempts = 0;
@@ -216,14 +220,14 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       allowInEditable: true,
       // The select is hidden for a session whose harness has no reasoning levels.
       when: () => inConversation() && !elements.thinkingSelectEl.hidden && !elements.thinkingSelectEl.disabled && thinkingLevels().length > 1,
-      run: cycleThinkingLevel,
+      run: () => { zenMode.set(false); cycleThinkingLevel(); },
     },
     {
       id: "composer.toggleQueueMode",
       description: "Switch queue mode (steer or follow up)",
       group: shortcutGroups.composer,
       when: () => inConversation() && !elements.queueToggle.hidden,
-      run: () => elements.queueToggle.click(),
+      run: () => { zenMode.set(false); elements.queueToggle.click(); },
     },
 
     // Comments on selected assistant text
@@ -386,6 +390,25 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
     },
 
     // App
+    {
+      id: "app.zenMode",
+      key: "z",
+      description: "Zen mode",
+      group: shortcutGroups.app,
+      when: () => inConversation() && (zenMode.isActive() || zenMode.canEnter()),
+      run: () => zenMode.toggle(),
+    },
+    {
+      id: "app.zenMode.leave",
+      key: "Escape",
+      description: "Zen mode",
+      group: shortcutGroups.app,
+      note: "to leave",
+      palette: false,
+      // Esc first closes whatever is open over the transcript; only then does it end zen mode.
+      when: () => zenMode.isActive() && inConversation() && !rightPanels.activeId() && !hasOpenMenu() && !quoteReplies.hasReplyableSelection(),
+      run: () => zenMode.set(false),
+    },
     {
       id: "app.commandPalette",
       ...paletteKey,

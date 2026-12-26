@@ -47,6 +47,8 @@ export type AppElements = {
   gitButton: HTMLButtonElement;
   currentSessionBucketButton: HTMLButtonElement;
   settingsButton: HTMLButtonElement;
+  zenButton: HTMLButtonElement;
+  zenExitButton: HTMLButtonElement;
   settingsPanel: HTMLElement;
   settingsBackdrop: HTMLDivElement;
   settingsCloseButton: HTMLButtonElement;
@@ -142,6 +144,8 @@ export function getAppElements(): AppElements {
     gitButton: requiredElement<HTMLButtonElement>("#gitButton"),
     currentSessionBucketButton: requiredElement<HTMLButtonElement>("#currentSessionBucketButton"),
     settingsButton: requiredElement<HTMLButtonElement>("#settingsButton"),
+    zenButton: requiredElement<HTMLButtonElement>("#zenButton"),
+    zenExitButton: requiredElement<HTMLButtonElement>("#zenExitButton"),
     settingsPanel: requiredElement<HTMLElement>("#settingsPanel"),
     settingsBackdrop: requiredElement<HTMLDivElement>("#settingsBackdrop"),
     settingsCloseButton: requiredElement<HTMLButtonElement>("#settingsCloseButton"),
