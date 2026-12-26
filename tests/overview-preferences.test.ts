@@ -12,6 +12,14 @@ it("round trips only local filters/layout/scroll preferences, never the main vie
   expect(readOverviewPreferences()).not.toHaveProperty("open");
   store.set(overviewPreferencesKey, "bad json"); expect(readOverviewPreferences()).toBeUndefined();
 });
+it("keeps the board layout and falls back to cards for an unknown one", () => {
+  const store = new Map<string, string>();
+  vi.stubGlobal("localStorage", { getItem: (key: string) => store.get(key), setItem: (key: string, value: string) => store.set(key, value) });
+  writeOverviewPreferences({ lane: "pinned", layout: "board", showRead: false, search: "", scrollTop: 0 });
+  expect(readOverviewPreferences()?.layout).toBe("board");
+  store.set(overviewPreferencesKey, JSON.stringify({ version: 1, layout: "timeline" }));
+  expect(readOverviewPreferences()?.layout).toBe("cards");
+});
 it("storage can be entirely unavailable", () => {
   vi.stubGlobal("localStorage", { getItem() { throw new Error("blocked"); }, setItem() { throw new Error("blocked"); } });
   expect(readOverviewPreferences()).toBeUndefined();

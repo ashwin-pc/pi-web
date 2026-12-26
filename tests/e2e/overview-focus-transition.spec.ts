@@ -71,10 +71,10 @@ test("missing/filtered cards and list layout retain Focus zoom scale/dissolve wi
   for (const mode of ["missing", "filtered", "list"]) {
     await open(page); await settled(page, ++count);
     if (mode === "missing") await page.getByRole("tab", { name: "Parked", exact: true }).click();
-    if (mode === "filtered") await page.getByRole("searchbox", { name: "Search lanes" }).fill("no-session-matches");
+    if (mode === "filtered") await page.getByRole("searchbox", { name: "Search this window" }).fill("no-session-matches");
     if (mode === "list") {
       await showOverviewOptions(page);
-      await page.getByRole("searchbox", { name: "Search lanes" }).clear();
+      await page.getByRole("searchbox", { name: "Search this window" }).clear();
       await page.getByRole("button", { name: "List", exact: true }).click();
       let previewRequests = 0; page.on("request", request => { if (request.url().includes("/api/sessions/response-previews")) previewRequests++; });
       await expect(page.locator(".sessionLaneDrawerPreview:visible")).toHaveCount(0);
@@ -155,7 +155,7 @@ test("initial drawer restoration cannot overwrite user scroll/focus before its f
     document.querySelector<HTMLButtonElement>('.sessionOverviewModes [aria-label="List"]')!.click();
     const body = document.querySelector<HTMLElement>(".sessionLaneDrawerBody")!;
     body.style.maxHeight = "40px"; body.scrollTop = 25; const before = body.scrollTop;
-    const search = document.querySelector<HTMLInputElement>('[aria-label="Search lanes"]')!; search.focus({ preventScroll: true });
+    const search = document.querySelector<HTMLInputElement>('[aria-label="Search this window"]')!; search.focus({ preventScroll: true });
     await new Promise(requestAnimationFrame);
     return { before, after: body.scrollTop, focused: document.activeElement === search };
   });

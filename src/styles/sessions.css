@@ -356,6 +356,7 @@
   border-radius: 999px;
   animation: sessionSpin .8s linear infinite;
 }
+/* Unread is one colour everywhere. A bucket colours the row, never the dot. */
 .sessionUnreadDot {
   flex: 0 0 auto;
   box-sizing: border-box;
@@ -367,9 +368,6 @@
 }
 .sessionItemUnreadDot {
   margin-left: -1px;
-}
-.sessionItem.marked .sessionUnreadDot {
-  background: var(--session-marker-color);
 }
 .sessionItem.unread:not(.current) .sessionItemTitle {
   color: var(--text);
@@ -1104,7 +1102,6 @@
   width: 6px;
   height: 6px;
   margin-left: 5px;
-  background: var(--session-tab-accent);
 }
 #sessionButton.unread {
   position: relative;
@@ -1216,8 +1213,7 @@ body.hasPinnedSessions .app {
 /* Session lanes */
 .sessionOverviewButton { flex:0 0 38px; align-self:flex-start; width:38px; height:28px; min-width:38px; min-height:28px; max-height:28px; padding:0; border:0; border-right:1px solid var(--border); border-radius:0; background:var(--bg); color:var(--muted); display:grid; place-items:center; cursor:pointer; position:sticky; left:0; z-index:4 }
 .sessionOverviewButton svg,.sessionLaneFilter svg,.sessionLaneBadge svg { width:16px;height:16px;display:block }
-.sessionOverviewButton:hover,.sessionOverviewButton.cur { color:var(--accent,#d8a657); background:color-mix(in srgb,var(--accent,#d8a657) 8%,var(--bg)) }
-.sessionBarTab.away { opacity:.62; filter:saturate(.6) }.sessionBarTab.away:is(.active,.return-target) { opacity:.9 }
+.sessionOverviewButton:hover { color:var(--accent,#d8a657); background:color-mix(in srgb,var(--accent,#d8a657) 8%,var(--bg)) }
 .sessionLaneFilters { box-sizing:border-box;display:flex;flex:0 0 42px;min-height:42px;align-items:center;gap:4px;padding:7px 8px;position:sticky;top:0;z-index:3;overflow:visible;background:var(--bg) }
 .sessionLaneFilter { box-sizing:border-box;flex:0 0 28px;width:28px;min-width:28px;height:26px;min-height:26px;padding:0;border:1px solid var(--border);background:transparent;color:var(--muted);border-radius:999px;display:grid;place-items:center;cursor:pointer;font:inherit }
 .sessionLaneFilter-all { flex-basis:38px;width:38px;min-width:38px }
@@ -1276,21 +1272,52 @@ body[data-main-view="overview"] :is(#messages,#emptyCwdChooser,#pendingMessages,
 .sessionLaneDrawer>header { display:flex;align-items:center;gap:10px;padding:8px 12px;flex-shrink:0 }
 .sessionLaneDrawer>header h2 { margin:0;font-size:16px }
 .sessionLaneDrawer>header button { padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--panel);color:var(--text) }
-.sessionLaneDrawer>header .sessionLaneDrawerSummary { margin-right:auto }
-.sessionOverviewTabs { display:flex;gap:4px;overflow-x:auto;padding:4px 12px;flex:0 0 auto }
-.sessionOverviewTabs button { flex-shrink:0;padding:7px 12px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--muted) }
-.sessionOverviewTabs [aria-selected="true"] { color:var(--text);background:var(--panel);border-color:var(--border) }
+.sessionLaneDrawer>header .sessionLaneDrawerSummary { margin-right:auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--muted);font-size:12px }
+@media(max-width:420px) { .sessionLaneDrawer>header { gap:6px }.sessionLaneDrawerSummaryUnit { display:none } }
+/* Window strip: one row of windows directly above the session bar, which shows the selected window's sessions. */
+body[data-main-view="overview"] .sessionBar { margin-top:0;border-top-color:transparent }
+/* The transcript's scroll fades would otherwise dim the overview's header and its window strip. */
+body[data-main-view="overview"] .app::before,body[data-main-view="overview"] .app::after { display:none }
+.sessionOverviewWindows { --window-strip-line:inset 0 -1px 0 var(--border);order:1;display:flex;align-items:stretch;flex:0 0 auto;height:28px;border-top:1px solid var(--border);background:var(--bg);box-shadow:var(--window-strip-line) }
+.sessionOverviewTabs { display:flex;flex:0 1 auto;min-width:0;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:none }
+.sessionOverviewTabs::-webkit-scrollbar { display:none }
+.sessionOverviewTabs button { flex:0 0 auto;display:flex;align-items:center;gap:6px;max-width:200px;height:100%;min-height:0;padding:0 12px;border:0;border-right:1px solid var(--border);border-radius:0;background:transparent;box-shadow:var(--window-strip-line);color:var(--muted);font-size:12px;font-weight:600;white-space:nowrap;transition:color .12s ease,background .12s ease }
+.sessionOverviewTabs button:hover { background:color-mix(in srgb,var(--text) 6%,transparent) }
+.sessionOverviewTabLabel { min-width:0;overflow:hidden;text-overflow:ellipsis }
+.sessionOverviewTabCount { flex:none;color:var(--muted);font-size:10px;font-weight:500;font-variant-numeric:tabular-nums;opacity:.8 }
+.sessionOverviewTabCount:empty { display:none }
+/* The selected window opens onto the session bar: same surface, no line between them. */
+.sessionOverviewTabs [aria-selected="true"] { color:var(--text);background:#1f1f1f;box-shadow:inset 0 2px 0 var(--accent) }
+.sessionOverviewTabs [aria-selected="true"] .sessionOverviewTabCount { color:var(--accent);opacity:1 }
+.sessionOverviewTabs .swipe-target { color:var(--text);box-shadow:inset 0 2px 0 color-mix(in srgb,var(--accent) 55%,transparent) }
+.sessionOverviewTabs .drop-target { color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent);box-shadow:inset 0 0 0 1px var(--accent) }
+.sessionOverviewNewWindow { flex:0 0 30px;display:grid;place-items:center;width:30px;min-width:30px;height:100%;min-height:0;padding:0;border:0;border-radius:0;background:transparent;color:var(--muted) }
+.sessionOverviewNewWindow svg,.sessionBoardAddWindow svg { width:14px;height:14px }
+.sessionOverviewNewWindow:hover:not(:disabled),.sessionBoardAddWindow:hover:not(:disabled) { color:var(--text);background:color-mix(in srgb,var(--text) 6%,transparent) }
+:is(.sessionOverviewNewWindow,.sessionBoardAddWindow):disabled { opacity:.35;cursor:default }
+/* View modes: a quiet segmented control in the header. */
+.sessionLaneDrawer>header .sessionOverviewModes { display:flex;flex:none;border:1px solid var(--border);border-radius:6px;overflow:hidden }
+.sessionLaneDrawer>header .sessionOverviewModes button { display:grid;place-items:center;width:30px;min-width:30px;height:26px;min-height:26px;padding:0;border:0;border-radius:0;background:transparent;color:var(--muted) }
+.sessionLaneDrawer>header .sessionOverviewModes button+button { border-left:1px solid var(--border) }
+.sessionOverviewModes svg { width:14px;height:14px }
+.sessionLaneDrawer>header .sessionOverviewModes [aria-pressed="true"] { color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent) }
 .sessionLaneDrawerControls { display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 12px;flex:0 0 auto }
 .sessionLaneDrawerControls input { min-width:0;flex:1;height:36px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--panel);color:var(--text) }
 .sessionLaneDrawerControls button,.sessionOverviewBuckets summary { box-sizing:border-box;padding:7px;border:1px solid var(--border);border-radius:6px;background:var(--panel);color:var(--muted);font:inherit;white-space:nowrap;cursor:pointer }
 .sessionLaneDrawerControls [aria-pressed="true"] { color:var(--accent);border-color:var(--accent) }
-.sessionOverviewModes { display:flex;gap:3px }
 .sessionOverviewBuckets { position:relative }
 .sessionOverviewBuckets summary { list-style:none }
 .sessionOverviewBuckets .sessionLaneDrawerBucketFilters { position:absolute;right:0;top:36px;z-index:8;display:flex;flex-wrap:wrap;width:min(280px,calc(100vw - 24px));padding:8px;border:1px solid var(--border);border-radius:8px;background:var(--panel);box-shadow:0 8px 24px #0006 }
 .sessionLaneDrawerBody { flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 12px 12px }
 .sessionLaneDrawerSection { margin-bottom:12px }
-.sessionLaneDrawerHeading { display:flex;align-items:center;width:100%;gap:6px;border:0;background:transparent;color:var(--muted);text-align:left;font-size:12px;padding:10px 3px }
+.sessionLaneDrawerHead { display:flex;align-items:center;gap:2px;min-width:0 }
+.sessionLaneDrawerHeading { display:flex;align-items:center;flex:1 1 auto;min-width:0;gap:6px;border:0;background:transparent;color:var(--muted);text-align:left;font-size:12px;padding:10px 3px;white-space:nowrap;overflow:hidden }
+.sessionLaneDrawerHeading svg { flex:none }
+.sessionLaneDrawerHeadAction { flex:0 0 26px;display:grid;place-items:center;width:26px;min-width:26px;height:26px;min-height:26px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--muted);opacity:.55;transition:opacity .12s ease,color .12s ease }
+.sessionLaneDrawerHeadAction svg { width:13px;height:13px }
+.sessionLaneDrawerHeadAction:hover:not(:disabled),.sessionLaneDrawerHeadAction:focus-visible { opacity:1;color:var(--text);background:color-mix(in srgb,var(--text) 6%,transparent) }
+.sessionLaneDrawerHeadAction:disabled { opacity:.25;cursor:default }
+@media (hover:hover) and (pointer:fine) { .sessionLaneDrawerHead:not(:hover):not(:focus-within) .sessionLaneDrawerHeadAction { opacity:0 } }
 .sessionLaneDrawerHeading svg { width:14px;height:14px }
 .sessionLaneDrawerCount { margin-left:6px }
 .sessionLaneDrawerCard { --session-tab-accent:var(--accent);--overview-card-background:var(--panel);box-sizing:border-box;position:relative;min-width:0;margin:0;border:1px solid var(--border);border-radius:8px;overflow:hidden }
@@ -1300,10 +1327,19 @@ body[data-main-view="overview"] :is(#messages,#emptyCwdChooser,#pendingMessages,
 .sessionLaneDrawerItemFirstMessage,.sessionLaneDrawerItemNote { display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:normal;color:var(--muted);font-size:12px;line-height:1.4 }
 .sessionLaneDrawerItemNote { font-style:italic }
 .sessionLaneDrawerItemMeta,.sessionLaneDrawerStatus { font-size:11px;color:var(--muted) }
+/* A row is marked the way its tab is: nothing when read, the same dot when unread, and the shared
+   running and waiting effects. No state is spelled out; "Unread" stays as the dot's accessible name. */
+.sessionLaneDrawerStatus:not([data-state="unread"]) { display:none }
+.sessionLaneDrawerStatus[data-state="unread"] { flex:none;box-sizing:border-box;width:7px;height:7px;border-radius:999px;background:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--panel) 86%,black);font-size:0;line-height:0;overflow:hidden }
+/* In a card the dot sits on the title's line, before the actions button. */
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerItemCopy { display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:6px }
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerItemCopy>span { grid-column:1/-1 }
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerItemCopy>.sessionLaneDrawerItemTitle { grid-column:1 }
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerItemCopy>.sessionLaneDrawerStatus[data-state="unread"] { grid-column:2;grid-row:1;align-self:center;margin-right:4px }
 .sessionLaneDrawerItemCopy>span:empty { display:none }
 .sessionLaneDrawerActions,.sessionLaneDragHandle { z-index:3;top:4px;width:30px!important;height:30px!important;min-width:30px!important;min-height:30px!important;padding:0!important }
 :is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="cards"] .sessionLaneDrawerSection { display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:8px;align-items:start }
-:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="cards"] .sessionLaneDrawerHeading,:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="cards"] .sessionLaneDrawerEmpty { grid-column:1/-1 }
+:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="cards"] .sessionLaneDrawerHead,:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="cards"] .sessionLaneDrawerEmpty { grid-column:1/-1 }
 :is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="cards"] .sessionLaneDrawerCard:is(.current,.return-target) { border-color:var(--accent);box-shadow:inset 0 0 0 2px var(--accent) }
 :is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard { border:0;border-bottom:1px solid var(--border);border-left:2px solid transparent;border-radius:0 }
 :is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerItem { min-height:44px!important;padding-top:8px;padding-bottom:8px }
@@ -1342,6 +1378,7 @@ body[data-main-view="overview"] :is(#messages,#emptyCwdChooser,#pendingMessages,
 .sessionLaneDrawerCard.dragging { z-index:10;opacity:.88;border:1px solid var(--accent,#d8a657);border-radius:9px;background:var(--overview-card-background,var(--panel,#111));box-shadow:0 8px 24px rgba(0,0,0,.35);touch-action:none;pointer-events:none;will-change:transform;transition:none }
 .sessionLaneDrawerCard.dragging .sessionLaneDragHandle { color:var(--accent,#d8a657);cursor:grabbing }
 .sessionLaneDrawerDropSlot { box-sizing:border-box;flex:0 0 auto;border-bottom:1px solid transparent }
+.sessionLaneDrawerBackdrop[data-layout="list"]>.sessionLaneDrawerCard.dragging { border-radius:6px;background:color-mix(in srgb,var(--panel) 82%,var(--text));box-shadow:0 7px 18px rgba(0,0,0,.38);opacity:.96 }
 .sessionLaneDrawerCard.settling { z-index:2;transition:transform .18s cubic-bezier(.2,.8,.2,1),opacity .18s ease }
 @media (prefers-reduced-motion:reduce){.sessionLaneDrawerCard{transition:none!important}}
 
@@ -1358,11 +1395,14 @@ body[data-main-view="overview"] :is(#messages,#emptyCwdChooser,#pendingMessages,
 .sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerSection { grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--overview-card-width,280px)),var(--overview-card-width,280px))); }
 .sessionOverviewSize { display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px }
 .sessionOverviewSize input { width:110px;min-width:0;flex:none;padding:0;accent-color:var(--accent) }
-@media(max-width:600px) { .sessionLaneDrawerControls>input[type="search"] { flex-basis:100% }.sessionOverviewSize { margin-left:auto } }
+@media(max-width:600px) { .sessionLaneDrawerControls>input[type="search"] { flex-basis:calc(100% - 44px) }.sessionOverviewSize { margin-left:auto }
+  /* The bucket menu hangs from the whole controls row, so it cannot open past either screen edge. */
+  .sessionLaneDrawerControls { position:relative }.sessionOverviewBuckets { position:static }.sessionOverviewBuckets .sessionLaneDrawerBucketFilters { left:8px;right:8px;top:calc(100% - 4px);width:auto } }
 .sessionOverviewSize[hidden] { display:none }
-.sessionOverviewWindowActions { display:flex;gap:6px;padding:0 12px 8px }
-.sessionOverviewWindowActions button { font:inherit;font-size:11px }
-.sessionInspectorLanes { flex-wrap:wrap }
+.sessionInspectorLanes { max-height:154px;overflow-y:auto;overscroll-behavior:contain }
+.sessionInspectorLanes button.named { grid-column:span 2;display:flex;align-items:center;justify-content:flex-start;gap:6px;min-width:0;padding:0 7px!important;font-size:11px;font-weight:600 }
+.sessionInspectorLanes button.named svg { flex:none }
+.sessionInspectorLanes button.named span { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
 html.overviewFocusTransition, html.overviewFocusTransition * { view-transition-name:none !important }
 html.overviewFocusTransition::view-transition { pointer-events:none }
 html.overviewFocusTransition::view-transition-group(overview-conversation),
@@ -1386,5 +1426,34 @@ html[data-overview-direction="overview"]::view-transition-old(overview-conversat
 .sessionPreviewTruncated { display:block;color:var(--muted);font-style:italic; }
 .sessionPreviewTranscript .message { min-width:0; }
 .sessionOverviewDisplayOptions { display:contents }
-.sessionLaneDrawer:not(.options-open) :is(.sessionOverviewWindowActions,.sessionOverviewDisplayOptions) { display:none }
+.sessionLaneDrawer:not(.options-open) .sessionOverviewDisplayOptions { display:none }
 @media(max-width:500px) { .sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerSection { grid-template-columns:repeat(2,minmax(0,1fr)); }.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerItem{padding:8px 5px}.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerItemCopy{padding:0 20px} }
+
+.sessionLaneDrawer { position:relative }
+/* Sideways belongs to the window swipe in Cards and List; a board scrolls sideways itself. */
+.sessionLaneDrawer:not([data-board="true"]) .sessionLaneDrawerBody { touch-action:pan-y pinch-zoom }
+.sessionLaneDrawer.session-dragging[data-board="true"] .sessionLaneDrawerBody { scroll-snap-type:none }
+/* A first-use gesture cue floats over the strip's top edge, so nothing shifts when it appears. */
+.sessionOverviewNotice { position:absolute;left:50%;bottom:calc(34px + env(safe-area-inset-bottom));z-index:12;transform:translateX(-50%);display:flex;align-items:center;gap:2px;box-sizing:border-box;max-width:calc(100% - 16px);height:26px;padding:0 3px 0 10px;border:1px solid var(--border);border-radius:13px;background:color-mix(in srgb,var(--panel) 90%,var(--text));box-shadow:0 6px 18px rgba(0,0,0,.45);color:var(--text);font-size:11px;white-space:nowrap;pointer-events:none }
+.sessionOverviewNoticeText { min-width:0;overflow:hidden;text-overflow:ellipsis;padding-right:6px }
+.sessionOverviewNotice button { flex:none;height:20px;min-height:20px;padding:0 7px;border:0;border-radius:10px;background:transparent;color:var(--accent);font-size:11px;font-weight:650;pointer-events:auto }
+.sessionOverviewNotice button:hover { background:color-mix(in srgb,var(--text) 8%,transparent) }
+.sessionOverviewNotice .sessionOverviewNoticeDismiss { display:grid;place-items:center;width:20px;min-width:20px;padding:0;color:var(--muted) }
+.sessionOverviewNoticeDismiss svg { width:11px;height:11px }
+.sessionNoteEditorInput.single { min-height:0;height:34px;resize:none }
+.sessionInspectorRow:has(.sessionInspectorLanes) { align-items:flex-start }
+.sessionInspectorRow:has(.sessionInspectorLanes)>span { line-height:29px }
+/* Board: every window is a column of one-line rows, for arranging sessions across windows. */
+.sessionLaneDrawer[data-board="true"] .sessionLaneDrawerBody { display:flex;align-items:stretch;gap:8px;overflow-x:auto;overflow-y:hidden;padding:0 12px 10px;scroll-snap-type:x proximity;scroll-padding-inline:12px }
+.sessionLaneDrawer[data-board="true"] .sessionLaneDrawerSection { flex:1 0 clamp(220px,72vw,260px);max-width:340px;min-width:0;margin:0;display:flex;flex-direction:column;overflow-x:hidden;overflow-y:auto;overscroll-behavior-y:contain;border:1px solid var(--border);border-radius:8px;background:color-mix(in srgb,var(--panel) 97%,black);scroll-snap-align:start;transition:border-color .12s ease,background .12s ease }
+.sessionLaneDrawer[data-board="true"] .sessionLaneDrawerSection.focused { border-color:color-mix(in srgb,var(--accent) 45%,var(--border)) }
+.sessionLaneDrawer[data-board="true"] .sessionLaneDrawerSection.focused .sessionLaneDrawerHeading { color:var(--text) }
+.sessionLaneDrawer[data-board="true"] .sessionLaneDrawerSection.drop-target { border-color:var(--accent);background:color-mix(in srgb,var(--accent) 7%,var(--panel)) }
+.sessionLaneDrawer[data-board="true"] .sessionLaneDrawerHead { position:sticky;top:0;z-index:5;flex:0 0 auto;padding:0 3px 0 8px;border-bottom:1px solid var(--border);background:inherit }
+.sessionLaneDrawer[data-board="true"] .sessionLaneDrawerHeading { height:30px;min-height:30px;padding:0 }
+.sessionLaneDrawer[data-board="true"] .sessionLaneDrawerCard { flex:0 0 auto;touch-action:pan-x pan-y pinch-zoom }
+:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-board="true"] .sessionLaneDrawerItem { min-height:32px!important;padding:4px 30px 4px 36px }
+:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-board="true"] :is(.sessionLaneDrawerActions,.sessionLaneDragHandle) { top:1px }
+:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-board="true"] .sessionLaneDrawerItemMeta { display:none }
+.sessionLaneDrawer[data-board="true"] .sessionLaneDrawerDropSlot { border-radius:4px;background:color-mix(in srgb,var(--accent) 10%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 40%,transparent) }
+.sessionBoardAddWindow { flex:0 0 34px;align-self:flex-start;display:grid;place-items:center;width:34px;min-width:34px;height:32px;min-height:32px;padding:0;border:1px dashed var(--border);border-radius:8px;background:transparent;color:var(--muted);scroll-snap-align:end }

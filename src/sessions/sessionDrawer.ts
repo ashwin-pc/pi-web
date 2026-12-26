@@ -42,6 +42,8 @@ export type SessionsController = {
   focusedLaneSessionCount: () => number;
   /** Open the session at a 0-based position in the focused lane, as shown in the session bar. */
   openLaneSessionAt: (index: number) => Promise<void>;
+  /** Create a window with a default name and bring it in front, without asking anything. */
+  createWindow: () => void;
   /** Open the session overview for the focused lane; a no-op when it is already showing. */
   openOverview: () => void;
   /**
@@ -137,15 +139,23 @@ type PersistedLaneFocus = { lane: SessionLaneId; sessions: Partial<Record<Sessio
 function readPersistedLaneFocus(): PersistedLaneFocus {
   try {
     const value = JSON.parse(localStorage.getItem(sessionLaneFocusStorageKey) || "null") as Partial<PersistedLaneFocus> | null;
-    const lane = typeof value?.lane === "string" && value.lane.length <= 128 ? value.lane : "pinned";
+    // The window in front belongs to the tab: another tab choosing a window must not change what this one resumes.
+    const own = readTabLaneFocus();
+    const lane = own ?? (typeof value?.lane === "string" && value.lane.length <= 128 ? value.lane : "pinned");
     const sessions: Partial<Record<SessionLaneId, string>> = {};
     for (const [id, session] of Object.entries(value?.sessions || {})) if (id.length <= 128 && typeof session === "string") sessions[id] = session;
     return { lane, sessions };
   } catch { return { lane: "pinned", sessions: {} }; }
 }
 
+function readTabLaneFocus(): SessionLaneId | undefined {
+  try { const lane = sessionStorage.getItem(sessionLaneFocusStorageKey); return lane && lane.length <= 128 ? lane : undefined; } catch { return undefined; }
+}
+
+/** Shared storage seeds a new tab with the last window used anywhere; the tab's own storage survives its reload. */
 function persistLaneFocus(value: PersistedLaneFocus) {
   try { localStorage.setItem(sessionLaneFocusStorageKey, JSON.stringify(value)); } catch { /* Storage is optional. */ }
+  try { sessionStorage.setItem(sessionLaneFocusStorageKey, value.lane); } catch { /* Storage is optional. */ }
 }
 
 function readPersistedSessionDrawerOpen() {
@@ -303,13 +313,16 @@ export function createSessions(options: {
     commitSessionNotes();
   }
   let closeSessionNoteEditor: (() => void) | undefined;
-  function openSessionNoteEditor(title: string, initial: string, onCommit: (note: string) => void, validate?: (value: string) => string | undefined) {
+  function openSessionNoteEditor(title: string, initial: string, onCommit: (note: string) => void, validate?: (value: string) => string | undefined, kind: "note" | "name" = "note") {
     closeSessionNoteEditor?.();
     const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : undefined;
     const backdrop = document.createElement("div"); backdrop.className = "sessionNoteEditorBackdrop";
     const prompt = document.createElement("form"); prompt.className = "sessionNoteEditor"; prompt.setAttribute("role", "dialog"); prompt.setAttribute("aria-modal", "true"); prompt.setAttribute("aria-label", title);
     const label = document.createElement("label"); label.textContent = title;
-    const input = document.createElement("textarea"); input.className = "sessionNoteEditorInput"; input.value = initial; input.placeholder = "Add a note…"; input.rows = 5; label.append(input);
+    // A name is one short line; only a note gets the multi-line editor.
+    const input = document.createElement(kind === "name" ? "input" : "textarea"); input.className = `sessionNoteEditorInput${kind === "name" ? " single" : ""}`; input.value = initial;
+    if (input instanceof HTMLTextAreaElement) { input.placeholder = "Add a note…"; input.rows = 5; } else { input.type = "text"; input.maxLength = 40; input.autocomplete = "off"; input.enterKeyHint = "done"; }
+    label.append(input);
     const actions = document.createElement("div"); const cancel = document.createElement("button"); cancel.type = "button"; cancel.textContent = "Cancel"; const save = document.createElement("button"); save.type = "submit"; save.textContent = "Save"; actions.append(cancel, save); prompt.append(label, actions); backdrop.append(prompt); document.body.append(backdrop);
     const onEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); return; }
@@ -329,19 +342,19 @@ export function createSessions(options: {
     cancel.addEventListener("click", close); backdrop.addEventListener("click", (event) => { if (event.target === backdrop) close(); });
     prompt.addEventListener("submit", (event) => { event.preventDefault(); const note = input.value.trim(); const error = validate?.(note); input.setCustomValidity(error || ""); if (error) { input.reportValidity(); return; } close(); onCommit(note); });
     input.addEventListener("input", () => input.setCustomValidity(""));
-    input.addEventListener("keydown", (event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); prompt.requestSubmit(); } });
-    requestAnimationFrame(() => { if (backdrop.isConnected) { input.focus(); input.scrollIntoView({ block: "nearest" }); } });
+    input.addEventListener("keydown", (event) => { const key = event as KeyboardEvent; if (key.key === "Enter" && (key.metaKey || key.ctrlKey)) { key.preventDefault(); prompt.requestSubmit(); } });
+    requestAnimationFrame(() => { if (backdrop.isConnected) { input.focus(); if (kind === "name") input.select(); input.scrollIntoView({ block: "nearest" }); } });
   }
   function editSessionNote(sessionId: string) { openSessionNoteEditor("Session note", noteForSession(sessionId) || "", (note) => setSessionNote(sessionId, note)); }
-  function moveToLane(sessionId: string, lane: SessionLaneId, opts: { cwd?: string } = {}) {
+  /** Moving or adding a session never changes which window is in front; only navigation does. */
+  function moveToLane(sessionId: string, lane: SessionLaneId, opts: { cwd?: string; askForNote?: boolean } = {}) {
     // A successful new chat can report a failed metadata write. Do not update
     // local pins or focus when the authoritative preferences writer is read-only.
     if (!uiSync.ready) return;
     const previous = laneEntry(sessionId);
     const entry: SessionLaneEntry = { sessionId, lane, ...(opts.cwd || previous?.cwd ? { cwd: opts.cwd || previous?.cwd } : {}), since: previous?.lane === lane ? previous.since : new Date().toISOString() };
-    const promptForNote = lane === "parked" && previous?.lane !== "parked" && !noteForSession(sessionId);
-    const isActive = sessionId === state.currentSessionId;
-    if (isActive) { focusedLane = lane; focusedSessionByLane[lane] = sessionId; }
+    const promptForNote = opts.askForNote !== false && lane === "parked" && previous?.lane !== "parked" && !noteForSession(sessionId);
+    if (sessionId === state.currentSessionId) focusedSessionByLane[lane] = sessionId;
     // The gesture appends within its destination lane. Capture that placement
     // separately from the entry update so a CAS rebase cannot leave an existing
     // source entry at its old global index (ahead of the destination's pins).
@@ -358,6 +371,8 @@ export function createSessions(options: {
       setSessionNote(sessionId, note);
     });
   }
+  /** A new session joins the window in front, exactly as a new tab joins the current browser window. */
+  function windowForNewSession(): SessionLaneId { return laneOrder().includes(focusedLane) ? focusedLane : "pinned"; }
   function removeFromLanes(sessionId: string) { if (!uiSync.ready) return; const next = state.lanes.filter((entry) => entry.sessionId !== sessionId); if (next.length === state.lanes.length) return; const lane = laneOf(sessionId); state.lanes = next; if (lane && focusedSessionByLane[lane] === sessionId) delete focusedSessionByLane[lane]; saveLaneFocus(); commitLanes(); }
   function isStale(entry: SessionLaneEntry) { return entry.lane === "parked" && Date.now() - new Date(entry.since).getTime() > 14 * 864e5; }
   const sessionInspector = buildSessionInspector({
@@ -554,7 +569,8 @@ export function createSessions(options: {
       // but never start or force another corpus request on this path.
       if (sessionRefreshPromise) await sessionRefreshPromise;
       if (!ownsNavigation()) return;
-      reusable = reusableEmptySession(state, targetCwd, options.hasSessionDraft);
+      // Reuse only a blank tab of the window in front; one in another window would pull the user there.
+      reusable = reusableEmptySession(state, targetCwd, options.hasSessionDraft, windowForNewSession());
       if (!reusable) {
         // Cold listings deliberately omit counts. Read candidate snapshots without
         // moving this browser's viewer lease or opening/changing the active tab.
@@ -566,7 +582,7 @@ export function createSessions(options: {
         const activeCandidate = state.sessionsById[state.currentSessionId];
         const candidates = [
           ...(activeCandidate && activeCandidate.cwd === targetCwd && !options.hasSessionDraft(activeCandidate.id) ? [activeCandidate] : []),
-          ...emptySessionCandidates(state, targetCwd, options.hasSessionDraft),
+          ...emptySessionCandidates(state, targetCwd, options.hasSessionDraft, windowForNewSession()),
         ];
         for (const candidate of Array.from(new Map(candidates.map((item) => [item.id, item])).values())) {
           const request = sessionState.captureSnapshotRequest(candidate.id);
@@ -580,7 +596,7 @@ export function createSessions(options: {
           const data = await res.json();
           if (!ownsNavigation()) return;
           sessionState.applySnapshot(data, { request });
-          reusable = reusableEmptySession(state, targetCwd, options.hasSessionDraft);
+          reusable = reusableEmptySession(state, targetCwd, options.hasSessionDraft, windowForNewSession());
           if (reusable) break;
         }
       }
@@ -593,7 +609,7 @@ export function createSessions(options: {
       const result = await openSessionTab(openedId, targetCwd, "push", { navigation: generation });
       if (!ownsNavigation()) return;
       if (result === "failed") return; // Never create a duplicate after a network/server failure.
-      reusable = reusableEmptySession(state, targetCwd, options.hasSessionDraft);
+      reusable = reusableEmptySession(state, targetCwd, options.hasSessionDraft, windowForNewSession());
       if (result === "opened" && reusable?.id === openedId) break;
     }
     if (!reusable) {
@@ -626,7 +642,7 @@ export function createSessions(options: {
       const warning = sessionUiMutationWarning(data);
       if (warning) options.onUiStateUnavailable?.(warning);
       if (pinNewSessions && data.sessionId) {
-        if (uiSync.ready) moveToLane(data.sessionId, "pinned", { cwd: data.cwd || targetCwd });
+        if (uiSync.ready) moveToLane(data.sessionId, windowForNewSession(), { cwd: data.cwd || targetCwd, askForNote: false });
         else if (!uiSync.unavailable) pendingAutoPins.set(data.sessionId, data.cwd || targetCwd);
       }
       await refreshState();
@@ -839,7 +855,10 @@ export function createSessions(options: {
         }, 0);
       } else if (initialSessionDeepLink && sessionOpenGeneration === startupNavigation) {
         const initialLane = laneOf(initialSessionDeepLink);
-        if (initialLane) {
+        // A fresh link brings the session's own window in front. A reload resumes the
+        // window that was in front, even when the open session lives in another one.
+        const reloaded = (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "reload";
+        if (initialLane && !(reloaded && laneOrder().includes(focusedLane))) {
           focusedLane = initialLane;
           focusedSessionByLane[initialLane] = initialSessionDeepLink;
           saveLaneFocus();
@@ -887,7 +906,7 @@ export function createSessions(options: {
       const ready = uiSync.ready;
       for (const [sessionId, cwd] of pendingAutoPins) {
         pendingAutoPins.delete(sessionId);
-        if (ready && uiSync.ready && state.sessionsById[sessionId] && !laneEntry(sessionId)) moveToLane(sessionId, "pinned", { cwd });
+        if (ready && uiSync.ready && state.sessionsById[sessionId] && !laneEntry(sessionId)) moveToLane(sessionId, windowForNewSession(), { cwd, askForNote: false });
       }
       return uiSync.ready;
     }).finally(() => overview.patch());
@@ -1469,7 +1488,7 @@ export function createSessions(options: {
     renderSessionBar();
   }
 
-  async function openSessionTab(sessionId: string, cwd: string, historyMode: "push" | "none" = "push", openOptions: { navigation?: number; onMissing?: () => void } = {}): Promise<"opened" | "missing" | "failed"> {
+  async function openSessionTab(sessionId: string, cwd: string, historyMode: "push" | "none" = "push", openOptions: { navigation?: number; onMissing?: () => void; keepWindow?: boolean } = {}): Promise<"opened" | "missing" | "failed"> {
     const openGeneration = openOptions.navigation ?? ++sessionOpenGeneration;
     if (openGeneration !== sessionOpenGeneration) return "failed";
     if (pendingOpen && pendingOpen.targetId !== state.currentSessionId) pendingOpen = undefined;
@@ -1487,7 +1506,9 @@ export function createSessions(options: {
     const targetLane = laneOf(sessionId);
     let missing = false;
     const ownsOpen = () => openGeneration === sessionOpenGeneration && pendingOpen === transaction && state.currentSessionId === sessionId;
-    if (targetLane) focusedLane = targetLane;
+    // Opening a session brings its window in front, except when returning from the
+    // overview: the window chosen there stays, and the session shows as a loose tab.
+    if (targetLane && !openOptions.keepWindow) focusedLane = targetLane;
     // A genuine open leaves overview synchronously, before optimistic activation.
     // Record loading intent once. Success never rewrites a later panel/artifact entry.
     overview.hide();
@@ -1652,6 +1673,20 @@ export function createSessions(options: {
 
   function focusedLaneSessionCount() { return sessionsInLane(focusedLane).length; }
 
+  /** One step, like a new browser tab: the window exists and is in front at once; naming it is optional. */
+  function createWindow() {
+    if (!uiSync.ready || state.laneDefinitions.length >= 32) return;
+    const names = new Set(state.laneDefinitions.map((value) => value.name));
+    let number = state.laneDefinitions.filter((value) => !isBuiltinLane(value.id)).length + 1;
+    while (names.has(`Window ${number}`)) number += 1;
+    const definition = { id: `lane-${crypto.randomUUID()}`, name: `Window ${number}` };
+    void persistSessionUiState({ laneDefinitions: [...state.laneDefinitions, definition] });
+    if (!laneOrder().includes(definition.id)) return;
+    focusedLane = definition.id;
+    saveLaneFocus();
+    renderSessionBar();
+  }
+
   async function openLaneSessionAt(index: number) {
     const target = sessionsInLane(focusedLane)[index];
     if (!target || target.sessionId === state.currentSessionId) return;
@@ -1680,13 +1715,13 @@ export function createSessions(options: {
   function updateCurrentSessionPinButton() {
     if (!currentSessionPinButton) return;
     const currentId = state.currentSessionId;
-    const pinned = Boolean(currentId && isPinned(currentId));
+    const pinned = Boolean(currentId && laneOf(currentId) === focusedLane);
     currentSessionPinButton.hidden = !currentId;
     currentSessionPinButton.disabled = false;
     currentSessionPinButton.classList.toggle("pinned", pinned);
-    currentSessionPinButton.title = pinned
-      ? "Unpin current session from tab bar"
-      : "Pin current session to tab bar";
+    currentSessionPinButton.title = focusedLane === "pinned"
+      ? (pinned ? "Unpin current session from tab bar" : "Pin current session to tab bar")
+      : `${pinned ? "Remove current session from" : "Add current session to"} ${laneLabel(focusedLane)}`;
     currentSessionPinButton.setAttribute("aria-label", currentSessionPinButton.title);
     currentSessionPinButton.setAttribute("aria-pressed", String(pinned));
   }
@@ -1694,13 +1729,9 @@ export function createSessions(options: {
   function toggleCurrentSessionPin() {
     const currentId = state.currentSessionId;
     if (!currentId) return;
-    const live = cachedSessions.find((session) => session.id === currentId);
-    if (live) {
-      togglePin(live);
-      return;
-    }
-    if (isPinned(currentId)) unpinSession(currentId);
-    else moveToLane(currentId, "pinned", { cwd: state.currentCwd });
+    // The tab bar shows the window in front, so that is the window this adds to or removes from.
+    if (laneOf(currentId) === focusedLane) removeFromLanes(currentId);
+    else moveToLane(currentId, windowForNewSession(), { cwd: cachedSessions.find((session) => session.id === currentId)?.cwd || laneEntry(currentId)?.cwd || state.currentCwd });
   }
 
   // ── Session bar ────────────────────────────────────────────────────────────
@@ -2019,15 +2050,11 @@ export function createSessions(options: {
     openSession: (id, cwd) => { overviewTransition.run("session", () => { void openSessionTab(id, cwd || state.currentCwd); }, () => overviewAnchor(id)); },
     openRecents: () => setSessionDrawerOpen(true),
     switchLane: lane => { focusedLane = lane; saveLaneFocus(); renderSessionBar(); },
-    createLane: () => openSessionNoteEditor("Create window", "", name => {
-      if (!uiSync.ready || state.laneDefinitions.length >= 32) return;
-      const definition = { id: `lane-${crypto.randomUUID()}`, name: laneName(name)! };
-      void persistSessionUiState({ laneDefinitions: [...state.laneDefinitions, definition] });
-    }, value => laneName(value) ? undefined : "Use 1–40 characters without control characters."),
+    createLane: createWindow,
     renameLane: id => openSessionNoteEditor("Rename window", laneLabel(id), name => {
       if (!uiSync.ready || isBuiltinLane(id)) return;
       void persistSessionUiState({ laneDefinitions: state.laneDefinitions.map(value => value.id === id ? { ...value, name: laneName(name)! } : value) });
-    }, value => laneName(value) ? undefined : "Use 1–40 characters without control characters."),
+    }, value => laneName(value) ? undefined : "Use 1–40 characters without control characters.", "name"),
     deleteLane: id => {
       if (!uiSync.ready || isBuiltinLane(id) || !window.confirm(`Delete window “${laneLabel(id)}”? Sessions will remain in Recents. No sessions will be deleted or stopped.`)) return;
       void persistSessionUiState({ laneDefinitions: state.laneDefinitions.filter(value => value.id !== id) });
@@ -2040,14 +2067,14 @@ export function createSessions(options: {
       const moved = nextLanes.find(entry => entry.sessionId === movedId);
       if (previous && moved && previous.lane !== moved.lane) {
         if (focusedSessionByLane[previous.lane] === movedId) delete focusedSessionByLane[previous.lane];
-        if (state.currentSessionId === movedId) { focusedLane = moved.lane; focusedSessionByLane[moved.lane] = movedId; }
+        if (state.currentSessionId === movedId) focusedSessionByLane[moved.lane] = movedId;
         saveLaneFocus();
       }
       state.lanes = nextLanes;
       const index = nextLanes.findIndex(entry => entry.sessionId === movedId);
       commitLanes(index >= 0 ? { kind: "order", field: "lanes", id: movedId,
         before: nextLanes[index + 1]?.sessionId, after: nextLanes[index - 1]?.sessionId } : undefined);
-      if (moved?.lane === "parked" && previous?.lane !== "parked" && !noteForSession(movedId)) requestAnimationFrame(() => promptForParkedNote(movedId));
+      // No parking-note prompt here: it would interrupt arranging. A note is added from the row's actions menu.
     },
   });
   function showOverview(returnSessionId = state.currentSessionId, historyMode: "push" | "replace" | "none" = "push") {
@@ -2081,7 +2108,7 @@ export function createSessions(options: {
       if (generation !== sessionOpenGeneration || state.mainView.kind !== "overview" || state.mainView.returnSessionId !== returnId) return;
       overviewTransition.run("session", () => {
         const opening = targetId
-          ? openSessionTab(targetId, cachedSessions.find(item => item.id === targetId)?.cwd || state.currentCwd || "", "push", { onMissing: () => { void leaveOverview(new Set([...missingIds, targetId])); } })
+          ? openSessionTab(targetId, cachedSessions.find(item => item.id === targetId)?.cwd || state.currentCwd || "", "push", { keepWindow: targetId === returnId, onMissing: () => { void leaveOverview(new Set([...missingIds, targetId])); } })
           : startNewSession();
         const owner = sessionOpenGeneration;
         void opening.then(() => {
@@ -2120,6 +2147,7 @@ export function createSessions(options: {
     const barRenderKey = JSON.stringify({
       mainView: state.mainView.kind,
       focusedLane,
+      window: laneLabel(focusedLane),
       currentId,
       returnSessionId,
       laneEntries,
@@ -2174,7 +2202,7 @@ export function createSessions(options: {
     bar.onpointermove = continueLaneSwipe;
     bar.onpointerup = (event) => { continueLaneSwipe(event); laneSwipe = undefined; };
     bar.onpointercancel = () => { laneSwipe = undefined; };
-    const launcher = document.createElement("button"); launcher.type = "button"; launcher.className = `sessionOverviewButton${focusedLane !== "pinned" ? " away cur" : ""}`; launcher.title = `Session overview — ${laneLabel(focusedLane)}`; launcher.setAttribute("aria-label", launcher.title); launcher.append(focusedLane === "pinned" ? iconElement("layout-grid") : sessionLaneIcon(focusedLane)); launcher.addEventListener("click", () => openLaneDrawer()); bar.append(launcher);
+    const launcher = document.createElement("button"); launcher.type = "button"; launcher.className = "sessionOverviewButton"; launcher.title = `Session overview — ${laneLabel(focusedLane)}`; launcher.setAttribute("aria-label", launcher.title); launcher.append(focusedLane === "pinned" ? iconElement("layout-grid") : sessionLaneIcon(focusedLane)); launcher.addEventListener("click", () => openLaneDrawer()); bar.append(launcher);
 
     updateCurrentSessionPinButton();
 
@@ -2186,7 +2214,7 @@ export function createSessions(options: {
       const unread = indicator.kind === "unread";
       const markerColor = colorForMarker(markerForSession(sessionId)?.color);
       const tab = document.createElement("div");
-      tab.className = `sessionBarTab${focusedLane !== "pinned" ? " away" : ""}${isActive ? " active" : ""}${isReturnTarget ? " return-target" : ""}${unread ? " unread" : ""}${options.running ? " running" : ""}${options.laned ? ` laned${focusedLane === "pinned" ? " pinned" : ""}` : " temporary"}${markerColor ? ` marked marker-${markerColor.id}` : ""}`;
+      tab.className = `sessionBarTab${isActive ? " active" : ""}${isReturnTarget ? " return-target" : ""}${unread ? " unread" : ""}${options.running ? " running" : ""}${options.laned ? ` laned${focusedLane === "pinned" ? " pinned" : ""}` : " temporary"}${markerColor ? ` marked marker-${markerColor.id}` : ""}`;
       tab.dataset.sessionId = sessionId;
       // Give the reorder gesture a clear head start; a stationary hold still
       // opens the Inspector, while hold-and-move reliably becomes a drag.
@@ -2252,8 +2280,8 @@ export function createSessions(options: {
         const pin = document.createElement("button");
         pin.type = "button";
         pin.className = "sessionBarTabAction";
-        pin.title = "Pin tab";
-        pin.setAttribute("aria-label", `Pin ${label}`);
+        pin.title = focusedLane === "pinned" ? "Pin tab" : `Add to ${laneLabel(focusedLane)}`;
+        pin.setAttribute("aria-label", focusedLane === "pinned" ? `Pin ${label}` : `${pin.title}: ${label}`);
         setIcon(pin, "pin");
         pin.disabled = !isActive;
         pin.addEventListener("click", toggleCurrentSessionPin);
@@ -3082,6 +3110,7 @@ export function createSessions(options: {
     focusedLaneSessionCount,
     openLaneSessionAt,
     openOverview: openLaneDrawer,
+    createWindow,
     changeNewSessionFolder,
     sessionChoices,
   };

@@ -248,6 +248,12 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       run: () => sessions.startNewSession(),
     },
     {
+      id: "sessions.newWindow",
+      description: "New window",
+      group: shortcutGroups.sessions,
+      run: () => sessions.createWindow(),
+    },
+    {
       id: "sessions.changeFolder",
       key: "d",
       description: "Change folder of a new session",

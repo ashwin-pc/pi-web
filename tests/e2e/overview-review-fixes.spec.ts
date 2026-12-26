@@ -50,15 +50,17 @@ test("history overview exit always opens and reads, including when the document 
   await page.evaluate(() => { delete (document as unknown as Record<string, unknown>).hidden; document.dispatchEvent(new Event("visibilitychange")); });
   await expect.poll(() => unreadIds(page)).not.toContain("mock-current");
 });
-test("launcher retains focused lane icon/name/highlight and opaque sticky geometry", async ({ page }) => {
+test("launcher retains focused lane icon/name, looks the same in every window, and keeps opaque sticky geometry", async ({ page }) => {
   await page.goto("/"); await openAllLaneOverview(page);
   await page.getByRole("tab", { name: "Parked", exact: true }).click();
-  const launcher = page.locator(".sessionOverviewButton"); await expect(launcher).toHaveAttribute("aria-label", "Session overview — Parked"); await expect(launcher).toHaveClass(/\bcur\b/);
+  const launcher = page.locator(".sessionOverviewButton"); await expect(launcher).toHaveAttribute("aria-label", "Session overview — Parked");
+  const parkedColor = await launcher.evaluate(el => getComputedStyle(el).color);
   await expect(launcher.locator("path")).toHaveAttribute("d", sessionLaneMeta.parked.path);
   await openAllLaneOverview(page); await page.getByRole("tab", { name: "Bookmarks", exact: true }).click();
   await expect(launcher).toHaveAttribute("aria-label", "Session overview — Bookmarks"); await expect(launcher.locator("path")).toHaveAttribute("d", sessionLaneMeta.bookmarks.path);
   await openAllLaneOverview(page); await page.getByRole("tab", { name: "Pinned", exact: true }).click();
-  await expect(launcher).toHaveAttribute("aria-label", "Session overview — Pinned"); await expect(launcher).not.toHaveClass(/\bcur\b/);
+  await expect(launcher).toHaveAttribute("aria-label", "Session overview — Pinned");
+  await page.mouse.move(0, 0); expect(await launcher.evaluate(el => getComputedStyle(el).color)).toBe(parkedColor);
   const style = await launcher.evaluate(el => { const s = getComputedStyle(el); return { background: s.backgroundColor, border: s.borderRightWidth, width: s.width, position: s.position }; });
   expect(style.background).not.toBe("rgba(0, 0, 0, 0)"); expect(style.background).not.toBe("transparent"); expect(style.border).toBe("1px"); expect(style.width).toBe("38px"); expect(style.position).toBe("sticky");
 });
@@ -93,7 +95,7 @@ test("default hidden-read and filtered handles expose keyboard reorder while exp
   await page.getByRole("button", { name: "Show read", exact: true }).click(); await expect(handle).toBeEnabled();
   await page.getByRole("searchbox").fill("mock"); await expect(handle).toHaveAttribute("title", /Clear search/);
   await page.getByRole("searchbox").fill("");
-  await page.getByRole("button", { name: "Filter lanes by bucket" }).click(); await page.getByRole("button", { name: "Show Blue bucket", exact: true }).click();
+  await page.getByRole("button", { name: "Filter sessions by bucket" }).click(); await page.getByRole("button", { name: "Show Blue bucket", exact: true }).click();
   await expect(handle).toHaveAttribute("title", /Show all buckets/);
 });
 test("detached scroll owners cannot overwrite a rebuilt or closed overview's preferences", async ({ page }) => {

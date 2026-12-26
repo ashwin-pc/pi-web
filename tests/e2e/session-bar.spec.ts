@@ -698,7 +698,7 @@ test.describe("session quick bar", () => {
     await expect.poll(() => hydratedIds.length).toBeGreaterThan(0);
     expect([...new Set(hydratedIds)]).toEqual(["mock-current"]); // Only the filtered visible Card hydrates; List remains metadata-only.
     for (const handle of await page.locator(".sessionLaneDragHandle").all()) { await expect(handle).toBeEnabled(); await expect(handle).toHaveAttribute("data-drag-disabled", "true"); await expect(handle).toHaveAttribute("title", /arrow keys/); }
-    await expect(page.locator(".sessionLaneDrawerSummary")).toHaveText("1 sessions");
+    await expect(page.locator(".sessionLaneDrawerSummary")).toHaveText("1 session");
     await showOverviewOptions(page);
 
     await page.locator(".sessionOverviewBuckets summary").click();

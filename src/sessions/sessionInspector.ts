@@ -1,5 +1,6 @@
 import type { SessionLaneDefinition, SessionLaneId, SessionMarkerColorId } from "../app/types.js";
 import { sessionLaneIcon } from "./lanes.js";
+import { isBuiltinLane } from "../../server/shared/sessionLanes.js";
 
 export type SessionInspectorItem = {
   sessionId: string;
@@ -43,11 +44,13 @@ export function buildSessionInspector(options: InspectorOptions) {
     const card = document.createElement("section"); card.className = "sessionInspector"; card.setAttribute("role", "dialog"); card.setAttribute("aria-label", `Actions for ${item.name}`);
     const header = document.createElement("header"); const title = document.createElement("strong"); title.textContent = item.name; header.append(title); card.append(header);
 
-    const laneRow = document.createElement("div"); laneRow.className = "sessionInspectorRow"; const laneLabel = document.createElement("span"); laneLabel.textContent = "Lane"; laneRow.append(laneLabel);
+    const laneRow = document.createElement("div"); laneRow.className = "sessionInspectorRow"; const laneLabel = document.createElement("span"); laneLabel.textContent = "Window"; laneRow.append(laneLabel);
     const lanes = document.createElement("div"); lanes.className = "sessionInspectorLanes";
-    const none = document.createElement("button"); none.type = "button"; none.textContent = "×"; none.title = "Remove from lanes"; none.className = item.lane ? "" : "selected"; none.addEventListener("click", () => { options.removeFromLanes(item.sessionId); close(); }); lanes.append(none);
+    const none = document.createElement("button"); none.type = "button"; none.textContent = "×"; none.title = "Remove from windows"; none.setAttribute("aria-label", none.title); none.className = item.lane ? "" : "selected"; none.addEventListener("click", () => { options.removeFromLanes(item.sessionId); close(); }); lanes.append(none);
     for (const { id: lane, name } of options.laneDefinitions()) {
-      const button = document.createElement("button"); button.type = "button"; button.className = item.lane === lane ? "selected" : ""; button.title = name; button.setAttribute("aria-label", `Move to ${name}`); button.append(sessionLaneIcon(lane)); button.addEventListener("click", () => { if (item.lane !== lane) options.moveToLane(item.sessionId, lane); close(); }); lanes.append(button);
+      const button = document.createElement("button"); button.type = "button"; button.className = item.lane === lane ? "selected" : ""; button.title = name; button.setAttribute("aria-label", `Move to ${name}`); button.append(sessionLaneIcon(lane));
+      // Custom windows share one icon, so each is told apart by its name.
+      if (!isBuiltinLane(lane)) { button.classList.add("named"); const label = document.createElement("span"); label.textContent = name; button.append(label); } button.addEventListener("click", () => { if (item.lane !== lane) options.moveToLane(item.sessionId, lane); close(); }); lanes.append(button);
     }
     laneRow.append(lanes); card.append(laneRow);
 

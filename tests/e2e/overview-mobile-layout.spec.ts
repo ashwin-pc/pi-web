@@ -11,9 +11,10 @@ for (const width of [320, 390, 768, 1280]) test(`overview Options discloses only
   await page.goto("/");
   const drawer = page.getByRole("region", { name: "Session overview", exact: true });
   const options = drawer.getByRole("button", { name: "Options", exact: true, includeHidden: true });
-  const search = drawer.getByRole("searchbox", { name: "Search lanes" });
+  const search = drawer.getByRole("searchbox", { name: "Search this window" });
   const secondary = drawer.getByRole("button", { name: "Show read", exact: true, includeHidden: true });
-  const create = drawer.getByRole("button", { name: "Create window", exact: true, includeHidden: true });
+  // A new window is one step, so its control is never tucked behind Options.
+  const create = drawer.getByRole("button", { name: "New window", exact: true });
   await expect(drawer).toBeVisible();
   await expect(search).toBeVisible();
   await expect(drawer.getByRole("tab", { name: "Pinned", exact: true })).toBeVisible();
@@ -29,7 +30,7 @@ for (const width of [320, 390, 768, 1280]) test(`overview Options discloses only
   await expect(options).toHaveAttribute("title", "Options");
   await expect(options.locator("svg")).toBeVisible();
   await expect(secondary).toBeHidden();
-  await expect(create).toBeHidden();
+  await expect(create).toBeVisible();
   for (const control of [options, ...await drawer.locator(".sessionOverviewHeaderAction").all()]) {
     const bounds = (await control.boundingBox())!;
     expect({ width: bounds.width, height: bounds.height }).toEqual({ width: 32, height: 32 });
@@ -42,7 +43,7 @@ for (const width of [320, 390, 768, 1280]) test(`overview Options discloses only
   await page.screenshot({ path: `.pi/web/artifacts/overview-options-only-open-${width}.png` });
   await options.press("Enter");
   await expect(options).toHaveAttribute("aria-expanded", "false");
-  await expect(secondary).toBeHidden(); await expect(create).toBeHidden();
+  await expect(secondary).toBeHidden(); await expect(create).toBeVisible();
   await expect(search).toBeVisible(); await search.fill("mock");
   await expect(drawer.locator(".sessionLaneDrawerCard")).toBeVisible();
 });

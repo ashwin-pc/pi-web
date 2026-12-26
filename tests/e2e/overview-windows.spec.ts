@@ -13,14 +13,16 @@ test("windows never activate conversations; lifecycle retains sessions", async (
   await page.getByRole("tab", { name: "Parked", exact: true }).click();
   await expect(page.locator('.sessionLaneDrawerSection[data-lane="pinned"]')).toBeHidden();
   await expect(page.locator(".sessionLaneDrawer")).toBeVisible(); expect(opens).toEqual([]);
-  await page.getByRole("button", { name: "Create window", exact: true }).click();
-  await page.getByRole("textbox", { name: "Create window" }).fill("Research"); await page.getByRole("button", { name: "Save", exact: true }).click();
-  await page.getByRole("tab", { name: "Research", exact: true }).click();
+  // One click makes the window and brings it in front; nothing is asked.
+  await page.getByRole("button", { name: "New window", exact: true }).click();
+  await expect(page.locator(".sessionNoteEditorBackdrop")).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Window 1", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".sessionOverviewButton")).toHaveAttribute("aria-label", "Session overview — Window 1");
   await page.screenshot({ path: `.pi/web/artifacts/overview-complete/windows-${page.viewportSize()!.width}.png` });
-  const id = await page.getByRole("tab", { name: "Research", exact: true }).getAttribute("data-lane");
-  await page.getByRole("button", { name: "Rename window", exact: true }).click(); await page.getByRole("textbox", { name: "Rename window" }).fill("Reading"); await page.getByRole("button", { name: "Save", exact: true }).click();
+  const id = await page.getByRole("tab", { name: "Window 1", exact: true }).getAttribute("data-lane");
+  await page.getByRole("button", { name: "Rename window: Window 1", exact: true }).click(); await page.getByRole("textbox", { name: "Rename window" }).fill("Reading"); await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("tab", { name: "Reading", exact: true })).toHaveAttribute("data-lane", id!);
-  page.once("dialog", dialog => dialog.accept()); await page.getByRole("button", { name: "Delete window", exact: true }).click();
+  page.once("dialog", dialog => dialog.accept()); await page.getByRole("button", { name: "Delete window: Reading", exact: true }).click();
   await expect(page.getByRole("tab", { name: "Reading", exact: true })).toHaveCount(0); await expect(page.getByRole("tab", { name: "Pinned", exact: true })).toHaveAttribute("aria-selected", "true"); expect(opens).toEqual([]);
 });
 test("snapping preview sizes persist and keep list metadata compact", async ({ page }) => {

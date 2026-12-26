@@ -1,8 +1,10 @@
 import type { SessionLaneDefinition, SessionLaneEntry, SessionLaneId, SessionMarkerColorId } from "../app/types.js";
 import { sessionLaneIcon } from "./lanes.js";
-import { iconElement, setIcon } from "../app/icons.js";
+import { iconElement, setIcon, type IconName } from "../app/icons.js";
 import { renderSessionActivity, type SessionActivityIndicator } from "./sessionActivity.js";
-import { overviewCardSizes, readOverviewPreferences, writeOverviewPreferences } from "./overviewPreferences.js";
+import { overviewCardSizes, readOverviewPreferences, writeOverviewPreferences, type OverviewLayout } from "./overviewPreferences.js";
+import { createOverviewHints } from "./overviewHints.js";
+import { attachWindowSwipe } from "./overviewWindowSwipe.js";
 import { animateReorderLayout, prefersReducedReorderMotion } from "../components/reorderMotion.js";
 
 import { installOverviewGesture } from "./overviewGesture.js";
@@ -49,9 +51,10 @@ export function isTerminalOverviewDragClick(event: { isTrusted: boolean; detail:
 /** Presentation lifetime only; navigation/history owns which main view is active. */
 export function createSessionOverview(actions: OverviewActions) {
   const saved = readOverviewPreferences();
+  // The selected window is the one the session bar shows; the tabs only mirror and change it.
   let lane: SessionLaneId = saved?.lane && saved.lane !== "all" ? saved.lane : "pinned";
-  let initializeLane = !saved?.lane || saved.lane === "all";
-  let layout = saved?.layout || "cards";
+  let shownLane: SessionLaneId | undefined;
+  let layout: OverviewLayout = saved?.layout || "cards";
   let cardSize = saved?.cardSize ?? 1;
   let search = saved?.search || "";
   let showRead = saved?.showRead || false;
@@ -65,6 +68,7 @@ export function createSessionOverview(actions: OverviewActions) {
   let cleanup: (() => void) | undefined;
   let cancelReorder: (() => void) | undefined;
   let structure = "";
+  let rebuilding = false;
   let terminalDrag: { surface: HTMLElement; pointerId: number } | undefined;
   let snapshot: OverviewSnapshot;
   let observer: IntersectionObserver | undefined;
@@ -115,12 +119,38 @@ export function createSessionOverview(actions: OverviewActions) {
   const button = (label: string, action: () => void) => {
     const node = document.createElement("button"); node.type = "button"; node.textContent = label; node.setAttribute("aria-label", label); node.addEventListener("click", () => action()); return node;
   };
+  const iconButton = (label: string, icon: IconName, action: () => void) => {
+    const node = button(label, action); node.title = label; node.replaceChildren(iconElement(icon)); return node;
+  };
+  /** Bring the selected window into view: its tab in the strip and, on a board, its column. */
+  function revealFocused() {
+    const tab = root?.querySelector<HTMLElement>('[role=tab][aria-selected="true"]'); const tabs = tab?.parentElement;
+    if (tab && tabs) {
+      const bounds = tabs.getBoundingClientRect(), rect = tab.getBoundingClientRect();
+      if (rect.left < bounds.left) tabs.scrollLeft += rect.left - bounds.left;
+      else if (rect.right > bounds.right) tabs.scrollLeft += rect.right - bounds.right;
+    }
+    if (layout !== "board" || !body) return;
+    const section = [...body.querySelectorAll<HTMLElement>(".sessionLaneDrawerSection")].find(node => node.dataset.lane === lane);
+    if (!section) return;
+    const bounds = body.getBoundingClientRect(), rect = section.getBoundingClientRect();
+    if (rect.left < bounds.left + 12) body.scrollLeft += rect.left - bounds.left - 12;
+    else if (rect.right > bounds.right - 12) body.scrollLeft += rect.right - bounds.right + 12;
+  }
+  function chooseWindow(next: SessionLaneId, focusTab = true) {
+    cancelReorder?.(); lane = next; actions.switchLane(next); changeView();
+    if (focusTab) root?.querySelector<HTMLElement>('[role=tab][aria-selected="true"]')?.focus({ preventScroll: true });
+    revealFocused();
+  }
+  const hints = createOverviewHints();
+  /** Name the touch gesture of the current layout: dragging on a board, swiping between windows elsewhere. */
+  function offerHint() { hints.offer(layout === "board" ? "drag" : laneOrder().length > 1 ? "swipe" : undefined); }
   function hide() {
     if (!root) return;
     scrollTop = restoringScroll?.top ?? body?.scrollTop ?? 0;
     restoringScroll = undefined;
     cleanup?.(); cleanup = undefined; previews.close(); root = body = undefined;
-    optionsOpen = false;
+    optionsOpen = false; shownLane = undefined; hints.hide();
     save();
     if (!document.querySelector(".sessionInspectorBackdrop,.sessionNoteEditorBackdrop")) (returnFocus?.isConnected ? returnFocus : document.querySelector<HTMLElement>(".sessionOverviewButton"))?.focus({ preventScroll: true });
     returnFocus = undefined;
@@ -138,36 +168,47 @@ export function createSessionOverview(actions: OverviewActions) {
       control.className = "sessionOverviewHeaderAction";
       control.replaceChildren(iconElement(icon));
     }
-    header.append(title, summary, recents, closeButton); drawer.append(header);
+    const modes = document.createElement("div"); modes.className = "sessionOverviewModes"; modes.setAttribute("role", "group"); modes.setAttribute("aria-label", "View mode");
+    for (const [mode, label, icon] of [["cards", "Cards", "layout-grid"], ["list", "List", "list"], ["board", "Board", "columns-3"]] as const) {
+      const control = iconButton(label, icon, () => { cancelReorder?.(); layout = mode; shownLane = undefined; changeView(); });
+      control.dataset.mode = mode; control.title = mode === "board" ? "Board: every window as a column" : label; modes.append(control);
+    }
+    header.append(title, summary, modes, recents, closeButton); drawer.append(header);
   }
+  /** The window strip sits directly above the session bar and selects which window that bar shows. */
   function buildTabs(drawer: HTMLElement) {
-    const tabs = document.createElement("div"); tabs.className = "sessionOverviewTabs"; tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "Session lanes");
-    const choose = (next: SessionLaneId) => { cancelReorder?.(); lane = next; actions.switchLane(next); changeView(); const tab = tabs.querySelector<HTMLButtonElement>(`[data-lane="${next}"]`); tab?.focus({ preventScroll: true }); tab?.scrollIntoView({ block: "nearest", inline: "nearest" }); };
+    const strip = document.createElement("div"); strip.className = "sessionOverviewWindows";
+    const tabs = document.createElement("div"); tabs.className = "sessionOverviewTabs"; tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "Windows");
+    const choose = (next: SessionLaneId) => chooseWindow(next);
     for (const id of laneOrder()) {
-      const tab = button(laneLabel(id), () => choose(id)); tab.dataset.lane = id; tab.setAttribute("role", "tab"); tabs.append(tab);
+      const tab = button(laneLabel(id), () => choose(id)); tab.dataset.lane = id; tab.setAttribute("role", "tab");
+      const label = document.createElement("span"); label.className = "sessionOverviewTabLabel"; label.textContent = laneLabel(id);
+      const count = document.createElement("span"); count.className = "sessionOverviewTabCount"; count.setAttribute("aria-hidden", "true"); tab.replaceChildren(label, count);
+      if (!isBuiltinLane(id)) {
+        tab.title = `${laneLabel(id)} — double-click to rename`;
+        const rename = (event: Event) => { if (!snapshot.writable) return; event.preventDefault(); actions.renameLane(id); };
+        tab.addEventListener("dblclick", rename); tab.addEventListener("contextmenu", rename);
+      }
+      tabs.append(tab);
     }
     tabs.addEventListener("keydown", event => {
       if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
       const ids = laneOrder(); const index = ids.indexOf(lane);
       const next = event.key === "Home" ? 0 : event.key === "End" ? ids.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + ids.length) % ids.length;
       event.preventDefault(); choose(ids[next]);
-    }); drawer.append(tabs);
-    const management = document.createElement("div"); management.className = "sessionOverviewWindowActions"; management.id = "sessionOverviewWindowActions";
-    const create = button("Create window", actions.createLane); create.dataset.createLane = "true"; create.disabled = !snapshot.writable || laneOrder().length >= 32;
-    const rename = button("Rename window", () => actions.renameLane(lane)); rename.dataset.customLaneAction = "true";
-    const remove = button("Delete window", () => actions.deleteLane(lane)); remove.dataset.customLaneAction = "true";
-    management.append(create, rename, remove); drawer.append(management);
+    });
+    const create = iconButton("New window", "plus", actions.createLane); create.className = "sessionOverviewNewWindow"; create.dataset.createLane = "true";
+    const line = document.createElement("div"); line.className = "sessionOverviewNotice"; line.setAttribute("role", "status"); line.hidden = true;
+    strip.append(tabs, create); drawer.append(strip, line);
   }
   function buildControls(drawer: HTMLElement) {
     const controls = document.createElement("div"); controls.className = "sessionLaneDrawerControls";
-    const input = document.createElement("input"); input.type = "search"; input.placeholder = "Search lanes"; input.setAttribute("aria-label", "Search lanes"); input.value = search;
+    const input = document.createElement("input"); input.type = "search"; input.placeholder = "Search this window"; input.setAttribute("aria-label", input.placeholder); input.value = search;
     input.addEventListener("input", () => { cancelReorder?.(); search = input.value; changeView(); });
     const read = button("Show read", () => { cancelReorder?.(); showRead = !showRead; changeView(); }); read.dataset.showRead = "true";
-    const modes = document.createElement("div"); modes.className = "sessionOverviewModes"; modes.setAttribute("role", "group"); modes.setAttribute("aria-label", "View mode");
-    for (const mode of ["cards", "list"] as const) { const control = button(mode === "cards" ? "Cards" : "List", () => { cancelReorder?.(); layout = mode; changeView(); }); control.dataset.mode = mode; modes.append(control); }
     const buckets = document.createElement("details"); buckets.className = "sessionOverviewBuckets";
-    const toggle = document.createElement("summary"); toggle.textContent = "Buckets"; toggle.setAttribute("aria-label", "Filter lanes by bucket"); toggle.setAttribute("role", "button"); toggle.setAttribute("aria-expanded", "false"); buckets.addEventListener("toggle", () => toggle.setAttribute("aria-expanded", String(buckets.open)));
-    const filters = document.createElement("div"); filters.className = "sessionLaneDrawerBucketFilters"; filters.setAttribute("role", "group"); filters.setAttribute("aria-label", "Filter lanes by bucket");
+    const toggle = document.createElement("summary"); toggle.textContent = "Buckets"; toggle.setAttribute("aria-label", "Filter sessions by bucket"); toggle.setAttribute("role", "button"); toggle.setAttribute("aria-expanded", "false"); buckets.addEventListener("toggle", () => toggle.setAttribute("aria-expanded", String(buckets.open)));
+    const filters = document.createElement("div"); filters.className = "sessionLaneDrawerBucketFilters"; filters.setAttribute("role", "group"); filters.setAttribute("aria-label", "Filter sessions by bucket");
     filters.append(button("All buckets", () => { cancelReorder?.(); bucket = undefined; changeView(); }));
     for (const color of snapshot.buckets) { const control = button(`Show ${color.label} bucket`, () => { cancelReorder?.(); bucket = bucket === color.id ? undefined : color.id; changeView(); }); control.className = `marker-${color.id}`; control.dataset.bucket = color.id; filters.append(control); }
     buckets.append(toggle, filters);
@@ -185,16 +226,23 @@ export function createSessionOverview(actions: OverviewActions) {
     options.title = "Options";
     setIcon(options, "settings");
     options.setAttribute("aria-expanded", String(optionsOpen));
-    options.setAttribute("aria-controls", "sessionOverviewWindowActions sessionOverviewDisplayOptions");
+    options.setAttribute("aria-controls", "sessionOverviewDisplayOptions");
     drawer.classList.toggle("options-open", optionsOpen);
     const secondary = document.createElement("div"); secondary.className = "sessionOverviewDisplayOptions"; secondary.id = "sessionOverviewDisplayOptions";
-    secondary.append(read, modes, buckets, size);
+    secondary.append(read, buckets, size);
     controls.append(input, options, secondary); drawer.append(controls);
   }
   function buildLaneSection(id: SessionLaneId, drawer: HTMLElement, backdrop: HTMLElement, container: HTMLElement) {
     const section = document.createElement("section"); section.className = `sessionLaneDrawerSection lane-${id}`; section.dataset.lane = id;
+    const head = document.createElement("div"); head.className = "sessionLaneDrawerHead";
     const heading = button(laneLabel(id), () => { lane = id; actions.switchLane(id); changeView(); }); heading.className = "sessionLaneDrawerHeading"; heading.prepend(sessionLaneIcon(id));
-    const count = document.createElement("span"); count.className = "sessionLaneDrawerCount"; heading.append(count); section.append(heading);
+    const count = document.createElement("span"); count.className = "sessionLaneDrawerCount"; heading.append(count); head.append(heading);
+    if (!isBuiltinLane(id)) {
+      const rename = iconButton(`Rename window: ${laneLabel(id)}`, "pencil", () => actions.renameLane(id));
+      const remove = iconButton(`Delete window: ${laneLabel(id)}`, "trash-2", () => actions.deleteLane(id));
+      for (const action of [rename, remove]) { action.className = "sessionLaneDrawerHeadAction"; action.dataset.customLaneAction = "true"; head.append(action); }
+    }
+    section.append(head);
     for (const entry of snapshot.entries.filter(value => value.lane === id)) {
       const card = document.createElement("div"); card.className = "sessionLaneDrawerCard"; card.dataset.sessionId = entry.sessionId; card.dataset.lane = id;
       const open = button("", () => { const item = snapshot.items.find(value => value.id === entry.sessionId); select(() => actions.openSession(entry.sessionId, item?.cwd || entry.cwd)); }); open.className = "sessionLaneDrawerItem";
@@ -212,7 +260,8 @@ export function createSessionOverview(actions: OverviewActions) {
   function patch(next?: OverviewSnapshot) {
     if (!root?.isConnected) return;
     snapshot = next ?? actions.snapshot();
-    if (snapshot.writable && !snapshot.laneDefinitions.some(value => value.id === lane)) lane = snapshot.laneDefinitions.some(value => value.id === snapshot.focusedLane) ? snapshot.focusedLane : "pinned";
+    lane = snapshot.focusedLane;
+    if (snapshot.writable && !snapshot.laneDefinitions.some(value => value.id === lane)) lane = "pinned";
     if (structure !== structureKey(snapshot)) { cancelReorder?.(); rebuild(false); return; }
     if (root.querySelector(".reorder-pressed,.dragging")) { if (!snapshot.writable) cancelReorder?.(); else return; }
     const drawer = root.querySelector<HTMLElement>(".sessionLaneDrawer")!;
@@ -236,14 +285,24 @@ export function createSessionOverview(actions: OverviewActions) {
       save();
     }
     updateVisiblePreviews();
+    if (shownLane !== lane) { shownLane = lane; save(); if (!rebuilding) revealFocused(); }
+    if (!rebuilding) offerHint();
   }
   function renderControls(drawer: HTMLElement) {
     drawer.style.setProperty("--overview-card-width", `${overviewCardSizes[cardSize].width}px`);
     const size = drawer.querySelector<HTMLElement>(".sessionOverviewSize")!; size.hidden = layout !== "cards";
     size.querySelector("input")!.setAttribute("aria-valuetext", overviewCardSizes[cardSize].label);
-    drawer.dataset.layout = layout; root!.dataset.layout = layout; drawer.dataset.singleLane = "true";
-    drawer.querySelector<HTMLButtonElement>("[data-create-lane]")!.disabled = !snapshot.writable || laneOrder().length >= 32;
-    for (const action of drawer.querySelectorAll<HTMLButtonElement>("[data-custom-lane-action]")) action.disabled = !snapshot.writable || isBuiltinLane(lane);
+    // A board lays every window out as a column of list rows, so it shares the list presentation.
+    const board = layout === "board", presentation = board ? "list" : layout;
+    for (const element of [drawer, root!]) { element.dataset.layout = presentation; element.dataset.board = String(board); }
+    drawer.dataset.singleLane = String(!board);
+    // The field names its reach: one window in Cards and List, every window on a board.
+    const searchField = drawer.querySelector<HTMLInputElement>('.sessionLaneDrawerControls input[type="search"]')!;
+    searchField.placeholder = board ? "Search all windows" : "Search this window"; searchField.setAttribute("aria-label", searchField.placeholder);
+    // A board is for arranging every session, so it never hides the read ones.
+    drawer.querySelector<HTMLElement>("[data-show-read]")!.hidden = board;
+    for (const create of drawer.querySelectorAll<HTMLButtonElement>("[data-create-lane]")) create.disabled = !snapshot.writable || laneOrder().length >= 32;
+    for (const action of drawer.querySelectorAll<HTMLButtonElement>("[data-custom-lane-action]")) action.disabled = !snapshot.writable;
     for (const tab of drawer.querySelectorAll<HTMLButtonElement>("[role=tab]")) { const selected = tab.dataset.lane === lane; tab.setAttribute("aria-selected", String(selected)); tab.tabIndex = selected ? 0 : -1; }
     drawer.querySelector("[data-show-read]")?.setAttribute("aria-pressed", String(showRead));
     for (const mode of drawer.querySelectorAll<HTMLElement>("[data-mode]")) mode.setAttribute("aria-pressed", String(mode.dataset.mode === layout));
@@ -268,7 +327,8 @@ export function createSessionOverview(actions: OverviewActions) {
   function renderCard(card: HTMLElement, item: OverviewItem | undefined) {
       if (!item) { card.hidden = true; return; }
       const isReturnTarget = item.id === snapshot.returnSessionId;
-      card.hidden = !matchesOverviewItem(item, { search, showRead, bucket, returnSessionId: snapshot.returnSessionId });
+      const board = layout === "board";
+      card.hidden = !matchesOverviewItem(item, { search, showRead: showRead || board, bucket, returnSessionId: snapshot.returnSessionId });
       card.classList.toggle("return-target", isReturnTarget);
       for (const name of [...card.classList]) if (name.startsWith("marker-")) card.classList.remove(name);
       card.classList.toggle("marked", Boolean(item.marker)); if (item.marker) card.classList.add(`marker-${item.marker}`);
@@ -276,52 +336,73 @@ export function createSessionOverview(actions: OverviewActions) {
       card.querySelector<HTMLElement>(".sessionLaneDrawerItemFirstMessage")!.textContent = item.firstMessage || "";
       card.querySelector<HTMLElement>(".sessionLaneDrawerItemNote")!.textContent = item.note || "";
       card.querySelector<HTMLElement>(".sessionLaneDrawerItemMeta")!.textContent = [item.age, item.stale ? "stale" : "", snapshot.buckets.find(value => value.id === item.marker)?.label].filter(Boolean).join(" · ");
-      const status = card.querySelector<HTMLElement>(".sessionLaneDrawerStatus")!; status.textContent = item.indicator.kind === "running" ? "Running" : item.indicator.kind === "waiting" ? "Waiting" : item.unread ? "Unread" : "Read";
+      const status = card.querySelector<HTMLElement>(".sessionLaneDrawerStatus")!; status.dataset.state = item.indicator.kind !== "none" ? item.indicator.kind : item.unread ? "unread" : "read"; status.textContent = item.indicator.kind === "running" ? "Running" : item.indicator.kind === "waiting" ? "Waiting" : item.unread ? "Unread" : "Read";
       const waiting = item.indicator.kind === "waiting" ? item.indicator.waiting : undefined; status.title = waiting ? `Waiting on ${waiting.count} spawned session${waiting.count === 1 ? "" : "s"}: ${waiting.names.join(", ")}` : ""; status.setAttribute("aria-label", status.title || status.textContent);
       const opener = card.querySelector<HTMLButtonElement>(".sessionLaneDrawerItem")!; opener.title = [item.title, isReturnTarget ? "The session you will return to" : "", item.marker ? `${snapshot.buckets.find(value => value.id === item.marker)?.label || item.marker} marker` : "", item.unread ? "Unread activity" : ""].filter(Boolean).join(" · ");
-      if (isReturnTarget) opener.setAttribute("aria-description", "The session you will return to"); else opener.removeAttribute("aria-description");
+      // Running is drawn as an effect, so it is also said in words here.
+      const description = [isReturnTarget ? "The session you will return to" : "", item.indicator.kind === "running" ? "Running" : ""].filter(Boolean).join(". ");
+      if (description) opener.setAttribute("aria-description", description); else opener.removeAttribute("aria-description");
       renderSessionActivity(card, item.indicator);
       const handle = card.querySelector<HTMLButtonElement>(".sessionLaneDragHandle")!;
-      const reasons = [!snapshot.writable ? "Session preferences must be ready" : "", bucket ? "Show all buckets" : "", search.trim() ? "Clear search" : "", !showRead ? "Enable Show read" : ""].filter(Boolean);
+      const reasons = [!snapshot.writable ? "Session preferences must be ready" : "", bucket ? "Show all buckets" : "", search.trim() ? "Clear search" : "", !showRead && !board ? "Enable Show read" : ""].filter(Boolean);
       handle.disabled = !snapshot.writable;
       handle.dataset.dragDisabled = String(reasons.length > 0);
-      handle.title = reasons.length ? `${reasons.join("; ")} to drag; use arrow keys to reorder visible sessions when preferences are ready` : "Drag or use arrow keys to reorder or move between lanes";
+      handle.title = reasons.length ? `${reasons.join("; ")} to drag; use arrow keys to reorder visible sessions when preferences are ready` : board ? "Drag or use arrow keys to reorder or move between windows" : "Drag to reorder or onto a window tab to move; arrow keys reorder";
       handle.setAttribute("aria-label", handle.title);
   }
   function renderSections(drawer: HTMLElement) {
     let total = 0;
+    const board = layout === "board";
+    const totals = new Map<SessionLaneId, number>();
+    for (const entry of snapshot.entries) totals.set(entry.lane, (totals.get(entry.lane) || 0) + 1);
+    for (const tab of drawer.querySelectorAll<HTMLElement>("[role=tab][data-lane]")) tab.querySelector(".sessionOverviewTabCount")!.textContent = String(totals.get(tab.dataset.lane!) || "");
+    drawer.querySelector<HTMLElement>(".sessionBoardAddWindow")!.hidden = !board;
     for (const section of drawer.querySelectorAll<HTMLElement>(".sessionLaneDrawerSection")) {
-      section.hidden = section.dataset.lane !== lane;
+      section.hidden = !board && section.dataset.lane !== lane;
+      section.classList.toggle("focused", section.dataset.lane === lane);
       const count = [...section.querySelectorAll<HTMLElement>(".sessionLaneDrawerCard")].filter(card => !card.hidden).length;
       section.querySelector(".sessionLaneDrawerCount")!.textContent = String(count);
-      const empty = section.querySelector<HTMLElement>(".sessionLaneDrawerEmpty")!; empty.hidden = count > 0; empty.textContent = search.trim() ? "No matching sessions" : showRead ? "No sessions" : "No unread or active sessions";
+      const empty = section.querySelector<HTMLElement>(".sessionLaneDrawerEmpty")!; empty.hidden = count > 0; empty.textContent = search.trim() || bucket ? "No matching sessions" : showRead || board ? "No sessions" : "No unread or active sessions";
       if (!section.hidden) total += count;
     }
-    drawer.querySelector(".sessionLaneDrawerSummary")!.textContent = `${total} sessions`;
+    const unit = document.createElement("span"); unit.className = "sessionLaneDrawerSummaryUnit"; unit.textContent = total === 1 ? " session" : " sessions";
+    drawer.querySelector(".sessionLaneDrawerSummary")!.replaceChildren(String(total), unit);
   }
   function rebuild(restoring = false) {
     const previousScroll = restoringScroll?.top ?? body?.scrollTop ?? scrollTop; const active = document.activeElement as HTMLElement | null;
+    const previousLeft = body?.scrollLeft ?? 0;
+    const previousTabs = root?.querySelector(".sessionOverviewTabs")?.scrollLeft ?? 0;
+    const columnScroll = new Map([...body?.querySelectorAll<HTMLElement>(".sessionLaneDrawerSection") ?? []].map(section => [section.dataset.lane, section.scrollTop]));
     const focusedSearch = active?.matches('input[type="search"]') && root?.contains(active);
     const focusedLabel = active && root?.contains(active) ? active.getAttribute("aria-label") : null;
     const focusedTab = active?.getAttribute("role") === "tab" && root?.contains(active);
     const focusedHandle = active?.matches(".sessionLaneDragHandle") && root?.contains(active) ? active.closest<HTMLElement>("[data-session-id]")?.dataset.sessionId : undefined;
     cleanup?.(); snapshot = actions.snapshot();
-    if (initializeLane) { lane = snapshot.focusedLane; initializeLane = false; }
+    lane = snapshot.focusedLane;
     if (snapshot.writable && !snapshot.laneDefinitions.some(value => value.id === lane)) lane = "pinned";
     structure = structureKey(snapshot);
     const backdrop = document.createElement("div"); backdrop.className = "sessionLaneDrawerBackdrop"; backdrop.dataset.layout = layout;
     const drawer = document.createElement("section"); drawer.className = "sessionLaneDrawer"; drawer.tabIndex = -1; drawer.setAttribute("role", "region"); drawer.setAttribute("aria-label", "Session overview");
+    // The window strip precedes the rows in the DOM, so it is reached first with Tab; CSS draws it at the bottom.
     buildHeader(drawer); buildTabs(drawer); buildControls(drawer);
     const container = document.createElement("div"); container.className = "sessionLaneDrawerBody";
-    for (const id of laneOrder()) container.append(buildLaneSection(id, drawer, backdrop, container)); drawer.append(container); backdrop.append(drawer); document.querySelector("main.app")!.append(backdrop); root = backdrop; body = container;
+    for (const id of laneOrder()) container.append(buildLaneSection(id, drawer, backdrop, container));
+    const addWindow = iconButton("Add a window to the board", "plus", actions.createLane); addWindow.className = "sessionBoardAddWindow"; addWindow.dataset.createLane = "true"; container.append(addWindow);
+    drawer.append(container); backdrop.append(drawer); document.querySelector("main.app")!.append(backdrop); root = backdrop; body = container;
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || document.querySelector(".sessionInspectorBackdrop,.sessionNoteEditorBackdrop")) return;
       if (event.key === "Escape") { event.preventDefault(); const details = drawer.querySelector<HTMLDetailsElement>("details[open]"); if (details) { details.open = false; details.querySelector("summary")?.focus(); } else close(); return; }
     };
     const removeGesture = installOverviewGesture(drawer, close, "out");
+    const removeSwipe = attachWindowSwipe(container, {
+      // A board scrolls sideways natively, and a row being dragged owns the pointer.
+      enabled: () => layout !== "board" && !backdrop.querySelector(".dragging,.reorder-pressed,.reorder-ready"),
+      neighbour: step => { const ids = laneOrder(); return ids[ids.indexOf(lane) + step]; },
+      preview: target => { for (const tab of drawer.querySelectorAll<HTMLElement>("[role=tab][data-lane]")) tab.classList.toggle("swipe-target", tab.dataset.lane === target); },
+      choose: target => { hints.used("swipe"); chooseWindow(target, false); },
+    });
     window.addEventListener("keydown", onKey);
     backdrop.addEventListener("pointerdown", () => { terminalDrag = undefined; }, true);
-    backdrop.addEventListener("keydown", () => { terminalDrag = undefined; }, true);
     backdrop.addEventListener("click", event => {
       if (terminalDrag?.surface === backdrop && isTerminalOverviewDragClick(event, terminalDrag.pointerId)) {
         terminalDrag = undefined; event.preventDefault(); event.stopImmediatePropagation(); return;
@@ -344,7 +425,7 @@ export function createSessionOverview(actions: OverviewActions) {
     }, { root: container });
     for (const card of container.querySelectorAll<HTMLElement>(".sessionLaneDrawerCard")) observer.observe(card);
     cleanup = () => {
-      removeGesture();
+      removeGesture(); removeSwipe();
       observer?.disconnect(); observer = undefined;
       if (saveTimer !== undefined) clearTimeout(saveTimer);
       saveTimer = undefined;
@@ -357,10 +438,21 @@ export function createSessionOverview(actions: OverviewActions) {
       window.removeEventListener("keydown", onKey); window.removeEventListener("pagehide", onPageHide); backdrop.remove();
     };
     const hadPendingPosition = restoringScroll !== undefined;
-    patch(snapshot);
+    const laneChanged = shownLane !== lane;
+    rebuilding = true; try { patch(snapshot); } finally { rebuilding = false; }
     if (!hadPendingPosition || restoringScroll !== undefined) container.scrollTop = previousScroll;
+    container.scrollLeft = previousLeft;
+    for (const section of container.querySelectorAll<HTMLElement>(".sessionLaneDrawerSection")) section.scrollTop = columnScroll.get(section.dataset.lane) || 0;
+    drawer.querySelector(".sessionOverviewTabs")!.scrollLeft = previousTabs;
+    if (laneChanged) revealFocused();
+    hints.mount(drawer.querySelector<HTMLElement>(".sessionOverviewNotice")!); offerHint();
     scrollTop = container.scrollTop; save(); backdrop.classList.add("open");
-    if (focusedHandle) drawer.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(focusedHandle)}"] .sessionLaneDragHandle`)?.focus({ preventScroll: true });
+    if (focusedHandle) {
+      const handle = drawer.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(focusedHandle)}"] .sessionLaneDragHandle`);
+      handle?.focus({ preventScroll: true });
+      // A row moved with the arrow keys can land in a column, or below a fold, that is off screen.
+      if (layout === "board") handle?.closest<HTMLElement>(".sessionLaneDrawerCard")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
     else if (focusedSearch) drawer.querySelector<HTMLInputElement>('input[type="search"]')?.focus({ preventScroll: true });
     else if (focusedTab) drawer.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
     else if (focusedLabel && drawer.querySelector(`[aria-label="${CSS.escape(focusedLabel)}"]`)) drawer.querySelector<HTMLElement>(`[aria-label="${CSS.escape(focusedLabel)}"]`)?.focus({ preventScroll: true });
@@ -381,6 +473,15 @@ export function createSessionOverview(actions: OverviewActions) {
     dragHandle.addEventListener("keydown", event => {
       if (dragHandle.disabled || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
       event.preventDefault(); cancelReorder?.();
+      if (layout === "board" && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+        // Sideways is the neighbouring column: the session joins the end of that window.
+        const ids = laneOrder(); const target = ids[ids.indexOf(lane) + (event.key === "ArrowRight" ? 1 : -1)];
+        if (!target) return;
+        const moved = { ...entry, lane: target, since: new Date().toISOString() };
+        const rest = snapshot.entries.filter(value => value.sessionId !== entry.sessionId);
+        actions.reorder(ids.flatMap(id => [...rest.filter(value => value.lane === id), ...(id === target ? [moved] : [])]), entry.sessionId);
+        return;
+      }
       const entries = snapshot.entries.filter(value => value.sessionId !== entry.sessionId);
       const visibleIds = new Set([...card.parentElement!.querySelectorAll<HTMLElement>(".sessionLaneDrawerCard")].filter(node => !node.hidden).map(node => node.dataset.sessionId));
       const same = snapshot.entries.filter(value => value.lane === lane && visibleIds.has(value.sessionId));
@@ -400,8 +501,10 @@ export function createSessionOverview(actions: OverviewActions) {
         const clearDragFrame = () => { if (dragFrame !== undefined) cancelAnimationFrame(dragFrame); dragFrame = undefined; };
         const clearFloatingStyles = () => {
           Object.assign(card.style, { position: "", left: "", top: "", width: "", height: "", margin: "", transform: "" });
+          for (const target of drawer.querySelectorAll(".drop-target")) target.classList.remove("drop-target");
+          drawer.classList.remove("session-dragging");
         };
-        const finishDrag = () => {
+        const finishDrag = (event?: PointerEvent) => {
           if (dragPointer === undefined) return;
           if (!snapshot.writable || structure !== structureKey(actions.snapshot())) { cancelDrag(); return; }
           clearDragFrame();
@@ -425,6 +528,7 @@ export function createSessionOverview(actions: OverviewActions) {
               const item = byId.get(id)!; const nextLane = drawer.querySelector<HTMLElement>(`.sessionLaneDrawerCard[data-session-id="${CSS.escape(id)}"]`)?.dataset.lane as SessionLaneId || item.lane;
               return { ...item, lane: nextLane, since: item.lane === nextLane ? item.since : new Date().toISOString() };
             });
+            if (event?.pointerType === "touch") hints.used("drag");
             actions.reorder(nextLanes, entry.sessionId);
           }
           if (cancelReorder === cancelDrag) cancelReorder = undefined;
@@ -436,12 +540,33 @@ export function createSessionOverview(actions: OverviewActions) {
           dragFrame = undefined;
           if (!dragging || !dragRect || !destinationSlot) return;
           const bodyRect = container.getBoundingClientRect();
-          if (dragClientY < bodyRect.top + 48) container.scrollTop -= 18;
+          const board = layout === "board";
+          const scrolledFrom = [container.scrollLeft, container.scrollTop];
+          if (board) {
+            // Deeper into the edge zone scrolls faster; near its start a column can still be picked calmly.
+            const speed = (depth: number) => 4 + 10 * Math.min(1, Math.max(0, depth / 40));
+            if (dragClientX < bodyRect.left + 40) container.scrollLeft -= speed(bodyRect.left + 40 - dragClientX);
+            else if (dragClientX > bodyRect.right - 40) container.scrollLeft += speed(dragClientX - (bodyRect.right - 40));
+          } else if (dragClientY < bodyRect.top + 48) container.scrollTop -= 18;
           else if (dragClientY > bodyRect.bottom - 48) container.scrollTop += 18;
-          const tab = [...drawer.querySelectorAll<HTMLElement>("[role=tab][data-lane]")].find(node => { const rect = node.getBoundingClientRect(); return dragClientX >= rect.left && dragClientX <= rect.right && dragClientY >= rect.top && dragClientY <= rect.bottom; });
-          const targetLane = tab?.dataset.lane || lane;
-          const targetSection = [...drawer.querySelectorAll<HTMLElement>(".sessionLaneDrawerSection")].find(section => section.dataset.lane === targetLane)!;
-          const siblings = Array.from(targetSection.querySelectorAll<HTMLElement>(".sessionLaneDrawerCard"));
+          const tabs = [...drawer.querySelectorAll<HTMLElement>("[role=tab][data-lane]")];
+          const tab = tabs.find(node => { const rect = node.getBoundingClientRect(); return dragClientX >= rect.left && dragClientX <= rect.right && dragClientY >= rect.top && dragClientY <= rect.bottom; });
+          const sections = [...drawer.querySelectorAll<HTMLElement>(".sessionLaneDrawerSection")];
+          // On a board the column under the pointer is the destination; elsewhere only a window tab is.
+          const column = board && !tab ? sections.map(section => { const rect = section.getBoundingClientRect(); return { section, distance: dragClientX < rect.left ? rect.left - dragClientX : dragClientX > rect.right ? dragClientX - rect.right : 0 }; }).sort((a, b) => a.distance - b.distance)[0]?.section : undefined;
+          const targetLane = tab?.dataset.lane || column?.dataset.lane || lane;
+          const targetSection = sections.find(section => section.dataset.lane === targetLane)!;
+          for (const node of tabs) node.classList.toggle("drop-target", node === tab);
+          for (const section of sections) section.classList.toggle("drop-target", board && section === targetSection && targetLane !== originLane);
+          if (column) {
+            const rect = column.getBoundingClientRect(); const from = column.scrollTop;
+            if (dragClientY < rect.top + 40) column.scrollTop -= 14;
+            else if (dragClientY > rect.bottom - 40) column.scrollTop += 14;
+            scrolledFrom.push(from - column.scrollTop);
+          }
+          // Holding still at an edge keeps scrolling, so a far window is reachable in one drag.
+          if (scrolledFrom[0] !== container.scrollLeft || scrolledFrom[1] !== container.scrollTop || scrolledFrom[2]) dragFrame = requestAnimationFrame(paintDrag);
+          const siblings = Array.from(targetSection.querySelectorAll<HTMLElement>(".sessionLaneDrawerCard")).filter(node => !node.hidden);
           const before = tab ? undefined : siblings.find(node => {
             const rect = node.getBoundingClientRect();
             return layout === "cards"
@@ -455,7 +580,7 @@ export function createSessionOverview(actions: OverviewActions) {
           card.dataset.lane = targetSection.dataset.lane as SessionLaneId;
           const scrollDelta = container.scrollTop - dragScrollTop;
           let translateY = dragClientY - dragStartY + scrollDelta;
-          const scale = reducedReorderMotion || layout === "list" ? "" : " scale(1.015)";
+          const scale = reducedReorderMotion || layout !== "cards" ? "" : " scale(1.015)";
           card.style.transform = `translate(${dragClientX - dragStartX}px, ${translateY}px)${scale}`;
           translateY += dragRect.top + dragClientY - dragStartY - card.getBoundingClientRect().top;
           card.style.transform = `translate(${dragClientX - dragStartX}px, ${translateY}px)${scale}`;
@@ -474,13 +599,15 @@ export function createSessionOverview(actions: OverviewActions) {
             const fixedRect = card.getBoundingClientRect();
             card.style.left = `${dragRect.left + dragRect.left - fixedRect.left}px`; card.style.top = `${dragRect.top + dragRect.top - fixedRect.top}px`;
             card.classList.add("dragging"); card.classList.remove("reorder-pressed");
+            // Scroll snapping would pull every edge-scroll step back to the column it started from.
+            drawer.classList.add("session-dragging");
           }
           event.preventDefault();
           if (dragFrame === undefined) dragFrame = requestAnimationFrame(paintDrag);
         };
         const onBlur = () => { cancelDrag(); patch(); };
         const removeDragListeners = () => { if (holdTimer !== undefined) clearTimeout(holdTimer); holdTimer = undefined; armed = false; window.removeEventListener("pointermove", moveDrag); window.removeEventListener("pointerup", endDrag); window.removeEventListener("pointercancel", cancelDrag); window.removeEventListener("blur", onBlur); };
-        const endDrag = (event: PointerEvent) => { if (dragPointer !== event.pointerId) return; removeDragListeners(); paintDrag(); finishDrag(); };
+        const endDrag = (event: PointerEvent) => { if (dragPointer !== event.pointerId) return; removeDragListeners(); paintDrag(); finishDrag(event); };
         const cancelDrag = (event?: PointerEvent) => {
           if (dragPointer === undefined || event && dragPointer !== event.pointerId) return;
           terminalDrag = undefined;
