@@ -31,8 +31,8 @@ test("two live tabs preserve unrelated pins, markers, unread and preferences thr
   await page.goto("/");
   const other = await context.newPage();
   await other.goto("/");
-  await expect(page.locator('.sessionBarTab.pinned[data-session-id="mock-current"]')).toHaveCount(1);
-  await expect(other.locator('.sessionBarTab.pinned[data-session-id="mock-current"]')).toHaveCount(1);
+  await expect(page.locator('.sessionBarTab.laned[data-session-id="mock-current"]')).toHaveCount(1);
+  await expect(other.locator('.sessionBarTab.laned[data-session-id="mock-current"]')).toHaveCount(1);
 
   // Two independently loaded tabs perform different replacement intents. Both
   // changes must survive, including server-origin unread and color preferences.
@@ -44,7 +44,7 @@ test("two live tabs preserve unrelated pins, markers, unread and preferences thr
   const state = await snapshot(page);
   expect(state.sessionUnreadStates.map((entry) => entry.sessionId)).toContain("mock-older");
   expect(state.bucketLabels.green).toBe("Review");
-  await expect(other.locator('.sessionBarTab.pinned[data-session-id="mock-current"]')).toHaveCount(0);
+  await expect(other.locator('.sessionBarTab.laned[data-session-id="mock-current"]')).toHaveCount(0);
   await other.close();
 });
 

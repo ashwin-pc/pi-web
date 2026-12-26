@@ -387,13 +387,14 @@ describe("HTTP snapshot runtime and pending-queue freshness", () => {
     expect(mergeSessionInfo(state, row(true), old)?.runtime?.isCompacting).toBe(false);
   });
 
-  it("wires drawer cache to accepted list runtime and does not replay cached runtime on pin", async () => {
+  it("wires drawer cache to accepted list runtime and does not replay cached runtime on a move", async () => {
     const source = await readFile(new URL("../src/sessions/sessionDrawer.ts", import.meta.url), "utf8");
     expect(source).toContain("sessionState.mergeSessionInfo(item, request)");
     expect(source).toContain("return view ? [{ ...item, runtime: view.runtime, isCurrent: item.id === state.currentSessionId }] : [];");
-    const pin = source.slice(source.indexOf("  function pinSession("), source.indexOf("  function unpinSession("));
-    expect(pin).toContain("moveToLane(item.id, \"pinned\"");
-    expect(pin).not.toContain("mergeSessionInfo(");
+    // Keeping a session in a window is a preference change, not authority to replay that row's old runtime.
+    const move = source.slice(source.indexOf("  function moveToLane("), source.indexOf("  function windowForNewSession("));
+    expect(move).toContain("commitLanes(");
+    expect(move).not.toContain("mergeSessionInfo(");
   });
 
   it("keeps one title per session, written by the list and by a snapshot alike", () => {

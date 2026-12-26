@@ -17,7 +17,7 @@ async function openOverview(page: Page) {
 
 test.beforeEach(async ({ page }) => {
   await page.request.post("/api/mock/reset");
-  await seedSessionUiState(page, { laneSchemaVersion: 4, laneDefinitions: [...builtins, research], lanes });
+  await seedSessionUiState(page, { laneSchemaVersion: 5, laneDefinitions: [...builtins, research], lanes });
   await page.goto("/");
   await expect(page.locator('.sessionBarTab.laned[data-session-id="mock-current"]')).toBeVisible();
 });

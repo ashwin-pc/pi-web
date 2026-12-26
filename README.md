@@ -138,11 +138,11 @@ PI_WEB_CWD="$HOME/projects/example-app" npm run dev
 
 ### Mobile-first sessions
 
-The session UI is built for small screens first, then scales up to desktop. Session lanes keep active work **Pinned**, paused work **Parked**, and useful references in **Bookmarks**. The dedicated lane drawer supports notes, bucket markers, stale parked-session badges, and drag-and-drop ordering within or across lanes, while pinned sessions remain immediately available in the tab bar.
+The session UI is built for small screens first, then scales up to desktop. Sessions are kept in **windows**. A new installation starts with three, **Pinned**, **Parked** and **Bookmarks**, and they are ordinary: rename them, give them another icon, delete them, or add your own with the "+" beside the window tabs. One window always remains.
 
-Lanes work as windows. The tab bar shows one window at a time, and the window tabs at the bottom of the session overview switch it. The "+" beside them makes a new window in one click. The overview's Board view lays every window out as a column, so sessions can be dragged from one window to another. Moving a session or starting a new one never changes the window in front.
+The tab bar shows one window at a time, and the window tabs at the bottom of the session overview switch it. The overview's Board view lays every window out as a column, so sessions can be dragged from one window to another. Moving a session or starting a new one never changes the window in front. The setting "Keep new sessions in the window" decides whether a new session stays in the window in front or opens as a loose tab.
 
-Right-click a session—or long-press it on touch devices—to open the Inspector Card and change its lane, bucket, or optional note. Keyboard shortcuts cover pinning (`Ctrl/Cmd+Shift+P`), parking (`Ctrl/Cmd+Shift+K`), bookmarking (`Ctrl/Cmd+Shift+B`), and moving through the focused lane (`Ctrl/Cmd+Shift+←/→`, `[` and `]`, or `1`–`9`).
+Right-click a session—or long-press it on touch devices—to open the Inspector Card and change its window, bucket, or optional note. Keyboard shortcuts cover keeping the open session in the window in front or removing it (`Ctrl/Cmd+Shift+P`), and moving through that window's sessions (`Ctrl/Cmd+Shift+←/→`, `[` and `]`, or `1`–`9`).
 
 ### Keyboard first
 
@@ -214,7 +214,7 @@ The Explorer uses the same session-scoped file tree and CodeMirror editor on eve
 
 ### Session lanes
 
-Pinned, Parked, and Bookmarks form a persistent session workspace. The same lane manager becomes a desktop drawer or mobile bottom sheet, with flat session rows, optional notes, bucket markers, timestamps, drag handles, and quick access to the Inspector Card.
+Windows form a persistent session workspace; Pinned, Parked, and Bookmarks are the three a new installation starts with. The same lane manager becomes a desktop drawer or mobile bottom sheet, with flat session rows, optional notes, bucket markers, timestamps, drag handles, and quick access to the Inspector Card.
 
 | Desktop | Mobile |
 | --- | --- |

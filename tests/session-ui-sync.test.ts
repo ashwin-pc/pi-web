@@ -413,7 +413,7 @@ describe("session UI state causal sync", () => {
   it("rejects malformed and future GET snapshots without writing a migration", async () => {
     const patch = vi.fn();
     for (const value of [{ revision: 0, initialized: false },
-      { ...state({ revision: 0, initialized: false }), version: 5 },
+      { ...state({ revision: 0, initialized: false }), version: 6 },
       { ...state({ revision: 0, initialized: false }), lanes: [{ sessionId: "bad", lane: "bogus" }] }]) {
       const read = async () => sessionUiStateFromResponse({ ok: true, status: 200, sessionUiState: value });
       const coordinator = new SessionUiCoordinator({ read, patch, postUnread: vi.fn() }, vi.fn(), vi.fn());

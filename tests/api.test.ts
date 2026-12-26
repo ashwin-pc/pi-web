@@ -775,7 +775,7 @@ describe("pi-web mock API", () => {
       ...(lane ? [{ sessionId: previous.sessionId, lane, since }] : []),
       { sessionId: "mock-current", lane: "pinned", since },
     ];
-    const patch = await fetch(`${baseUrl}/api/session-ui-state`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ expectedRevision: current.revision, laneSchemaVersion: 4, laneDefinitions: [...current.laneDefinitions.filter((item: { id: string }) => !item.id.startsWith("lane-")), { id: "lane-12345678-1234-4123-8123-123456789abc", name: "Work" }], lanes }) });
+    const patch = await fetch(`${baseUrl}/api/session-ui-state`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ expectedRevision: current.revision, laneSchemaVersion: 5, laneDefinitions: [...current.laneDefinitions.filter((item: { id: string }) => !item.id.startsWith("lane-")), { id: "lane-12345678-1234-4123-8123-123456789abc", name: "Work" }], lanes }) });
     expect(patch.status).toBe(200);
     const replacement = await (await post("/api/session/cwd", { sessionId: previous.sessionId, cwd: previous.cwd })).json();
     expect(replacement.sessionId).not.toBe(previous.sessionId);

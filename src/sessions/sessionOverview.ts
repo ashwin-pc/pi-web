@@ -12,9 +12,8 @@ import { installOverviewGesture } from "./overviewGesture.js";
 import { ResponsePreviews } from "./responsePreviews.js";
 import { renderTranscriptPreview } from "./transcriptPreview.js";
 
-import { isBuiltinLane } from "../../server/shared/sessionLanes.js";
 export interface OverviewItem {
-  id: string; title: string; firstMessage?: string; note?: string; cwd?: string; age?: string; stale: boolean;
+  id: string; title: string; firstMessage?: string; note?: string; cwd?: string; age?: string;
   marker?: SessionMarkerColorId; unread: boolean;
   indicator: SessionActivityIndicator;
 }
@@ -93,7 +92,10 @@ export function createSessionOverview(actions: OverviewActions) {
     previews.visible(ids); paintPreviews();
   }
   const laneOrder = () => snapshot.laneDefinitions.map(value => value.id);
-  const laneLabel = (id: SessionLaneId) => snapshot.laneDefinitions.find(value => value.id === id)?.name || "Window";
+  const laneDefinition = (id: SessionLaneId) => snapshot.laneDefinitions.find(value => value.id === id);
+  const laneLabel = (id: SessionLaneId) => laneDefinition(id)?.name || "Window";
+  /** The window that comes forward when the selected one no longer exists. */
+  const firstLane = () => snapshot.laneDefinitions[0]?.id ?? lane;
   const structureKey = (value: OverviewSnapshot) => JSON.stringify(value.laneDefinitions) + value.entries.map(entry => `${entry.sessionId}:${entry.lane}`).join("|");
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let savedKey = "";
@@ -185,12 +187,10 @@ export function createSessionOverview(actions: OverviewActions) {
     for (const id of laneOrder()) {
       const tab = button(laneLabel(id), () => choose(id)); tab.dataset.lane = id; tab.setAttribute("role", "tab");
       const label = document.createElement("span"); label.className = "sessionOverviewTabLabel"; label.textContent = laneLabel(id);
-      const count = document.createElement("span"); count.className = "sessionOverviewTabCount"; count.setAttribute("aria-hidden", "true"); tab.replaceChildren(label, count);
-      if (!isBuiltinLane(id)) {
-        tab.title = `${laneLabel(id)} — double-click to rename`;
-        const rename = (event: Event) => { if (!snapshot.writable) return; event.preventDefault(); actions.renameLane(id); };
-        tab.addEventListener("dblclick", rename); tab.addEventListener("contextmenu", rename);
-      }
+      const count = document.createElement("span"); count.className = "sessionOverviewTabCount"; count.setAttribute("aria-hidden", "true"); tab.replaceChildren(sessionLaneIcon(laneDefinition(id)), label, count);
+      tab.title = `${laneLabel(id)} — double-click to edit`;
+      const edit = (event: Event) => { if (!snapshot.writable) return; event.preventDefault(); actions.renameLane(id); };
+      tab.addEventListener("dblclick", edit); tab.addEventListener("contextmenu", edit);
       tabs.append(tab);
     }
     tabs.addEventListener("keydown", event => {
@@ -237,13 +237,12 @@ export function createSessionOverview(actions: OverviewActions) {
   function buildLaneSection(id: SessionLaneId, drawer: HTMLElement, backdrop: HTMLElement, container: HTMLElement) {
     const section = document.createElement("section"); section.className = `sessionLaneDrawerSection lane-${id}`; section.dataset.lane = id;
     const head = document.createElement("div"); head.className = "sessionLaneDrawerHead";
-    const heading = button(laneLabel(id), () => { lane = id; actions.switchLane(id); changeView(); }); heading.className = "sessionLaneDrawerHeading"; heading.prepend(sessionLaneIcon(id));
+    const heading = button(laneLabel(id), () => { lane = id; actions.switchLane(id); changeView(); }); heading.className = "sessionLaneDrawerHeading"; heading.prepend(sessionLaneIcon(laneDefinition(id)));
     const count = document.createElement("span"); count.className = "sessionLaneDrawerCount"; heading.append(count); head.append(heading);
-    if (!isBuiltinLane(id)) {
-      const rename = iconButton(`Rename window: ${laneLabel(id)}`, "pencil", () => actions.renameLane(id));
-      const remove = iconButton(`Delete window: ${laneLabel(id)}`, "trash-2", () => actions.deleteLane(id));
-      for (const action of [rename, remove]) { action.className = "sessionLaneDrawerHeadAction"; action.dataset.customLaneAction = "true"; head.append(action); }
-    }
+    // Every window is edited and deleted the same way; none is built in.
+    const edit = iconButton(`Edit window: ${laneLabel(id)}`, "pencil", () => actions.renameLane(id));
+    const remove = iconButton(`Delete window: ${laneLabel(id)}`, "trash-2", () => actions.deleteLane(id)); remove.dataset.deleteLane = "true";
+    for (const action of [edit, remove]) { action.className = "sessionLaneDrawerHeadAction"; action.dataset.laneAction = "true"; head.append(action); }
     section.append(head);
     for (const entry of snapshot.entries.filter(value => value.lane === id)) {
       const card = document.createElement("div"); card.className = "sessionLaneDrawerCard"; card.dataset.sessionId = entry.sessionId; card.dataset.lane = id;
@@ -264,7 +263,7 @@ export function createSessionOverview(actions: OverviewActions) {
     if (!root?.isConnected) return;
     snapshot = next ?? actions.snapshot();
     lane = snapshot.focusedLane;
-    if (snapshot.writable && !snapshot.laneDefinitions.some(value => value.id === lane)) lane = "pinned";
+    if (snapshot.writable && !snapshot.laneDefinitions.some(value => value.id === lane)) lane = firstLane();
     if (structure !== structureKey(snapshot)) { cancelReorder?.(); rebuild(false); return; }
     if (root.querySelector(".reorder-pressed,.dragging")) { if (!snapshot.writable) cancelReorder?.(); else return; }
     const drawer = root.querySelector<HTMLElement>(".sessionLaneDrawer")!;
@@ -306,7 +305,8 @@ export function createSessionOverview(actions: OverviewActions) {
     // A board is for arranging every session, so it never hides the read ones.
     drawer.querySelector<HTMLElement>("[data-show-read]")!.hidden = board;
     for (const create of drawer.querySelectorAll<HTMLButtonElement>("[data-create-lane]")) create.disabled = !snapshot.writable || laneOrder().length >= 32;
-    for (const action of drawer.querySelectorAll<HTMLButtonElement>("[data-custom-lane-action]")) action.disabled = !snapshot.writable;
+    // The last window cannot be deleted: the session bar always has a window to show.
+    for (const action of drawer.querySelectorAll<HTMLButtonElement>("[data-lane-action]")) action.disabled = !snapshot.writable || action.dataset.deleteLane === "true" && laneOrder().length <= 1;
     for (const tab of drawer.querySelectorAll<HTMLButtonElement>("[role=tab]")) { const selected = tab.dataset.lane === lane; tab.setAttribute("aria-selected", String(selected)); tab.tabIndex = selected ? 0 : -1; }
     drawer.querySelector("[data-show-read]")?.setAttribute("aria-pressed", String(showRead));
     for (const mode of drawer.querySelectorAll<HTMLElement>("[data-mode]")) mode.setAttribute("aria-pressed", String(mode.dataset.mode === layout));
@@ -339,7 +339,7 @@ export function createSessionOverview(actions: OverviewActions) {
       card.querySelector<HTMLElement>(".sessionLaneDrawerItemTitle")!.textContent = item.title;
       card.querySelector<HTMLElement>(".sessionLaneDrawerItemFirstMessage")!.textContent = item.firstMessage || "";
       card.querySelector<HTMLElement>(".sessionLaneDrawerItemNote")!.textContent = item.note || "";
-      card.querySelector<HTMLElement>(".sessionLaneDrawerItemMeta")!.textContent = [item.age, item.stale ? "stale" : "", snapshot.buckets.find(value => value.id === item.marker)?.label].filter(Boolean).join(" · ");
+      card.querySelector<HTMLElement>(".sessionLaneDrawerItemMeta")!.textContent = [item.age, snapshot.buckets.find(value => value.id === item.marker)?.label].filter(Boolean).join(" · ");
       const status = card.querySelector<HTMLElement>(".sessionLaneDrawerStatus")!; status.dataset.state = item.indicator.kind !== "none" ? item.indicator.kind : item.unread ? "unread" : "read"; status.textContent = item.indicator.kind === "running" ? "Running" : item.indicator.kind === "waiting" ? "Waiting" : item.unread ? "Unread" : "Read";
       const waiting = item.indicator.kind === "waiting" ? item.indicator.waiting : undefined; status.title = waiting ? `Waiting on ${waiting.count} spawned session${waiting.count === 1 ? "" : "s"}: ${waiting.names.join(", ")}` : ""; status.setAttribute("aria-label", status.title || status.textContent);
       const opener = card.querySelector<HTMLButtonElement>(".sessionLaneDrawerItem")!; opener.title = [item.title, isReturnTarget ? "The session you will return to" : "", item.marker ? `${snapshot.buckets.find(value => value.id === item.marker)?.label || item.marker} marker` : "", item.unread ? "Unread activity" : ""].filter(Boolean).join(" · ");
@@ -384,7 +384,7 @@ export function createSessionOverview(actions: OverviewActions) {
     const focusedHandle = active?.matches(".sessionLaneDragHandle") && root?.contains(active) ? active.closest<HTMLElement>("[data-session-id]")?.dataset.sessionId : undefined;
     cleanup?.(); snapshot = actions.snapshot();
     lane = snapshot.focusedLane;
-    if (snapshot.writable && !snapshot.laneDefinitions.some(value => value.id === lane)) lane = "pinned";
+    if (snapshot.writable && !snapshot.laneDefinitions.some(value => value.id === lane)) lane = firstLane();
     structure = structureKey(snapshot);
     const backdrop = document.createElement("div"); backdrop.className = "sessionLaneDrawerBackdrop"; backdrop.dataset.layout = layout;
     const drawer = document.createElement("section"); drawer.className = "sessionLaneDrawer"; drawer.tabIndex = -1; drawer.setAttribute("role", "region"); drawer.setAttribute("aria-label", "Session overview");

@@ -37,7 +37,7 @@ No shortcut acts while a dialog, the folder picker or a fullscreen view owns the
 | Session overview | `O` |
 | Previous or next session in the lane | `Ctrl/Cmd+Shift+←/→`, or `[` and `]` |
 | Go to session 1–9 in the lane | `1`…`9` |
-| Pin, park, bookmark the session | `Ctrl/Cmd+Shift+P`, `K`, `B` |
+| Keep the session in the window in front, or remove it | `Ctrl/Cmd+Shift+P` |
 | Rename the session | `F2` |
 | Git, Files, conversation tree, session details | `G`, `F`, `T`, `I` |
 | Action search | `Ctrl/Cmd+K` |

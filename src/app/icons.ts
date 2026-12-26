@@ -1,6 +1,15 @@
-import { ArrowLeft, Bell, Bookmark, Brain, Check, CheckCircle, ChevronRight, Columns3, Copy, CornerDownRight, createElement, Flag, FolderTree, Funnel, GitBranch, GitFork, Hourglass, Info, Keyboard, KeyRound, Laptop, LayoutGrid, List, LoaderCircle, LogOut, Maximize2, Mic, Minimize2, Menu, MessageCircle, MoreVertical, NotebookPen, Paperclip, Pencil, Pin, Plus, RotateCcw, Route, ScrollText, Search, SendHorizontal, Server, Settings, Smartphone, Square, SquarePen, Star, StickyNote, Tablet, Trash2, TriangleAlert, WifiOff, X } from "lucide";
+import { AppWindow, Archive, ArrowLeft, Bell, BookOpen, Bookmark, Brain, Check, CheckCircle, ChevronRight, Code, Columns3, Copy, CornerDownRight, createElement, Flag, FlaskConical, FolderTree, Funnel, GitBranch, GitFork, Heart, Hourglass, Info, Keyboard, KeyRound, Laptop, LayoutGrid, List, LoaderCircle, LogOut, Maximize2, Mic, Minimize2, Menu, MessageCircle, MoreVertical, NotebookPen, Paperclip, Pause, Pencil, Pin, Plus, Rocket, RotateCcw, Route, ScrollText, Search, SendHorizontal, Server, Settings, Smartphone, Square, SquarePen, Star, StickyNote, Tablet, Trash2, TriangleAlert, WifiOff, X, Zap } from "lucide";
 
 const iconNodes = {
+  "app-window": AppWindow,
+  archive: Archive,
+  "book-open": BookOpen,
+  code: Code,
+  "flask-conical": FlaskConical,
+  heart: Heart,
+  pause: Pause,
+  rocket: Rocket,
+  zap: Zap,
   "arrow-left": ArrowLeft,
   bell: Bell,
   bookmark: Bookmark,

@@ -1,18 +1,38 @@
-import type { SessionLaneId } from "../app/types.js";
+import { laneIcon, sessionLaneIcons, type SessionLaneDefinition, type SessionLaneIcon } from "../../server/shared/sessionLanes.js";
+import { iconElement } from "../app/icons.js";
 
-export const sessionLaneMeta: Record<SessionLaneId, { label: string; path: string }> = {
-  pinned: { label: "Pinned", path: "M8 1a5 5 0 0 0-5 5c0 3.6 5 9 5 9s5-5.4 5-9a5 5 0 0 0-10 0zm0 6.8A1.8 1.8 0 1 1 8 4.2a1.8 1.8 0 0 1 0 3.6z" },
-  parked: { label: "Parked", path: "M5 3h2.2v10H5zM8.8 3H11v10H8.8z" },
-  bookmarks: { label: "Bookmarks", path: "M4 2h8v12l-4-3-4 3z" },
+const iconLabels: Record<SessionLaneIcon, string> = {
+  "app-window": "Window", pin: "Pin", pause: "Pause", bookmark: "Bookmark", star: "Star", flag: "Flag", bell: "Bell", heart: "Heart",
+  zap: "Bolt", rocket: "Rocket", brain: "Brain", "flask-conical": "Flask", code: "Code", "book-open": "Book", archive: "Archive", search: "Search",
 };
 
-export function sessionLaneIcon(lane: SessionLaneId) {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "0 0 16 16");
-  svg.setAttribute("aria-hidden", "true");
-  const path = document.createElementNS(svg.namespaceURI, "path");
-  path.setAttribute("d", sessionLaneMeta[lane]?.path || "M2 2h12v12H2zM3 5h10V3H3z");
-  path.setAttribute("fill", "currentColor");
-  svg.append(path);
-  return svg;
+/** The icon of a window. An unknown window (one deleted meanwhile) shows the plain window icon. */
+export function sessionLaneIcon(lane: SessionLaneDefinition | undefined) {
+  const icon = iconElement(laneIcon(lane));
+  icon.setAttribute("data-window-icon", laneIcon(lane));
+  return icon;
+}
+
+/** A row of icon choices for a window, one selected. Arrow keys move the selection, as in any radio group. */
+export function windowIconChooser(selected: SessionLaneIcon) {
+  let value = selected;
+  const group = document.createElement("div"); group.className = "windowIconChooser"; group.setAttribute("role", "radiogroup"); group.setAttribute("aria-label", "Icon");
+  const choices = sessionLaneIcons.map(icon => {
+    const choice = document.createElement("button"); choice.type = "button"; choice.setAttribute("role", "radio"); choice.dataset.icon = icon;
+    choice.title = iconLabels[icon]; choice.setAttribute("aria-label", iconLabels[icon]); choice.append(iconElement(icon));
+    choice.addEventListener("click", () => select(icon, false));
+    return choice;
+  });
+  function select(icon: SessionLaneIcon, focus: boolean) {
+    value = icon;
+    for (const choice of choices) { const on = choice.dataset.icon === icon; choice.setAttribute("aria-checked", String(on)); choice.tabIndex = on ? 0 : -1; if (on && focus) choice.focus(); }
+  }
+  group.addEventListener("keydown", event => {
+    const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    select(sessionLaneIcons[(sessionLaneIcons.indexOf(value) + step + sessionLaneIcons.length) % sessionLaneIcons.length], true);
+  });
+  group.append(...choices); select(selected, false);
+  return { element: group, value: () => value };
 }
