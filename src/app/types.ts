@@ -157,6 +157,7 @@ export type WebSettingsSchema = {
   title: string;
   schemaVersion: number;
   fields: WebFieldDescriptor[];
+  placement?: { page: "appearance" | "composer" | "notifications" | "new-sessions" | "buckets" };
   migrationError?: string;
 };
 export type StoredExtensionSettings = {

@@ -96,7 +96,7 @@ npm install -g @earendil-works/pi-coding-agent
 pi
 ```
 
-Run `/login` inside that terminal CLI, complete provider authentication, then exit Pi. pi-web uses the same local provider credentials. Separately, use pi-web's browser sign-in and **Settings → Security** to control access to the web application. See [authentication and recovery](docs/passkey-auth.md) for browser setup, migration, and recovery.
+Run `/login` inside that terminal CLI, complete provider authentication, then exit Pi. pi-web uses the same local provider credentials. Separately, use pi-web's browser sign-in and **Preferences → Security** to control access to the web application. See [authentication and recovery](docs/passkey-auth.md) for browser setup, migration, and recovery.
 
 ## Run locally with Vite HMR
 
@@ -295,6 +295,10 @@ The app is TypeScript end-to-end:
 - `src/main.ts` bootstraps the modular Vite frontend with HMR; see [docs/frontend-architecture.md](docs/frontend-architecture.md)
 - in dev, `server.ts` embeds Vite middleware while `supervisor.ts` proxies API, WebSocket, and HMR traffic; Vite has no listener of its own, only authenticated requests reach it, and production never loads it ([development server security](docs/dev-server-security.md))
 - `AGENTS.md` provides normal project-specific pi instructions when the target cwd is this repo
+
+## Preferences and System status
+
+The session drawer footer separates configuration from status. **Preferences** contains appearance, workflow, extension settings, and **Security** management. Its search finds individual controls and extension fields. **System status** opens from the live status chip: expand Connection, Server, Extensions, Devices, or Diagnostics to inspect them. Server restart asks for confirmation; extension errors can be retried with Reload. Devices are read-only here; manage credentials and sign-outs in Preferences → Security. On touch screens, drag the status header down to dismiss it, or use Close.
 
 ## Security
 

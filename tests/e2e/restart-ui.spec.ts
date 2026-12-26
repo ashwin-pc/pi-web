@@ -3,8 +3,7 @@ import { openSessionDrawerFooterAction } from "./helpers/sessionDrawer.js";
 
 async function openServerSettings(page: Page) {
   await openSessionDrawerFooterAction(page, "System");
-  await expect(page.locator("#settingsNavServer")).toBeVisible();
-  await page.locator("#settingsNavServer").click();
+  await page.locator('[data-status-item="server"] > summary').click();
 }
 
 async function mockSupervisor(page: Page, generation = 4) {
@@ -19,19 +18,18 @@ test.beforeEach(async ({ page }) => {
   await page.request.post("/api/mock/reset");
 });
 
-test("restart settings is hidden without a supervisor", async ({ page }) => {
+test("restart is hidden without a supervisor but runtime stays reachable", async ({ page }) => {
   await page.goto("/");
-  await openSessionDrawerFooterAction(page, "System");
-  const serverNav = page.locator("#settingsNavServer");
-  await expect(serverNav).toBeHidden();
-  await expect(serverNav).toHaveJSProperty("hidden", true);
-  await page.locator("#settingsSearchInput").fill("server");
-  await expect(serverNav).toHaveJSProperty("hidden", true);
-  await page.locator("#settingsCloseButton").click();
+  await openServerSettings(page);
+  await expect(page.locator("#systemStatusRestart")).toBeHidden();
+  await expect(page.locator("#systemInfoPanel")).toBeVisible();
+  await page.locator("#systemStatusClose").click();
+  await page.locator("#sessionCloseButton").click();
   await openSessionDrawerFooterAction(page, "Preferences");
-  await page.locator("#settingsCloseButton").click();
-  await openSessionDrawerFooterAction(page, "System");
-  await expect(serverNav).toHaveJSProperty("hidden", true);
+  await page.locator("#settingsSearchInput").fill("restart server");
+  await page.locator("#settingsSearchInput").press("Enter");
+  await expect(page.locator("#systemStatusCard")).toBeVisible();
+  await expect(page.locator("#systemStatusRestart")).toBeHidden();
 });
 
 test("old supervisor requires manual full restart without stopping anything", async ({ page }) => {
@@ -95,7 +93,7 @@ test("a new child PID is not ready until its authenticated app endpoint responds
   await page.goto("/");
   await openServerSettings(page);
   await page.locator("#restartServerButton").click();
-  await page.getByRole("dialog").getByRole("button", { name: "Restart server" }).click();
+  await page.getByRole("dialog", { name: "Restart pi-web server?" }).getByRole("button", { name: "Restart server" }).click();
   await expect.poll(() => appProbes).toBeGreaterThanOrEqual(1);
   await expect(page.locator("#restartServerState")).toContainText("Waiting for the replacement server");
   appReady = true;
@@ -118,7 +116,7 @@ for (const [status, message] of [[401, "authorization expired"], [403, "security
     await page.goto("/");
     await openServerSettings(page);
     await page.locator("#restartServerButton").click();
-    await page.getByRole("dialog").getByRole("button", { name: "Restart server" }).click();
+    await page.getByRole("dialog", { name: "Restart pi-web server?" }).getByRole("button", { name: "Restart server" }).click();
     await expect(page.locator("#restartServerState")).toContainText(message);
     await expect(page.locator("#restartServerButton")).toBeEnabled();
   });
@@ -130,6 +128,6 @@ test("restart reports a network failure", async ({ page }) => {
   await page.goto("/");
   await openServerSettings(page);
   await page.locator("#restartServerButton").click();
-  await page.getByRole("dialog").getByRole("button", { name: "Restart server" }).click();
+  await page.getByRole("dialog", { name: "Restart pi-web server?" }).getByRole("button", { name: "Restart server" }).click();
   await expect(page.locator("#restartServerState")).toContainText("acceptance could not be confirmed");
 });

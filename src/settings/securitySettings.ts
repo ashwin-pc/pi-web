@@ -4,6 +4,7 @@ import { setIcon } from "../app/icons.js";
 import { createDeviceList, deviceCountLabel, deviceListModel, type DeviceSignIn } from "./deviceList.js";
 import { createQrSvg } from "../token/qr.js";
 import { confirmSecurityAction } from "./securityDialog.js";
+import type { SettingsSearchResult } from "./settingsSearch.js";
 
 export type AuthMode = "none" | "passkey" | "external";
 type Identity = { id: string; displayName?: string };
@@ -45,6 +46,7 @@ type Options = {
   container: HTMLElement;
   api: ApiClient;
   setStatus: (message: string, error?: boolean) => void;
+  onSearchChange?: () => void;
   /** Opens a session in this window, for a session another device has on screen. */
   openSession?: (sessionId: string) => void;
 };
@@ -71,7 +73,7 @@ const encode = (value: ArrayBuffer) =>
 /** How often the open Security page asks who is connected. */
 const CONNECTED_REFRESH_MS = 12_000;
 
-export function createSecuritySettings({ container, api, setStatus, openSession }: Options) {
+export function createSecuritySettings({ container, api, setStatus, openSession, onSearchChange }: Options) {
   let current: SecurityState | undefined;
   // Who is connected right now. Undefined until the server has answered, or when it could not.
   let clients: ConnectedClient[] | undefined;
@@ -80,6 +82,8 @@ export function createSecuritySettings({ container, api, setStatus, openSession 
   let connectedTimer: ReturnType<typeof setInterval> | undefined;
   let activeView = "overview";
   const panels = new Map<string, HTMLElement>();
+  let overviewSearchRoots: HTMLElement[] = [];
+  let selectView: (view: string) => void = () => {};
   const feedback = document.createElement("p");
   feedback.className = "securityFeedback";
   feedback.setAttribute("role", "status");
@@ -521,6 +525,8 @@ export function createSecuritySettings({ container, api, setStatus, openSession 
     };
     const openButton = (label: string, view: string) => {
       const trigger = button(label, async () => showView(view, true));
+      // The panel heading already supplies this navigation destination.
+      trigger.dataset.securityView = view;
       return trigger;
     };
     if (state.policy === "authenticated") {
@@ -616,7 +622,10 @@ export function createSecuritySettings({ container, api, setStatus, openSession 
       }
     };
     container.replaceChildren(feedback, overview, detail, reauth, reauthHint);
+    overviewSearchRoots = [overview, reauth];
+    selectView = showView;
     showView(activeView);
+    onSearchChange?.();
   }
   // Who is connected is extra information: the page must still work when it cannot be read.
   async function readConnected() {
@@ -671,8 +680,55 @@ export function createSecuritySettings({ container, api, setStatus, openSession 
       container.removeAttribute("aria-busy");
     }
   }
+  /** Index the rendered controls, including panels detached from the current view. */
+  function searchResults(reveal: (page: string, target: HTMLElement) => void): SettingsSearchResult[] {
+    if (!current) return [];
+    const results: SettingsSearchResult[] = [];
+    const navigation = overviewSearchRoots.flatMap(root => Array.from(root.querySelectorAll<HTMLElement>("[data-security-view]")));
+    const destination = (id: string, label: string, location: string, view: string, target: HTMLElement, keywords?: string) => {
+      results.push({
+        id: `security:${id}`, kind: "setting", label, location: `Security › ${location}`, keywords,
+        activate: () => {
+          selectView(view);
+          reveal("access", target);
+        },
+      });
+    };
+    const sources = [
+      ...[...panels].map(([view, root]) => ({ view, root })),
+      ...overviewSearchRoots.map(root => ({ view: "overview", root })),
+    ];
+    sources.forEach(({ view, root }, sourceIndex) => {
+      if (view !== "overview") {
+        const heading = root.querySelector<HTMLElement>("h4")!;
+        // A panel match must not silently choose its first (possibly destructive) action.
+        const aliases = navigation.filter(control => control.dataset.securityView === view).map(control => control.textContent).join(" ");
+        destination(`${view}:heading`, heading.textContent!, view, view, heading, aliases);
+      }
+      const controls = root.matches("a") ? [root] : Array.from(root.querySelectorAll<HTMLElement>("input, select, textarea, button, a"));
+      controls.forEach((control, index) => {
+        if (control.dataset.securityView) return;
+        // A device's session link is live status, not a setting: connected-list refreshes change its
+        // text, visibility and target in place without rebuilding these results.
+        if (control.classList.contains("deviceOpen")) return;
+        // Ignore hidden outputs, but not the inactive overview or detached panels.
+        for (let node: HTMLElement | null = control; node && node !== root; node = node.parentElement) {
+          if (node.hidden) return;
+        }
+        const explicitLabel = control.getAttribute("aria-label");
+        const label = explicitLabel || (control instanceof HTMLInputElement ? Array.from(control.labels ?? []).map(label => label.textContent?.trim()).join(" ") || control.placeholder : control.textContent?.trim());
+        if (!label) return;
+        const rowTitle = control.closest(".securityRow")?.querySelector("strong")?.textContent?.trim();
+        const name = !explicitLabel && rowTitle ? `${label}: ${rowTitle}` : label;
+        const location = view === "overview" ? control.closest(".securityGroup")?.querySelector("h4")?.textContent || "Security" : view;
+        destination(`${sourceIndex}:${index}`, name, location, view, control);
+      });
+    });
+    return results;
+  }
   return {
     refresh,
+    searchResults,
     /** Keeps the connected state fresh while the Security page is on screen. */
     setActive,
     reset: () => {
@@ -681,8 +737,10 @@ export function createSecuritySettings({ container, api, setStatus, openSession 
       clients = undefined;
       applyConnected = undefined;
       panels.clear();
+      overviewSearchRoots = [];
       feedback.textContent = "";
       container.replaceChildren(feedback);
+      onSearchChange?.();
     },
     render: () => current && render(current),
   };

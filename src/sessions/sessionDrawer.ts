@@ -3001,7 +3001,8 @@ export function createSessions(options: {
       document.dispatchEvent(new CustomEvent("pi-web-open-settings", { detail: { scope: "preferences" } }));
     });
     elements.sessionDrawerInfoButton.addEventListener("click", () => {
-      setSessionDrawerOpen(false);
+      // Keep the chip mounted and visible beneath its modal status card. Focus
+      // returns here on close, including on narrow layouts.
       document.dispatchEvent(new CustomEvent("pi-web-open-settings", { detail: { scope: "system" } }));
     });
 

@@ -469,7 +469,7 @@ const mockHarness = createMockHarness({
   isCurrentSession: (value: PiWebSession) => value === session,
   currentState,
 });
-const { mockSessions, createMockSession, resetMockSessions, getMockLifecycle, setWebsiteWorkflowExtensionEnabled, setRecommendedAddonsExtensionEnabled } = mockHarness;
+const { mockSessions, createMockSession, resetMockSessions, getMockLifecycle, setWebsiteWorkflowExtensionEnabled, setRecommendedAddonsExtensionEnabled, setSettingsSchemas } = mockHarness;
 
 function additionalExtensionPaths(cwd = piCwd, projectTrusted?: boolean) {
   return [
@@ -769,12 +769,13 @@ const server = createServer(withAccessLog(async (req, res, url) => {
       }
 
       if (mockMode && method === "POST" && url.pathname === "/api/mock/reset") {
-        const body = await readBody(req) as { websiteWorkflowExtension?: unknown; recommendedAddonsExtension?: unknown };
+        const body = await readBody(req) as { websiteWorkflowExtension?: unknown; recommendedAddonsExtension?: unknown; settingsSchemas?: unknown };
         await sessionService.disposeAll("reset");
         mockPromptCorrelations.clear();
         mockStateOverrides = {};
         setWebsiteWorkflowExtensionEnabled(body.websiteWorkflowExtension === true);
         setRecommendedAddonsExtensionEnabled(body.recommendedAddonsExtension === true);
+        setSettingsSchemas(body.settingsSchemas);
         resetMockSessions();
         settlementTracker.reset();
         const resetUiState = await sessionUiStateStore.reset();

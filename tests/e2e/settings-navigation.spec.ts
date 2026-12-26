@@ -6,50 +6,74 @@ test.beforeEach(async ({ page }) => {
   await page.request.post("/api/mock/reset");
 });
 
-test("desktop Preferences and System use scoped navigation and focused pages", async ({ page }, testInfo) => {
+test("Preferences has focused pages and Security; System opens a distinct status card", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop");
   await page.goto("/");
   await page.evaluate(() => localStorage.setItem("pi-web.layout.panel-width.settings", "380px"));
   await openSessionDrawerFooterAction(page, "Preferences");
-
   const panel = page.locator("#settingsPanel");
-  await expect(panel).toBeVisible();
   await expect(panel).toHaveAttribute("data-scope", "preferences");
   await expect(panel.getByRole("heading", { name: "Preferences" })).toBeVisible();
-  await expect(page.locator("#settingsNavigation")).toBeVisible();
-  await expect(page.locator("#settingsNavDiagnostics")).toBeHidden();
-  await expect(page.locator("#settingsNavAccess")).toBeHidden();
-  await expect(page.locator("#settingsNavExtensions")).toBeVisible();
-  await expect(page.locator("#settingsNavBuckets")).toBeVisible();
+  await expect(page.locator("#settingsNavAccess")).toBeVisible();
+  await expect(page.locator("#settingsNavWorkspaceTrust")).toBeVisible();
   await expect(page.locator("#settingsPageAppearance")).toBeVisible();
-  await expect(page.locator("#settingsPageNotifications")).toBeHidden();
-  await expect(page.locator("#settingsNavAppearance")).toHaveAttribute("aria-current", "page");
-
   await page.locator("#settingsNavNotifications").click();
-  await expect(page.locator("#settingsPageAppearance")).toBeHidden();
-  await expect(page.locator("#settingsPageNotifications")).toBeVisible();
   await expect(page.locator("#settingRunNotificationsCheckbox")).toBeVisible();
   await expect(page.locator("#settingsNavNotifications")).toHaveAttribute("aria-current", "page");
-
-  await page.locator("#settingsCloseButton").click();
-  await openSessionDrawerFooterAction(page, "System");
-  await expect(panel).toHaveAttribute("data-scope", "system");
-  await expect(panel.locator(".settingsDesktopTitle")).toBeVisible();
-  await expect(page.locator("#settingsNavAppearance")).toBeHidden();
-  await expect(page.locator("#settingsNavBuckets")).toBeHidden();
-  await expect(page.locator("#settingsNavExtensions")).toBeHidden();
-  await expect(page.locator("#settingsNavExtensionHealth")).toBeVisible();
-  await page.locator("#settingsSearchInput").fill("debug report");
-  await expect(page.locator("#settingsNavDiagnostics")).toBeVisible();
-  await page.locator("#settingsSearchInput").press("Enter");
-  await expect(page.locator("#settingsPageDiagnostics")).toBeVisible();
-  await expect(page.locator("#openDebugDiagnosticsButton")).toBeVisible();
-
   const panelBox = await panel.boundingBox();
+  expect(panelBox?.width).toBeGreaterThanOrEqual(680);
   const navigationBox = await page.locator("#settingsNavigation").boundingBox();
   const contentBox = await page.locator("#settingsContent").boundingBox();
-  expect(panelBox?.width).toBeGreaterThanOrEqual(680);
   expect(navigationBox?.x).toBeLessThan(contentBox?.x ?? 0);
+  await page.locator("#settingsCloseButton").click();
+  await openSessionDrawerFooterAction(page, "System");
+  await expect(page.getByRole("dialog", { name: "System status" })).toBeVisible();
+  await expect(panel).toBeHidden();
+  await expect(page.locator("#systemStatusCard input")).toHaveCount(0);
+  await page.locator('[data-status-item="diagnostics"] > summary').click();
+  await expect(page.locator("#openDebugDiagnosticsButton")).toBeVisible();
+});
+
+test("every built-in Preferences section is covered by search or an explicit destination", async ({ page }) => {
+  await page.route("**/api/auth/security", route => route.fulfill({ json: {
+    mode: "passkey", policy: "authenticated", methods: ["passkey"], identity: { id: "owner" },
+    passkeys: [], sessions: [], apiTokens: [], deviceGrants: [],
+  } }));
+  await page.goto("/");
+  await openSessionDrawerFooterAction(page, "Preferences");
+  await expect(page.locator("#securitySettings")).not.toHaveAttribute("aria-busy", "true");
+  const pages = await page.locator("#settingsNavigation [data-settings-page-target]").evaluateAll(buttons => buttons.map(button => ({
+    id: (button as HTMLElement).dataset.settingsPageTarget!,
+    title: button.querySelector(".settingsNavTitle")!.textContent!.trim(),
+  })).filter(page => !page.id.startsWith("extension:")));
+  expect(pages.map(page => page.id).sort()).toEqual(["access", "appearance", "buckets", "composer", "identity", "new-sessions", "notifications", "workspace-trust"]);
+  for (const { id, title } of pages) {
+    await page.evaluate(id => document.dispatchEvent(new CustomEvent("pi-web-open-settings", { detail: { scope: "preferences", page: id } })), id);
+    const destination = page.locator('[data-settings-page="' + id + '"]');
+    await expect(destination).toBeVisible();
+    if (!await page.locator("#settingsNavigation").isVisible()) await page.locator("#settingsBackButton").click();
+    await page.locator("#settingsSearchInput").fill(title);
+    const results = page.locator("#settingsSearchResults .settingsSearchResult");
+    await expect(results.first(), title + " must contribute a search destination").toBeVisible();
+    if (id === "access") {
+      // Security indexes its detached panels explicitly, rather than scraping them.
+      await expect(page.locator('#settingsSearchResults .settingsSearchResult[data-settings-result^="security:"]').first()).toBeVisible();
+      continue;
+    }
+    if (id === "workspace-trust") {
+      // The empty trust list still has an explicit destination.
+      await expect(page.locator("#workspaceExtensionTrustSettings")).toHaveAttribute("data-settings-search-label", "Workspace trust");
+    }
+    const resultIds = await results.evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.settingsResult));
+    const sections = await destination.locator(".settingsSection").evaluateAll(sections => sections.map(section => ({
+      title: section.querySelector("h4")?.textContent?.trim() || "Untitled section",
+      ids: Array.from(section.querySelectorAll<HTMLElement>("[data-settings-search-id]"), row => row.dataset.settingsSearchId),
+    })));
+    for (const section of sections) {
+      expect(section.ids.some(id => resultIds.includes(id)), title + " › " + section.title + " must contribute at least one search result").toBe(true);
+    }
+    await page.locator("#settingsSearchInput").fill("");
+  }
 });
 
 test("global Buckets page reorders, renames, persists, and propagates to bucket controls", async ({ page }, testInfo) => {
@@ -60,7 +84,8 @@ test("global Buckets page reorders, renames, persists, and propagates to bucket 
   await page.goto("/");
   await openSessionDrawerFooterAction(page, "Preferences");
   await page.locator("#settingsSearchInput").fill("global sessions organization");
-  await expect(page.locator("#settingsNavBuckets")).toBeVisible();
+  await expect(page.locator("#settingsSearchResults")).toContainText("Bucket names and order");
+  await expect(page.locator(".settingsSearchResult").first()).toContainText("Buckets › Session organization");
   await expect(page.locator("#settingsNavNewSessions")).toBeHidden();
   await page.locator("#settingsSearchInput").press("Enter");
   await expect(page.locator("#settingsPageBuckets")).toBeVisible();

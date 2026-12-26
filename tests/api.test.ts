@@ -314,6 +314,21 @@ describe("pi-web mock API", () => {
     expect(JSON.stringify(body)).not.toContain("not exposed");
   });
 
+  it("returns loaded extension paths through status and reload without source metadata", async () => {
+    for (const response of [
+      await fetch(`${baseUrl}/api/extensions/status?sessionId=mock-current`),
+      await fetch(`${baseUrl}/api/extensions/reload`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: "mock-current" }) }),
+    ]) {
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.status.loadedExtensions).toEqual([{ path: "/mock/extension.ts" }]);
+      expect(body.status.errors).toEqual([{ path: "/mock/broken.ts", error: "Mock extension error" }]);
+      expect(body.status.extensionCount).toBe(1);
+      expect(JSON.stringify(body)).not.toContain("resolvedPath");
+      expect(JSON.stringify(body)).not.toContain("sourceInfo");
+    }
+  });
+
   it("returns and navigates the conversation tree", async () => {
     const tree = await (await fetch(`${baseUrl}/api/session/tree`)).json();
     expect(tree.sessionId).toBe("mock-current");

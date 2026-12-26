@@ -230,6 +230,21 @@ async function fixtureService(options: FixtureServiceOptions = {}) {
   return { service, initial, fixture: sessions.get("current")!, creates, cwd };
 }
 
+describe("extension status inventory", () => {
+  it("publishes only loaded paths through status and reload, independent of settings schemas", async () => {
+    const { service, fixture, cwd } = await fixtureService({ isMock: true });
+    fixture.session.resourceLoader = {
+      getStatus: () => ({ state: "ready", cwd, attempt: 1, timeoutMs: 0, fetchTimeoutMs: 0, extensionCount: 2, errors: [], message: "Ready" }),
+      getExtensions: () => ({ extensions: [{ path: "/extensions/no-settings.ts", resolvedPath: "/private/resolved.ts", sourceInfo: { secret: "not exposed" } }, { path: "/extensions/two-schemas.ts" }], errors: [] }),
+    };
+    fixture.session.reload = vi.fn(async () => {});
+    const expected = [{ path: "/extensions/no-settings.ts" }, { path: "/extensions/two-schemas.ts" }];
+    expect(service.extensionStatus("current").loadedExtensions).toEqual(expected);
+    expect((await service.reloadExtensions("current")).loadedExtensions).toEqual(expected);
+    expect(fixture.session.reload).toHaveBeenCalledOnce();
+  });
+});
+
 describe("model catalog refresh", () => {
   function runtimeFixture() {
     let models = [{ provider: "available", id: "cached", name: "Cached", reasoning: false, contextWindow: 1000, maxTokens: 100 }];

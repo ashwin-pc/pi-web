@@ -30,22 +30,21 @@ test("system information is available from the session drawer", async ({ page })
   await expect(systemEntry).toHaveAccessibleName(/^System: (Connected|Extension issue)$/);
   await expect(systemEntry).toHaveAttribute("title", /^System: (Connected|Extension issue)$/);
   await expect(systemEntry).toHaveAttribute("data-status", /^(connected|extension-issue)$/);
-  await expect(systemEntry.locator(".systemStatusIcon svg")).toHaveCount(1);
+  await expect(systemEntry.locator(".systemStatusIcon")).toBeVisible();
   await systemEntry.click();
   await expect(systemEntry).toHaveAttribute("aria-expanded", "true");
   const panel = page.locator("#systemInfoPanel");
-  if (!await panel.isVisible()) await page.locator("#settingsNavOverview").click();
+  await page.locator('[data-status-item="server"] > summary').click();
   await expect(panel).toBeVisible();
-  await expect(page.locator("#sessionDrawer")).toBeHidden();
-  await expect(page.locator("#settingsPanel")).toHaveAttribute("data-scope", "system");
-  await expect(panel.getByRole("heading", { name: "System information" })).toBeVisible();
+  await expect(page.locator("#systemStatusCard")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "System status" })).toBeVisible();
   await expect(panel.getByRole("heading", { name: "pi", exact: true })).toBeVisible();
   await expect(panel.getByRole("heading", { name: "pi-web runtime" })).toBeVisible();
   await expect(panel.getByRole("heading", { name: "Host machine" })).toBeVisible();
   await expect(panel).toContainText("Agent directory");
   await expect(panel).toContainText("Operating system");
   await expect(panel.getByRole("button", { name: "Copy system report" })).toBeVisible();
-  await page.locator("#settingsCloseButton").click();
+  await page.locator("#systemStatusClose").click();
   await expect(systemEntry).toHaveAttribute("aria-expanded", "false");
 });
 
@@ -54,11 +53,11 @@ test("system entry exposes extension failures with icon and text", async ({ page
   await page.goto("/");
   await page.locator("#sessionButton").click();
   const systemEntry = page.locator("#sessionDrawerInfoButton");
-  await expect(systemEntry).toHaveText("System");
+  await expect(systemEntry).toHaveText("Extension issue");
   await expect(systemEntry).toHaveAccessibleName("System: Extension issue");
   await expect(systemEntry).toHaveAttribute("title", "System: Extension issue");
   await expect(systemEntry).toHaveAttribute("data-status", "extension-issue");
-  await expect(systemEntry.locator(".systemStatusIcon svg")).toHaveCount(1);
+  await expect(systemEntry.locator(".systemStatusIcon")).toBeVisible();
 });
 
 test("renders an interactive system-info contribution and reports invocation failures", async ({ page }) => {
@@ -83,7 +82,7 @@ test("renders an interactive system-info contribution and reports invocation fai
   await page.goto("/");
   await openSessionDrawerFooterAction(page, "System");
   const panel = page.locator("#systemInfoPanel");
-  if (!await panel.isVisible()) await page.locator("#settingsNavOverview").click();
+  await page.locator('[data-status-item="server"] > summary').click();
   await expect(panel.getByRole("heading", { name: "Runtime tools" })).toBeVisible();
   await expect(panel.getByRole("button", { name: "Run probe" })).toBeVisible();
   expect(invocations[0]).toMatchObject({ sessionId: "mock-current", slot: "system-info", key: "runtime-tools" });

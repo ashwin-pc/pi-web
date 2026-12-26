@@ -342,6 +342,7 @@ export default function dictation(pi: PiWebExtensionAPI) {
     await web.registerSettings({
       id: SETTINGS_ID,
       title: "Dictation",
+      placement: { page: "composer" },
       schemaVersion: 2,
       migrate: (oldValues) => migrateDictationSettings(oldValues as Record<string, unknown>),
       fields: [

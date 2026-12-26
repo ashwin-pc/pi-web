@@ -335,6 +335,8 @@ export type PiWebSettingsSchema = {
   title: string;
   schemaVersion: number;
   fields: PiWebFieldDescriptor[];
+  /** Optional Preferences host. Missing or invalid hints get an independent entry. */
+  placement?: { page: "appearance" | "composer" | "notifications" | "new-sessions" | "buckets" };
 };
 
 export type PiWebStoredSettings = { schemaVersion: number; values: Record<string, unknown> };

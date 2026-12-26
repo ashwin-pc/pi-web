@@ -14,7 +14,6 @@ import type { PiWebSession, PiWebSessionInfo } from "../types.js";
 import { createWebUiBridge } from "../extensions/webUi.js";
 import { resolveWebHomePath } from "../shared/webHome.js";
 import { EphemeralCaptureStore } from "../extensions/captureStore.js";
-import type { ResilientResourceLoader } from "../extensions/resilientLoader.js";
 import { mapPiEvent } from "./piEventMap.js";
 import { ResponsePreviewReader } from "./responsePreview.js";
 import { PiSessionHandle } from "./piHandle.js";
@@ -851,12 +850,16 @@ export class LocalSessionService implements SessionService {
   respondInteraction(response: InteractionResponseDto) { return this.webUiBridge.respond(response.id, response); }
   cancelInteractions() { this.webUiBridge.cancelPendingInteractions(); }
 
-  private extensionStatusFor(value: PiWebSession, loader: ResilientResourceLoader) {
-    const status = loader.getStatus();
+  private extensionStatusFor(value: PiWebSession, status: ReturnType<NonNullable<NonNullable<PiWebSession["resourceLoader"]>["getStatus"]>>) {
+    const loadedExtensions = (value.resourceLoader?.getExtensions?.().extensions || []).flatMap(extension => {
+      const path = (extension as { path?: unknown })?.path;
+      return typeof path === "string" && path ? [{ path }] : [];
+    });
     const runtimeErrors = this.webUiBridge.runtimeErrors(value);
-    if (!runtimeErrors.length) return { ...status, runtimeErrors };
+    if (!runtimeErrors.length) return { ...status, loadedExtensions, runtimeErrors };
     return {
       ...status,
+      loadedExtensions,
       state: status.state === "loading" ? status.state : "degraded" as const,
       runtimeErrors,
       message: `${status.message} ${runtimeErrors.length} recent runtime error${runtimeErrors.length === 1 ? "" : "s"}.`,
@@ -865,9 +868,11 @@ export class LocalSessionService implements SessionService {
 
   extensionStatus(sessionId: string) {
     const value = this.openExtensionSession(sessionId);
-    const loader = this.productionFactory.loaderFor(value);
-    if (!loader) throw new SessionServiceError("Extension status is not available for this session.", 404);
-    return this.extensionStatusFor(value, loader);
+    // Non-factory sessions (the mock) supply status on their resource loader.
+    const loader = this.productionFactory.loaderFor(value) || value.resourceLoader;
+    const status = loader?.getStatus?.();
+    if (!status) throw new SessionServiceError("Extension status is not available for this session.", 404);
+    return this.extensionStatusFor(value, status);
   }
 
   workspaceTrustState(session: object) {
@@ -882,10 +887,11 @@ export class LocalSessionService implements SessionService {
     const value = this.openExtensionSession(sessionId);
     if (value.isStreaming) throw new SessionServiceError("Wait for the current response to finish before retrying extensions.", 409);
     if (value.isCompacting) throw new SessionServiceError("Wait for compaction to finish before retrying extensions.", 409);
-    const loader = this.productionFactory.loaderFor(value);
-    if (!loader || typeof value.reload !== "function") throw new SessionServiceError("Extension reload is not available for this session.", 404);
+    // Non-factory sessions (the mock) supply status on their resource loader.
+    const loader = this.productionFactory.loaderFor(value) || value.resourceLoader;
+    if (!loader?.getStatus || typeof value.reload !== "function") throw new SessionServiceError("Extension reload is not available for this session.", 404);
     await value.reload();
-    const status = this.extensionStatusFor(value, loader);
+    const status = this.extensionStatusFor(value, loader.getStatus());
     this.emit({ type: "wire", value: { type: "extensions_reloaded", sessionId: value.sessionId, status } as JsonValue });
     return status;
   }

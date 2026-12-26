@@ -8,7 +8,7 @@ import { MAX_CAPTURE_BYTES, MAX_CAPTURE_SECONDS } from "./captureStore.js";
 import { HttpError } from "../shared/httpError.js";
 import { normalizeContributionShortcuts } from "../shared/contributionShortcuts.js";
 import { ExtensionRevisionConflictError, isValidExtensionOwnerId } from "../settings.js";
-import { canonicalSchemaKey, defaultSettingsValues, validateSettingsValues } from "../extensionSettings.js";
+import { canonicalSchemaKey, defaultSettingsValues, normalizeSettingsPlacement, validateSettingsValues } from "../extensionSettings.js";
 
 const previewRegistrations = new WeakMap<object, string>();
 function previewRegistration(source: object) {
@@ -263,6 +263,12 @@ async function registerSessionSettings(
     console.warn(`pi-web: rejected settings registration: ${problem}`);
     return { registered: false, migrated: false, usedBackup: false, error: problem };
   }
+  const placement = normalizeSettingsPlacement(schema.placement);
+  if (schema.placement !== undefined && !placement) {
+    console.warn(`pi-web: settings "${schema.id}" has an invalid or unknown placement page "${String(schema.placement?.page)}"; using its own Preferences entry.`);
+  }
+  // Canonical identity and transport use the same normalized descriptor.
+  schema = { ...schema, placement };
   const id = schema.id;
   const canonical = canonicalSchemaKey(schema);
   const session = value as object;

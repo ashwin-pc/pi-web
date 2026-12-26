@@ -111,6 +111,7 @@ export default function suggestedReplyExtension(pi: PiWebExtensionAPI) {
     await ctx.ui.web.registerSettings({
       id: SETTINGS_ID,
       title: "Suggested reply",
+      placement: { page: "composer" },
       schemaVersion: 1,
       fields: [
         { key: "suggestReply", type: "toggle", default: false, label: "Suggest a reply when a session opens" },
