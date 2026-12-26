@@ -28,6 +28,45 @@ test("System status keeps focus, expansion state, and live status; closing retur
   await expect(item(page, "extensions")).toHaveAttribute("open", "");
 });
 
+test("Preferences search restores its field, or its heading when the field disappears", async ({ page }) => {
+  await page.goto("/");
+  await openSessionDrawerFooterAction(page, "Preferences");
+  const search = page.locator("#settingsSearchInput");
+  const heading = page.locator(page.viewportSize()!.width <= 640 ? "#settingsMobileTitle" : ".settingsDesktopTitle");
+  await search.fill("connected devices");
+  const result = page.getByRole("button", { name: /Connected devices.*System status/ });
+  await result.click();
+  await page.keyboard.press("Escape");
+  await expect(search).toBeFocused();
+  await expect(page.locator("#sessionDrawer")).toBeHidden();
+  await result.click();
+  await search.evaluate(node => node.remove());
+  await page.locator("#systemStatusClose").click();
+  await expect(heading).toBeFocused();
+  await expect(page.locator("#sessionDrawer")).toBeHidden();
+});
+
+test("status restores its actual origin, or the chip if that origin disappears with Preferences closed", async ({ page }) => {
+  await page.goto("/");
+  await page.locator("#sessionButton").click();
+  await page.locator(".sessionDrawerFooter").evaluate(footer => {
+    const origin = document.createElement("button");
+    origin.id = "statusFocusOrigin";
+    origin.textContent = "Open status for focus test";
+    origin.addEventListener("click", () => document.dispatchEvent(new CustomEvent("pi-web-open-settings", { detail: { scope: "system" } })));
+    footer.append(origin);
+  });
+  const origin = page.locator("#statusFocusOrigin");
+  await origin.click();
+  await page.locator("#systemStatusClose").click();
+  await expect(origin).toBeFocused();
+  await origin.click();
+  await origin.evaluate(node => node.remove());
+  await page.locator("#systemStatusClose").click();
+  await expect(page.locator("#sessionDrawerInfoButton")).toBeFocused();
+  await expect(page.locator("#settingsPanel")).toBeHidden();
+});
+
 test("the command palette opens System status rather than a Preferences scope", async ({ page }) => {
   await page.goto("/");
   await page.locator("#prompt").focus();

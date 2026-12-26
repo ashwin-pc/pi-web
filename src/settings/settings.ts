@@ -138,7 +138,7 @@ export function createSettings(options: {
   const systemStatusButton = elements.sessionDrawerInfoButton;
   let serverVersion = "";
   const systemStatus = createSystemStatus({
-    trigger: systemStatusButton, api,
+    trigger: systemStatusButton, preferences: elements.settingsPanel, api,
     onOpen: () => {
       void refreshExtensionStatus().catch(renderExtensionStatusError);
       void restartSettings?.refreshCapability();

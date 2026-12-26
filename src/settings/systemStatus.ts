@@ -25,6 +25,7 @@ const items: Array<{ id: StatusItem; label: string; keywords: string }> = [
 
 export function createSystemStatus(options: {
   trigger: HTMLButtonElement;
+  preferences: HTMLElement;
   api: ApiClient;
   onOpen: () => void;
   onServerVisibility: (active: boolean) => void;
@@ -96,17 +97,17 @@ export function createSystemStatus(options: {
   function close(restoreFocus = true) {
     if (!card.open) return;
     card.close();
-    // The drawer stays mounted/open beneath the modal so its chip remains a
-    // real focus target even on narrow layouts.
     if (restoreFocus) {
-      const target = trigger.getClientRects().length ? trigger : previousFocus;
+      const preferencesHeading = options.preferences.querySelector<HTMLElement>(window.matchMedia("(max-width: 640px)").matches ? "#settingsMobileTitle" : ".settingsDesktopTitle");
+      const fallback = !options.preferences.hidden ? preferencesHeading : trigger;
+      const target = previousFocus?.isConnected && previousFocus !== document.body ? previousFocus : fallback;
       target?.focus({ preventScroll: true });
     }
   }
-  function open(item?: StatusItem) {
+  function open(item?: StatusItem, opener?: HTMLElement) {
     if (item) sections.get(item)!.open = true;
     if (!card.open) {
-      previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+      previousFocus = opener || (document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
       card.showModal();
       trigger.setAttribute("aria-expanded", "true");
       trigger.classList.add("active");
@@ -169,7 +170,8 @@ export function createSystemStatus(options: {
     setSummary: (value: string) => { card.querySelector("#systemStatusSummary")!.textContent = value; },
     searchResults: (): SettingsSearchResult[] => items.map(item => ({
       kind: "status", id: `status:${item.id}`, label: item.label,
-      location: "System status", keywords: item.keywords, activate: () => open(item.id),
+      location: "System status", keywords: item.keywords,
+      activate: () => open(item.id, options.preferences.querySelector<HTMLElement>("#settingsSearchInput") || undefined),
     })),
   };
 }
