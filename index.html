@@ -160,6 +160,7 @@
         <button id="settingsButton" class="iconButton statusBarButton" type="button" aria-label="Preferences" title="Preferences">
           <span data-icon="settings"></span>
         </button>
+        <button id="zenButton" class="iconButton statusBarButton" type="button" aria-label="Zen mode" title="Zen mode" aria-pressed="false"></button>
       </div>
 
       <section id="workspaceExtensionTrustNotice" class="workspaceTrustNotice" role="region" aria-labelledby="workspaceExtensionTrustTitle" hidden>
@@ -265,6 +266,10 @@
       </aside>
 
       <section id="messages" class="messages" aria-live="polite"></section>
+      <button id="zenExitButton" class="zenExitButton" type="button" aria-label="Leave zen mode" title="Leave zen mode" hidden>
+        <span class="zenExitHint" aria-hidden="true">Leave zen mode<span class="shortcutKeys"><kbd>Esc</kbd></span></span>
+        <span class="zenExitIcon"></span>
+      </button>
       <div id="emptyCwdChooser" class="emptyCwdChooser" hidden>
         <div id="identityNewSessionMedia" class="newChatLoadingAnimation" aria-hidden="true"></div>
         <div class="emptyCwdInner">

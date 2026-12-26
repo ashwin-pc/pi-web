@@ -19,5 +19,6 @@
 @import "./styles/webPanels.css";
 @import "./styles/shortcutHelp.css";
 @import "./styles/workspaceTrust.css";
+@import "./styles/zenMode.css";
 
 @import "./styles/identity.css";

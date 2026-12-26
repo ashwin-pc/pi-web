@@ -5,6 +5,7 @@ import { sessionRuntime } from "./sessionState.js";
 import type { ShortcutHelpController, SingleKeyPreference } from "./shortcutHelp.js";
 import { isEditableTarget, type Shortcut, type ShortcutEnvironment, type ShortcutReference } from "./shortcuts.js";
 import type { AppState } from "./types.js";
+import type { ZenModeController } from "./zenMode.js";
 import type { ComposerController } from "../composer/composer.js";
 import { activeCapturePhase, cancelActiveCapture } from "../composer/composerCapture.js";
 import type { RightPanelManager } from "../layout/rightPanel.js";
@@ -27,6 +28,7 @@ export type KeyboardActionDeps = {
   sessionInfo: SessionInfoController;
   conversationTree: ConversationTreeController;
   rightPanels: RightPanelManager;
+  zenMode: ZenModeController;
   singleKeys: SingleKeyPreference;
   /** Created after the actions, because each needs the list of actions. */
   commandPalette: () => CommandPaletteController;
@@ -43,7 +45,7 @@ export type KeyboardActionDeps = {
  * conditions, so both kinds obey the same rules.
  */
 export function createKeyboardActions(deps: KeyboardActionDeps) {
-  const { state, elements, composer, quoteReplies, sessions, sessionInfo, conversationTree, rightPanels } = deps;
+  const { state, elements, composer, quoteReplies, sessions, sessionInfo, conversationTree, rightPanels, zenMode } = deps;
 
   const hasBlockingOverlay = () => Boolean(document.fullscreenElement
     || document.querySelector('dialog[open], [aria-modal="true"]:not([hidden]), .folderPickerBackdrop'));
@@ -58,6 +60,18 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       const launcher = menu.closest(".actionLauncher");
       return !launcher || Boolean(launcher.querySelector('.actionLauncherToggle[aria-expanded="true"]'));
     });
+  /** Something over the transcript that Escape dismisses: a panel, a menu or popover, or a text selection's toolbar. */
+  const hasEscapeTarget = () => Boolean(rightPanels.activeId()) || hasOpenMenu() || conversationTree.isOpen() || quoteReplies.hasReplyableSelection();
+  /**
+   * Escape presses that arrived with something else to dismiss. Several of
+   * those surfaces close themselves in listeners that run before the shortcut
+   * handler and do not mark the event, so by then nothing looks open. This is
+   * recorded on the way down, before any of them has run.
+   */
+  const escapesWithOtherWork = new WeakSet<KeyboardEvent>();
+  window.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && hasEscapeTarget()) escapesWithOtherWork.add(event);
+  }, true);
   const canCyclePinnedSessions = () => sessions.focusedLaneSessionCount() > 1
     && !elements.formEl.classList.contains("expanded");
   const inConversation = () => state.mainView.kind === "conversation";
@@ -86,8 +100,9 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
     elements.thinkingSelectEl.value = levels[(index + 1) % levels.length].value;
     elements.thinkingSelectEl.dispatchEvent(new Event("change", { bubbles: true }));
   }
-  /** Where the drawer or a panel covers the conversation, clear it so the composer is in view. */
+  /** Bring the composer into view: out of a mode that hides it, and from under a drawer or panel that covers the conversation. */
   function revealComposer() {
+    composer.reveal();
     if (!elements.sessionDrawer.hidden && window.matchMedia(sessionDrawerAutoCloseQuery).matches) sessions.setSessionDrawerOpen(false);
     const panelsCoverConversation = () => window.matchMedia(panelOverlayModeQuery).matches;
     for (let remaining = 2; remaining > 0 && panelsCoverConversation() && rightPanels.activeId(); remaining -= 1) rightPanels.closeActive();
@@ -386,6 +401,24 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
     },
 
     // App
+    {
+      id: "app.zenMode",
+      // No key, on purpose: a plain key pressed by someone who believes they are typing would hide the composer.
+      description: "Zen mode",
+      group: shortcutGroups.app,
+      when: () => inConversation() && (zenMode.isActive() || zenMode.canEnter()),
+      run: () => zenMode.toggle(),
+    },
+    {
+      id: "app.zenMode.leave",
+      key: "Escape",
+      description: "Leave zen mode",
+      group: shortcutGroups.app,
+      palette: false,
+      // Esc first closes whatever is open over the transcript; only the next press ends zen mode.
+      when: ({ event }) => zenMode.isActive() && inConversation() && !hasEscapeTarget() && !(event && escapesWithOtherWork.has(event)),
+      run: () => zenMode.set(false),
+    },
     {
       id: "app.commandPalette",
       ...paletteKey,

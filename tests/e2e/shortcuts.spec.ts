@@ -56,7 +56,7 @@ test.describe("keyboard shortcuts", () => {
     await expect(dialog.getByRole("heading", { level: 2 })).toHaveText("Keyboard shortcuts");
     await expect(dialog.getByRole("heading", { level: 3 })).toHaveText(["Composer", "Comments", "Sessions", "Panels", "App"]);
     // Recording keys belong to a dictation extension; without one, none are listed.
-    await expect(dialog.locator(".shortcutHelpRow")).toHaveCount(26);
+    await expect(dialog.locator(".shortcutHelpRow")).toHaveCount(27);
     await expect(dialog).not.toContainText("Cancel recording");
     await expect(dialog).toContainText("Comment on selection");
     await expect(dialog).toContainText("Keep in or remove from window");
@@ -96,7 +96,7 @@ test.describe("keyboard shortcuts", () => {
     await expect(dialog.locator(".shortcutHelpEmpty")).toBeVisible();
 
     await filter.fill("");
-    await expect(dialog.locator(".shortcutHelpRow:visible")).toHaveCount(26);
+    await expect(dialog.locator(".shortcutHelpRow:visible")).toHaveCount(27);
     const overflow = await dialog.evaluate((element) => {
       const rect = element.getBoundingClientRect();
       const clipped = Array.from(element.querySelectorAll<HTMLElement>("header > *, footer > *, .shortcutHelpKeys"))
