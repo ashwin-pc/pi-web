@@ -323,6 +323,36 @@ test.describe("composer layout", () => {
     expect(sessions.sessions.find((item: any) => item.id === "mock-current").name).toBe("Renamed from title");
   });
 
+  test("shows the title the server sends, the same in the header, the tab and the session list", async ({ page }) => {
+    // A name and a first message that differ from the title: only the title may be shown.
+    await page.route((url) => url.pathname === "/api/sessions", async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      for (const session of body.sessions) {
+        if (session.id === "mock-older") Object.assign(session, { name: "A name the client must not show", firstMessage: "A first message the client must not show", title: "Title from the server" });
+      }
+      await route.fulfill({ response, json: body });
+    });
+    await page.goto("/");
+    const header = page.locator("#statusTitle");
+    const tab = page.locator('.sessionBarTab[data-session-id="mock-current"] .sessionBarTabLabel');
+    const row = (id: string) => page.locator(`.sessionItem[data-session-id="${id}"] .sessionItemTitle`);
+    await expect(header).toHaveText("Current mock session");
+    await page.locator("#sessionButton").click();
+    await expect(row("mock-older")).toHaveText("Title from the server");
+    for (const place of [header, tab, row("mock-current")]) await expect(place).toHaveText("Current mock session");
+
+    // A rename made elsewhere reaches every place without this page working the title out.
+    await page.request.post("/api/session/name", { data: { sessionId: "mock-current", name: "Renamed elsewhere" } });
+    for (const place of [header, tab, row("mock-current")]) await expect(place).toHaveText("Renamed elsewhere");
+
+    // Without a name, the title is the first user message, and it is still one title.
+    await page.request.post("/api/session/name", { data: { sessionId: "mock-current", name: "" } });
+    for (const place of [header, tab, row("mock-current")]) await expect(place).toHaveText("Can you add image attachments?");
+    const sessions = await (await page.request.get("/api/sessions")).json();
+    expect(sessions.sessions.find((item: any) => item.id === "mock-current")).toMatchObject({ title: "Can you add image attachments?" });
+  });
+
   test("new session resets status title", async ({ page }) => {
     await page.goto("/");
     await expect(page.locator("#statusTitle")).toHaveText("Current mock session");
@@ -393,6 +423,7 @@ test.describe("composer layout", () => {
             {
               id: "mock-current",
               name: "Current mock session",
+              title: "Current mock session",
               firstMessage: "Can you add image attachments?",
               created: "2026-05-01T10:00:00.000Z",
               modified: "2026-05-07T10:00:00.000Z",
@@ -402,6 +433,7 @@ test.describe("composer layout", () => {
             {
               id: "mock-older",
               name: "Older mock session",
+              title: "Older mock session",
               firstMessage: "Review the mobile composer layout",
               created: "2026-05-01T09:00:00.000Z",
               modified: "2026-05-06T09:00:00.000Z",
@@ -1099,9 +1131,9 @@ test.describe("sessions drawer", () => {
         json: {
           ok: true,
           sessions: [
-            { id: "archive", name: "Archive session", created: "2026-01-03T00:00:00.000Z", modified: "2026-01-03T00:00:00.000Z", messageCount: 1, cwd: archiveCwd, isCurrent: false, unread: false },
-            { id: "project", name: "Project session", created: "2026-01-02T00:00:00.000Z", modified: "2026-01-02T00:00:00.000Z", messageCount: 1, cwd: projectCwd, isCurrent: false, unread: false },
-            { id: "pinned", name: "Pinned session", created: "2026-01-01T00:00:00.000Z", modified: "2026-01-01T00:00:00.000Z", messageCount: 1, cwd: pinnedCwd, isCurrent: false, unread: false },
+            { id: "archive", name: "Archive session", title: "Archive session", created: "2026-01-03T00:00:00.000Z", modified: "2026-01-03T00:00:00.000Z", messageCount: 1, cwd: archiveCwd, isCurrent: false, unread: false },
+            { id: "project", name: "Project session", title: "Project session", created: "2026-01-02T00:00:00.000Z", modified: "2026-01-02T00:00:00.000Z", messageCount: 1, cwd: projectCwd, isCurrent: false, unread: false },
+            { id: "pinned", name: "Pinned session", title: "Pinned session", created: "2026-01-01T00:00:00.000Z", modified: "2026-01-01T00:00:00.000Z", messageCount: 1, cwd: pinnedCwd, isCurrent: false, unread: false },
           ],
         },
       });

@@ -147,6 +147,8 @@ export interface SessionInfoDto {
   path: string;
   name?: string;
   firstMessage?: string;
+  /** What to show for the session. Clients display this and never work a title out from `name` or `firstMessage`. */
+  title: string;
   created: string;
   modified: string;
   /** Exact for live sessions; omitted for cold sessions because deriving it requires a transcript parse. */

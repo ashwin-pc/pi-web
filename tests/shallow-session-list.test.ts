@@ -48,13 +48,60 @@ describe("shallow session listing", () => {
         const id = `${cwdIndex}-${sessionIndex}`;
         const path = join(directory, `2026-07-05T13-49-40-780Z_${id}.jsonl`);
         const header = JSON.stringify({ type: "session", id, timestamp: "2026-07-05T13:49:40.780Z", cwd });
-        await writeFile(path, `${header}\n${"x".repeat(96 * 1024)}\n`);
+        const prompt = JSON.stringify({ type: "message", message: { role: "user", content: "Prompt" } });
+        await writeFile(path, `${header}\n${prompt}\n${"x".repeat(96 * 1024)}\n`);
       }
       listed += (await createShallowLister().list(cwd, directory, metrics)).length;
     }
     expect(listed).toBe(200);
     expect(metrics.files).toBe(200);
     expect(metrics.bytesRead).toBeLessThanOrEqual(metrics.files * 40 * 1024);
+  });
+
+  it("reads on past a system prompt larger than the head until the first user message", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "pi-web-system-prompt-"));
+    roots.push(cwd);
+    const directory = join(cwd, "sessions");
+    await mkdir(directory);
+    const id = "01a2aa46-8ee1-7379-a2f4-f8f1a97d636f";
+    const path = join(directory, `2026-12-24T22-58-00-545Z_${id}.jsonl`);
+    // Two-byte characters, so that a read boundary falls inside a character.
+    const systemPrompt = { type: "message", message: { role: "system", content: "é".repeat(45 * 1024) } };
+    const lines = [
+      { type: "session", id, timestamp: "2026-12-24T22:58:00.545Z", cwd },
+      systemPrompt,
+      { type: "message", message: { role: "user", content: [{ type: "image", data: "aGVsbG8=" }] } },
+      { type: "message", message: { role: "user", content: [{ type: "text", text: "Is that an  open issue?" }] } },
+      { type: "message", message: { role: "user", content: "A later prompt" } },
+    ].map((line) => JSON.stringify(line));
+    const transcript = `${JSON.stringify({ type: "message", message: { role: "assistant", content: "x".repeat(1024) } })}\n`.repeat(300);
+    await writeFile(path, `${lines.join("\n")}\n${transcript}${JSON.stringify({ type: "session_info", name: "Late rename" })}\n`);
+    expect(Buffer.byteLength(JSON.stringify(systemPrompt))).toBeGreaterThan(32 * 1024);
+
+    const metrics: ShallowListMetrics = { files: 0, bytesRead: 0 };
+    const [info] = await createShallowLister().list(cwd, directory, metrics);
+    expect(info).toMatchObject({ id, name: "Late rename", firstMessage: "Is that an open issue?" });
+    // The 32 KiB head, one 64 KiB step to pass the system prompt, and the 8 KiB tail.
+    expect(metrics.bytesRead).toBe((32 + 64 + 8) * 1024);
+  });
+
+  it("stops looking for a user message at one mebibyte", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "pi-web-no-prompt-"));
+    roots.push(cwd);
+    const directory = join(cwd, "sessions");
+    await mkdir(directory);
+    const id = "no-user-message";
+    const header = JSON.stringify({ type: "session", id, timestamp: "2026-07-05T13:49:40.780Z", cwd });
+    const assistant = `${JSON.stringify({ type: "message", message: { role: "assistant", content: "x".repeat(1024) } })}\n`;
+    const late = JSON.stringify({ type: "message", message: { role: "user", content: "Too far in" } });
+    await writeFile(join(directory, `2026-07-05T13-49-40-780Z_${id}.jsonl`), `${header}\n${assistant.repeat(2048)}${late}\n`);
+
+    const metrics: ShallowListMetrics = { files: 0, bytesRead: 0 };
+    const [info] = await createShallowLister().list(cwd, directory, metrics);
+    expect(info.id).toBe(id);
+    // The tail is still read for a rename, but a user message found there is a later one, not the first.
+    expect(info.firstMessage).toBeUndefined();
+    expect(metrics.bytesRead).toBe((1024 + 8) * 1024);
   });
 
   it("stat-gated cache makes a repeated scan read zero bytes", async () => {

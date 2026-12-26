@@ -3,6 +3,7 @@ import { agentMessageView } from "./agentMessages.js";
 import { parseAttachmentMarkup } from "../shared/attachments.js";
 import type { PiWebSession } from "../types.js";
 import { jsonRoundTrip, type BaseSessionStateDto, type ConversationTreeDto, type MessageDto, type ModelDto, type SessionStatsDto, type SlashCommandDto } from "./dto.js";
+import { sessionTitle, userMessageText } from "./title.js";
 
 export type ContentDecorator = (content: unknown) => unknown;
 
@@ -528,15 +529,30 @@ export function sessionDisplayName(targetSession: PiWebSession) {
     || undefined;
 }
 
-export function liveSessionTitle(targetSession: PiWebSession) {
-  const name = sessionDisplayName(targetSession);
-  if (name) return name;
-
-  for (const message of targetSession.messages as any[]) {
-    const text = textFromContent(message?.content).trim();
-    if (message?.role === "user" && text) return truncatePreview(text, 80);
+/**
+ * The first user message with text, in the order the session file stores it. That
+ * is the message the session list finds on disk. `messages` is only the model's
+ * context, which no longer starts there once the session has been compacted.
+ */
+function firstUserMessageText(targetSession: PiWebSession) {
+  const entries = targetSession.sessionManager.getEntries?.() as Array<{ type?: string; message?: unknown }> | undefined;
+  if (entries) {
+    for (const entry of entries) {
+      const text = entry?.type === "message" ? userMessageText(entry.message) : "";
+      if (text) return text;
+    }
+    return undefined;
   }
-  return "New session";
+  // A harness without an entry log is titled from the messages it has.
+  for (const message of targetSession.messages) {
+    const text = userMessageText(message);
+    if (text) return text;
+  }
+  return undefined;
+}
+
+export function liveSessionTitle(targetSession: PiWebSession) {
+  return sessionTitle(sessionDisplayName(targetSession), firstUserMessageText(targetSession));
 }
 
 export function sessionStats(targetSession: PiWebSession): SessionStatsDto {

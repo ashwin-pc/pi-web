@@ -502,7 +502,7 @@ function renderActiveSessionMetadata() {
   // Panels are read back from the panel host, so both see the same keys and labels.
   contributedPanels = webPanels?.entries() || [];
   applyContributedShortcuts();
-  statusBar?.setStatusTitle(view?.name?.trim() || view?.title?.trim() || "New session");
+  statusBar?.setStatusTitle(view?.title || "New session");
   elements.statusPathEl.textContent = state.currentCwd;
   elements.conversationTreeButton.hidden = view?.capabilities?.tree === false;
   sessionInfo?.update();
@@ -572,6 +572,7 @@ function applySessionSnapshot(value: unknown, options: ApplySessionSnapshotOptio
   const data = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
   const requestedId = typeof data?.sessionId === "string" && data.sessionId.trim() ? data.sessionId : snapshotRequestOwner(options.request) || state.currentSessionId;
   const previous = requestedId ? sessionRuntime(state, requestedId) : undefined;
+  const previousTitle = requestedId ? state.sessionsById[requestedId]?.title : undefined;
   const view = reduceSessionSnapshot(state, value, state.currentSessionId, options.request);
   if (!view) return undefined;
 
@@ -587,6 +588,7 @@ function applySessionSnapshot(value: unknown, options: ApplySessionSnapshotOptio
   if (includesRuntime && previous && view.runtime && runtimePresentationChanged(previous, view.runtime)) {
     sessions?.updateSessionRuntime(view.id, view.runtime);
   }
+  if (view.title !== previousTitle) sessions?.renderSessionTitles();
   if (view.id !== state.currentSessionId) return view;
 
   const includesRuntimeView = Boolean(data && ["runtime", "isStreaming", "isRetrying", "isCompacting", "stats", "queue"].some((key) => key in data));

@@ -7,6 +7,7 @@ import {
   entryMessage,
   getSessionSlashCommands,
   lastTranscriptEntryId,
+  liveSessionTitle,
   messageEntryRefs,
   projectCommittedMessage,
   projectMessages,
@@ -123,6 +124,32 @@ describe("pure session projections", () => {
     expect(projectCommittedMessage(session, session.messages.at(-1))).toMatchObject({
       role: "user", entryId: lastUser, parentEntryId: compaction,
     });
+  });
+
+  it("titles a session by its first user message even after compaction removed it from the context", () => {
+    const manager = SessionManager.inMemory();
+    manager.appendMessage({ role: "system", content: "Initial prompt", timestamp: 1 });
+    manager.appendMessage({ role: "user", content: [{ type: "image", data: "aGVsbG8=", mimeType: "image/png" }], timestamp: 2 });
+    manager.appendMessage({ role: "user", content: "The first   prompt", timestamp: 3 });
+    const keptUser = manager.appendMessage({ role: "user", content: "Kept turn", timestamp: 4 });
+    manager.appendCompaction("Earlier conversation", keptUser, 1000);
+    const session = fixtureSession();
+    session.sessionManager = manager;
+    session.sessionName = undefined;
+    session.getSessionName = () => undefined;
+    session.messages = manager.buildSessionContext().messages;
+
+    expect(session.messages.some((message: any) => message.content === "The first   prompt")).toBe(false);
+    expect(liveSessionTitle(session)).toBe("The first prompt");
+    expect(projectSessionState(session, "/tmp").sessionTitle).toBe("The first prompt");
+
+    // A harness without an entry log is titled from the messages it has.
+    session.sessionManager = { ...fixtureSession().sessionManager, getSessionName: () => undefined };
+    expect(liveSessionTitle(session)).toBe("Kept turn");
+    session.messages = [];
+    expect(liveSessionTitle(session)).toBe("New session");
+    session.getSessionName = () => " Named ";
+    expect(liveSessionTitle(session)).toBe("Named");
   });
 
   it("does not invent labels for older retained compactions", () => {

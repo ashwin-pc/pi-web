@@ -43,6 +43,7 @@ import type {
 } from "./dto.js";
 import { PiSessionFactory, piSessionDirectory, type LocalSessionFactory, type LocalSessionInfo } from "./piFactory.js";
 export type { LocalSessionFactory, LocalSessionFactoryInput } from "./piFactory.js";
+import { sessionTitle } from "./title.js";
 import { branchMessages, clampReadTail, truncateSessionText, type SessionReadResult, type SessionReadText } from "./sessionRead.js";
 import { agentMessage, type AgentMessageInput } from "./agentMessages.js";
 import {
@@ -902,7 +903,7 @@ export class LocalSessionService implements SessionService {
         try {
           const factory = this.deps.sessionFactory?.list ? this.deps.sessionFactory : this.productionFactory;
           const infos = await factory.list!(cwd);
-          return infos.map((info) => this.overlaySessionName(this.simplifySessionInfo(info, cwd)));
+          return infos.map((info) => this.describeListedSession(this.simplifySessionInfo(info, cwd)));
         } catch { return []; }
       }));
       return groups.flat().sort((a, b) => Date.parse(b.modified) - Date.parse(a.modified));
@@ -1329,21 +1330,24 @@ export class LocalSessionService implements SessionService {
     this.sessionNamesByPath.set(resolve(value.sessionFile), sessionDisplayName(value));
   }
 
-  private overlaySessionName(info: SessionInfoDto): SessionInfoDto {
+  /** Adds what only the service knows: the state of an open session, and the title. */
+  private describeListedSession(info: Omit<SessionInfoDto, "title">): SessionInfoDto {
     const live = this.liveById.get(info.id);
     if (live && resolve(live.sessionFile || "") === resolve(info.path)) {
       return {
         ...info,
         name: sessionDisplayName(live),
+        title: liveSessionTitle(live),
         messageCount: live.messages.length,
         cwd: this.sessionCwd(live),
       };
     }
     const path = resolve(info.path);
-    return this.sessionNamesByPath.has(path) ? { ...info, name: this.sessionNamesByPath.get(path) } : info;
+    const name = this.sessionNamesByPath.has(path) ? this.sessionNamesByPath.get(path) : info.name;
+    return { ...info, name, title: sessionTitle(name, info.firstMessage) };
   }
 
-  private simplifySessionInfo(info: LocalSessionInfo, cwd: string): SessionInfoDto {
+  private simplifySessionInfo(info: LocalSessionInfo, cwd: string): Omit<SessionInfoDto, "title"> {
     this.rememberSessionLocation(info, cwd);
     return jsonSafe({
       id: info.id,

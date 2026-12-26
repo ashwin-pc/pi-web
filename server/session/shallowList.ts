@@ -1,9 +1,20 @@
 import { open, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { SessionInfoDto } from "./dto.js";
+import { userMessageText } from "./title.js";
+
+/** What the files alone tell. The service adds the title, because it also knows the sessions that are open. */
+export type ShallowSessionInfo = Omit<SessionInfoDto, "title">;
 
 const HEAD_BYTES = 32 * 1024;
 const TAIL_BYTES = 8 * 1024;
+// Pi writes the system prompt into the file before the first user message, and
+// that one entry is often larger than the whole head. The head therefore grows,
+// one step at a time, until it holds a user message, and stops at this limit.
+// The limit keeps the work bounded for a file that has no user message at all.
+// In a corpus of 3,999 real sessions the furthest first user message ended 146 KB in.
+const FIRST_MESSAGE_LIMIT_BYTES = 1024 * 1024;
+const GROW_BYTES = 64 * 1024;
 
 function parseLines(text: string) {
   const entries: any[] = [];
@@ -14,10 +25,12 @@ function parseLines(text: string) {
   return entries;
 }
 
-function textContent(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  return content.flatMap((part: any) => part?.type === "text" && typeof part.text === "string" ? [part.text] : []).join("\n");
+function firstUserMessage(entries: any[]): string | undefined {
+  for (const entry of entries) {
+    const text = entry?.type === "message" ? userMessageText(entry.message) : "";
+    if (text) return text;
+  }
+  return undefined;
 }
 
 function filenameMetadata(name: string) {
@@ -51,33 +64,52 @@ async function mapConcurrent<T, R>(items: T[], limit: number, fn: (item: T) => P
   return results;
 }
 
-async function boundedContents(path: string, size: number, metrics?: ShallowListMetrics) {
+/**
+ * The entries in the head and in the tail of a session file. With `untilFirstMessage`
+ * the head keeps growing while it holds no user message, up to FIRST_MESSAGE_LIMIT_BYTES.
+ */
+async function boundedEntries(path: string, size: number, options: { untilFirstMessage?: boolean; metrics?: ShallowListMetrics } = {}) {
   const handle = await open(path, "r");
   try {
-    const headSize = Math.min(size, HEAD_BYTES);
-    const head = Buffer.allocUnsafe(headSize);
-    const { bytesRead: headRead } = await handle.read(head, 0, headSize, 0);
-    if (metrics) metrics.bytesRead += headRead;
-    let text = head.subarray(0, headRead).toString("utf8");
-    if (size > HEAD_BYTES) {
-      const tailSize = Math.min(size - HEAD_BYTES, TAIL_BYTES);
-      const tail = Buffer.allocUnsafe(tailSize);
-      const position = size - tailSize;
-      const { bytesRead: tailRead } = await handle.read(tail, 0, tailSize, position);
-      if (metrics) metrics.bytesRead += tailRead;
-      // Deliberately drop any entry straddling the head/tail boundary, including
-      // contiguous 32–40 KiB reads; bounded metadata projection tolerates that loss.
-      const tailText = tail.subarray(0, tailRead).toString("utf8");
-      text += `\n${tailText.slice(Math.max(0, tailText.indexOf("\n") + 1))}`;
+    const read = async (position: number, length: number) => {
+      const buffer = Buffer.allocUnsafe(length);
+      const { bytesRead } = await handle.read(buffer, 0, length, position);
+      if (options.metrics) options.metrics.bytesRead += bytesRead;
+      return buffer.subarray(0, bytesRead);
+    };
+    const head: any[] = [];
+    // The bytes after the last line break: an entry that the next read may complete.
+    let partial: Buffer = Buffer.alloc(0);
+    let headEnd = 0;
+    const growHead = async (length: number) => {
+      const chunk = await read(headEnd, length);
+      headEnd += chunk.length;
+      const data = Buffer.concat([partial, chunk]);
+      const lineEnd = data.lastIndexOf(0x0a) + 1;
+      head.push(...parseLines(data.subarray(0, lineEnd).toString("utf8")));
+      partial = data.subarray(lineEnd);
+      return chunk.length > 0;
+    };
+    await growHead(Math.min(size, HEAD_BYTES));
+    const limit = Math.min(size, FIRST_MESSAGE_LIMIT_BYTES);
+    while (options.untilFirstMessage && headEnd < limit && !firstUserMessage(head)) {
+      if (!await growHead(Math.min(GROW_BYTES, limit - headEnd))) break;
     }
-    return text;
+    // A file that ends without a line break still has a complete last entry.
+    if (headEnd >= size) return { head: head.concat(parseLines(partial.toString("utf8"))), tail: [] };
+
+    const tailSize = Math.min(size - headEnd, TAIL_BYTES);
+    const tail = (await read(size - tailSize, tailSize)).toString("utf8");
+    // Deliberately drop any entry straddling the head/tail boundary, including
+    // contiguous reads; bounded metadata projection tolerates that loss.
+    return { head, tail: parseLines(tail.slice(tail.indexOf("\n") + 1)) };
   } finally { await handle.close(); }
 }
 
 export async function shallowSessionCwd(path: string, options: { strict?: boolean } = {}): Promise<string | undefined> {
   try {
     const fileStat = await stat(path);
-    const header = parseLines(await boundedContents(path, fileStat.size)).find((entry) => entry?.type === "session");
+    const header = (await boundedEntries(path, fileStat.size)).head.find((entry) => entry?.type === "session");
     if (typeof header?.cwd === "string" && header.cwd) return header.cwd;
     if (options.strict) throw new Error("Invalid session header: missing working directory");
     return undefined;
@@ -105,10 +137,10 @@ export async function shallowSessionCwd(path: string, options: { strict?: boolea
 // per known cwd via Promise.all) never touch each other's maps, and tests get
 // fresh, isolated state with no reset hook. When the service is hosted per-runtime
 // (PR #43 Stage 3), the cache lifecycle rides along for free.
-interface CachedEntry { size: number; mtimeMs: number; dto: SessionInfoDto }
+interface CachedEntry { size: number; mtimeMs: number; dto: ShallowSessionInfo }
 
 export interface ShallowLister {
-  list(cwd: string, directory: string, metrics?: ShallowListMetrics): Promise<SessionInfoDto[]>;
+  list(cwd: string, directory: string, metrics?: ShallowListMetrics): Promise<ShallowSessionInfo[]>;
 }
 
 export function createShallowLister(): ShallowLister {
@@ -139,22 +171,19 @@ export function createShallowLister(): ShallowLister {
           if (cached && cached.size === fileStat.size && cached.mtimeMs === fileStat.mtimeMs) {
             return cached.dto;
           }
-          const entries = parseLines(await boundedContents(path, fileStat.size, metrics));
-          const header = entries.find((entry) => entry?.type === "session");
+          const { head, tail } = await boundedEntries(path, fileStat.size, { untilFirstMessage: true, metrics });
+          const header = head.find((entry) => entry?.type === "session");
           if (header?.id && header.id !== metadata.id) return undefined;
           let sessionName: string | undefined;
-          let firstMessage: string | undefined;
-          for (const entry of entries) {
+          for (const entry of [...head, ...tail]) {
             if (entry?.type === "session_info") sessionName = typeof entry.name === "string" && entry.name ? entry.name : undefined;
-            if (!firstMessage && entry?.type === "message" && entry.message?.role === "user") {
-              firstMessage = textContent(entry.message.content).replace(/\s+/g, " ").trim() || undefined;
-            }
           }
-          const result: SessionInfoDto = {
+          const result: ShallowSessionInfo = {
             id: metadata.id,
             path,
             name: sessionName,
-            firstMessage,
+            // Only the head can hold the first message. A user message in the tail is a later one.
+            firstMessage: firstUserMessage(head),
             created: metadata.created.toISOString(),
             modified: fileStat.mtime.toISOString(),
             cwd: typeof header?.cwd === "string" && header.cwd ? header.cwd : cwd,
@@ -167,7 +196,7 @@ export function createShallowLister(): ShallowLister {
           return result;
         } catch { return undefined; }
       });
-      return results.filter((value): value is SessionInfoDto => value !== undefined);
+      return results.filter((value): value is ShallowSessionInfo => value !== undefined);
     },
   };
 }

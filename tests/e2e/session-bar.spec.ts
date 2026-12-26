@@ -1281,9 +1281,9 @@ test.describe("session quick bar", () => {
     await page.route(/\/api\/sessions(?:\?.*)?$/, (route) => route.fulfill({ json: {
       ok: true,
       sessions: [
-        ...Array.from({ length: 10 }, (_, index) => ({ id: `parent-${index}`, name: `Parent ${index}`, created: now, modified: now, messageCount: 1, cwd, isCurrent: false, unread: false })),
-        { id: "worker-a", name: "Worker A", created: now, modified: now, messageCount: 1, cwd, isCurrent: false, unread: false },
-        { id: "worker-b", name: "Worker B", created: now, modified: now, messageCount: 1, cwd, isCurrent: false, unread: false },
+        ...Array.from({ length: 10 }, (_, index) => ({ id: `parent-${index}`, name: `Parent ${index}`, title: `Parent ${index}`, created: now, modified: now, messageCount: 1, cwd, isCurrent: false, unread: false })),
+        { id: "worker-a", name: "Worker A", title: "Worker A", created: now, modified: now, messageCount: 1, cwd, isCurrent: false, unread: false },
+        { id: "worker-b", name: "Worker B", title: "Worker B", created: now, modified: now, messageCount: 1, cwd, isCurrent: false, unread: false },
       ],
     } }));
 

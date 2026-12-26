@@ -49,7 +49,7 @@ test("active worker dock shows only running declared dependencies and follows se
     { sessionId: "unavailable", originSessionId: "mock-current", kind: "spawn", updatedAt: now },
   ] });
   await page.route(/\/api\/sessions(?:\?.*)?$/, route => route.fulfill({ json: { ok: true, sessions: sessions.map(([id, name]) => ({
-    id, name, cwd: ".", created: now, modified: now, messageCount: 1, isCurrent: id === "mock-current", unread: false,
+    id, name, title: name, cwd: ".", created: now, modified: now, messageCount: 1, isCurrent: id === "mock-current", unread: false,
   })) } }));
   await page.goto("/");
 
@@ -110,10 +110,12 @@ test("pinned parent restores waiting after reload before opening, then shows its
   await seedSessionUiState(page, {
     pinnedSessions: [{ id: "mock-current" }, { id: "mock-older" }],
   });
+  // The open session's own state carries its title too, so it has to agree with the list below.
+  await page.request.post("/api/session/name", { data: { sessionId: "mock-current", name: "Active worker" } });
   await page.route(/\/api\/sessions(?:\?.*)?$/, route => route.fulfill({ json: { ok: true, sessions: [
-    { id: "mock-current", name: "Active worker", cwd: ".", created: now, modified: now, messageCount: 1, isCurrent: true,
+    { id: "mock-current", name: "Active worker", title: "Active worker", cwd: ".", created: now, modified: now, messageCount: 1, isCurrent: true,
       runtime: runtime(true) },
-    { id: "mock-older", name: "Pinned parent", cwd: ".", created: now, modified: now, messageCount: 1, isCurrent: false,
+    { id: "mock-older", name: "Pinned parent", title: "Pinned parent", cwd: ".", created: now, modified: now, messageCount: 1, isCurrent: false,
       runtime: runtime(false) },
   ] } }));
 
@@ -152,9 +154,9 @@ test("pinned parent restores waiting after reload before opening, then shows its
 
 test("current parent restores running dependency pills on initial reload in every density", async ({ page }) => {
   await page.route(/\/api\/sessions(?:\?.*)?$/, route => route.fulfill({ json: { ok: true, sessions: [
-    { id: "mock-current", name: "Current parent", cwd: ".", created: now, modified: now, messageCount: 1, isCurrent: true,
+    { id: "mock-current", name: "Current parent", title: "Current parent", cwd: ".", created: now, modified: now, messageCount: 1, isCurrent: true,
       runtime: runtime(false) },
-    { id: "reload-worker", name: "Reloaded worker", cwd: ".", created: now, modified: now, messageCount: 1, isCurrent: false,
+    { id: "reload-worker", name: "Reloaded worker", title: "Reloaded worker", cwd: ".", created: now, modified: now, messageCount: 1, isCurrent: false,
       runtime: runtime(true) },
   ] } }));
   const initialHello = nextRealtimeHello(page);
@@ -187,8 +189,8 @@ test("declared dependencies hydrate an active dock from the settlement snapshot"
     { sessionId: "hydrated-worker", originSessionId: "mock-current", kind: "spawn", updatedAt: now },
   ] });
   await page.route(/\/api\/sessions(?:\?.*)?$/, route => route.fulfill({ json: { ok: true, sessions: [
-    { id: "mock-current", name: "Current parent", cwd: ".", created: now, modified: now, messageCount: 1, isCurrent: true },
-    { id: "hydrated-worker", name: "Hydrated worker", cwd: ".", created: now, modified: now, messageCount: 1, isCurrent: false,
+    { id: "mock-current", name: "Current parent", title: "Current parent", cwd: ".", created: now, modified: now, messageCount: 1, isCurrent: true },
+    { id: "hydrated-worker", name: "Hydrated worker", title: "Hydrated worker", cwd: ".", created: now, modified: now, messageCount: 1, isCurrent: false,
       runtime: runtime(true) },
   ] } }));
   await dependencyEvent(page, "mock-current", ["hydrated-worker"]);
