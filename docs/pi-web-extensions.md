@@ -775,6 +775,19 @@ The authenticated agent-message transport uses this to keep its attribution/ID
 envelope out of the UI while preserving it in the saved record. Labels remain
 opaque; core does not map them to orchestration behavior.
 
+`layout: "brief"` opts into a two-row collapsed brief instead: heading and source
+link above a single-line task preview, inside a subtle uniformly bordered box.
+There is no left accent. It retains disclosure, explicit session links and
+read-only rendering. When its display body differs from the original text, the
+expanded brief also provides a collapsed, literal **Technical details** disclosure;
+the original model-facing text is not rewritten. Public overview summaries omit
+technical text.
+
+Extension clients can render a prompt they send as a brief by passing
+`presentation: { label, body }` to `/api/prompt`, where `body` is a literal excerpt
+of the submitted text. The brief may fall back to an ordinary bubble on reload.
+See [prompt presentation](extension-http.md#optional-prompt-presentation).
+
 The descriptor is optional. Existing custom messages without it use a readable
 label derived mechanically from `customType`, a plain-text preview of `content`,
 and neutral tone. Ordinary user messages are never reclassified from their text.
