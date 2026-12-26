@@ -403,7 +403,7 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
     // App
     {
       id: "app.zenMode",
-      key: "z",
+      // No key, on purpose: a plain key pressed by someone who believes they are typing would hide the composer.
       description: "Zen mode",
       group: shortcutGroups.app,
       when: () => inConversation() && (zenMode.isActive() || zenMode.canEnter()),
@@ -412,9 +412,8 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
     {
       id: "app.zenMode.leave",
       key: "Escape",
-      description: "Zen mode",
+      description: "Leave zen mode",
       group: shortcutGroups.app,
-      note: "to leave",
       palette: false,
       // Esc first closes whatever is open over the transcript; only the next press ends zen mode.
       when: ({ event }) => zenMode.isActive() && inConversation() && !hasEscapeTarget() && !(event && escapesWithOtherWork.has(event)),
