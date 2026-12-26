@@ -38,7 +38,7 @@ export function emptySessionCandidates(
   cwd: string,
   hasDraft: (sessionId: string) => boolean,
   /** The window in front. A blank tab in any other window is not a candidate. */
-  window: SessionLaneId = "pinned",
+  window: SessionLaneId,
 ): SessionViewState[] {
   const candidates = Array.from(new Set([
     state.currentSessionId,

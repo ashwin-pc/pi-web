@@ -1,6 +1,6 @@
-import type { SessionLaneDefinition, SessionLaneId, SessionMarkerColorId } from "../app/types.js";
-import { sessionLaneIcon } from "./lanes.js";
-import { isBuiltinLane } from "../../server/shared/sessionLanes.js";
+import type { SessionLaneId, SessionMarkerColorId } from "../app/types.js";
+import { iconElement } from "../app/icons.js";
+import { closeWindowPicker, openWindowPicker, type WindowChoice } from "./windowPicker.js";
 
 export type SessionInspectorItem = {
   sessionId: string;
@@ -14,7 +14,7 @@ export type SessionInspectorItem = {
 export type SessionInspectorInvocationContext = "tab" | "lane" | "session";
 
 type InspectorOptions = {
-  laneDefinitions: () => SessionLaneDefinition[];
+  windows: () => WindowChoice[];
   item: (sessionId: string) => SessionInspectorItem;
   moveToLane: (sessionId: string, lane: SessionLaneId) => void;
   setBucket: (sessionId: string, color: SessionMarkerColorId) => void;
@@ -29,7 +29,7 @@ export function buildSessionInspector(options: InspectorOptions) {
   let backdrop: HTMLDivElement | undefined;
   let suppressClickUntil = 0;
   let cancelActivePress: (() => void) | undefined;
-  const close = () => { cancelActivePress?.(); backdrop?.remove(); backdrop = undefined; };
+  const close = () => { cancelActivePress?.(); closeWindowPicker(); backdrop?.remove(); backdrop = undefined; };
   // One pending/armed Inspector hold for this controller, across attachments.
   // A new contact anywhere cancels the old eligibility before local admission.
   document.addEventListener("pointerdown", () => cancelActivePress?.(), true);
@@ -40,18 +40,25 @@ export function buildSessionInspector(options: InspectorOptions) {
 
   const show = (clientX: number, clientY: number, item: SessionInspectorItem, context: SessionInspectorInvocationContext) => {
     close();
+    // Where the keyboard was before the card opened, so that a move can hand focus back there.
+    const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : undefined;
     backdrop = document.createElement("div"); backdrop.className = "sessionInspectorBackdrop";
     const card = document.createElement("section"); card.className = "sessionInspector"; card.setAttribute("role", "dialog"); card.setAttribute("aria-label", `Actions for ${item.name}`);
     const header = document.createElement("header"); const title = document.createElement("strong"); title.textContent = item.name; header.append(title); card.append(header);
 
     const laneRow = document.createElement("div"); laneRow.className = "sessionInspectorRow"; const laneLabel = document.createElement("span"); laneLabel.textContent = "Window"; laneRow.append(laneLabel);
-    const lanes = document.createElement("div"); lanes.className = "sessionInspectorLanes";
-    const none = document.createElement("button"); none.type = "button"; none.textContent = "×"; none.title = "Remove from windows"; none.setAttribute("aria-label", none.title); none.className = item.lane ? "" : "selected"; none.addEventListener("click", () => { options.removeFromLanes(item.sessionId); close(); }); lanes.append(none);
-    for (const { id: lane, name } of options.laneDefinitions()) {
-      const button = document.createElement("button"); button.type = "button"; button.className = item.lane === lane ? "selected" : ""; button.title = name; button.setAttribute("aria-label", `Move to ${name}`); button.append(sessionLaneIcon(lane));
-      // Custom windows share one icon, so each is told apart by its name.
-      if (!isBuiltinLane(lane)) { button.classList.add("named"); const label = document.createElement("span"); label.textContent = name; button.append(label); } button.addEventListener("click", () => { if (item.lane !== lane) options.moveToLane(item.sessionId, lane); close(); }); lanes.append(button);
-    }
+    // One control for any number of windows: it names the session's window and opens the list of windows.
+    // "Remove" in the footer takes the session out of its window.
+    const current = options.windows().find(value => value.id === item.lane);
+    const lanes = document.createElement("button"); lanes.type = "button"; lanes.className = "sessionInspectorWindow"; lanes.title = "Move to another window";
+    lanes.setAttribute("aria-haspopup", "listbox"); lanes.setAttribute("aria-label", `Window: ${current?.name ?? "none"}`);
+    const name = document.createElement("span"); name.textContent = current?.name ?? "Not in a window";
+    if (current) { const icon = iconElement(current.icon); icon.setAttribute("data-window-icon", current.icon); lanes.append(icon); } else lanes.classList.add("empty");
+    lanes.append(name, iconElement("chevrons-up-down"));
+    lanes.addEventListener("click", () => openWindowPicker({
+      anchor: lanes, label: "Move to window", choices: options.windows(), selected: item.lane, toggle: true,
+      onPick: lane => { if (lane !== item.lane) options.moveToLane(item.sessionId, lane); close(); (opener?.isConnected ? opener : document.querySelector<HTMLElement>(".sessionLaneDrawer"))?.focus({ preventScroll: true }); },
+    }));
     laneRow.append(lanes); card.append(laneRow);
 
     const bucketRow = document.createElement("div"); bucketRow.className = "sessionInspectorRow"; const bucketLabel = document.createElement("span"); bucketLabel.textContent = "Bucket"; bucketRow.append(bucketLabel);

@@ -1,4 +1,4 @@
-import { isBuiltinLane, sessionLaneDefinitions } from "../../server/shared/sessionLanes.js";
+import { sessionLaneDefinitions } from "../../server/shared/sessionLanes.js";
 import { defaultSessionUiState, hasAnySessionUiState, sessionUiStateFromResponse, type SessionUiState, type SessionUiStateResponse } from "../app/types.js";
 
 type KeyedField = "lanes" | "sessionNotes" | "sessionMarkers" | "sessionUnreadStates" | "sessionOrigins";
@@ -36,9 +36,9 @@ function copyUiState(state: SessionUiState): SessionUiState {
 /** Apply only the captured user operation, never its stale surrounding collection. */
 export function applyUiIntent(state: SessionUiState, intent: UiIntent): SessionUiState {
   if (intent.kind === "lane-definition") {
-    if (isBuiltinLane(intent.id)) return state;
     const exists = state.laneDefinitions.some((entry) => entry.id === intent.id);
-    if (intent.operation === "delete") return {
+    // One window always remains, even when two tabs delete different windows at once.
+    if (intent.operation === "delete") return !exists || state.laneDefinitions.length <= 1 ? state : {
       ...state, laneDefinitions: state.laneDefinitions.filter((entry) => entry.id !== intent.id),
       lanes: state.lanes.filter((entry) => entry.lane !== intent.id),
     };
@@ -127,7 +127,7 @@ export function captureUiIntents(previous: SessionUiState, next: Partial<Session
 
 export type UiTransport = {
   read(): Promise<SessionUiState | undefined>;
-  patch(patch: Partial<SessionUiState> & { expectedRevision: number; initialize?: true; laneSchemaVersion?: 4 }): Promise<{ status: number; state?: SessionUiState; error?: string }>;
+  patch(patch: Partial<SessionUiState> & { expectedRevision: number; initialize?: true; laneSchemaVersion?: number }): Promise<{ status: number; state?: SessionUiState; error?: string }>;
   postUnread(sessionId: string, unread: boolean): Promise<{ status: number; state?: SessionUiState; error?: string }>;
 };
 
@@ -145,6 +145,8 @@ export class SessionUiCoordinator {
   private readonly deletedSessionIds = new Set<string>();
   constructor(private readonly transport: UiTransport, private readonly render: (state: SessionUiState) => void, private readonly report: (message: string) => void) {}
   get ready() { return !this.failed && this.canonical !== undefined; }
+  /** The format the server speaks: 5, or 4 while a server on the previous version has not been restarted. */
+  get formatVersion() { return this.canonical?.version ?? 5; }
   get unavailable() { return this.failed; }
   hideDeletedSession(sessionId: string) {
     if (!sessionId) return;
@@ -223,7 +225,7 @@ export class SessionUiCoordinator {
     // Migration is a one-shot initialize attempt; a racing winner is authoritative.
     const write = async () => {
       if (this.failed) return;
-      const result = await this.transport.patch({ ...migration, expectedRevision: 0, initialize: true, laneSchemaVersion: 4 });
+      const result = await this.transport.patch({ ...migration, expectedRevision: 0, initialize: true, laneSchemaVersion: this.canonical?.version ?? 5 });
       if (result.status === 200 && result.state) {
         // An already-dispatched initialize may have committed before read-only mode.
         this.migrationSeed = undefined;
@@ -288,7 +290,8 @@ export class SessionUiCoordinator {
         const patch = {
           ...Object.fromEntries(fields.map((field) => [field, updated[field]])),
           expectedRevision: this.canonical.revision,
-          laneSchemaVersion: 4,
+          // The format the server's own snapshot is in: 5, or 4 from a server that has not been restarted yet.
+          laneSchemaVersion: this.canonical.version,
         } as Partial<SessionUiState> & { expectedRevision: number };
         const response = await this.transport.patch(patch);
         if (response.status === 200 && response.state) {

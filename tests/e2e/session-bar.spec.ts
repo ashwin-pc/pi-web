@@ -58,8 +58,8 @@ test.describe("session quick bar", () => {
     await page.locator(".sessionBarTab.temporary .sessionBarTabAction").click();
 
     await expect(page.locator("#sessionBar")).toBeVisible();
-    await expect(page.locator(".sessionBarTab.pinned")).toHaveCount(1);
-    await expect(page.locator(".sessionBarTab.pinned").nth(0)).toContainText("Current mock session");
+    await expect(page.locator(".sessionBarTab.laned")).toHaveCount(1);
+    await expect(page.locator(".sessionBarTab.laned").nth(0)).toContainText("Current mock session");
   });
 
   test("a stale mark-read response cannot repin an active session", async ({ page }) => {
@@ -74,7 +74,7 @@ test.describe("session quick bar", () => {
     try {
       // The mark-read response is held, so the queued unpin cannot persist yet.
       // The projected tab must still reflect the newer gesture immediately.
-      await expect(page.locator(".sessionBarTab.pinned").filter({ hasText: "Older mock session" })).toHaveCount(0);
+      await expect(page.locator(".sessionBarTab.laned").filter({ hasText: "Older mock session" })).toHaveCount(0);
     } finally {
       held.release();
     }
@@ -83,7 +83,7 @@ test.describe("session quick bar", () => {
       const value = await (await page.request.get("/api/session-ui-state")).json();
       return value.sessionUiState.lanes.some((entry: { sessionId: string }) => entry.sessionId === "mock-older");
     }).toBe(false);
-    await expect(page.locator(".sessionBarTab.pinned").filter({ hasText: "Older mock session" })).toHaveCount(0);
+    await expect(page.locator(".sessionBarTab.laned").filter({ hasText: "Older mock session" })).toHaveCount(0);
   });
 
   test("a stale mark-read response cannot unpin a newly pinned active session", async ({ page }) => {
@@ -111,7 +111,7 @@ test.describe("session quick bar", () => {
       if (await page.evaluate(query => matchMedia(query).matches, panelOverlayModeQuery)) await expect(page.locator("#sessionDrawer")).toBeHidden();
       expect(reads).toBe(1);
       await page.locator(".sessionBarTab.temporary .sessionBarTabAction").click();
-      await expect(page.locator(".sessionBarTab.pinned").filter({ hasText: "Older mock session" })).toHaveCount(1);
+      await expect(page.locator(".sessionBarTab.laned").filter({ hasText: "Older mock session" })).toHaveCount(1);
     } finally {
       releaseOpen(); held.release();
     }
@@ -120,20 +120,20 @@ test.describe("session quick bar", () => {
       const value = await (await page.request.get("/api/session-ui-state")).json();
       return value.sessionUiState.lanes.some((entry: { sessionId: string; lane: string }) => entry.sessionId === "mock-older" && entry.lane === "pinned");
     }).toBe(true);
-    await expect(page.locator(".sessionBarTab.pinned").filter({ hasText: "Older mock session" })).toHaveCount(1);
+    await expect(page.locator(".sessionBarTab.laned").filter({ hasText: "Older mock session" })).toHaveCount(1);
   });
 
   test("renaming the current session updates its pinned tab", async ({ page }) => {
     await seedServerPinned(page, { id: "mock-current" });
     await page.goto("/");
-    await expect(page.locator(".sessionBarTab.pinned")).toContainText("Current mock session");
+    await expect(page.locator(".sessionBarTab.laned")).toContainText("Current mock session");
 
     await page.locator("#statusTitle").click();
     await page.locator("#statusTitle input").fill("Renamed pinned session");
     await page.keyboard.press("Enter");
 
     await expect(page.locator("#statusTitle")).toHaveText("Renamed pinned session");
-    await expect(page.locator(".sessionBarTab.pinned")).toContainText("Renamed pinned session");
+    await expect(page.locator(".sessionBarTab.laned")).toContainText("Renamed pinned session");
   });
 
   test("renamed pinned tab keeps its new title after switching away and back", async ({ page }) => {
@@ -174,7 +174,7 @@ test.describe("session quick bar", () => {
     await expect(page.locator("#sessionBar")).toBeVisible();
 
     page.on("dialog", (dialog) => dialog.accept());
-    await page.locator(".sessionBarTab.pinned .sessionBarTabAction").click();
+    await page.locator(".sessionBarTab.laned .sessionBarTabAction").click();
 
     await expect(page.locator("#sessionBar")).toBeVisible();
     await expect(page.locator(".sessionBarTab.temporary")).toContainText("Current mock session");
@@ -218,7 +218,7 @@ test.describe("session quick bar", () => {
     );
     await page.goto("/");
 
-    const tabs = page.locator(".sessionBarTab.pinned");
+    const tabs = page.locator(".sessionBarTab.laned");
     const draggedTab = tabs.filter({ hasText: "Current mock session" });
     const targetTab = tabs.filter({ hasText: "Older mock session" });
     await expect(tabs).toHaveCount(2);
@@ -244,15 +244,15 @@ test.describe("session quick bar", () => {
     }).toEqual(["mock-older", "mock-current"]);
 
     await page.reload();
-    await expect(page.locator(".sessionBarTab.pinned").nth(0)).toContainText("Older mock session");
-    await expect(page.locator(".sessionBarTab.pinned").nth(1)).toContainText("Current mock session");
+    await expect(page.locator(".sessionBarTab.laned").nth(0)).toContainText("Older mock session");
+    await expect(page.locator(".sessionBarTab.laned").nth(1)).toContainText("Current mock session");
   });
 
   test("trusted touch swipe scrolls natively without reorder or inspector", async ({ page }) => {
     await seedServerPinned(page, { id: "mock-current" }, { id: "mock-older" });
     await page.goto("/");
     const bar = page.locator("#sessionBar");
-    const tabs = page.locator(".sessionBarTab.pinned");
+    const tabs = page.locator(".sessionBarTab.laned");
     await expect(tabs).toHaveCount(2);
     await bar.evaluate((element) => {
       element.style.width = "280px";
@@ -308,7 +308,7 @@ test.describe("session quick bar", () => {
     await seedServerPinned(page, { id: "mock-current" }, { id: "mock-older" });
     await page.goto("/");
 
-    const tabs = page.locator(".sessionBarTab.pinned");
+    const tabs = page.locator(".sessionBarTab.laned");
     const draggedTab = tabs.filter({ hasText: "Current mock session" });
     const targetTab = tabs.filter({ hasText: "Older mock session" });
     await expect(draggedTab).toBeVisible();
@@ -344,7 +344,7 @@ test.describe("session quick bar", () => {
       return uiState.sessionUiState.lanes.filter((entry: { lane: string }) => entry.lane === "pinned").map((entry: { sessionId: string }) => entry.sessionId);
     }).toEqual(["mock-older", "mock-current"]);
     await page.reload();
-    const reorderedTabs = page.locator(".sessionBarTab.pinned");
+    const reorderedTabs = page.locator(".sessionBarTab.laned");
     await expect(reorderedTabs.nth(0)).toContainText("Older mock session");
 
     const cancelTab = reorderedTabs.nth(0);
@@ -488,7 +488,7 @@ test.describe("session quick bar", () => {
     await page.goto("/");
     const activeBefore = page.locator(".sessionBarTab.active");
     await expect(activeBefore).toContainText("Current mock session");
-    await expect(activeBefore).toHaveClass(/\bpinned\b/);
+    await expect(activeBefore).toHaveClass(/\blaned\b/);
     await expect(activeBefore).toHaveClass(/marker-green/);
 
     await page.locator("#prompt").fill("/clear");
@@ -498,7 +498,7 @@ test.describe("session quick bar", () => {
 
     const activeAfter = page.locator(".sessionBarTab.active");
     await expect(activeAfter).toContainText("New session");
-    await expect(activeAfter).toHaveClass(/\bpinned\b/);
+    await expect(activeAfter).toHaveClass(/\blaned\b/);
     await expect(activeAfter).toHaveClass(/marker-green/);
     await expect(activeAfter.locator(".sessionBarNoteIndicator")).toHaveAttribute("title", "Carry this forward");
     await expect(page.locator(".sessionBarTab").filter({ hasText: "Current mock session" })).toHaveCount(0);
@@ -524,7 +524,7 @@ test.describe("session quick bar", () => {
       sessionNotes: [{ sessionId: "mock-current", note: "Follow up", updatedAt: "2026-01-01T00:00:00.000Z" }],
     });
     await page.goto("/");
-    const tab = page.locator(".sessionBarTab.pinned").filter({ hasText: "Current mock session" });
+    const tab = page.locator(".sessionBarTab.laned").filter({ hasText: "Current mock session" });
     const noteIndicator = tab.locator(".sessionBarNoteIndicator");
     await expect(noteIndicator).toBeVisible();
     await tab.click({ button: "right" }); await expect(page.locator(".sessionInspector")).toBeVisible();
@@ -559,18 +559,16 @@ test.describe("session quick bar", () => {
     expect(Math.max(...boxes.map((box) => box.right))).toBeLessThanOrEqual(footerBox!.x + footerBox!.width + 0.5);
   });
 
-  test("parking commits immediately and offers a non-blocking optional note", async ({ page }) => {
+  test("moving a session into Parked commits immediately and asks for nothing, as for any window", async ({ page }) => {
     await seedServerPinned(page, { id: "mock-current" });
     await page.goto("/");
     await page.locator('.sessionBarTab[data-session-id="mock-current"]').click({ button: "right" });
-    await page.getByRole("button", { name: "Move to Parked" }).click();
+    await page.getByRole("button", { name: /^Window: / }).click(); await page.getByRole("option", { name: "Parked", exact: true }).click();
 
     await expect.poll(async () => {
       const value = await (await page.request.get("/api/session-ui-state")).json();
       return value.sessionUiState.lanes.find((entry: { sessionId: string }) => entry.sessionId === "mock-current");
     }).toMatchObject({ lane: "parked" });
-    await expect(page.locator(".sessionNoteEditorBackdrop")).toBeVisible();
-    await page.keyboard.press("Escape");
     await expect(page.locator(".sessionNoteEditorBackdrop")).toHaveCount(0);
     const value = await (await page.request.get("/api/session-ui-state")).json();
     expect(value.sessionUiState.sessionNotes).toEqual([]);
@@ -635,7 +633,7 @@ test.describe("session quick bar", () => {
     await expectStoredNote("Parked note");
 
     await openTabInspector();
-    await page.getByRole("button", { name: "Move to Parked" }).click();
+    await page.getByRole("button", { name: /^Window: / }).click(); await page.getByRole("option", { name: "Parked", exact: true }).click();
     await expectStoredLane("parked");
     await expect(page.locator(".sessionNoteEditorBackdrop")).toHaveCount(0);
 
@@ -725,7 +723,7 @@ test.describe("session quick bar", () => {
     await expect.poll(pinnedOrder).toEqual(expected.slice(0, 2));
     await page.getByRole("tab", { name: "Parked", exact: true }).click();
     await page.locator('.sessionLaneDrawerSection[data-lane="parked"] [data-session-id="mock-older"] .sessionLaneDrawerActions').click();
-    await page.getByRole("button", { name: "Move to Pinned" }).click();
+    await page.getByRole("button", { name: /^Window: / }).click(); await page.getByRole("option", { name: "Pinned", exact: true }).click();
     await expect.poll(pinnedOrder).toEqual(expected);
     await expect.poll(async () => {
       const response = await page.request.get("/api/session-ui-state");
@@ -749,7 +747,7 @@ test.describe("session quick bar", () => {
     await openAllLaneOverview(page);
     const row = page.locator('.sessionLaneDrawerCard[data-session-id="mock-older"]');
     await row.locator(".sessionLaneDrawerActions").click();
-    await page.getByRole("button", { name: "Move to Bookmarks" }).click();
+    await page.getByRole("button", { name: /^Window: / }).click(); await page.getByRole("option", { name: "Bookmarks", exact: true }).click();
     try {
       await expect(page.locator('.sessionLaneDrawerSection[data-lane="bookmarks"] [data-session-id="mock-older"]')).toHaveCount(1);
     } finally {
@@ -888,7 +886,7 @@ test.describe("session quick bar", () => {
     await page.getByRole("tab", { name: "Parked", exact: true }).click();
     let row = page.locator('.sessionLaneDrawerCard[data-session-id="remote-session"]');
     await row.click({ button: "right" });
-    await page.getByRole("button", { name: "Move to Bookmarks" }).click();
+    await page.getByRole("button", { name: /^Window: / }).click(); await page.getByRole("option", { name: "Bookmarks", exact: true }).click();
     await expect.poll(async () => {
       const value = await (await page.request.get("/api/session-ui-state")).json();
       return value.sessionUiState.lanes.find((entry: { sessionId: string }) => entry.sessionId === "remote-session");
@@ -982,9 +980,7 @@ test.describe("session quick bar", () => {
     let current = page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"]');
     await current.locator(".sessionLaneDrawerActions").click();
     const parked = page.waitForResponse(response => response.ok() && response.url().endsWith("/api/session-ui-state") && response.request().method() === "PATCH" && response.request().postDataJSON().lanes?.some((entry: { sessionId: string; lane: string }) => entry.sessionId === "mock-current" && entry.lane === "parked"));
-    await page.getByRole("button", { name: "Move to Parked" }).click();
-    await expect(page.locator(".sessionNoteEditorBackdrop")).toBeVisible();
-    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: /^Window: / }).click(); await page.getByRole("option", { name: "Parked", exact: true }).click();
     await expect(page.locator(".sessionNoteEditorBackdrop")).toHaveCount(0);
     await (await parked).finished();
     await expect(page.locator('.sessionLaneDrawerSection[data-lane="parked"] .sessionLaneDrawerCard[data-session-id="mock-current"]')).toHaveCount(1);
@@ -999,7 +995,7 @@ test.describe("session quick bar", () => {
     current = page.locator('.sessionLaneDrawerCard[data-session-id="mock-current"]');
     await current.locator(".sessionLaneDrawerActions").click();
     const bookmarked = page.waitForResponse(response => response.ok() && response.url().endsWith("/api/session-ui-state") && response.request().method() === "PATCH" && response.request().postDataJSON().lanes?.some((entry: { sessionId: string; lane: string }) => entry.sessionId === "mock-current" && entry.lane === "bookmarks"));
-    await page.getByRole("button", { name: "Move to Bookmarks" }).click();
+    await page.getByRole("button", { name: /^Window: / }).click(); await page.getByRole("option", { name: "Bookmarks", exact: true }).click();
     await (await bookmarked).finished();
     // Only parking opens an optional note. Escape here would genuinely leave overview.
     await expect(page.locator(".sessionNoteEditorBackdrop")).toHaveCount(0);
@@ -1154,20 +1150,27 @@ test.describe("session quick bar", () => {
     await expect(page.locator(".sessionItem")).toHaveCount(0); const uiState = await (await page.request.get("/api/session-ui-state")).json(); expect(uiState.sessionUiState.sessionMarkers).toEqual(expect.arrayContaining([expect.objectContaining({ sessionId: "mock-older", color: "blue" })]));
   });
 
-  test("session drawer row pin button pins and unpins", async ({ page }) => {
-    await page.goto("/"); await page.locator("#sessionButton").click(); const older = page.locator(".sessionItem").filter({ hasText: "Older mock session" }); const pin = older.locator(".sessionItemMarkerBtn");
-    await pin.click(); await expect(older).toHaveClass(/pinned/); await expect(pin).toHaveAttribute("aria-pressed", "true");
-    await pin.click(); await expect(older).not.toHaveClass(/pinned/); await expect(pin).toHaveAttribute("aria-pressed", "false");
+  test("session drawer row shows which window keeps the session and offers no pin control", async ({ page }) => {
+    await page.goto("/"); await page.locator("#sessionButton").click(); const older = page.locator(".sessionItem").filter({ hasText: "Older mock session" }); const slot = older.locator(".sessionItemMarkerBtn");
+    // Outside quick-bucket mode the leading slot is not a control, and it is empty for a session in no window.
+    await expect(slot).toHaveJSProperty("tagName", "SPAN"); await expect(slot.locator("svg")).toHaveCount(0); await expect(older).not.toHaveClass(/inWindow/);
+    await older.locator(".sessionItemActionsBtn").click(); await page.locator(".sessionActionsMenuItem", { hasText: "Move to window" }).click(); await page.getByRole("option", { name: "Parked", exact: true }).click();
+    await expect(older).toHaveClass(/inWindow/); await expect(slot).toHaveAttribute("title", "In Parked"); await expect(slot.locator("svg")).toHaveAttribute("data-window-icon", "pause");
+    await slot.click(); await expect(older).toHaveClass(/inWindow/);
+    await older.locator(".sessionItemActionsBtn").click(); await page.locator(".sessionActionsMenuItem", { hasText: "Remove from Parked" }).click();
+    await expect(older).not.toHaveClass(/inWindow/); await expect(slot.locator("svg")).toHaveCount(0);
   });
 
-  test("session drawer row pin control also displays its bucket dot", async ({ page }) => {
+  test("session drawer row shows its bucket dot beside the window icon", async ({ page }) => {
     await page.goto("/"); await page.locator("#sessionButton").click(); const older = page.locator(".sessionItem").filter({ hasText: "Older mock session" });
     await older.locator(".sessionItemActionsBtn").click(); await page.locator(".sessionActionsMarkerButton.marker-green").click(); await expect(older.locator(".sessionItemMarkerDot")).toHaveCount(1);
-    await older.locator(".sessionItemMarkerBtn").click(); await expect(older).toHaveClass(/pinned/); await expect(older.locator(".sessionItemMarkerDot")).toHaveCount(1);
+    await older.locator(".sessionItemActionsBtn").click(); await page.locator(".sessionActionsMenuItem", { hasText: "Move to window" }).click(); await page.getByRole("option", { name: "Pinned", exact: true }).click();
+    await expect(older).toHaveClass(/inWindow/); await expect(older.locator(".sessionItemMarkerDot")).toHaveCount(1); await expect(older.locator(".sessionItemMarkerBtn svg")).toHaveAttribute("data-window-icon", "pin");
   });
 
   test("uses one filter menu, keeps quick buckets visible, and preserves row geometry", async ({ page }) => {
     await seedServerSessionUiState(page, {
+      lanes: [{ sessionId: "mock-current", lane: "pinned", since: "2026-01-01T00:00:00.000Z" }],
       sessionMarkers: [{ sessionId: "mock-older", color: "green", updatedAt: "2026-01-01T00:00:00.000Z" }],
       sessionOrigins: [{ sessionId: "mock-older", originSessionId: "mock-current", kind: "spawn", updatedAt: "2026-01-01T00:00:00.000Z" }],
     });
@@ -1193,10 +1196,14 @@ test.describe("session quick bar", () => {
     expect(filterButtonBox!.y + filterButtonBox!.height).toBeLessThanOrEqual(filterBox!.y + filterBox!.height);
 
     await filters.locator(".sessionColorFilterButton").click();
-    await page.getByRole("menuitemradio", { name: "Pinned" }).click();
+    // The filter has one entry for the window, which opens a list of every window, not a fixed three.
+    await page.getByRole("menuitem", { name: "Window: All windows", exact: true }).click();
+    await expect(page.locator(".windowPickerName")).toHaveText(["All windows", "Pinned", "Parked", "Bookmarks"]);
+    await page.getByRole("option", { name: "Parked", exact: true }).click();
     await expect(page.locator(".sessionItem")).toHaveCount(0);
     await filters.locator(".sessionColorFilterButton").click();
-    await page.getByRole("menuitemradio", { name: "All lanes" }).click();
+    await page.getByRole("menuitem", { name: "Window: Parked", exact: true }).click();
+    await page.getByRole("option", { name: "All windows", exact: true }).click();
 
     const parent = page.locator('.sessionItem[data-session-id="mock-current"]');
     const markerIcon = parent.locator(".sessionItemMarkerBtn svg");
@@ -1222,7 +1229,7 @@ test.describe("session quick bar", () => {
     await expect(worker).toHaveClass(/marker-blue/);
     await expect(page.locator(".sessionItem")).toHaveCount(2);
     await quickBlue.click();
-    await expect(parent.locator(".sessionItemMarkerBtn")).toHaveClass(/toolPin/);
+    await expect(parent.locator(".sessionItemMarkerBtn")).toHaveClass(/toolWindow/);
   });
 
   test("collapses spawned workers under their parent and reveals filtered matches", async ({ page }) => {
@@ -1346,23 +1353,24 @@ test.describe("session quick bar", () => {
     await expect.poll(() => sessionListRequests).toBe(1);
   });
 
-  test("session actions menu can pin and unpin a session", async ({ page }) => {
+  test("session actions menu moves a session into a window and out again", async ({ page }) => {
     await page.goto("/");
     await page.locator("#sessionButton").click();
     await expect(page.locator("#sessionDrawer")).toBeVisible();
 
     const olderItem = page.locator(".sessionItem").filter({ hasText: "Older mock session" });
     await olderItem.locator(".sessionItemActionsBtn").click();
-    await page.locator(".sessionActionsMenuItem", { hasText: "Pin to tab bar" }).click();
+    await expect(page.locator(".sessionActionsMenuItem", { hasText: /tab bar/ })).toHaveCount(0);
+    await page.locator(".sessionActionsMenuItem", { hasText: "Move to window" }).click(); await page.getByRole("option", { name: "Pinned", exact: true }).click();
 
-    await expect(olderItem).toHaveClass(/\bpinned\b/);
-    await expect(page.locator(".sessionBarTab.pinned").filter({ hasText: "Older mock session" })).toBeVisible();
+    await expect(olderItem).toHaveClass(/\binWindow\b/);
+    await expect(page.locator(".sessionBarTab.laned").filter({ hasText: "Older mock session" })).toBeVisible();
 
     await olderItem.locator(".sessionItemActionsBtn").click();
-    await page.locator(".sessionActionsMenuItem", { hasText: "Unpin from tab bar" }).click();
+    await page.locator(".sessionActionsMenuItem", { hasText: "Remove from Pinned" }).click();
 
-    await expect(olderItem).not.toHaveClass(/\bpinned\b/);
-    await expect(page.locator(".sessionBarTab.pinned").filter({ hasText: "Older mock session" })).toHaveCount(0);
+    await expect(olderItem).not.toHaveClass(/\binWindow\b/);
+    await expect(page.locator(".sessionBarTab.laned").filter({ hasText: "Older mock session" })).toHaveCount(0);
   });
 
   test("clicking a tab switches sessions without needing to open the drawer first", async ({ page }) => {

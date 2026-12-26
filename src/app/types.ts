@@ -196,7 +196,8 @@ export type SessionMarker = { sessionId: string; color: SessionMarkerColorId; up
 export type SessionUnreadState = { sessionId: string; unreadAt: string; updatedAt: string };
 export type SessionOrigin = { sessionId: string; originSessionId: string; kind: string; updatedAt: string };
 export type SessionUiState = {
-  version: 4;
+  /** 5 from this version's server; 4 from one that has not been restarted yet. */
+  version: 4 | 5;
   revision: number;
   initialized: boolean;
   laneDefinitions: SessionLaneDefinition[];
@@ -225,7 +226,7 @@ export const sessionMarkerColors: SessionMarkerColor[] = [
 ];
 
 export const defaultSessionUiState: SessionUiState = {
-  version: 4,
+  version: 5,
   laneDefinitions: defaultLaneDefinitions(),
   revision: 0,
   initialized: false,
@@ -406,11 +407,12 @@ export function normalizeSessionUiState(value: unknown): SessionUiState {
   const migratedLaneNotes = normalizeSessionNotes(Array.isArray(raw.lanes) ? raw.lanes : []);
   const noteIds = new Set(sessionNotes.map((item) => item.sessionId));
   return {
-    version: 4,
+    version: raw.version === 3 || raw.version === 4 ? 4 : 5,
     laneDefinitions,
     revision: typeof raw.revision === "number" && Number.isSafeInteger(raw.revision) && raw.revision >= 0 ? raw.revision : 0,
     initialized: raw.initialized === true,
-    lanes: lanes.length ? lanes : legacy.map((item) => ({ sessionId: item.id, lane: "pinned" as const, ...(item.cwd ? { cwd: item.cwd } : {}), since: new Date().toISOString() })),
+    // Pins from before windows existed go to the starter window they became, or to the first window if that one is gone.
+    lanes: lanes.length ? lanes : legacy.map((item) => ({ sessionId: item.id, lane: laneDefinitions.some((entry) => entry.id === "pinned") ? "pinned" : laneDefinitions[0].id, ...(item.cwd ? { cwd: item.cwd } : {}), since: new Date().toISOString() })),
     sessionNotes: [...sessionNotes, ...migratedLaneNotes.filter((item) => !noteIds.has(item.sessionId))],
     pinnedFolders: normalizePinnedFolders(raw.pinnedFolders),
     favoriteFolders: normalizePinnedFolders(raw.favoriteFolders),
@@ -451,11 +453,11 @@ export function sessionUiUnavailableWarning(value: unknown): string | undefined 
     : "Session preferences are unavailable. Chat remains available; preferences are read-only until reload.";
 }
 
-/** Parse authoritative v4 (or builtin-only v3) snapshots; local legacy normalization is separate. */
+/** Parse authoritative v5 or v4 (or starter-only v3) snapshots; local legacy normalization is separate. */
 export function parseSessionUiStateSnapshot(value: unknown): SessionUiState | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const raw = value as Record<string, unknown>;
-  if ((raw.version !== 3 && raw.version !== 4) || !Number.isSafeInteger(raw.revision) || (raw.revision as number) < 0 || typeof raw.initialized !== "boolean") return undefined;
+  if ((raw.version !== 3 && raw.version !== 4 && raw.version !== 5) || !Number.isSafeInteger(raw.revision) || (raw.revision as number) < 0 || typeof raw.initialized !== "boolean") return undefined;
   const record = (entry: unknown): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object" && !Array.isArray(entry);
   const nonempty = (entry: unknown) => typeof entry === "string" && entry.trim().length > 0;
   // The backend normalizes all five timestamp-bearing entry kinds before GET/SSE.
@@ -465,7 +467,7 @@ export function parseSessionUiStateSnapshot(value: unknown): SessionUiState | un
     && new Set(raw[name].map((entry: { sessionId: string }) => entry.sessionId)).size === raw[name].length;
   const strings = (name: string) => Array.isArray(raw[name]) && raw[name].every(nonempty) && new Set(raw[name]).size === raw[name].length;
   let definitions: SessionLaneDefinition[];
-  try { definitions = sessionLaneDefinitions(raw.version === 4 ? raw.laneDefinitions : defaultLaneDefinitions()); } catch { return undefined; }
+  try { definitions = sessionLaneDefinitions(raw.version === 3 ? defaultLaneDefinitions() : raw.laneDefinitions); } catch { return undefined; }
   if (!entries("lanes", (entry) => nonempty(entry.sessionId) && definitions.some((lane) => lane.id === entry.lane)
     && timestamp(entry.since)
     && (entry.cwd === undefined || nonempty(entry.cwd)))
@@ -602,7 +604,8 @@ export type AppState = {
   reconnectNoticeTimer: number | undefined;
   connectionLostTimer: number | undefined;
   reconnectedClearTimer: number | undefined;
-  pinnedSessions: PinnedSession[];
+  /** The sessions shown as tabs: those kept in the window in front. Seeded from pins saved before windows existed. */
+  frontWindowSessions: PinnedSession[];
   laneDefinitions: SessionLaneDefinition[];
   lanes: SessionLaneEntry[];
   sessionNotes: SessionNote[];
@@ -794,7 +797,7 @@ export function createAppState(): AppState {
     reconnectNoticeTimer: undefined,
     connectionLostTimer: undefined,
     reconnectedClearTimer: undefined,
-    pinnedSessions: readLegacyPinnedSessions(),
+    frontWindowSessions: readLegacyPinnedSessions(),
     laneDefinitions: defaultLaneDefinitions(),
     lanes: readLegacyPinnedSessions().map((item) => ({ sessionId: item.id, lane: "pinned" as const, ...(item.cwd ? { cwd: item.cwd } : {}), since: new Date().toISOString() })),
     sessionNotes: [],

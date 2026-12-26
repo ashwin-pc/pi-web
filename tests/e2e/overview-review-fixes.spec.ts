@@ -1,7 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
 import { openAllLaneOverview, showOverviewOptions } from "./helpers/sessionOverview.js";
-import { sessionLaneMeta } from "../../src/sessions/lanes.js";
 import { seedOverviewHistory } from "./helpers/overviewHistory.js";
 const now = "2026-01-01T00:00:00.000Z";
 const unread = async (page: Page, id = "mock-current") => {
@@ -55,9 +54,9 @@ test("launcher retains focused lane icon/name, looks the same in every window, a
   await page.getByRole("tab", { name: "Parked", exact: true }).click();
   const launcher = page.locator(".sessionOverviewButton"); await expect(launcher).toHaveAttribute("aria-label", "Session overview — Parked");
   const parkedColor = await launcher.evaluate(el => getComputedStyle(el).color);
-  await expect(launcher.locator("path")).toHaveAttribute("d", sessionLaneMeta.parked.path);
+  await expect(launcher.locator("svg")).toHaveAttribute("data-window-icon", "pause");
   await openAllLaneOverview(page); await page.getByRole("tab", { name: "Bookmarks", exact: true }).click();
-  await expect(launcher).toHaveAttribute("aria-label", "Session overview — Bookmarks"); await expect(launcher.locator("path")).toHaveAttribute("d", sessionLaneMeta.bookmarks.path);
+  await expect(launcher).toHaveAttribute("aria-label", "Session overview — Bookmarks"); await expect(launcher.locator("svg")).toHaveAttribute("data-window-icon", "bookmark");
   await openAllLaneOverview(page); await page.getByRole("tab", { name: "Pinned", exact: true }).click();
   await expect(launcher).toHaveAttribute("aria-label", "Session overview — Pinned");
   await page.mouse.move(0, 0); expect(await launcher.evaluate(el => getComputedStyle(el).color)).toBe(parkedColor);

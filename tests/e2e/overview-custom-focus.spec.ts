@@ -5,7 +5,7 @@ const custom = { id: "lane-11111111-1111-4111-8111-111111111111", name: "Researc
 const builtins = [{id:"pinned",name:"Pinned"},{id:"parked",name:"Parked"},{id:"bookmarks",name:"Bookmarks"}];
 for (const deleted of [false,true]) test(`delayed authoritative preferences ${deleted ? "repair a deleted" : "retain a remembered custom"} window without activation`,async({page})=>{
  await page.request.post("/api/mock/reset");
- await seedSessionUiState(page,{laneSchemaVersion:4,laneDefinitions:deleted?builtins:[...builtins,custom],lanes:deleted?[]:[{sessionId:"mock-older",lane:custom.id,since:"2026-01-01T00:00:00.000Z"}]});
+ await seedSessionUiState(page,{laneSchemaVersion:5,laneDefinitions:deleted?builtins:[...builtins,custom],lanes:deleted?[]:[{sessionId:"mock-older",lane:custom.id,since:"2026-01-01T00:00:00.000Z"}]});
  await page.addInitScript(({custom})=>localStorage.setItem("pi-web-session-lane-focus",JSON.stringify({lane:custom.id,sessions:{[custom.id]:"mock-older"}})),{custom});
  await seedOverviewHistory(page,{lane:custom.id,layout:"list",showRead:true},"");
  let release!:()=>void;let gate:Promise<void>;

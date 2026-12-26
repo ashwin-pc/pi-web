@@ -133,7 +133,7 @@ test("pinned parent restores waiting after reload before opening, then shows its
   await runtimeEvent(page, "mock-current", runtime(true));
 
   const parentTab = page.locator('.sessionBarTab[data-session-id="mock-older"]');
-  await expect(parentTab).toHaveClass(/\bpinned\b/);
+  await expect(parentTab).toHaveClass(/\blaned\b/);
   await expect(parentTab.locator(".auroraRibbon")).toBeVisible();
   await expect(parentTab.locator(".auroraRibbon")).toHaveAttribute("aria-label", /Waiting on 1 spawned session: Active worker/);
 

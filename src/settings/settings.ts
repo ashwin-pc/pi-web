@@ -301,7 +301,7 @@ export function createSettings(options: {
     settingsShell?.setSummary("new-sessions", [
       model ? `${model.provider}/${model.id}` : undefined,
       settings.defaults.sessionBucketColor ? "Bucket default set" : undefined,
-      settings.defaults.pinNewSessions ? "Pinned by default" : undefined,
+      settings.defaults.pinNewSessions ? "New sessions kept in window" : undefined,
     ].filter(Boolean).join(" · ") || "No defaults set");
     settingsShell?.setSummary("access", "Credentials and devices");
     updateExtensionSearchTerms();

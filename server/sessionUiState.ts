@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 
 export type SessionMarkerColorId = "blue" | "purple" | "yellow" | "red" | "green" | "orange" | "cyan" | "pink";
 
-import { defaultLaneDefinitions, isBuiltinLane, sessionLaneDefinitions, type SessionLaneId, type SessionLaneDefinition } from "./shared/sessionLanes.js";
+import { defaultLaneDefinitions, laneListReadableBy, sessionLaneDefinitions, sessionLaneSchemaVersion, type SessionLaneId, type SessionLaneDefinition } from "./shared/sessionLanes.js";
 export type { SessionLaneId, SessionLaneDefinition } from "./shared/sessionLanes.js";
 export type SessionLaneEntry = { sessionId: string; lane: SessionLaneId; cwd?: string; since: string };
 
@@ -38,7 +38,7 @@ export type SessionOrigin = {
 };
 
 export type SessionUiState = {
-  version: 4;
+  version: 5;
   laneDefinitions: SessionLaneDefinition[];
   revision: number;
   initialized: boolean;
@@ -96,7 +96,7 @@ const legacyBucketToColor: Record<string, SessionMarkerColorId> = {
 };
 
 export const defaultSessionUiState: SessionUiState = {
-  version: 4,
+  version: 5,
   laneDefinitions: defaultLaneDefinitions(),
   revision: 0,
   initialized: false,
@@ -197,7 +197,9 @@ export function migrateSessionUiState(raw: unknown): unknown {
     };
     version = 3;
   }
-  if (version === 3) value = { ...value, version: 4, laneDefinitions: defaultLaneDefinitions() };
+  if (version === 3) { value = { ...value, version: 4, laneDefinitions: defaultLaneDefinitions() }; version = 4; }
+  // Version 5 only lifts restrictions (any window list, optional icons), so a version 4 file is already valid.
+  if (version === 4) value = { ...value, version: 5 };
   return value;
 }
 
@@ -304,12 +306,13 @@ export function applySessionUiStatePatch(current: SessionUiState, patch: unknown
   const next = cloneState(current);
   if ("pinnedSessions" in patch && (!Array.isArray(patch.pinnedSessions) || !patch.pinnedSessions.every((item) => isRecord(item) && typeof item.id === "string" && item.id.trim() && (item.cwd === undefined || typeof item.cwd === "string")))) throw new SessionUiStatePreconditionError(400, "Invalid legacy pinned sessions");
 
-  // Compatibility policy: pre-v4 clients may edit unrelated metadata, but may
-  // not replace assignments once custom lanes exist. Legacy pinned-only edits
-  // preserve other lanes and cannot steal a custom-assigned session. Definition
-  // changes always require explicit v4 capability plus the store's revision CAS.
+  // Compatibility policy: any client may edit unrelated metadata. A client older
+  // than the stored format may move sessions only while it can read the whole
+  // window list (`laneListReadableBy`). Legacy pinned-only edits preserve other
+  // windows and cannot steal a session from a window that client does not know.
+  // Window definition changes require `laneSchemaVersion` 5 plus the store's revision CAS.
   if ("laneDefinitions" in patch) {
-    if (patch.laneSchemaVersion !== 4) throw new SessionUiStateConflictError(current.revision, "lane_schema_upgrade_required: Refresh this tab before editing lanes");
+    if (patch.laneSchemaVersion !== sessionLaneSchemaVersion) throw new SessionUiStateConflictError(current.revision, "lane_schema_upgrade_required: Refresh this tab before editing lanes");
     let definitions: SessionLaneDefinition[];
     try { definitions = sessionLaneDefinitions(patch.laneDefinitions); }
     catch (error) { throw new SessionUiStatePreconditionError(400, String(error)); }
@@ -318,14 +321,17 @@ export function applySessionUiStatePatch(current: SessionUiState, patch: unknown
   }
   if ("lanes" in patch && !Array.isArray(patch.lanes)) throw new SessionUiStatePreconditionError(400, "lanes must be an array");
   if ("lanes" in patch && Array.isArray(patch.lanes)) {
-    if (patch.laneSchemaVersion !== 4 && current.laneDefinitions.some((lane) => !isBuiltinLane(lane.id))) throw new SessionUiStateConflictError(current.revision, "lane_schema_upgrade_required: Refresh this tab before editing lanes");
+    // An older tab sends version 4 or none. It may move sessions only while the window list is one it can read in full.
+    if (!laneListReadableBy(current.laneDefinitions, patch.laneSchemaVersion)) throw new SessionUiStateConflictError(current.revision, "lane_schema_upgrade_required: Refresh this tab before editing lanes");
     const entries = patch.lanes.map((item) => normalizeLaneEntry(item, next.laneDefinitions));
     if (entries.some((item) => !item) || new Set(entries.map((item) => item!.sessionId)).size !== entries.length) throw new SessionUiStatePreconditionError(400, "Invalid or unknown session lane");
     next.lanes = entries as SessionLaneEntry[];
   }
   else if ("pinnedSessions" in patch && Array.isArray(patch.pinnedSessions)) {
+    // The version 1 alias writes the window with the id "pinned". It is honoured only while a version 4 client could read the list.
+    if (!laneListReadableBy(next.laneDefinitions, 4)) throw new SessionUiStateConflictError(current.revision, "lane_schema_upgrade_required: Refresh this tab before pinning a session");
     const existingPinned = new Map(next.lanes.filter((item) => item.lane === "pinned").map((item) => [item.sessionId, item]));
-    const protectedIds = new Set(next.lanes.filter((item) => !isBuiltinLane(item.lane)).map((item) => item.sessionId));
+    const protectedIds = new Set(next.lanes.filter((item) => !["pinned", "parked", "bookmarks"].includes(item.lane)).map((item) => item.sessionId));
     if (patch.pinnedSessions.some((item) => isRecord(item) && protectedIds.has(typeof item.id === "string" ? item.id.trim() : ""))) throw new SessionUiStateConflictError(current.revision, "lane_schema_upgrade_required: Refresh this tab before moving a grouped session");
     const pinned = patch.pinnedSessions.map((item) => isRecord(item) ? normalizeLaneEntry({ sessionId: item.id, lane: "pinned", cwd: item.cwd, since: existingPinned.get(typeof item.id === "string" ? item.id.trim() : "")?.since || new Date().toISOString() }) : undefined).filter(Boolean) as SessionLaneEntry[];
     next.lanes = [...uniqueBy(pinned, (item) => item.sessionId), ...next.lanes.filter((item) => item.lane !== "pinned")];
@@ -373,10 +379,10 @@ export function applySessionUiStatePatch(current: SessionUiState, patch: unknown
 function validPersistedState(raw: unknown): SessionUiState {
   if (!isRecord(raw)) throw new Error("Invalid session UI state object");
   const version = raw.version === undefined ? 1 : raw.version;
-  // Persisted v2/v3/v4 always include lanes; legacy v1 always includes pinnedSessions.
+  // Persisted v2 to v5 always include lanes; legacy v1 always includes pinnedSessions.
   // Revision-only and preference-only fragments are damaged files, not empty history.
-  if ((version === 1 && !Array.isArray(raw.pinnedSessions)) || ((version === 2 || version === 3 || version === 4) && !Array.isArray(raw.lanes))) throw new Error("Incomplete session UI state");
-  if (!Number.isSafeInteger(version) || (version as number) < 1 || (version as number) > 4) throw new Error(`Unsupported session UI state version ${String(version)}`);
+  if ((version === 1 && !Array.isArray(raw.pinnedSessions)) || ((version === 2 || version === 3 || version === 4 || version === 5) && !Array.isArray(raw.lanes))) throw new Error("Incomplete session UI state");
+  if (!Number.isSafeInteger(version) || (version as number) < 1 || (version as number) > 5) throw new Error(`Unsupported session UI state version ${String(version)}`);
   if (raw.revision !== undefined && (!Number.isSafeInteger(raw.revision) || (raw.revision as number) < 0)) throw new Error("Invalid session UI state revision");
   if (raw.initialized !== undefined && raw.initialized !== true) throw new Error("Invalid persisted initialization marker");
   const arrays = ["lanes", "sessionNotes", "pinnedFolders", "favoriteFolders", "sessionMarkers", "sessionUnreadStates", "sessionOrigins", "allowedMarkerColors", "bucketOrder"];
@@ -459,7 +465,7 @@ export function createSessionUiStateStore(file: string, hooks: { beforeLoad?: ()
     if (!primaryMissing) {
       try {
         const raw = JSON.parse(await readFile(file, "utf-8"));
-        if (isRecord(raw) && typeof raw.version === "number" && raw.version > 4) throw new SessionUiStateUnavailableError(`Unsupported session UI state version ${raw.version}`);
+        if (isRecord(raw) && typeof raw.version === "number" && raw.version > 5) throw new SessionUiStateUnavailableError(`Unsupported session UI state version ${raw.version}`);
       } catch (error) { if (error instanceof SessionUiStateUnavailableError) throw error; }
     }
     let recovered: SessionUiState | undefined;

@@ -139,13 +139,13 @@ test("successful new session with pin-new enabled cannot invent a local pin afte
   });
 
   await page.goto("/");
-  await expect(page.locator('.sessionBarTab.pinned[data-session-id="mock-current"]')).toBeVisible();
+  await expect(page.locator('.sessionBarTab.laned[data-session-id="mock-current"]')).toBeVisible();
   await page.locator("#newSessionHeaderButton").evaluate((button: HTMLButtonElement) => button.click());
   await expect(page.locator("#statusTitle")).toHaveText("New session");
   expect(delivered).toBe(true); // A genuine new session, not an empty-tab reuse.
   await expect.poll(() => new URL(page.url()).searchParams.get("sessionId")).toBe(newId);
-  await expect(page.locator(`.sessionBarTab.pinned[data-session-id="${newId}"]`)).toHaveCount(0);
-  await expect(page.locator('.sessionBarTab.pinned[data-session-id="mock-current"]')).toHaveCount(1);
+  await expect(page.locator(`.sessionBarTab.laned[data-session-id="${newId}"]`)).toHaveCount(0);
+  await expect(page.locator('.sessionBarTab.laned[data-session-id="mock-current"]')).toHaveCount(1);
   await expectReadOnlyChat(page, "synthetic pin-new warning chat");
   expect(afterWarningMutations).toBe(0);
   const serverState = await page.request.get("/api/session-ui-state");
@@ -224,10 +224,10 @@ test("successful deletion warns and stays read-only while the active chat remain
   const browserSessions = await (await listed).json();
   expect(browserSessions.sessions.map((entry: { id: string }) => entry.id)).toContain(olderId);
   await expect(page.locator("#statusTitle")).toHaveText("Current mock session");
-  await expect(page.locator(`.sessionBarTab.pinned[data-session-id="${olderId}"]`)).toBeVisible();
-  await expect(page.locator('.sessionBarTab.pinned[data-session-id="mock-current"]')).toBeVisible();
+  await expect(page.locator(`.sessionBarTab.laned[data-session-id="${olderId}"]`)).toBeVisible();
+  await expect(page.locator('.sessionBarTab.laned[data-session-id="mock-current"]')).toBeVisible();
   await page.reload();
-  await expect(page.locator(`.sessionBarTab.pinned[data-session-id="${olderId}"]`)).toBeVisible();
+  await expect(page.locator(`.sessionBarTab.laned[data-session-id="${olderId}"]`)).toBeVisible();
   await page.locator("#sessionButton").click();
   const drawer = page.locator("#sessionDrawer");
   const older = drawer.locator(`.sessionItem[data-session-id="${olderId}"]`);
@@ -240,14 +240,14 @@ test("successful deletion warns and stays read-only while the active chat remain
   await expect.poll(() => delivered).toBe(true);
   expect(cleanupObserved).toBe(true);
   await expect(page.locator(`.sessionBarTab[data-session-id="${olderId}"]`)).toHaveCount(0);
-  await expect(page.locator('.sessionBarTab.pinned[data-session-id="mock-current"]')).toBeVisible();
+  await expect(page.locator('.sessionBarTab.laned[data-session-id="mock-current"]')).toBeVisible();
   await expect(page.locator("#statusTitle")).toHaveText("Current mock session");
   await expectReadOnlyChat(page, "synthetic deletion warning chat");
   await page.locator("#settingsCloseButton").click();
   await page.locator("#sessionButton").click();
   await expect(drawer.locator(`.sessionItem[data-session-id="${olderId}"]`)).toHaveCount(0);
   await expect(page.locator(`.sessionBarTab[data-session-id="${olderId}"]`)).toHaveCount(0);
-  await expect(page.locator('.sessionBarTab.pinned[data-session-id="mock-current"]')).toBeVisible();
+  await expect(page.locator('.sessionBarTab.laned[data-session-id="mock-current"]')).toBeVisible();
   await drawer.getByRole("button", { name: "Close sessions" }).click();
   await expect(drawer).toBeHidden();
   await openAllLaneOverview(page);

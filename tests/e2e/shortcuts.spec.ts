@@ -15,7 +15,7 @@ async function openShortcutTestApp(page: Page, pinnedSessions: Array<{ id: strin
 
 async function seedPinnedSessions(page: Page) {
   await openShortcutTestApp(page, [{ id: "mock-current" }, { id: "mock-older" }]);
-  await expect(page.locator(".sessionBarTab.pinned")).toHaveCount(2);
+  await expect(page.locator(".sessionBarTab.laned")).toHaveCount(2);
 }
 
 async function trackNextKeyDefault(page: Page) {
@@ -56,12 +56,13 @@ test.describe("keyboard shortcuts", () => {
     await expect(dialog.getByRole("heading", { level: 2 })).toHaveText("Keyboard shortcuts");
     await expect(dialog.getByRole("heading", { level: 3 })).toHaveText(["Composer", "Comments", "Sessions", "Panels", "App"]);
     // Recording keys belong to a dictation extension; without one, none are listed.
-    await expect(dialog.locator(".shortcutHelpRow")).toHaveCount(28);
+    await expect(dialog.locator(".shortcutHelpRow")).toHaveCount(26);
     await expect(dialog).not.toContainText("Cancel recording");
     await expect(dialog).toContainText("Comment on selection");
-    await expect(dialog).toContainText("Pin or unpin session");
-    await expect(dialog).toContainText("Park session");
-    await expect(dialog).toContainText("Bookmark session");
+    await expect(dialog).toContainText("Keep in or remove from window");
+    // No window is special, so none has a key of its own.
+    await expect(dialog).not.toContainText("Park session");
+    await expect(dialog).not.toContainText("Bookmark session");
     await expect(dialog.locator(".shortcutHelpRow").filter({ hasText: "Focus composer" }).locator("kbd").last()).toHaveText(".");
     await expect(dialog).toContainText("Change folder of a new session");
     const previous = dialog.locator(".shortcutHelpRow").filter({ hasText: "Previous session in lane" });
@@ -95,7 +96,7 @@ test.describe("keyboard shortcuts", () => {
     await expect(dialog.locator(".shortcutHelpEmpty")).toBeVisible();
 
     await filter.fill("");
-    await expect(dialog.locator(".shortcutHelpRow:visible")).toHaveCount(28);
+    await expect(dialog.locator(".shortcutHelpRow:visible")).toHaveCount(26);
     const overflow = await dialog.evaluate((element) => {
       const rect = element.getBoundingClientRect();
       const clipped = Array.from(element.querySelectorAll<HTMLElement>("header > *, footer > *, .shortcutHelpKeys"))
@@ -226,33 +227,31 @@ test.describe("keyboard shortcuts", () => {
     await expect(page.locator("#statusTitle")).toHaveText("Older mock session");
   });
 
-  test("ctrl/cmd+shift+p pins and unpins the current session", async ({ page }) => {
+  test("ctrl/cmd+shift+p keeps the current session in the window in front, or removes it", async ({ page }) => {
     const prompt = page.locator("#prompt");
     await expect(page.locator(".sessionBarTab.temporary")).toContainText("Current mock session");
     await prompt.focus();
 
     await page.keyboard.press("Control+Shift+P");
-    await expect(page.locator(".sessionBarTab.pinned")).toContainText("Current mock session");
+    await expect(page.locator(".sessionBarTab.laned")).toContainText("Current mock session");
 
     await page.keyboard.press("Control+Shift+P");
     await expect(page.locator(".sessionBarTab.temporary")).toContainText("Current mock session");
   });
 
-  test("ctrl/cmd+shift+k parks and ctrl/cmd+shift+b bookmarks the current session", async ({ page }) => {
+  test("no key moves the current session to a particular window", async ({ page }) => {
+    // Ctrl/Cmd+Shift+K used to park and Ctrl/Cmd+Shift+B to bookmark. Parked and Bookmarks are ordinary windows now.
+    const lanes = async () => (await (await page.request.get("/api/session-ui-state")).json()).sessionUiState.lanes;
+    const before = await lanes();
     await page.locator("#prompt").focus();
     await page.keyboard.press("Control+Shift+K");
-    await expect(page.locator(".sessionNoteEditorBackdrop")).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect.poll(async () => {
-      const value = await (await page.request.get("/api/session-ui-state")).json();
-      return value.sessionUiState.lanes.find((entry: { sessionId: string }) => entry.sessionId === "mock-current")?.lane;
-    }).toBe("parked");
-
     await page.keyboard.press("Control+Shift+B");
-    await expect.poll(async () => {
-      const value = await (await page.request.get("/api/session-ui-state")).json();
-      return value.sessionUiState.lanes.find((entry: { sessionId: string }) => entry.sessionId === "mock-current")?.lane;
-    }).toBe("bookmarks");
+    await page.keyboard.press("Control+Shift+P");
+    await expect(page.locator(".sessionBarTab.laned")).toContainText("Current mock session");
+    await expect(page.locator(".sessionNoteEditorBackdrop")).toHaveCount(0);
+    // The write follows the tab bar, so wait for it before comparing.
+    await expect.poll(async () => (await lanes()).find((entry: { sessionId: string }) => entry.sessionId === "mock-current")?.lane).toBe("pinned");
+    expect((await lanes()).filter((entry: { sessionId: string }) => entry.sessionId !== "mock-current")).toEqual(before);
   });
 
   test("ctrl/cmd+shift+o opens a new session", async ({ page }) => {
