@@ -721,6 +721,232 @@ test.describe("title bar regions", () => {
     await expect(branch).not.toHaveClass(/active/);
   });
 
+  test("an item can offer a menu of choices and is told which one was picked", async ({ page }) => {
+    const events: any[] = [];
+    let current = "main";
+    await page.route("**/api/web-contributions/invoke", async (route) => {
+      const input = route.request().postDataJSON();
+      events.push(input.event);
+      if (input.event?.action === "pick") {
+        current = input.event.payload.value;
+        await route.fulfill({ json: { ok: true, label: "Git branch" } });
+      } else await route.fulfill({ json: { ok: true, label: "Git branch", menu: ["main", "dev", "feat/x"].map((name) => ({ label: name, value: name, checked: name === current })) } });
+    });
+    await openApp(page, ITEMS);
+    const branch = page.locator('#titleBar [data-key="branch"]');
+    const menu = page.getByRole("menu", { name: "Git branch" });
+
+    await branch.click();
+    await expect(menu.getByRole("menuitemradio")).toHaveText(["main", "dev", "feat/x"]);
+    await expect(menu.getByRole("menuitemradio", { name: "main" })).toHaveAttribute("aria-checked", "true");
+    // A quick answer goes straight to the menu, with no popover in between.
+    await expect(page.locator(".webHeaderActionPopover")).toHaveCount(0);
+    await expect(branch).toHaveAttribute("aria-expanded", "true");
+    // Under the bar, lined up with the item.
+    const [menuBox, branchBox] = [(await menu.boundingBox())!, (await branch.boundingBox())!];
+    expect(menuBox.y).toBeGreaterThanOrEqual(MAC.height);
+    expect(Math.abs(menuBox.x - branchBox.x)).toBeLessThanOrEqual(1);
+
+    // The current choice has focus; the arrow keys and Enter pick another.
+    await expect(menu.getByRole("menuitemradio", { name: "main" })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(menu).toBeHidden();
+    expect(events.at(-1)).toEqual({ action: "pick", payload: { value: "dev" } });
+
+    // Opening it again shows the new choice; a second click on the item closes it.
+    await branch.click();
+    await expect(menu.getByRole("menuitemradio", { name: "dev" })).toHaveAttribute("aria-checked", "true");
+    await branch.click();
+    await expect(menu).toBeHidden();
+    await branch.click();
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(branch).toBeFocused();
+  });
+
+  test("an item can show its extension's own HTML, whose controls call the extension back", async ({ page }) => {
+    const events: any[] = [];
+    let reruns = 0;
+    await page.route("**/api/web-contributions/invoke", async (route) => {
+      const input = route.request().postDataJSON();
+      events.push(input.event);
+      if (input.event?.action === "rerun") reruns += 1;
+      if (input.event?.action === "done") return route.fulfill({ json: { ok: true, label: "Builds" } });
+      await route.fulfill({ json: { ok: true, label: "Builds", html: `<h4>Last builds</h4><p>Re-runs: <b id="reruns">${reruns}</b></p>
+        <form data-web-action="note"><input name="note" aria-label="Note">
+        <button type="button" data-web-action="rerun" data-web-payload='{"build":482}'>Re-run</button>
+        <button type="button" data-web-action="done">Done</button></form>` } });
+    });
+    await openApp(page, ITEMS);
+    const record = page.locator('#titleBar [data-key="record"]');
+    const popover = page.locator(".webHeaderActionPopover");
+
+    await record.click();
+    await expect(popover.locator("strong")).toHaveText("Builds");
+    await expect(popover.locator("h4")).toHaveText("Last builds");
+    expect(events.at(-1)).toBeUndefined();
+    // Under the bar, and inside the window although the item is near its right edge.
+    const popoverBox = (await popover.boundingBox())!;
+    expect(popoverBox.y).toBeGreaterThanOrEqual(MAC.height);
+    expect(popoverBox.x + popoverBox.width).toBeLessThanOrEqual(1280);
+
+    // A form's own action runs on submit only: clicking into its field calls nothing.
+    await popover.getByLabel("Note").click();
+    await expect(popover.getByLabel("Note")).toBeFocused();
+    expect(events).toHaveLength(1);
+
+    // A control with data-web-action calls the handler with its payload and the form's fields,
+    // and the answer replaces what the popover shows.
+    await popover.getByLabel("Note").fill("flaky");
+    await popover.getByRole("button", { name: "Re-run" }).click();
+    await expect(popover.locator("#reruns")).toHaveText("1");
+    expect(events.at(-1)).toEqual({ action: "rerun", payload: { build: 482 }, fields: { note: "flaky" } });
+
+    // Submitting the form is an action too.
+    await popover.getByLabel("Note").fill("typed");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => events.at(-1)).toEqual({ action: "note", fields: { note: "typed" } });
+
+    // An answer with nothing in it closes the popover.
+    await popover.getByRole("button", { name: "Done" }).click();
+    await expect(popover).toHaveCount(0);
+    await expect(record).not.toHaveClass(/active/);
+  });
+
+  test("an open menu of choices stays open while items change, its own item included", async ({ page }) => {
+    await page.route("**/api/web-contributions/invoke", (route) => route.fulfill({ json: { ok: true, label: "Git branch", menu: [{ label: "main", value: "main" }, { label: "dev", value: "dev" }] } }));
+    await openApp(page, ITEMS);
+    const branch = page.locator('#titleBar [data-key="branch"]');
+    const menu = page.getByRole("menu", { name: "Git branch" });
+    await branch.click();
+    await expect(menu.getByRole("menuitem", { name: "main" })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(menu.getByRole("menuitem", { name: "dev" })).toBeFocused();
+
+    // Another extension's item changes.
+    await contribute(page, withView("ci", { text: "CI failing", tone: "danger" }));
+    await expect(page.locator('#titleBar [data-key="ci"]')).toHaveText("CI failing");
+    await expect(menu.getByRole("menuitem", { name: "dev" })).toBeFocused();
+
+    // The item the menu hangs from is redrawn with new text: the menu moves to the new control.
+    await contribute(page, withView("branch", { text: "dev" }));
+    await expect(branch).toHaveText("dev");
+    await expect(menu.getByRole("menuitem", { name: "dev" })).toBeFocused();
+    await expect(branch).toHaveAttribute("aria-expanded", "true");
+    expect(Math.abs((await menu.boundingBox())!.x - (await branch.boundingBox())!.x)).toBeLessThanOrEqual(1);
+    await page.keyboard.press("Escape");
+    await expect(branch).toBeFocused();
+
+    // It goes when its item goes.
+    await branch.click();
+    await expect(menu).toBeVisible();
+    await contribute(page, ITEMS.filter((item: any) => item.key !== "branch"));
+    await expect(menu).toBeHidden();
+  });
+
+  test("a slow pick or action gets something to look at, and keeps what was typed", async ({ page }) => {
+    let delay = 0;
+    await page.route("**/api/web-contributions/invoke", async (route) => {
+      const input = route.request().postDataJSON();
+      if (input.event && delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      if (input.key === "branch") {
+        if (input.event?.action === "pick") return route.fulfill({ json: { ok: true, label: "Git branch", markdown: "Switched to dev" } });
+        return route.fulfill({ json: { ok: true, label: "Git branch", menu: [{ label: "main", value: "main" }, { label: "dev", value: "dev" }] } });
+      }
+      if (input.event?.action === "save") return route.fulfill({ json: { ok: true, label: "Builds", html: "<p>Saved</p>" } });
+      await route.fulfill({ json: { ok: true, label: "Builds", html: '<form data-web-action="save"><input name="note" aria-label="Note" required><button>Save</button></form>' } });
+    });
+    await openApp(page, ITEMS);
+    const popover = page.locator(".webHeaderActionPopover");
+    delay = 900;
+
+    // A pick closes its menu, so a slow one gets the loading popover.
+    await page.locator('#titleBar [data-key="branch"]').click();
+    await page.getByRole("menuitem", { name: "dev" }).click();
+    await expect(popover).toContainText("Loading…");
+    await expect(popover).toContainText("Switched to dev");
+    await page.keyboard.press("Escape");
+
+    // The browser checks a form before it is sent: an empty required field calls nothing.
+    await page.locator('#titleBar [data-key="record"]').click();
+    await popover.getByRole("button", { name: "Save" }).click();
+    await expect(popover.getByLabel("Note")).toBeVisible();
+    await expect(popover).not.toHaveAttribute("aria-busy", "true");
+
+    // A slow action keeps the extension's HTML up, dimmed, with what was typed still in it.
+    await popover.getByLabel("Note").fill("flaky on Linux");
+    await popover.getByRole("button", { name: "Save" }).click();
+    await expect(popover).toHaveAttribute("aria-busy", "true");
+    await expect(popover.getByLabel("Note")).toHaveValue("flaky on Linux");
+    await expect(popover).toContainText("Saved");
+    await expect(popover).not.toHaveAttribute("aria-busy", "true");
+  });
+
+  test("closing the popover drops the answer to an action still on its way", async ({ page }) => {
+    let answered = 0;
+    await page.route("**/api/web-contributions/invoke", async (route) => {
+      const event = route.request().postDataJSON().event;
+      if (event?.action === "rerun") {
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        answered += 1;
+        return route.fulfill({ json: { ok: true, label: "Builds", html: "<p>Re-run started</p>", effects: [{ type: "open-command-palette" }] } });
+      }
+      await route.fulfill({ json: { ok: true, label: "Builds", html: '<button data-web-action="rerun">Re-run</button>' } });
+    });
+    await openApp(page, ITEMS);
+    const popover = page.locator(".webHeaderActionPopover");
+    await page.locator('#titleBar [data-key="record"]').click();
+    await popover.getByRole("button", { name: "Re-run" }).click();
+    await page.keyboard.press("Escape");
+    await expect(popover).toHaveCount(0);
+    await expect.poll(() => answered).toBe(1);
+    await page.waitForTimeout(200);
+    // Neither the popover nor anything the late answer asked for appears.
+    await expect(popover).toHaveCount(0);
+    await expect(page.locator(".commandPalette")).toBeHidden();
+  });
+
+  test("the keyboard goes from an item into what it opened, and back to the item afterwards", async ({ page }) => {
+    await page.route("**/api/web-contributions/invoke", async (route) => {
+      const input = route.request().postDataJSON();
+      if (input.key === "branch") {
+        if (input.event?.action === "pick") await route.fulfill({ json: { ok: true, label: "Git branch" } });
+        else await route.fulfill({ json: { ok: true, label: "Git branch", menu: [{ label: "main", value: "main" }, { label: "dev", value: "dev" }] } });
+      } else if (input.event?.action === "done") await route.fulfill({ json: { ok: true, label: "Builds" } });
+      else await route.fulfill({ json: { ok: true, label: "Builds", html: '<input name="note" aria-label="Note"><button data-web-action="done">Done</button>' } });
+    });
+    await openApp(page, ITEMS);
+    const record = page.locator('#titleBar [data-key="record"]');
+    const branch = page.locator('#titleBar [data-key="branch"]');
+    const popover = page.locator(".webHeaderActionPopover");
+
+    // Enter opens the item's HTML; Tab goes straight into it, not through the rest of the app.
+    await record.focus();
+    await page.keyboard.press("Enter");
+    await expect(popover).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(popover.getByRole("button", { name: "Close" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(popover.getByLabel("Note")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(popover.getByRole("button", { name: "Done" })).toBeFocused();
+    // The control that closes it hands the keyboard back to the item.
+    await page.keyboard.press("Enter");
+    await expect(popover).toHaveCount(0);
+    await expect(record).toBeFocused();
+
+    // Picking from a menu does the same.
+    await branch.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menuitem", { name: "main" })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(branch).toBeFocused();
+  });
+
   test("the row is one tab stop, and the arrow keys move along it", async ({ page }) => {
     await openApp(page, ITEMS);
     const focused = () => page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.key);
@@ -818,6 +1044,45 @@ test.describe("bar actions in the status bar", () => {
     answer = { ok: true, label: "Recap", effects: [{ type: "open-command-palette" }] };
     await recap.click();
     await expect(page.locator(".commandPalette")).toBeVisible();
+  });
+
+  test("a header action can answer with a menu or its own HTML, like a title bar item", async ({ page }) => {
+    const events: any[] = [];
+    await page.route("**/api/web-contributions/invoke", async (route) => {
+      const input = route.request().postDataJSON();
+      events.push(input.event);
+      if (input.key === "model") {
+        if (input.event?.action === "pick") return route.fulfill({ json: { ok: true, label: "Model" } });
+        return route.fulfill({ json: { ok: true, label: "Model", menu: [{ label: "Fast", value: "fast", checked: true }, { label: "Careful", value: "careful", checked: false }] } });
+      }
+      if (input.event?.action === "save") return route.fulfill({ json: { ok: true, label: "Note", html: "<p>Saved</p>" } });
+      await route.fulfill({ json: { ok: true, label: "Note", html: '<form data-web-action="save"><input name="note" aria-label="Note"><button>Save</button></form>' } });
+    });
+    await openApp(page, [
+      { version: 1, key: "model", slot: "header-action", kind: "rendered", title: "Model", icon: "brain" },
+      { version: 1, key: "note", slot: "header-action", kind: "rendered", title: "Note", icon: "pencil" },
+    ]);
+    const model = page.locator('#headerActions [data-key="model"]');
+    const menu = page.getByRole("menu", { name: "Model" });
+    const popover = page.locator(".webHeaderActionPopover");
+
+    // A menu of choices drops from the button, and a pick is handed back.
+    await model.click();
+    await expect(menu.getByRole("menuitemradio")).toHaveText(["Fast", "Careful"]);
+    const [menuBox, buttonBox] = [(await menu.boundingBox())!, (await model.boundingBox())!];
+    expect(menuBox.y).toBeGreaterThanOrEqual(buttonBox.y + buttonBox.height);
+    expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(1280);
+    await menu.getByRole("menuitemradio", { name: "Careful" }).click();
+    await expect(menu).toBeHidden();
+    expect(events.at(-1)).toEqual({ action: "pick", payload: { value: "careful" } });
+    await expect(model).toBeFocused();
+
+    // Its own HTML, whose form calls the extension back.
+    await page.locator('#headerActions [data-key="note"]').click();
+    await popover.getByLabel("Note").fill("remember");
+    await popover.getByRole("button", { name: "Save" }).click();
+    await expect(popover).toContainText("Saved");
+    expect(events.at(-1)).toEqual({ action: "save", fields: { note: "remember" } });
   });
 });
 

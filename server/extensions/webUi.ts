@@ -468,7 +468,7 @@ const contributionPolicies = {
     descriptor: (entry: Extract<WebContribution, { slot: "footer" }>) => ({ view: entry.view }),
   },
   "title-bar": {
-    allowedKinds: ["static"], viewFields: ["view", "markdown"], effects: BAR_ACTION_EFFECTS, viewBudget: 200_000,
+    allowedKinds: ["static"], viewFields: ["view", "markdown", "menu", "html"], effects: BAR_ACTION_EFFECTS, viewBudget: 200_000, maxFields: 128,
     descriptor: (entry: Extract<WebContribution, { slot: "title-bar" }>) => ({
       // The normalized shape replaces the raw title and icon published for every slot.
       ...entry.item,
@@ -478,7 +478,7 @@ const contributionPolicies = {
     }),
   },
   "header-action": {
-    allowedKinds: ["rendered"], viewFields: ["markdown"], effects: BAR_ACTION_EFFECTS, viewBudget: 200_000,
+    allowedKinds: ["rendered"], viewFields: ["markdown", "menu", "html"], effects: BAR_ACTION_EFFECTS, viewBudget: 200_000, maxFields: 128,
     descriptor: (_entry: Extract<WebContribution, { slot: "header-action" }>) => ({}),
   },
   "artifact-action": {
@@ -614,7 +614,7 @@ function normalizedPublicContribution(key: string, spec: PiWebContribution): Web
     && spec.kind === "rendered" && typeof spec.render === "function") {
     if (spec.slot === "header-action") return {
       version: 1, key, slot: spec.slot, kind: "rendered",
-      source: { ...spec, invoke: () => spec.render() },
+      source: { ...spec, invoke: (event) => spec.render(event) },
     };
     if (spec.slot === "artifact-action") return {
       version: 1, key, slot: spec.slot, kind: "rendered",
@@ -672,7 +672,7 @@ function createPiWebUi(value: any): PiWebUi {
       deps.emit({ type: "web_contribution_updated", sessionId: value.sessionId, sessionFile: value.sessionFile, key });
     },
     setFooter: (key, footer) => contributeForSlot(key, "footer", footer === undefined ? undefined : { slot: "footer", kind: "static", view: footer }),
-    setHeaderAction: (key, action) => contributeForSlot(key, "header-action", action === undefined ? undefined : { slot: "header-action", kind: "rendered", ...action, render: () => action.invoke() }),
+    setHeaderAction: (key, action) => contributeForSlot(key, "header-action", action === undefined ? undefined : { slot: "header-action", kind: "rendered", ...action, render: async (event) => await action.invoke(event) || {} }),
     setArtifactAction: (key, action) => contributeForSlot(key, "artifact-action", action === undefined ? undefined : { slot: "artifact-action", kind: "rendered", title: action.title, label: action.label, match: { kinds: action.kinds, extensions: action.extensions }, render: (event) => action.invoke(event?.context as any) }),
     setArtifactPreview: (key, preview) => contributeForSlot(key, "artifact-preview", preview === undefined ? undefined : { slot: "artifact-preview", kind: "rendered", title: preview.title, label: preview.label, match: { kinds: preview.kinds, extensions: preview.extensions }, derive: preview.derive, connect: preview.connect, render: (event) => preview.render(event?.context as any) }),
     setGitTab: (key, tab) => contributeForSlot(key, "git-tab", tab === undefined ? undefined : { slot: "git-tab", kind: "rendered", title: tab.title, label: tab.label, render: (event) => tab.render({ action: event?.action, payload: event?.payload, repo: event?.context }) }),
@@ -878,32 +878,51 @@ async function bindWebExtensions(value: any) {
     return { key, contribution: contribution?.slot === slot ? contribution as Extract<WebContribution, { slot: S }> : undefined };
   }
 
+  /** Form fields a browser sent with an action: bounded in number, name and length. */
+  function cleanEventFields(value: unknown, maxFields: number) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+    const cleanFieldValue = (field: string) => field
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
+      .slice(0, 100_000);
+    return Object.entries(value as Record<string, unknown>).slice(0, maxFields).reduce<Record<string, string | string[]>>((cleaned, [name, field]) => {
+      const cleanName = cleanHeaderActionText(name, 200);
+      if (!cleanName) return cleaned;
+      if (typeof field === "string") cleaned[cleanName] = cleanFieldValue(field);
+      else if (Array.isArray(field)) cleaned[cleanName] = field.flatMap((item) => typeof item === "string" ? [cleanFieldValue(item)] : []).slice(0, 100);
+      return cleaned;
+    }, {});
+  }
+
   /**
-   * A click on a bar action: a status bar header action or a title bar item.
-   * Both call their extension the same way and answer with the same result,
-   * checked in one place (server/shared/barActions.ts).
+   * A bar action: a status bar header action or a title bar item. A click, a
+   * pick from its menu and an action in its HTML all call its extension the
+   * same way and answer with the same result, checked in one place
+   * (server/shared/barActions.ts).
    */
-  async function invokeBarAction(value: any, slot: "header-action" | "title-bar", keyValue: unknown) {
-    const key = cleanContributionKey(keyValue);
+  async function invokeBarAction(value: any, slot: "header-action" | "title-bar", input: { key?: unknown; action?: unknown; payload?: unknown; fields?: unknown }) {
+    const key = cleanContributionKey(input.key);
     if (!key) throw new Error("key is required");
     const name = slot === "header-action" ? "Header action" : "Title bar item";
     const contribution = contributionState(value).get(contributionId(slot, key));
     const invoke = contribution?.slot === slot ? contribution.source.invoke : undefined;
     if (contribution?.slot !== slot || typeof invoke !== "function") throw new Error(`${name} not found`);
-    const result = normalizeBarActionResult(await invoke.call(contribution.source), {
+    const policy = contributionPolicies[slot];
+    const action = cleanHeaderActionText(input.action, 200);
+    const event = action ? { action, payload: input.payload, fields: cleanEventFields(input.fields, policy.maxFields) } : undefined;
+    const result = normalizeBarActionResult(await invoke.call(contribution.source, event), {
       name,
-      budget: contributionPolicies[slot].viewBudget,
+      budget: policy.viewBudget,
       text: cleanFooterText,
       key: cleanContributionKey,
       panelExists: (panel) => contributionState(value).has(contributionId("panel", panel)),
-    });
+    }, Boolean(event));
     const label = contribution.slot === "title-bar"
       ? contribution.item.title
       : cleanHeaderActionText(contribution.source.label) || cleanHeaderActionText(contribution.source.title) || key;
     return { label, ...result };
   }
 
-  const invokeHeaderAction = (value: any, keyValue: unknown) => invokeBarAction(value, "header-action", keyValue);
+  const invokeHeaderAction = (value: any, keyValue: unknown) => invokeBarAction(value, "header-action", { key: keyValue });
 
   function cleanArtifactContext(input: { name?: unknown; path?: unknown; kind?: unknown }, sessionId: string) {
     const name = cleanHeaderActionText(input.name, 500);
@@ -1031,19 +1050,7 @@ async function bindWebExtensions(value: any) {
   async function invokePanel(value: any, input: { key?: unknown; action?: unknown; payload?: unknown; fields?: unknown }) {
     const { contribution } = renderedContribution(value, "panel", input.key);
     if (!contribution) throw new Error("Panel not found");
-    const rawFields = input.fields && typeof input.fields === "object" && !Array.isArray(input.fields)
-      ? input.fields as Record<string, unknown>
-      : undefined;
-    const cleanFieldValue = (field: string) => field
-      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
-      .slice(0, 100_000);
-    const fields = rawFields ? Object.entries(rawFields).slice(0, contributionPolicies.panel.maxFields).reduce<Record<string, string | string[]>>((cleaned, [name, field]) => {
-      const cleanName = cleanHeaderActionText(name, 200);
-      if (!cleanName) return cleaned;
-      if (typeof field === "string") cleaned[cleanName] = cleanFieldValue(field);
-      else if (Array.isArray(field)) cleaned[cleanName] = field.flatMap((item) => typeof item === "string" ? [cleanFieldValue(item)] : []).slice(0, 100);
-      return cleaned;
-    }, {}) : undefined;
+    const fields = cleanEventFields(input.fields, contributionPolicies.panel.maxFields);
     const result = await contribution.source.render({
       action: cleanHeaderActionText(input.action, 200),
       payload: input.payload,
@@ -1152,7 +1159,7 @@ async function bindWebExtensions(value: any) {
     const slot = input.slot;
     const event = input.event && typeof input.event === "object" ? input.event as Record<string, unknown> : {};
     if (slot === "composer-suggestion") return invokeComposerSuggestions(value, input.key);
-    if (slot === "header-action" || slot === "title-bar") return invokeBarAction(value, slot, input.key);
+    if (slot === "header-action" || slot === "title-bar") return invokeBarAction(value, slot, { key: input.key, action: event.action, payload: event.payload, fields: event.fields });
     if (slot === "artifact-action" || slot === "artifact-preview") {
       const context = event.context && typeof event.context === "object" ? event.context as Record<string, unknown> : {};
       return slot === "artifact-action"

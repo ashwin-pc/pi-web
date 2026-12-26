@@ -70,6 +70,8 @@ export type PiWebContributionView = {
   title?: string;
   html?: string;
   markdown?: string;
+  /** Bar actions only (header actions and title bar items): a menu of choices. */
+  menu?: PiWebBarMenuItem[];
   message?: string;
   composerContext?: PiWebComposerContext;
   download?: { filename?: string };
@@ -144,14 +146,49 @@ export type PiWebContribution =
 /**
  * What a bar action shows after a click. A bar action is an extension's
  * control in one of pi-web's bars: a status bar header action or a title bar
- * item. Both answer a click with this one result, and pi-web shows it the
- * same way for both. A click must show or open something.
+ * item. Both answer with this one result, and pi-web shows it the same way
+ * for both. Give at most one of `markdown`, `menu` and `html`.
+ *
+ * A click must show or open something. After a pick or an action (see
+ * {@link PiWebBarActionEvent}) you may return nothing, which closes what was
+ * open.
  */
 export type PiWebBarActionResult = {
   /** Markdown rendered in a dismissible popover. */
   markdown?: string;
+  /** A menu of choices. pi-web draws it and handles the keyboard. */
+  menu?: PiWebBarMenuItem[];
+  /** Your own markup in the popover, trusted like a panel's. */
+  html?: string;
   /** Host side effects, applied after a successful call: `open-panel` and `open-command-palette`. */
   effects?: PiWebEffect[];
+};
+
+/** One choice in the menu a bar action drops. */
+export type PiWebBarMenuItem = {
+  /** One line; longer than 80 characters is cut. */
+  label: string;
+  /** Handed back as `event.payload.value` when the user picks this entry. At most 500 characters. */
+  value: string;
+  /** Any icon pi-web ships. Not drawn on entries that use `checked`. */
+  icon?: string;
+  /** Give it on every entry to draw the menu as one choice; `true` ticks the current one. */
+  checked?: boolean;
+  /** Listed and readable, but cannot be picked. */
+  disabled?: boolean;
+};
+
+/**
+ * Why a bar action's handler was called:
+ * - no event: the user clicked the control;
+ * - `{ action: "pick", payload: { value } }`: the user picked a menu entry;
+ * - `{ action, payload, fields }`: the user used a `data-web-action` control
+ *   or submitted a form in your HTML, with the same meaning as in a panel.
+ */
+export type PiWebBarActionEvent = {
+  action?: string;
+  payload?: unknown;
+  fields?: Record<string, string | string[]>;
 };
 
 /** The earlier name of {@link PiWebBarActionResult}. */
@@ -162,7 +199,7 @@ export type PiWebHeaderAction = {
   icon?: string;
   title: string;
   label?: string;
-  invoke: () => Promise<PiWebBarActionResult> | PiWebBarActionResult;
+  invoke: (event?: PiWebBarActionEvent) => Promise<PiWebBarActionResult | void> | PiWebBarActionResult | void;
 };
 
 export type PiWebArtifactContext = {
@@ -362,7 +399,7 @@ export type PiWebTitleBarItem = {
   priority?: number;
   /** Key of the panel surface (setPanel) a click opens. */
   opens?: string;
-  invoke?: () => Promise<PiWebBarActionResult> | PiWebBarActionResult;
+  invoke?: (event?: PiWebBarActionEvent) => Promise<PiWebBarActionResult | void> | PiWebBarActionResult | void;
   effect?: PiWebTitleBarEffect;
 };
 

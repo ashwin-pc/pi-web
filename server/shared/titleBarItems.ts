@@ -52,7 +52,7 @@ const effects: ReadonlySet<unknown> = new Set(TITLE_BAR_EFFECTS);
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
 /** Control characters removed, runs of whitespace folded to one space, trimmed and cut. */
-function oneLine(value: unknown, limit: number) {
+export function oneLine(value: unknown, limit: number) {
   if (typeof value !== "string") return undefined;
   const cleaned = value.replace(/[\u0000-\u001F\u007F]+/g, " ").replace(/\s+/g, " ").trim();
   return cleaned ? cleaned.slice(0, limit).trimEnd() : undefined;

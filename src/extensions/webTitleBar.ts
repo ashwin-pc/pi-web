@@ -3,7 +3,7 @@ import { iconElement } from "../app/icons.js";
 import {
   arrangeTitleBarItems, compareTitleBarItems, readTitleBarDescriptor, titleBarItemActs, type TitleBarDescriptor,
 } from "../../server/shared/titleBarItems.js";
-import { openAnchoredMenu, type AnchoredMenu, type MenuEntry } from "./anchoredMenu.js";
+import { activeAnchoredMenu, openAnchoredMenu, type AnchoredMenu, type MenuEntry } from "./anchoredMenu.js";
 import { barActionOwner, type BarActions, type BarActionTarget } from "./barActions.js";
 import type { BarPopover } from "./barPopover.js";
 
@@ -125,7 +125,7 @@ export function createWebTitleBar(options: Options) {
     const control = active && anchorFor(active.key);
     for (const element of bar.querySelectorAll(".titleBarItem")) {
       // An open menu marks its own control.
-      if (element !== overflow?.menu.anchor()) element.classList.toggle("active", element === control);
+      if (element !== activeAnchoredMenu()?.anchor()) element.classList.toggle("active", element === control);
     }
   }
   popover.onChange(markActive);
@@ -137,7 +137,7 @@ export function createWebTitleBar(options: Options) {
 
   function activate(item: TitleBarDescriptor) {
     if (item.invokes && !item.effect && !item.opens) return options.actions.invoke(target(item));
-    overflow?.menu.close();
+    activeAnchoredMenu()?.close();
     popover.close();
     if (item.effect?.type === "open-command-palette") options.openCommandPalette();
     else if (item.opens) options.openPanel(item.opens);
@@ -275,6 +275,7 @@ export function createWebTitleBar(options: Options) {
     restoreFocus(focused);
     // What is open follows its item, into the overflow button if that is where it went.
     syncOverflowMenu();
+    options.actions.sync();
     if (popover.owner()?.startsWith("title-bar:")) popover.reposition();
     markActive();
   }

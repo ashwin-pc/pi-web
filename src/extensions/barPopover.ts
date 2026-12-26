@@ -1,8 +1,8 @@
 import type { MarkdownRenderer } from "../markdown/render.js";
 import { leftUnder } from "./anchoredMenu.js";
 
-/** What the popover shows. */
-export type BarPopoverContent = { text: string } | { markdown: string };
+/** What the popover shows. `html` is an extension's own markup, trusted like a panel's. */
+export type BarPopoverContent = { text: string } | { markdown: string } | { html: string };
 
 /**
  * The control a popover opens under. A function is asked again whenever the
@@ -23,6 +23,8 @@ export type BarPopover = {
   show: (owner: string, label: string, content: BarPopoverContent, anchor?: BarPopoverAnchor) => HTMLElement;
   /** Place an anchored popover again; it closes if its control is gone. */
   reposition: () => void;
+  /** Dim what it shows while its owner waits for an answer that will replace it. */
+  busy: (waiting: boolean) => void;
   close: () => void;
   /**
    * Called after the popover is shown and after it closes, with who it
@@ -110,6 +112,10 @@ export function createBarPopover(markdown: MarkdownRenderer): BarPopover {
   }
 
   function show(nextOwner: string, label: string, content: BarPopoverContent, nextAnchor?: BarPopoverAnchor) {
+    // Content that replaces what the user was working in keeps the keyboard in
+    // it, on the same control when the new content has one.
+    const focused = element?.contains(document.activeElement) ? document.activeElement as HTMLElement : undefined;
+    const focusedAction = focused?.dataset.webAction;
     element?.remove();
     stopListening();
     owner = nextOwner;
@@ -130,7 +136,10 @@ export function createBarPopover(markdown: MarkdownRenderer): BarPopover {
     const body = document.createElement("div");
     body.className = "webHeaderActionPopoverBody markdownBody";
     if ("markdown" in content) markdown.renderAssistantMarkdown(body, content.markdown);
-    else body.textContent = content.text;
+    else if ("html" in content) {
+      body.classList.add("barPopoverHtml");
+      body.innerHTML = content.html;
+    } else body.textContent = content.text;
     element.append(header, body);
     const control = anchorElement();
     const bar = control?.closest(".titleBar");
@@ -144,9 +153,18 @@ export function createBarPopover(markdown: MarkdownRenderer): BarPopover {
     // into its popover and on into the app, with nothing trapped.
     if (bar) bar.after(element);
     else document.body.append(element);
+    if (focused) {
+      const same = focusedAction ? Array.from(body.querySelectorAll<HTMLElement>("[data-web-action]")).find((candidate) => candidate.dataset.webAction === focusedAction) : undefined;
+      (same ?? body.querySelector<HTMLElement>("button, input, select, textarea, a[href]") ?? closeButton).focus({ preventScroll: true });
+    }
     for (const listener of listeners) listener(owner);
     return body;
   }
 
-  return { owner: () => owner, show, reposition, close, onChange: (listener) => { listeners.add(listener); } };
+  function busy(waiting: boolean) {
+    if (waiting) element?.setAttribute("aria-busy", "true");
+    else element?.removeAttribute("aria-busy");
+  }
+
+  return { owner: () => owner, show, reposition, busy, close, onChange: (listener) => { listeners.add(listener); } };
 }

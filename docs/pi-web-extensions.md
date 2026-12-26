@@ -382,23 +382,78 @@ For prompt-chip output rather than a header action, see the [Recap](../examples/
 
 ## Bar actions: what a click can answer with
 
-A status bar [header action](#header-action-api) and a [title bar item](#title-bar-item-api) are both **bar actions**: a control of yours in one of pi-web's bars, whose click calls your handler and shows its answer. They share one result type, `PiWebBarActionResult`, and pi-web shows it the same way in either bar.
+A status bar [header action](#header-action-api) and a [title bar item](#title-bar-item-api) are both **bar actions**: a control of yours in one of pi-web's bars, whose click calls your handler and shows its answer. They share one result type, `PiWebBarActionResult`, and pi-web shows it the same way in either bar. pi-web draws the control; what opens from it is yours.
+
+Return at most one of `markdown`, `menu` and `html`, and optionally `effects`:
 
 | Return | What the user sees |
 |---|---|
 | `{ markdown }` | Text in a dismissible popover. |
+| `{ menu: [{ label, value, checked?, icon?, disabled? }] }` | A menu of choices under the control. pi-web draws it and handles the arrow keys, Escape and clicking away. Give `checked` on every entry to show one of them as the current choice. |
+| `{ html }` | Your own markup in the popover. Plain buttons and inputs get pi-web's compact look, and your own classes and styles override it. |
 | `{ effects: [{ type: "open-panel", key }] }` | That registered panel opens. |
 | `{ effects: [{ type: "open-command-palette" }] }` | pi-web's action search opens. |
 
-A click must show or open something: an answer with none of these is an error, and so is a panel that is not registered. `markdown` is cut at 200,000 characters.
+Your handler is called again when the user acts on what you showed, with an event that says what they did:
+
+| `event` | When |
+|---|---|
+| none | The user clicked the control. You must show or open something. |
+| `{ action: "pick", payload: { value } }` | The user picked a menu entry. |
+| `{ action, payload, fields }` | The user clicked a `data-web-action` control or submitted a form in your HTML. `payload` is the control's `data-web-payload` (parsed as JSON when it is JSON) and `fields` are the form's values, as in a [panel](#fab-and-right-panel-api). A `data-web-action` on a `<form>` runs when the form is submitted, after the browser's own validation, and not when something inside the form is clicked. |
+
+After a pick or an action you may return nothing, which closes what was open, or return a new `markdown`, `menu` or `html` to replace it.
+
+A menu, from a title bar item:
+
+```ts
+ctx.ui.web.contribute("acme.branch", {
+  slot: "title-bar", kind: "static",
+  title: "Git branch", icon: "git-branch", region: "left",
+  view: { text: current },
+  invoke: async (event) => {
+    if (event?.action === "pick") {
+      await checkout((event.payload as { value: string }).value);
+      return;
+    }
+    return { menu: branches.map((name) => ({ label: name, value: name, checked: name === current })) };
+  },
+});
+```
+
+Your own HTML, from a header action:
+
+```ts
+ctx.ui.web.setHeaderAction("acme.builds", {
+  title: "Builds", icon: "flag",
+  invoke: async (event) => {
+    if (event?.action === "rerun") await rerun((event.payload as { build: number }).build);
+    return { html: `<h4>Last builds</h4>${chart()}
+      <button data-web-action="rerun" data-web-payload='{"build":${latest}}'>Re-run</button>` };
+  },
+});
+```
+
+The limits:
+
+- A click must show or open something: an answer with none of these is an error, and so is a panel that is not registered.
+- A menu shows its first 50 entries. A `label` is one line, cut at 80 characters. A `value` is a non-empty string, handed back exactly as you gave it, so one longer than 500 characters is an error, not shortened.
+- `markdown` and `html` are each cut at 200,000 characters. HTML is rendered as trusted extension-provided markup, like a panel's.
 
 What the user can count on in either bar:
 
-- A handler that answers quickly is shown at once. One that takes longer than about a third of a second gets a "Loading…" popover in the meantime, and one that throws shows its error there.
-- Closing the "Loading…" popover drops the answer: it does not open later on its own. So does removing the control.
+- A handler that answers quickly is shown at once. One that takes longer than about a third of a second gets feedback in the meantime: a "Loading…" popover after a click or a pick, or your HTML dimmed, with what the user typed still in it, after an action inside it. A handler that throws shows its error in the popover.
+- Closing the popover drops an answer that is still on its way: it does not open later on its own. So does removing the control.
 - A second click on the control closes what the first one opened.
 
-The two bars differ only in where the popover goes. A header action's popover sits in the status bar's corner until it is closed. A title bar item's popover hangs under the item, follows it when the window is resized, and also closes on Escape or a click elsewhere.
+The two bars differ in two ways:
+
+| | Status bar header action | Title bar item |
+|---|---|---|
+| Where the popover goes | The status bar's corner, until it is closed. | Under the item. It follows the item when the window is resized, and also closes on Escape or a click elsewhere. |
+| When the bar's controls change | What a header action opened closes. | What is open stays open, with the keyboard in it, while other items update. It goes only when its own item goes. |
+
+A menu always drops from its control.
 
 ## Title bar item API
 

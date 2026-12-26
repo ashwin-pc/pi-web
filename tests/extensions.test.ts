@@ -693,6 +693,66 @@ describe("bundled extension path discovery", () => {
     expect(items().map((entry: any) => entry.key)).toEqual(["acme.branch", "acme.notes", "acme.search"]);
   });
 
+  it("lets a title bar item answer with a menu or its own HTML, and tells it what the user did next", async () => {
+    let ui: any;
+    const bridge = createWebUiBridge({
+      emit: () => undefined, clientCount: () => 1, withWorkLease: (_session: any, _label: string, operation: () => Promise<any>) => operation(),
+      createNewSession: async () => ({}), sessionCwd: () => process.cwd(), state: () => ({}),
+    } as any);
+    const session = {
+      sessionId: "session", sessionFile: "/tmp/session.jsonl", agent: { waitForIdle: async () => undefined },
+      bindExtensions: async (options: any) => { ui = options.uiContext; },
+    };
+    await bridge.bind(session);
+    const events: any[] = [];
+    let answer: any;
+    ui.web.contribute("acme.branch", {
+      slot: "title-bar", kind: "static", title: "Git branch", view: { text: "main" },
+      invoke: (event: any) => { events.push(event); return answer; },
+    });
+    const invoke = (event?: Record<string, unknown>) => bridge.invokeContribution(session, { slot: "title-bar", key: "acme.branch", ...(event ? { event } : {}) });
+
+    // A click: the handler gets no event and offers choices.
+    answer = { menu: [{ label: "main", value: "main", checked: true }, { label: "dev", value: "dev", checked: false }] };
+    await expect(invoke()).resolves.toEqual({ label: "Git branch", menu: [{ label: "main", value: "main", checked: true }, { label: "dev", value: "dev", checked: false }] });
+    expect(events.at(-1)).toBeUndefined();
+
+    // A pick: the handler gets the value, and may answer with nothing.
+    answer = undefined;
+    await expect(invoke({ action: "pick", payload: { value: "dev" } })).resolves.toEqual({ label: "Git branch" });
+    expect(events.at(-1)).toEqual({ action: "pick", payload: { value: "dev" }, fields: undefined });
+
+    // Its own HTML, and an action inside it with form fields.
+    answer = { html: '<button data-web-action="rerun">Re-run</button>' };
+    await expect(invoke()).resolves.toEqual({ label: "Git branch", html: '<button data-web-action="rerun">Re-run</button>' });
+    await invoke({ action: "rerun", payload: { build: 482 }, fields: { note: "flaky", tags: ["a", 3, "b"], "": "dropped" } });
+    expect(events.at(-1)).toEqual({ action: "rerun", payload: { build: 482 }, fields: { note: "flaky", tags: ["a", "b"] } });
+
+    // A click has to show or open something, and one thing at a time.
+    answer = undefined;
+    await expect(invoke()).rejects.toThrow("Title bar item returned no result");
+    answer = {};
+    await expect(invoke()).rejects.toThrow("Title bar item returned no result");
+    answer = { markdown: "text", html: "<p>html</p>" };
+    await expect(invoke()).rejects.toThrow("more than one of markdown, menu and html");
+    answer = { menu: [] };
+    await expect(invoke()).rejects.toThrow("Title bar item menu has no entries");
+    answer = { effects: [{ type: "open-panel", key: "missing" }] };
+    await expect(invoke()).rejects.toThrow('unknown panel "missing"');
+
+    // A header action is the same bar action: the same answers, and the same events.
+    const headerEvents: any[] = [];
+    ui.web.setHeaderAction("acme.model", { title: "Model", invoke: (event: any) => { headerEvents.push(event); return event ? undefined : { menu: [{ label: "Fast", value: "fast" }] }; } });
+    const header = (event?: Record<string, unknown>) => bridge.invokeContribution(session, { slot: "header-action", key: "acme.model", ...(event ? { event } : {}) });
+    await expect(header()).resolves.toEqual({ label: "Model", menu: [{ label: "Fast", value: "fast" }] });
+    await expect(header({ action: "pick", payload: { value: "fast" } })).resolves.toEqual({ label: "Model" });
+    expect(headerEvents).toEqual([undefined, { action: "pick", payload: { value: "fast" }, fields: undefined }]);
+    // The canonical registration gets the same event.
+    ui.web.contribute("acme.note", { slot: "header-action", kind: "rendered", title: "Note", render: (event: any) => ({ html: `<p>${event?.action || "opened"}</p>` }) });
+    await expect(bridge.invokeContribution(session, { slot: "header-action", key: "acme.note", event: { action: "save" } })).resolves.toEqual({ label: "Note", html: "<p>save</p>" });
+  });
+
+
   it("re-emits a footer when the same session id gets a new runtime", async () => {
     vi.useFakeTimers();
     try {

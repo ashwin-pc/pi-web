@@ -125,6 +125,11 @@ button.titleBarItem.active {
   background: color-mix(in srgb, var(--text) 7%, transparent);
 }
 
+/* Waiting for its extension to answer. */
+:is(.titleBarItem, .webHeaderActionButton)[aria-busy="true"] {
+  cursor: progress;
+}
+
 button.titleBarItem:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
@@ -201,7 +206,58 @@ button.titleBarSearch:hover,
   }
 }
 
-/* A menu that drops from a title bar control: a region's overflow, or the
+/* Waiting for the answer that will replace what it shows. */
+.webHeaderActionPopover[aria-busy="true"] .webHeaderActionPopoverBody {
+  opacity: .55;
+  cursor: progress;
+}
+
+/* An extension's own HTML in a bar action's popover. Plain
+   controls get pi-web's compact look so the simple case needs no styling;
+   :where() keeps these weak enough that any class of the extension's wins. */
+:where(.barPopoverHtml) :is(h1, h2, h3, h4) {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+
+:where(.barPopoverHtml) :is(p, form) {
+  margin: 4px 0;
+}
+
+:where(.barPopoverHtml) > :last-child,
+:where(.barPopoverHtml) form > :last-child {
+  margin-bottom: 0;
+}
+
+:where(.barPopoverHtml) :is(button, input, select, textarea) {
+  box-sizing: border-box;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+
+:where(.barPopoverHtml) :is(button, select) {
+  height: 26px;
+  padding: 0 10px;
+  cursor: pointer;
+}
+
+:where(.barPopoverHtml) :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea) {
+  width: 100%;
+  padding: 4px 8px;
+}
+
+:where(.barPopoverHtml) :is(button, select):hover,
+:where(.barPopoverHtml) :is(button, input, select, textarea):focus-visible {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+}
+
+/* A menu that drops from a control in a bar: a region's overflow, or the
    choices an item offers. */
 .anchoredMenu {
   position: fixed;
