@@ -667,7 +667,7 @@
 .systemStatusCard { position: fixed; inset: auto; left: 8px; bottom: 56px; margin: 0; width: min(410px, calc(100vw - 16px)); max-width: none; max-height: calc(100dvh - 24px); padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); color: var(--text); box-shadow: 0 16px 64px #0008; font-size: 12px; transition: transform .16s ease-out; overflow: hidden; }
 .systemStatusCard[open] { display: flex; flex-direction: column; }
 .systemStatusCard::backdrop { background: #0005; }
-.systemStatusHeader { position: relative; display: flex; align-items: center; justify-content: space-between; flex: none; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--border); touch-action: none; }
+.systemStatusHeader { position: relative; display: flex; align-items: center; justify-content: space-between; flex: none; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--border); touch-action: pan-x; }
 .systemStatusHeader > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .systemStatusHeader h2 { margin: 0; font-size: 13px; font-weight: 650; }
 .systemStatusHeader h2:focus { outline: none; }

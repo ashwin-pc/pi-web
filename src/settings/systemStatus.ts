@@ -41,7 +41,8 @@ export function createSystemStatus(options: {
   let timer: ReturnType<typeof setInterval> | undefined;
   let generation = 0;
   let previousFocus: HTMLElement | undefined;
-  let drag: { pointerId: number; y: number; distance: number } | undefined;
+  let drag: { pointerId: number; x: number; y: number; distance: number; dragging: boolean } | undefined;
+  let navigation = 0;
 
   function setValue(item: StatusItem, value: string) {
     card.querySelector<HTMLElement>(`[data-status-value="${item}"]`)!.textContent = value;
@@ -105,7 +106,8 @@ export function createSystemStatus(options: {
     }
   }
   function open(item?: StatusItem, opener?: HTMLElement) {
-    if (item) sections.get(item)!.open = true;
+    const destination = ++navigation;
+    if (item) for (const [id, section] of sections) section.open = id === item;
     if (!card.open) {
       previousFocus = opener || (document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
       card.showModal();
@@ -117,14 +119,22 @@ export function createSystemStatus(options: {
     }
     position();
     notifyServerVisibility();
-    if (item) sections.get(item)!.querySelector("summary")!.focus({ preventScroll: true });
-    else heading.focus({ preventScroll: true });
+    if (item) {
+      const summary = sections.get(item)!.querySelector("summary")!;
+      summary.focus({ preventScroll: true });
+      requestAnimationFrame(() => {
+        if (!card.open || destination !== navigation) return;
+        const body = card.querySelector<HTMLElement>(".systemStatusBody")!;
+        body.scrollTop += summary.getBoundingClientRect().top - body.getBoundingClientRect().top;
+      });
+    } else heading.focus({ preventScroll: true });
   }
   card.addEventListener("close", () => {
     generation++;
     if (timer) clearInterval(timer);
     timer = undefined;
     card.style.transform = "";
+    card.classList.remove("systemStatusDragging");
     drag = undefined;
     trigger.setAttribute("aria-expanded", "false");
     trigger.classList.remove("active");
@@ -142,19 +152,27 @@ export function createSystemStatus(options: {
     card.querySelector(selector)!.addEventListener("click", () => { close(false); options.openPreferences(page); });
   }
   header.addEventListener("pointerdown", event => {
-    if (event.pointerType === "mouse" || !event.isPrimary || (event.target as Element).closest("button")) return;
-    drag = { pointerId: event.pointerId, y: event.clientY, distance: 0 };
-    header.setPointerCapture(event.pointerId);
-    card.classList.add("systemStatusDragging");
+    if (drag || event.pointerType === "mouse" || !event.isPrimary || event.clientX < 28 || event.clientX > window.innerWidth - 28 || (event.target as Element).closest("button")) return;
+    drag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, distance: 0, dragging: false };
   });
   header.addEventListener("pointermove", event => {
     if (drag?.pointerId !== event.pointerId) return;
-    drag.distance = Math.max(0, event.clientY - drag.y);
+    const dx = event.clientX - drag.x;
+    const dy = event.clientY - drag.y;
+    if (!drag.dragging && (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) || dy < -12)) { drag = undefined; return; }
+    if (!drag.dragging && dy > 14 && dy > Math.abs(dx) * 1.5) {
+      drag.dragging = true;
+      header.setPointerCapture(event.pointerId);
+      card.classList.add("systemStatusDragging");
+    }
+    if (!drag.dragging) return;
+    drag.distance = Math.max(0, dy);
     card.style.transform = `translateY(${drag.distance}px)`;
+    event.preventDefault();
   });
   function finishDrag(event: PointerEvent, cancelled = false) {
     if (drag?.pointerId !== event.pointerId) return;
-    const dismiss = shouldDismissStatusDrag(drag.distance, cancelled);
+    const dismiss = drag.dragging && shouldDismissStatusDrag(drag.distance, cancelled);
     drag = undefined;
     card.classList.remove("systemStatusDragging");
     card.style.transform = "";

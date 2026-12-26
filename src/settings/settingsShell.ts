@@ -1,5 +1,5 @@
 import { iconElement, isIconName } from "../app/icons.js";
-import { matchSettingsResults, normalizedSearchText, type SettingsSearchResult } from "./settingsSearch.js";
+import { matchSettingsResults, normalizedSearchText, type SettingsSearchFieldTarget, type SettingsSearchResult } from "./settingsSearch.js";
 
 export type SettingsShellController = {
   init: () => void;
@@ -122,7 +122,7 @@ export function createSettingsShell(panel: HTMLElement, onPageVisibilityChange?:
 
   function settingsResults(): SettingsSearchResult[] {
     return entries.filter(entry => entryScope(entry) === "preferences" && entry.button.dataset.settingsAvailable !== "false").flatMap(entry => {
-      const rows = Array.from(entry.page.querySelectorAll<HTMLElement>(".settingsField, .settingsCheckbox, .extSettingsFieldGroup, [data-settings-search-label], .settingsBucketNameRow, .identityFields label, .identityUploadLabel, .settingsActions > button"))
+      const rows = Array.from(entry.page.querySelectorAll<SettingsSearchFieldTarget>(".settingsField, .settingsCheckbox, .extSettingsFieldGroup, [data-settings-search-label], .settingsBucketNameRow, .identityFields label, .identityUploadLabel, .settingsActions > button"))
         .filter(row => !row.closest(".settingsAccentPopover") && (!row.closest(".extSettingsFieldGroup") || row.classList.contains("extSettingsFieldGroup")));
       return rows.flatMap(row => {
         const label = row.dataset.settingsSearchLabel || row.querySelector<HTMLElement>(":scope > span:first-child, :scope > .extSettingsGroupLabel")?.textContent?.trim() || row.querySelector("input[aria-label]")?.getAttribute("aria-label") || row.textContent?.trim() || "Setting";
@@ -135,8 +135,11 @@ export function createSettingsShell(panel: HTMLElement, onPageVisibilityChange?:
           keywords: `${row.dataset.settingsSearchTerms || ""} ${row.querySelector(".settingsHint")?.textContent || ""} ${row.classList.contains("settingsBucketNameRow") ? row.querySelector<HTMLInputElement>("input")?.value || "" : ""}`,
           activate: () => revealTarget(entry.id, row),
         };
-        const fields = JSON.parse(row.dataset.settingsSearchFields || "[]") as Array<{ label: string; keywords: string }>;
-        return [result, ...fields.map((field, index) => ({ ...result, id: `${id}-${index}`, label: field.label, keywords: `${field.keywords} ${label}` }))];
+        const fields = JSON.parse(row.dataset.settingsSearchFields || "[]") as Array<{ key: string; label: string; keywords: string }>;
+        return [result, ...fields.map((field, index) => ({
+          ...result, id: `${id}-${index}`, label: field.label, keywords: `${field.keywords} ${label}`,
+          activate: () => revealTarget(entry.id, row.resolveSettingsSearchField?.(field.key) || row),
+        }))];
       });
     });
   }

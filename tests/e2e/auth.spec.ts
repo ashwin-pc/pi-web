@@ -35,8 +35,39 @@ test("public sign-in reuses the entry video and respects reduced motion", async 
     await expect(animation).toBeHidden();
     await expect(page.locator(".avatarStill")).toBeVisible();
     expect((await context.request.get("/api/state")).status()).toBe(401);
+    expect((await context.request.get("/api/extensions/status?sessionId=mock-current")).status()).toBe(401);
+    expect((await context.request.get("/api/session/context?sessionId=mock-current")).status()).toBe(401);
   } finally {
     await context.close();
+  }
+});
+
+test("Preferences search opens Security subviews and excludes unavailable controls", async ({ page }) => {
+  for (const viewport of [{ width: 1280, height: 800 }, { width: 412, height: 960 }]) {
+    await page.setViewportSize(viewport);
+    await openSecurity(page);
+    const search = page.locator("#settingsSearchInput");
+    for (const [query, label, control] of [
+      ["password", "Password", "New password (12+ characters)"],
+      ["passkey", "Passkeys", "Passkey name"],
+      ["API tokens", "API tokens", "Token name"],
+    ]) {
+      if (!await page.locator("#settingsNavigation").isVisible()) await page.locator("#settingsBackButton").click();
+      await search.fill(query);
+      const result = page.locator(".settingsSearchResult").filter({ hasText: `Security › ${label}` });
+      await expect(result).toHaveCount(1);
+      await result.click();
+      await expect(page.getByRole("textbox", { name: control, exact: true }).or(page.getByLabel(control, { exact: true }))).toBeFocused();
+      await expect(page.locator(".securityDetail h4")).toHaveText(label);
+      await expect(page.locator(".settingsSearchHighlight")).toHaveAccessibleName(control);
+    }
+  }
+  await page.route("**/api/auth/security", route => route.fulfill({ status: 403, json: { error: "Security unavailable" } }));
+  await openSecurity(page);
+  if (!await page.locator("#settingsNavigation").isVisible()) await page.locator("#settingsBackButton").click();
+  for (const query of ["password", "passkey", "API tokens"]) {
+    await page.locator("#settingsSearchInput").fill(query);
+    await expect(page.locator(".settingsSearchResult").filter({ hasText: "Security ›" })).toHaveCount(0);
   }
 });
 

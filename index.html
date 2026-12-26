@@ -295,7 +295,7 @@
       </aside>
 
       <div id="settingsBackdrop" class="settingsBackdrop" hidden></div>
-      <aside id="settingsPanel" class="settingsPanel" aria-label="Preferences and system" hidden>
+      <aside id="settingsPanel" class="settingsPanel" aria-label="Preferences" hidden>
         <header class="settingsHeader">
           <div class="settingsHeaderPrimary">
             <button id="settingsBackButton" class="settingsBackButton" type="button" aria-label="Back to settings categories" title="Back to settings categories" hidden>‹</button>
@@ -556,7 +556,7 @@
             </section>
             <section id="settingsPageWorkspaceTrust" class="settingsPage" data-settings-page="workspace-trust" aria-labelledby="settingsPageWorkspaceTrustTitle" hidden>
               <header class="settingsPageHeader"><span>Preferences</span><h3 id="settingsPageWorkspaceTrustTitle" class="settingsPageTitle" tabindex="-1">Workspace trust</h3><p>Review project extension permissions.</p></header>
-              <section id="workspaceExtensionTrustSettings" class="workspaceExtensionTrustSettings" aria-label="Workspace extension trust"></section>
+              <section id="workspaceExtensionTrustSettings" class="workspaceExtensionTrustSettings" aria-label="Workspace extension trust" data-settings-search-label="Workspace trust" data-settings-search-terms="trusted workspaces project extension permissions revoke"></section>
             </section>
             <div id="extensionSettingsContainer" class="extensionSettingsPages"></div>
             <section id="settingsPageAccess" class="settingsPage" data-settings-page="access" aria-labelledby="settingsPageAccessTitle" hidden>
@@ -633,7 +633,7 @@
     <div class="systemStatusBody">
       <details data-status-item="connection"><summary><span>Connection</span><span data-status-value="connection">Checking</span></summary><div class="systemStatusDetail"><p id="systemStatusConnection">Checking connection…</p></div></details>
       <details data-status-item="server"><summary><span>Server</span><span data-status-value="server">Version and runtime</span></summary><div class="systemStatusDetail"><div id="systemInfoInline"></div><section id="systemStatusRestart" hidden><p id="restartServerState" class="settingsHint" aria-live="polite">Checking restart availability…</p><button id="restartServerButton" class="settingsDangerButton" type="button">Restart server…</button></section></div></details>
-      <details data-status-item="extensions"><summary><span>Extensions</span><span data-status-value="extensions">Checking</span></summary><div class="systemStatusDetail"><div class="settingsExtensionHeader"><strong>Aggregate health</strong><span id="extensionStatusBadge" class="extensionStatusBadge loading">Checking…</span></div><p id="extensionStatusMessage" class="settingsHint">Checking extension status…</p><div id="extensionStatusDetails" class="extensionStatusDetails" hidden></div><ul id="systemStatusExtensionLinks" class="systemStatusLinks"></ul><button id="extensionReloadButton" type="button">Reload extensions</button></div></details>
+      <details data-status-item="extensions"><summary><span>Extensions</span><span data-status-value="extensions">Checking</span></summary><div class="systemStatusDetail"><div class="settingsExtensionHeader"><strong>Aggregate health</strong><span id="extensionStatusBadge" class="extensionStatusBadge loading">Checking…</span></div><p id="extensionStatusMessage" class="settingsHint">Checking extension status…</p><div id="extensionStatusDetails" class="extensionStatusDetails" hidden></div><strong>Extensions</strong><p id="systemStatusExtensionInventoryHint" class="settingsHint">Checking loaded extensions…</p><ul id="systemStatusExtensionInventory" class="systemStatusLinks"></ul><strong>Settings</strong><ul id="systemStatusExtensionLinks" class="systemStatusLinks"></ul><button id="extensionReloadButton" type="button">Reload extensions</button></div></details>
       <details data-status-item="devices"><summary><span>Devices</span><span data-status-value="devices">Checking</span></summary><div class="systemStatusDetail"><ul id="systemStatusDevices" class="systemStatusLinks"></ul><button type="button" data-security>Preferences › Security</button></div></details>
       <details data-status-item="diagnostics"><summary><span>Diagnostics</span><span data-status-value="diagnostics">Debug report</span></summary><div class="systemStatusDetail"><p class="settingsHint">Capture durable browser lifecycle and attachment events for troubleshooting.</p><button id="openDebugDiagnosticsButton" type="button">Open debug report</button></div></details>
     </div>

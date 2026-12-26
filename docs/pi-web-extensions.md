@@ -686,8 +686,18 @@ claim from its name. Preferences search finds built-in setting labels and
 extension fields, shows their page and section, and jumps to the matching row.
 System status matches appear separately as **Not a setting**. The Extensions item
 reports aggregate state and per-file load and runtime errors, offers Reload, and
+lists loaded extensions independently of their settings. Each row has a short
+path-derived name and the full path in its tooltip. Runtime errors are attributed
+only by exact path; failed loads have their own rows. A separate **Settings** list
 links each registered schema or retained id back to its exact Preferences section.
 It does not claim health for an individual schema.
+
+`GET /api/extensions/status` and `POST /api/extensions/reload` include an additive,
+optional `status.loadedExtensions: Array<{ path: string }>` inventory. It contains
+only loaded paths, not resolved paths or source metadata. It uses the same access
+checks as the existing status error paths and session-context inventory. Clients
+connected to older servers report that the loaded inventory is unavailable while
+preserving counts, errors, reload, and settings links. No stored data changes.
 
 Field types are `toggle`, `text`, `textarea`, `number`, `select`, and `list`
 (a repeater with `itemFields`). Constraints include `required`, `min`/`max`,

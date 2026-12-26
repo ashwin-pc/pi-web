@@ -28,6 +28,68 @@ test("System status keeps focus, expansion state, and live status; closing retur
   await expect(item(page, "extensions")).toHaveAttribute("open", "");
 });
 
+test("explicit status destinations replace expanded content and reveal their summary after revisiting", async ({ page }) => {
+  if (page.viewportSize()!.width <= 640) await page.setViewportSize({ width: 412, height: 960 });
+  await page.request.post("/api/mock/reset", { data: { settingsSchemas: [
+    { id: "demo.tools", title: "Demo tools", schemaVersion: 1, placement: { page: "composer" }, fields: [{ key: "enabled", type: "toggle", label: "Enable tools", default: true }] },
+  ] } });
+  await page.route("**/__supervisor/status", route => route.fulfill({ json: { ok: true, runtimeProtocol: 1, childGeneration: 4, childPid: 1234 } }));
+  await page.goto("/");
+  await openSessionDrawerFooterAction(page, "System");
+  await item(page, "server").locator("summary").click();
+  await page.locator("#restartServerButton").click();
+  await page.getByRole("dialog", { name: "Restart pi-web server?" }).getByRole("button", { name: "Cancel" }).click();
+  await page.locator("#systemStatusClose").click();
+  await page.locator("#sessionCloseButton").click();
+  await openSessionDrawerFooterAction(page, "Preferences");
+  await expect(page.getByRole("complementary", { name: "Preferences", exact: true })).toBeVisible();
+  await page.locator("#settingsNavComposer").click();
+  const section = page.locator('[data-extension-settings-id="demo.tools"]');
+  await section.locator(".extSettingsSourceTag").click();
+  const body = page.locator(".systemStatusBody");
+  const expectRevealed = async (id: string) => {
+    await expect.poll(() => item(page, id).locator("summary").evaluate(node => {
+      const summary = node.getBoundingClientRect();
+      const body = node.closest(".systemStatusBody")!.getBoundingClientRect();
+      return summary.top >= body.top - 1 && summary.bottom <= body.bottom + 1;
+    })).toBe(true);
+    await expect(page.locator("#systemStatusCard details[open]")).toHaveCount(1);
+  };
+  await expectRevealed("extensions");
+  await page.locator("#systemStatusExtensionLinks").getByRole("button", { name: "Demo tools › Settings" }).click();
+  if (!await page.locator("#settingsNavigation").isVisible()) await page.locator("#settingsBackButton").click();
+  await page.locator("#settingsSearchInput").fill("restart");
+  await page.getByRole("button", { name: /Server version and runtime.*System status/ }).click();
+  await expectRevealed("server");
+  await body.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  await page.locator("#systemStatusClose").click();
+  await page.evaluate(() => document.dispatchEvent(new CustomEvent("pi-web-open-settings", { detail: { scope: "system", page: "server" } })));
+  await expectRevealed("server");
+});
+
+test("Reload extensions stays focused while busy and prevents duplicate reloads", async ({ page }) => {
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  let requests = 0;
+  await page.route("**/api/extensions/reload", async route => {
+    requests++;
+    await pending;
+    await route.fulfill({ json: { ok: true, status: { state: "ready", attempt: 2, extensionCount: 0, errors: [], message: "Ready" } } });
+  });
+  await page.goto("/");
+  await openSessionDrawerFooterAction(page, "System");
+  await item(page, "extensions").locator("summary").click();
+  const reload = page.locator("#extensionReloadButton");
+  await reload.click();
+  await expect(reload).toHaveAttribute("aria-busy", "true");
+  await expect(reload).toBeFocused();
+  await page.keyboard.press("Enter");
+  release();
+  await expect(reload).toHaveAttribute("aria-busy", "false");
+  await expect(reload).toBeFocused();
+  expect(requests).toBe(1);
+});
+
 test("Preferences search restores its field, or its heading when the field disappears", async ({ page }) => {
   await page.goto("/");
   await openSessionDrawerFooterAction(page, "Preferences");
@@ -118,15 +180,22 @@ test("legacy events and search route to status items while Security stays in Pre
   await expect(page.locator("#securitySettings")).toBeVisible();
 });
 
-test("extension rows link to exact settings sections without claiming individual health", async ({ page }) => {
+test("extension inventory is separate from settings links and attributes errors by exact path", async ({ page }) => {
   await page.request.post("/api/mock/reset", { data: { settingsSchemas: [
     { id: "demo.tools", title: "Demo tools", schemaVersion: 1, placement: { page: "composer" }, fields: [{ key: "enabled", type: "toggle", label: "Enable tools", default: true }] },
+    { id: "demo.other", title: "Demo other settings", schemaVersion: 1, fields: [{ key: "enabled", type: "toggle", label: "Enable other", default: true }] },
   ] } });
-  await page.route("**/api/extensions/status?*", route => route.fulfill({ json: { ok: true, status: { state: "degraded", attempt: 2, extensionCount: 1, errors: [{ path: "/extensions/broken.ts", error: "Load failed" }], runtimeErrors: [{ path: "/extensions/other.ts", event: "session_start", error: "Runtime failed", timestamp: "2026-01-15T12:00:00Z" }], message: "Some extensions failed" } } }));
+  await page.route("**/api/extensions/status?*", route => route.fulfill({ json: { ok: true, status: { state: "degraded", attempt: 2, extensionCount: 2, loadedExtensions: [{ path: "/extensions/other.ts" }, { path: "/unrelated/other.ts" }], errors: [{ path: "/extensions/broken.ts", error: "Load failed" }], runtimeErrors: [{ path: "/extensions/other.ts", event: "session_start", error: "Runtime failed", timestamp: "2026-01-15T12:00:00Z" }], message: "Some extensions failed" } } }));
   await page.goto("/");
   await openSessionDrawerFooterAction(page, "System");
   await item(page, "extensions").locator("summary").click();
-  await expect(item(page, "extensions")).toContainText("1 loaded · Degraded");
+  await expect(item(page, "extensions")).toContainText("2 loaded · Degraded");
+  const inventory = page.locator("#systemStatusExtensionInventory li");
+  await expect(inventory).toHaveText(["other · Runtime error", "other · Loaded", "broken · Failed to load"]);
+  await expect(inventory.nth(0)).toHaveAttribute("title", "/extensions/other.ts");
+  await expect(inventory.nth(1)).toHaveAttribute("title", "/unrelated/other.ts");
+  await expect(page.locator("#systemStatusExtensionLinks button")).toContainText(["Demo other settings › Settings", "Demo tools › Settings"]);
+  await expect(page.locator("#systemStatusExtensionInventory button")).toHaveCount(0);
   await expect(item(page, "extensions")).toContainText("/extensions/broken.ts: Load failed");
   await expect(item(page, "extensions")).toContainText("Runtime failed");
   const link = item(page, "extensions").getByRole("button", { name: "Demo tools › Settings" });
@@ -139,6 +208,24 @@ test("extension rows link to exact settings sections without claiming individual
   await expect(item(page, "extensions")).toHaveAttribute("open", "");
 });
 
+test("mock inventory includes extensions without settings and older servers retain usable status", async ({ page }) => {
+  const response = await page.request.get("/api/extensions/status?sessionId=mock-current");
+  expect(response.ok()).toBe(true);
+  expect((await response.json()).status.loadedExtensions).toEqual([{ path: "/mock/extension.ts" }]);
+  await page.goto("/");
+  await openSessionDrawerFooterAction(page, "System");
+  await item(page, "extensions").locator("summary").click();
+  await expect(page.locator("#systemStatusExtensionInventory li")).toHaveText(["extension · Loaded", "broken · Failed to load"]);
+  await expect(page.locator("#systemStatusExtensionInventoryHint")).toBeHidden();
+  await page.locator("#systemStatusClose").click();
+  await page.route("**/api/extensions/status?*", route => route.fulfill({ json: { ok: true, status: { state: "ready", attempt: 1, extensionCount: 2, errors: [], message: "Ready" } } }));
+  await page.locator("#sessionDrawerInfoButton").click();
+  await expect(page.locator("#systemStatusExtensionInventoryHint")).toHaveText("Loaded extension inventory unavailable from this server.");
+  await expect(page.locator("#systemStatusExtensionInventory li")).toHaveCount(0);
+  await expect(item(page, "extensions")).toContainText("2 loaded · Ready");
+  await expect(page.locator("#extensionReloadButton")).toBeEnabled();
+});
+
 for (const viewport of [{ width: 412, height: 960 }, { width: 750, height: 832 }, { width: 960, height: 412 }]) {
   test(`touch status dismissal follows the finger, snaps back and cancels at ${viewport.width} × ${viewport.height}`, async ({ page }) => {
     await page.setViewportSize(viewport);
@@ -146,6 +233,31 @@ for (const viewport of [{ width: 412, height: 960 }, { width: 750, height: 832 }
     await openSessionDrawerFooterAction(page, "System");
     const card = page.locator("#systemStatusCard");
     const header = card.locator(".systemStatusHeader");
+    await expect(header).toHaveCSS("touch-action", "pan-x");
+    await header.evaluate(node => {
+      let captures = 0;
+      node.setPointerCapture = () => { captures++; };
+      const emit = (type: string, x: number, y: number, pointerId = 7) => node.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId, pointerType: "touch", isPrimary: true, clientX: x, clientY: y }));
+      const card = node.parentElement!;
+      const check = (condition: boolean, message: string) => { if (!condition) throw new Error(message); };
+      for (const x of [10, innerWidth - 10]) {
+        emit("pointerdown", x, 50); emit("pointermove", x, 150); emit("pointerup", x, 150);
+        check(card.style.transform === "" && captures === 0, "Edge pointers must stay with the browser");
+      }
+      emit("pointerdown", 100, 50);
+      check(captures === 0, "Pointerdown must not capture");
+      emit("pointermove", 150, 52); emit("pointermove", 150, 150); emit("pointerup", 150, 150);
+      check(card.style.transform === "" && captures === 0, "Horizontal movement must not capture or dismiss");
+      emit("pointerdown", 100, 50);
+      emit("pointerdown", 200, 250, 8);
+      emit("pointermove", 100, 90);
+      check(card.style.transform === "translateY(40px)" && captures === 1, "A second pointer must not replace the active drag");
+      emit("pointercancel", 100, 90);
+      emit("pointerdown", 100, 50); emit("pointermove", 100, 150);
+      emit("lostpointercapture", 100, 150); emit("pointerup", 100, 150);
+      check(card.style.transform === "", "Lost capture must cancel without dismissal");
+    });
+    await expect(card).toBeVisible();
     const drag = async (distance: number, cancelled = false) => header.evaluate((node, { distance, cancelled }) => {
       const emit = (type: string, y: number) => node.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 7, pointerType: "touch", isPrimary: true, clientX: 100, clientY: y }));
       // Synthetic pointers cannot be captured, so isolate only that browser API.

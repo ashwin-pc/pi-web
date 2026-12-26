@@ -8,6 +8,11 @@ export type SettingsSearchResult = {
   activate: () => void;
 };
 
+/** A composite control resolves fields that are not mounted until an item opens. */
+export type SettingsSearchFieldTarget = HTMLElement & {
+  resolveSettingsSearchField?: (key: string) => HTMLElement;
+};
+
 export function normalizedSearchText(value: string): string {
   return value.toLocaleLowerCase().replace(/\s+/g, " ").trim();
 }

@@ -6,7 +6,7 @@ const schemas: WebSettingsSchema[] = [
   { id: "suggested-reply.settings", title: "Suggested reply", schemaVersion: 1, placement: { page: "composer" }, fields: [{ key: "model", type: "text", label: "Model for suggestions", default: "fast" }] },
   { id: "dictation.settings", title: "Dictation", schemaVersion: 1, placement: { page: "composer" }, fields: [{ key: "enabled", type: "toggle", label: "Enable dictation", default: true }] },
   { id: "recap.settings", title: "Recap", schemaVersion: 1, fields: [{ key: "hours", type: "number", label: "Catch up after hours", default: 4 }] },
-  { id: "workers.categories", title: "Worker categories", schemaVersion: 1, placement: { page: "new-sessions" }, fields: [{ key: "categories", type: "list", label: "Categories", itemFields: [{ key: "model", type: "text", label: "Worker model" }] }, { key: "defaultCategory", type: "select", label: "Default category", optionsFromField: "categories.model" }] },
+  { id: "workers.categories", title: "Worker categories", schemaVersion: 1, placement: { page: "new-sessions" }, fields: [{ key: "categories", type: "list", label: "Categories", itemFields: [{ key: "name", type: "text", label: "Category name" }, { key: "model", type: "text", label: "Worker model" }, { key: "enabled", type: "toggle", label: "Category enabled", default: true }] }, { key: "defaultCategory", type: "select", label: "Default category", optionsFromField: "categories.model" }] },
 ];
 const retained: WebSettingsSchema = { id: "unloaded.settings", title: "Unloaded example", schemaVersion: 1, fields: [{ key: "value", type: "text", label: "Retained value" }] };
 
@@ -85,11 +85,22 @@ test("search finds individual controls, shows their location, and jumps with key
   await expect(page.getByRole("textbox", { name: "Model for suggestions" })).toBeFocused();
   await expect(page.locator(".settingsSearchHighlight")).toContainText("Model for suggestions");
   if (!await page.locator("#settingsNavigation").isVisible()) await page.locator("#settingsBackButton").click();
+  await search.fill("");
+  await page.locator("#settingsNavNewSessions").click();
+  const workers = page.locator('[data-extension-settings-id="workers.categories"]');
+  await workers.getByRole("button", { name: "+ Add category", exact: true }).click();
+  await workers.getByRole("textbox", { name: "Category name", exact: true }).fill("Fast workers");
+  await workers.getByRole("textbox", { name: "Worker model", exact: true }).fill("fast");
+  await workers.locator(".extAccHead").click();
+  await expect(workers.getByRole("textbox", { name: "Worker model", exact: true })).toHaveCount(0);
+  if (!await page.locator("#settingsNavigation").isVisible()) await page.locator("#settingsBackButton").click();
   await search.fill("worker model");
   await expect(page.locator(".settingsSearchResult")).toContainText("Worker model");
   await search.press("Enter");
   await expect(page.locator("#settingsPageNewSessions")).toBeVisible();
-  await expect(page.locator(".settingsSearchHighlight")).toContainText("Categories");
+  await expect(workers.getByRole("textbox", { name: "Worker model", exact: true })).toBeFocused();
+  await expect(page.locator(".settingsSearchHighlight")).toContainText("Worker model");
+  await expect(page.locator(".settingsSearchHighlight")).not.toContainText("Category name");
   if (!await page.locator("#settingsNavigation").isVisible()) await page.locator("#settingsBackButton").click();
   await search.fill("cyan bucket name");
   await expect(page.locator(".settingsSearchResult")).toContainText("Cyan bucket name");
@@ -97,10 +108,27 @@ test("search finds individual controls, shows their location, and jumps with key
   await expect(page.getByRole("textbox", { name: "Cyan bucket name", exact: true })).toBeFocused();
 });
 
+test("list-field search falls back to its group without creating an item", async ({ page }) => {
+  await page.locator("#settingsSearchInput").fill("worker model");
+  await page.locator("#settingsSearchInput").press("Enter");
+  await expect(page.locator(".settingsSearchHighlight")).toContainText("Categories");
+  await expect(page.locator('[data-extension-settings-id="workers.categories"] .extAccRow')).toHaveCount(0);
+});
+
+test("search finds Workspace trust even without trusted workspaces", async ({ page }) => {
+  await page.locator("#settingsSearchInput").fill("workspace trust");
+  const result = page.locator(".settingsSearchResult").filter({ hasText: "Workspace trust" });
+  await expect(result.first()).toBeVisible();
+  await result.first().click();
+  await expect(page.locator("#settingsPageWorkspaceTrust")).toBeVisible();
+  await expect(page.locator("#workspaceExtensionTrustSettings")).toHaveClass(/settingsSearchHighlight/);
+});
+
 test("list controls name their field and row, including default stars", async ({ page }) => {
   await page.locator("#settingsNavNewSessions").click();
   const section = page.locator('[data-extension-settings-id="workers.categories"]');
   await section.getByRole("button", { name: "+ Add category", exact: true }).click();
+  await section.getByRole("textbox", { name: "Category name", exact: true }).fill("fast");
   await section.getByRole("textbox", { name: "Worker model", exact: true }).fill("fast");
   await section.getByRole("button", { name: "Save", exact: true }).click();
   await expect(section.getByRole("button", { name: "Edit Categories: fast", exact: true })).toBeVisible();

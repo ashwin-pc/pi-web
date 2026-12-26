@@ -4,6 +4,7 @@ import { setIcon } from "../app/icons.js";
 import { createDeviceList, deviceCountLabel, deviceListModel, type DeviceSignIn } from "./deviceList.js";
 import { createQrSvg } from "../token/qr.js";
 import { confirmSecurityAction } from "./securityDialog.js";
+import type { SettingsSearchResult } from "./settingsSearch.js";
 
 export type AuthMode = "none" | "passkey" | "external";
 type Identity = { id: string; displayName?: string };
@@ -45,6 +46,7 @@ type Options = {
   container: HTMLElement;
   api: ApiClient;
   setStatus: (message: string, error?: boolean) => void;
+  onSearchChange?: () => void;
   /** Opens a session in this window, for a session another device has on screen. */
   openSession?: (sessionId: string) => void;
 };
@@ -71,7 +73,7 @@ const encode = (value: ArrayBuffer) =>
 /** How often the open Security page asks who is connected. */
 const CONNECTED_REFRESH_MS = 12_000;
 
-export function createSecuritySettings({ container, api, setStatus, openSession }: Options) {
+export function createSecuritySettings({ container, api, setStatus, openSession, onSearchChange }: Options) {
   let current: SecurityState | undefined;
   // Who is connected right now. Undefined until the server has answered, or when it could not.
   let clients: ConnectedClient[] | undefined;
@@ -80,6 +82,7 @@ export function createSecuritySettings({ container, api, setStatus, openSession 
   let connectedTimer: ReturnType<typeof setInterval> | undefined;
   let activeView = "overview";
   const panels = new Map<string, HTMLElement>();
+  let selectView: (view: string) => void = () => {};
   const feedback = document.createElement("p");
   feedback.className = "securityFeedback";
   feedback.setAttribute("role", "status");
@@ -616,7 +619,9 @@ export function createSecuritySettings({ container, api, setStatus, openSession 
       }
     };
     container.replaceChildren(feedback, overview, detail, reauth, reauthHint);
+    selectView = showView;
     showView(activeView);
+    onSearchChange?.();
   }
   // Who is connected is extra information: the page must still work when it cannot be read.
   async function readConnected() {
@@ -673,6 +678,15 @@ export function createSecuritySettings({ container, api, setStatus, openSession 
   }
   return {
     refresh,
+    /** Detached focused views still contribute destinations; unavailable views do not. */
+    searchResults: (reveal: (page: string, target: HTMLElement) => void): SettingsSearchResult[] => current ? [...panels].map(([view, section]) => ({
+      id: `security:${view}`, kind: "setting", label: view, location: `Security › ${view}`,
+      keywords: view === "Password" ? "change set password" : view === "Passkeys" ? "passkey add revoke" : view === "API tokens" ? "automation token name lifetime" : "sign-in authentication security",
+      activate: () => {
+        selectView(view);
+        reveal("access", section.querySelector<HTMLElement>("input, button, a") || section);
+      },
+    })) : [],
     /** Keeps the connected state fresh while the Security page is on screen. */
     setActive,
     reset: () => {
@@ -683,6 +697,7 @@ export function createSecuritySettings({ container, api, setStatus, openSession 
       panels.clear();
       feedback.textContent = "";
       container.replaceChildren(feedback);
+      onSearchChange?.();
     },
     render: () => current && render(current),
   };

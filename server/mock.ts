@@ -522,6 +522,7 @@ export function createMockHarness(options: MockSessionOptions) {
           sourceInfo: { path: "<mock-skill>", source: "mock", scope: "temporary", origin: "top-level" },
         }], diagnostics: [{ type: "warning", message: "Mock skill diagnostic", path: "/mock/SKILL.md" }] }),
         getPrompts: () => ({ prompts: [], diagnostics: [] }),
+        getStatus: () => ({ state: "degraded", cwd: piCwd, attempt: 1, timeoutMs: 0, fetchTimeoutMs: 0, extensionCount: 1, errors: [{ path: "/mock/broken.ts", error: "Mock extension error" }], message: "Mock extension loaded with one load error" }),
         getExtensions: () => ({ extensions: [{ path: "/mock/extension.ts", resolvedPath: "/mock/extension.ts", sourceInfo: { path: "<mock-extension>", source: "mock" }, tools: new Map([["mock-tool", {}]]), commands: new Map([["mock-command", {}]]), handlers: new Map(), flags: new Map(), shortcuts: new Map() }], errors: [{ path: "/mock/broken.ts", error: "Mock extension error" }] }),
         getAgentsFiles: () => ({ agentsFiles: [{ path: "/mock/AGENTS.md", content: "not exposed" }] }),
         getSystemPrompt: () => "Mock effective Pi system prompt.",

@@ -12,6 +12,7 @@ import { createSettingsShell, type SettingsShellController } from "./settingsShe
 import { edgeScrollVelocity, insertionIndex, prefersReducedReorderMotion } from "../components/reorderMotion.js";
 import { createSecuritySettings, type AuthMode } from "./securitySettings.js";
 import { createSystemStatus, systemStatusDestination } from "./systemStatus.js";
+import { extensionInventoryRows, type ExtensionInventoryStatus } from "./extensionInventory.js";
 import type { UiIntent } from "../sessions/sessionUiSync.js";
 
 export type SettingsController = {
@@ -21,7 +22,7 @@ export type SettingsController = {
   applyWebSettingsSchemas: (schemas: WebSettingsSchema[]) => void;
 };
 
-type ExtensionLoadStatus = {
+type ExtensionLoadStatus = ExtensionInventoryStatus & {
   state: "loading" | "ready" | "degraded";
   attempt: number;
   durationMs?: number;
@@ -328,7 +329,8 @@ export function createSettings(options: {
     badge.className = `extensionStatusBadge ${status.state}`;
     badge.textContent = status.state === "ready" ? "Ready" : status.state === "degraded" ? "Degraded" : "Loading…";
     elements.extensionStatusMessage.textContent = status.message;
-    elements.extensionReloadButton.disabled = status.state === "loading";
+    elements.extensionReloadButton.setAttribute("aria-disabled", String(status.state === "loading"));
+    elements.extensionReloadButton.setAttribute("aria-busy", String(status.state === "loading"));
     elements.extensionStatusDetails.replaceChildren();
 
     const facts = document.createElement("div");
@@ -349,6 +351,17 @@ export function createSettings(options: {
       elements.extensionStatusDetails.append(row);
     }
     elements.extensionStatusDetails.hidden = status.state === "ready" && status.errors.length === 0 && !status.runtimeErrors?.length;
+    const inventory = document.querySelector("#systemStatusExtensionInventory")!;
+    const rows = extensionInventoryRows(status);
+    inventory.replaceChildren(...rows.map(extension => {
+      const row = document.createElement("li");
+      row.title = extension.path;
+      row.textContent = `${extension.name} · ${extension.state}`;
+      return row;
+    }));
+    const inventoryHint = document.querySelector<HTMLElement>("#systemStatusExtensionInventoryHint")!;
+    inventoryHint.hidden = status.loadedExtensions !== undefined && rows.length > 0;
+    inventoryHint.textContent = status.loadedExtensions === undefined ? "Loaded extension inventory unavailable from this server." : "No extensions loaded.";
     systemStatus.setValue("extensions", `${status.extensionCount} loaded · ${status.state === "ready" ? "Ready" : status.state === "degraded" ? "Degraded" : "Loading"}`);
   }
 
@@ -360,7 +373,12 @@ export function createSettings(options: {
     elements.extensionStatusBadge.textContent = "Unavailable";
     elements.extensionStatusMessage.textContent = error instanceof Error ? error.message : String(error);
     elements.extensionStatusDetails.hidden = true;
-    elements.extensionReloadButton.disabled = false;
+    elements.extensionReloadButton.setAttribute("aria-disabled", "false");
+    elements.extensionReloadButton.setAttribute("aria-busy", "false");
+    document.querySelector("#systemStatusExtensionInventory")!.replaceChildren();
+    const hint = document.querySelector<HTMLElement>("#systemStatusExtensionInventoryHint")!;
+    hint.hidden = false;
+    hint.textContent = "Loaded extension inventory unavailable.";
     systemStatus.setValue("extensions", "Status unavailable");
   }
 
@@ -374,11 +392,13 @@ export function createSettings(options: {
   }
 
   async function reloadExtensions() {
+    if (elements.extensionReloadButton.getAttribute("aria-disabled") === "true") return;
     elements.extensionStatusBadge.className = "extensionStatusBadge loading";
     elements.extensionStatusBadge.textContent = "Retrying…";
     elements.extensionStatusMessage.textContent = "Reloading extensions and models without restarting pi-web…";
     elements.extensionStatusDetails.hidden = true;
-    elements.extensionReloadButton.disabled = true;
+    elements.extensionReloadButton.setAttribute("aria-disabled", "true");
+    elements.extensionReloadButton.setAttribute("aria-busy", "true");
     try {
       const res = await fetch("/api/extensions/reload", {
         method: "POST",
@@ -776,10 +796,13 @@ export function createSettings(options: {
     document.addEventListener("pi-web-bucket-labels-changed", () => {
       if (!elements.settingsPanel.hidden && !elements.settingsPanel.contains(document.activeElement)) renderBucketNames();
     });
-    securitySettings = createSecuritySettings({ container: elements.securitySettings, api, setStatus: setSettingsStatus, openSession: onOpenSession });
+    securitySettings = createSecuritySettings({ container: elements.securitySettings, api, setStatus: setSettingsStatus, openSession: onOpenSession, onSearchChange: () => settingsShell?.refreshEntries() });
     const restartContainer = document.querySelector<HTMLElement>("#systemStatusRestart")!;
     restartSettings = createRestartSettings({ container: restartContainer, api, setStatus: setSettingsStatus });
-    settingsShell.setAdditionalSearchResults(systemStatus.searchResults);
+    settingsShell.setAdditionalSearchResults(() => [
+      ...systemStatus.searchResults(),
+      ...(securitySettings?.searchResults((page, target) => settingsShell?.revealTarget(page, target)) || []),
+    ]);
     extSettings = createExtensionSettings({
       container: elements.extensionSettingsContainer,
       onStructureChange: () => { settingsShell?.refreshEntries(); renderExtensionLinks(); },

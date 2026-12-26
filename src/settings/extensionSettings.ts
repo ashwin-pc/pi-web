@@ -1,4 +1,5 @@
 import { iconElement } from "../app/icons.js";
+import type { SettingsSearchFieldTarget } from "./settingsSearch.js";
 import type { ApiClient } from "../app/api.js";
 import type {
   AppState,
@@ -283,11 +284,13 @@ export function createExtensionSettings(options: {
       const hasError = itemFields.some((f) => errorAt(schema.id, `${field.key}[${i}].${f.key}`));
       const isDefault = Boolean(defaultRef) && ownerDraft[defaultRef!.selectKey] === row[defaultRef!.itemKey] && row[defaultRef!.itemKey] !== "";
       const rowEl = el("div", { class: `extAccRow${open ? " open" : ""}${hasError ? " hasError" : ""}` });
+      rowEl.dataset.settingsListRow = rid;
 
       const headRow = el("div", { class: "extAccHeadRow" });
       const titleText = String((titleField && row[titleField.key]) || "").trim() || "(unnamed)";
       if (defaultRef) {
         const star = el("button", { type: "button", class: `extAccStar${isDefault ? " on" : ""}`, title: isDefault ? `Default ${defaultRef.label}` : `Make default ${defaultRef.label}` }, [isDefault ? "★" : "☆"]);
+        star.dataset.settingsListField = defaultRef.selectKey;
         star.setAttribute("aria-label", `${isDefault ? "Default" : "Make default"} ${defaultRef.label}: ${titleText}`);
         star.setAttribute("aria-pressed", String(isDefault));
         if (defaultRef.required) star.setAttribute("aria-required", "true");
@@ -327,7 +330,9 @@ export function createExtensionSettings(options: {
             rerender,
             followsReference ? (next) => { ownerDraft[defaultRef!.selectKey] = next; } : undefined,
           );
-          body.append(fieldRow(item.label, ctrl, item.description, errorAt(schema.id, `${field.key}[${i}].${item.key}`)));
+          const itemRow = fieldRow(item.label, ctrl, item.description, errorAt(schema.id, `${field.key}[${i}].${item.key}`));
+          itemRow.dataset.settingsListField = item.key;
+          body.append(itemRow);
         }
         const actions = el("div", { class: "extAccRowActions" });
         if (defaultRef) {
@@ -512,12 +517,20 @@ export function createExtensionSettings(options: {
     for (const field of schema.fields) {
       if (field.type === "select" && skipSelectKeys.has(field.key)) continue; // shown as row stars
       if (field.type === "list") {
-        const group = el("div", { class: "extSettingsFieldGroup" });
+        const group: SettingsSearchFieldTarget = el("div", { class: "extSettingsFieldGroup" });
         const referenced = defaultRefByList.get(field.key);
         group.dataset.settingsSearchFields = JSON.stringify([
-          ...(field.itemFields ?? []).map(item => ({ label: item.label, keywords: `${item.key} ${item.description || ""}` })),
-          ...(referenced ? [{ label: referenced.label, keywords: referenced.selectKey }] : []),
+          ...(field.itemFields ?? []).map(item => ({ key: item.key, label: item.label, keywords: `${item.key} ${item.description || ""}` })),
+          ...(referenced ? [{ key: referenced.selectKey, label: referenced.label, keywords: referenced.selectKey }] : []),
         ]);
+        group.resolveSettingsSearchField = key => {
+          const rows = draft[field.key];
+          const first = Array.isArray(rows) ? rows.find(isRecord) : undefined;
+          if (!first) return group;
+          openRows.add(first.__id as string);
+          group.querySelector(".extSettingsList")!.replaceWith(listControl(schema, field, draft, referenced));
+          return group.querySelector<HTMLElement>(`[data-settings-list-row] [data-settings-list-field="${CSS.escape(key)}"]`) || group;
+        };
         group.append(el("span", { class: "extSettingsGroupLabel" }, [field.label]));
         if (field.description) group.append(el("span", { class: "settingsHint extSettingsHint" }, [field.description]));
         group.append(listControl(schema, field, draft, defaultRefByList.get(field.key)));
