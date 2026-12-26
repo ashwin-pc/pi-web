@@ -2108,6 +2108,8 @@ export function createSessions(options: {
       mainView: state.mainView.kind,
       focusedLane,
       window: laneLabel(focusedLane),
+      // The overview button draws the window's icon, which can change without its name.
+      windowIcon: laneIcon(laneDefinition(focusedLane)),
       currentId,
       returnSessionId,
       laneEntries,

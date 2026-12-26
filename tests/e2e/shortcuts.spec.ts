@@ -249,8 +249,9 @@ test.describe("keyboard shortcuts", () => {
     await page.keyboard.press("Control+Shift+P");
     await expect(page.locator(".sessionBarTab.laned")).toContainText("Current mock session");
     await expect(page.locator(".sessionNoteEditorBackdrop")).toHaveCount(0);
+    // The write follows the tab bar, so wait for it before comparing.
+    await expect.poll(async () => (await lanes()).find((entry: { sessionId: string }) => entry.sessionId === "mock-current")?.lane).toBe("pinned");
     expect((await lanes()).filter((entry: { sessionId: string }) => entry.sessionId !== "mock-current")).toEqual(before);
-    expect((await lanes()).find((entry: { sessionId: string }) => entry.sessionId === "mock-current")?.lane).toBe("pinned");
   });
 
   test("ctrl/cmd+shift+o opens a new session", async ({ page }) => {

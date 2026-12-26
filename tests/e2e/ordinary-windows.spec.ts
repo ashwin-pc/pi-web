@@ -51,6 +51,14 @@ test("a starter window is edited like any other: its name and its icon", async (
   await expect(launcher(page).locator("svg")).toHaveAttribute("data-window-icon", "rocket");
   await page.locator('.sessionBarTab[data-session-id="mock-older"]').click({ button: "right" });
   await expect(page.getByRole("button", { name: "Move to Later", exact: true }).locator("svg")).toHaveAttribute("data-window-icon", "rocket");
+  await page.keyboard.press("Escape");
+  // Changing only the icon, with the name kept, reaches the overview button as well.
+  await openBoard(page);
+  await page.getByRole("button", { name: "Edit window: Later", exact: true }).click();
+  await page.getByRole("radio", { name: "Star", exact: true }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(launcher(page)).toHaveAttribute("aria-label", "Session overview — Later");
+  await expect(launcher(page).locator("svg")).toHaveAttribute("data-window-icon", "star");
 });
 
 test("a starter window is deleted like any other, and one window always remains", async ({ page }) => {
