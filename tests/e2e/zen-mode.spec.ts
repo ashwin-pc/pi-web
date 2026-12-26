@@ -435,6 +435,30 @@ test.describe("zen mode", () => {
     expect(await height()).toBeGreaterThan(narrow - 60);
     expect(Math.abs(await blockTop() - before)).toBeLessThanOrEqual(1);
 
+    // Inside the long paragraph itself, which starts above the view: the text at the top edge stays there,
+    // although the paragraph's own height changes. The share of it that has scrolled past is what is kept.
+    await messages.evaluate((element) => {
+      const top = element.getBoundingClientRect().top;
+      const box = element.querySelector(".message.assistant .body > p")!.getBoundingClientRect();
+      element.scrollTop += box.top - top + box.height * 0.6;
+    });
+    // Measured at the same height on screen throughout: the top edge of the view as it is now, with the header showing.
+    const edge = await messages.evaluate((element) => element.getBoundingClientRect().top);
+    const pastTopEdge = () => messages.evaluate((element, y) => {
+      const box = element.querySelector(".message.assistant .body > p")!.getBoundingClientRect();
+      return { share: (y - box.top) / box.height, height: box.height };
+    }, edge);
+    const inside = await pastTopEdge();
+    expect(inside.share).toBeGreaterThan(0.5);
+    await page.getByRole("button", { name: "Zen mode", exact: true }).click();
+    await expectZen(page, true);
+    const wide = await pastTopEdge();
+    expect(wide.height).toBeLessThan(inside.height - 40);
+    expect(Math.abs(wide.share - inside.share)).toBeLessThan(0.02);
+    await page.getByRole("button", { name: "Leave zen mode", exact: true }).click();
+    await expectZen(page, false);
+    expect(Math.abs((await pastTopEdge()).share - inside.share)).toBeLessThan(0.02);
+
     // Following the latest message, it is still in view after the panel has come back.
     const fromEnd = () => messages.evaluate((element) => Math.round(element.scrollHeight - element.scrollTop - element.clientHeight));
     await messages.evaluate((element) => { element.scrollTop = element.scrollHeight; });

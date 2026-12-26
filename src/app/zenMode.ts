@@ -125,7 +125,7 @@ export function createZenMode(options: {
    * Hiding the header moves the transcript up, hiding the composer makes it
    * taller, and a panel that closes or reopens beside it changes its width and
    * so rewraps its text. Keep the reader's place through all of it: the latest
-   * message stays in view when they were following it, and otherwise the block
+   * message stays in view when they were following it, and otherwise what was
    * at the top of the view stays where it was on screen.
    */
   function keepReadingPlace(change: () => void) {
@@ -136,10 +136,18 @@ export function createZenMode(options: {
     const anchor = following ? undefined
       : Array.from(messagesEl.querySelectorAll(".message .body > *")).find(reachesIntoView)
         ?? Array.from(messagesEl.querySelectorAll(".message")).find(reachesIntoView);
-    const anchorTop = anchor?.getBoundingClientRect().top;
+    // The point of that block to hold still. For a block that starts above the view it is the share of
+    // its height that has scrolled past, because a tall paragraph rewraps too and its top says little.
+    const pointOf = (block: Element, share: number) => {
+      const box = block.getBoundingClientRect();
+      return box.top + box.height * share;
+    };
+    const box = anchor?.getBoundingClientRect();
+    const share = box && box.height > 0 ? Math.max(0, (top - box.top) / box.height) : 0;
+    const point = anchor ? pointOf(anchor, share) : 0;
     change();
     if (following) messagesEl.scrollTop = messagesEl.scrollHeight;
-    else if (anchor?.isConnected && anchorTop !== undefined) messagesEl.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
+    else if (anchor?.isConnected) messagesEl.scrollTop += pointOf(anchor, share) - point;
     else messagesEl.scrollTop += messagesEl.getBoundingClientRect().top - top;
   }
 
