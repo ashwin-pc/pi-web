@@ -2,6 +2,20 @@ import type { ApiClient } from "../app/api.js";
 import type { ConnectedClient } from "../../server/connectedClients.js";
 import { deviceCountLabel, deviceListModel, type DeviceSignIn } from "./deviceList.js";
 import type { SettingsSearchResult } from "./settingsSearch.js";
+import { createRestartSettings } from "./restartSettings.js";
+import { extensionInventoryRows, type ExtensionInventoryStatus } from "./extensionInventory.js";
+
+export type ExtensionLoadStatus = ExtensionInventoryStatus & {
+  state: "loading" | "ready" | "degraded";
+  attempt: number;
+  durationMs?: number;
+  extensionCount: number;
+  errors: Array<{ path: string; error: string }>;
+  runtimeErrors?: Array<{ path: string; event: string; error: string; timestamp: string }>;
+  message: string;
+};
+
+
 
 export type StatusItem = "connection" | "server" | "extensions" | "devices" | "diagnostics";
 
@@ -38,6 +52,14 @@ export function createSystemStatus(options: {
   const header = card.querySelector<HTMLElement>(".systemStatusHeader")!;
   const heading = card.querySelector<HTMLElement>("h2")!;
   const sections = new Map(items.map(item => [item.id, card.querySelector<HTMLDetailsElement>(`[data-status-item="${item.id}"]`)!]));
+  const extensionStatusBadge = card.querySelector<HTMLElement>("#extensionStatusBadge")!;
+  const extensionStatusMessage = card.querySelector<HTMLElement>("#extensionStatusMessage")!;
+  const extensionReloadButton = card.querySelector<HTMLButtonElement>("#extensionReloadButton")!;
+  const extensionStatusDetails = card.querySelector<HTMLElement>("#extensionStatusDetails")!;
+  let extensionHealth: "loading" | "ready" | "degraded" = "loading";
+  let disconnected = false;
+  let serverVersion = "";
+  let restartSettings: ReturnType<typeof createRestartSettings> | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
   let generation = 0;
   let previousFocus: HTMLElement | undefined;
@@ -46,6 +68,104 @@ export function createSystemStatus(options: {
 
   function setValue(item: StatusItem, value: string) {
     card.querySelector<HTMLElement>(`[data-status-value="${item}"]`)!.textContent = value;
+  }
+
+  function updateSummary() {
+    const status = disconnected ? "disconnected" : extensionHealth === "degraded" ? "extension-issue" : extensionHealth === "ready" ? "connected" : "checking";
+    const label = status === "disconnected" ? "Disconnected" : status === "extension-issue" ? "Extension issue" : status === "connected" ? "Connected" : "Checking extensions";
+    const accessibleName = `System: ${label}`;
+    trigger.dataset.status = status;
+    trigger.setAttribute("aria-label", accessibleName);
+    trigger.title = accessibleName;
+    const text = trigger.querySelector<HTMLElement>(".systemStatusText");
+    if (text) text.textContent = serverVersion && status === "connected" ? `v${serverVersion}` : label;
+    card.querySelector("#systemStatusSummary")!.textContent = label;
+  }
+
+  function setConnection(value: boolean, text?: string) {
+    disconnected = value;
+    setValue("connection", disconnected ? "Disconnected" : "Connected");
+    card.querySelector("#systemStatusConnection")!.textContent = disconnected
+      ? text || "Disconnected. Waiting to reconnect."
+      : "Connected to the pi-web server. Session updates are live.";
+    updateSummary();
+  }
+
+  function setSettingsLinks(entries: Array<{ id: string; title: string; loaded: boolean }>, onSelect: (id: string) => void) {
+    const list = card.querySelector("#systemStatusExtensionLinks")!;
+    list.replaceChildren(...entries.sort((a, b) => a.title.localeCompare(b.title)).map(entry => {
+      const item = document.createElement("li");
+      const link = document.createElement("button");
+      link.type = "button";
+      link.textContent = `${entry.title}${entry.loaded ? "" : " · Not loaded"} › Settings`;
+      link.addEventListener("click", () => {
+        close(false);
+        onSelect(entry.id);
+      });
+      item.append(link);
+      return item;
+    }));
+  }
+
+  function renderExtensions(status: ExtensionLoadStatus) {
+    extensionHealth = status.state;
+    updateSummary();
+    document.dispatchEvent(new CustomEvent("pi-web-extension-health", { detail: { state: status.state } }));
+    const badge = extensionStatusBadge;
+    badge.className = `extensionStatusBadge ${status.state}`;
+    badge.textContent = status.state === "ready" ? "Ready" : status.state === "degraded" ? "Degraded" : "Loading…";
+    extensionStatusMessage.textContent = status.message;
+    extensionReloadButton.setAttribute("aria-disabled", String(status.state === "loading"));
+    extensionReloadButton.setAttribute("aria-busy", String(status.state === "loading"));
+    extensionStatusDetails.replaceChildren();
+
+    const facts = document.createElement("div");
+    const duration = typeof status.durationMs === "number" ? ` · ${status.durationMs}ms` : "";
+    facts.textContent = `${status.extensionCount} loaded · attempt ${status.attempt}${duration}`;
+    extensionStatusDetails.append(facts);
+    for (const error of status.errors) {
+      const row = document.createElement("div");
+      row.className = "extensionStatusError";
+      row.textContent = `${error.path}: ${error.error}`;
+      extensionStatusDetails.append(row);
+    }
+    for (const error of status.runtimeErrors || []) {
+      const row = document.createElement("div");
+      row.className = "extensionStatusError";
+      const time = Number.isNaN(Date.parse(error.timestamp)) ? error.timestamp : new Date(error.timestamp).toLocaleString();
+      row.textContent = `${error.path} · ${error.event} · ${time}: ${error.error}`;
+      extensionStatusDetails.append(row);
+    }
+    extensionStatusDetails.hidden = status.state === "ready" && status.errors.length === 0 && !status.runtimeErrors?.length;
+    const inventory = card.querySelector("#systemStatusExtensionInventory")!;
+    const rows = extensionInventoryRows(status);
+    inventory.replaceChildren(...rows.map(extension => {
+      const row = document.createElement("li");
+      row.title = extension.path;
+      row.textContent = `${extension.name} · ${extension.state}`;
+      return row;
+    }));
+    const inventoryHint = card.querySelector<HTMLElement>("#systemStatusExtensionInventoryHint")!;
+    inventoryHint.hidden = status.loadedExtensions !== undefined && rows.length > 0;
+    inventoryHint.textContent = status.loadedExtensions === undefined ? "Loaded extension inventory unavailable from this server." : "No extensions loaded.";
+    setValue("extensions", `${status.extensionCount} loaded · ${status.state === "ready" ? "Ready" : status.state === "degraded" ? "Degraded" : "Loading"}`);
+  }
+
+  function renderExtensionsError(error: unknown) {
+    extensionHealth = "degraded";
+    updateSummary();
+    document.dispatchEvent(new CustomEvent("pi-web-extension-health", { detail: { state: "degraded" } }));
+    extensionStatusBadge.className = "extensionStatusBadge degraded";
+    extensionStatusBadge.textContent = "Unavailable";
+    extensionStatusMessage.textContent = error instanceof Error ? error.message : String(error);
+    extensionStatusDetails.hidden = true;
+    extensionReloadButton.setAttribute("aria-disabled", "false");
+    extensionReloadButton.setAttribute("aria-busy", "false");
+    card.querySelector("#systemStatusExtensionInventory")!.replaceChildren();
+    const hint = card.querySelector<HTMLElement>("#systemStatusExtensionInventoryHint")!;
+    hint.hidden = false;
+    hint.textContent = "Loaded extension inventory unavailable.";
+    setValue("extensions", "Status unavailable");
   }
 
   function position() {
@@ -182,10 +302,29 @@ export function createSystemStatus(options: {
   header.addEventListener("pointerup", event => finishDrag(event));
   header.addEventListener("pointercancel", event => finishDrag(event, true));
   header.addEventListener("lostpointercapture", event => finishDrag(event, true));
+  document.addEventListener("pi-web-open-settings", event => {
+    const detail = (event as CustomEvent<{ scope?: "preferences" | "system"; page?: string; pageId?: string }>).detail;
+    const page = detail?.page || detail?.pageId;
+    if (page === "access" || page === "security") {
+      options.openPreferences("access");
+    } else if (detail?.scope === "system") {
+      open(systemStatusDestination(page));
+    } else {
+      options.openPreferences(page);
+    }
+  });
+  document.addEventListener("pi-web-system-info", event => {
+    serverVersion = (event as CustomEvent<{ version: string }>).detail.version;
+    setValue("server", `v${serverVersion}`);
+    updateSummary();
+  });
   window.addEventListener("resize", position);
   return {
-    open, close, setValue,
-    setSummary: (value: string) => { card.querySelector("#systemStatusSummary")!.textContent = value; },
+    open, close, renderExtensions, renderExtensionsError, setConnection, setSettingsLinks,
+    initRestart: (setStatus: (message: string, error?: boolean) => void) => {
+      restartSettings = createRestartSettings({ container: card.querySelector<HTMLElement>("#systemStatusRestart")!, api, setStatus });
+    },
+    refreshRestartCapability: () => restartSettings?.refreshCapability(),
     searchResults: (): SettingsSearchResult[] => items.map(item => ({
       kind: "status", id: `status:${item.id}`, label: item.label,
       location: "System status", keywords: item.keywords,
