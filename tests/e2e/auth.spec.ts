@@ -106,6 +106,28 @@ test("Preferences search reveals named Security controls without performing thei
   }
 });
 
+test("short-landscape Security search keeps the Preferences header and Close fully visible", async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 412 });
+  await page.route("**/api/auth/security", async route => {
+    const response = await route.fetch();
+    const state = await response.json();
+    await route.fulfill({ json: { ...state, sessions: [...state.sessions, ...Array.from({ length: 5 }, (_, index) => ({ ...state.sessions[0], id: `review-device-${index}`, current: false, device: `Review device ${index + 1}` }))] } });
+  });
+  const security = await openSecurity(page);
+  await page.locator("#settingsSearchInput").fill("sign out all devices");
+  await page.locator("#settingsSearchInput").press("Enter");
+  await expect(security.getByRole("button", { name: "Sign out all devices", exact: true })).toBeFocused();
+  await expect(security.getByRole("button", { name: "Sign out all devices", exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(".settingsHeader")).toBeInViewport({ ratio: 1 });
+  await expect(page.locator("#settingsCloseButton")).toBeInViewport({ ratio: 1 });
+  expect(await page.locator("#settingsContent").evaluate(content => {
+    const scrolled: string[] = [];
+    for (let node = content.parentElement; node; node = node.parentElement) if (node.scrollTop) scrolled.push(node.id || node.tagName);
+    return scrolled;
+  })).toEqual([]);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
 test("Security search excludes controls hidden by policy or unavailable authentication", async ({ page }) => {
   await page.route("**/api/auth/security", async route => {
     const response = await route.fetch();

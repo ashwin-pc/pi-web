@@ -102,7 +102,9 @@ export function createSettingsShell(panel: HTMLElement, onPageVisibilityChange?:
     }
     requestAnimationFrame(() => {
       if (!target.isConnected) return;
-      target.scrollIntoView({ block: "center", behavior: "instant" });
+      // scrollIntoView can also scroll overflow-hidden ancestors and clip the header.
+      const targetRect = target.getBoundingClientRect();
+      content.scrollTop += targetRect.top - content.getBoundingClientRect().top - (content.clientHeight - targetRect.height) / 2;
       const control = target.matches("input, select, textarea, button") ? target
         : Array.from(target.querySelectorAll<HTMLElement>("input, select, textarea")).find(node => !node.closest("[hidden]") && !node.hasAttribute("disabled")) || target.querySelector<HTMLElement>("button");
       if (control && !control.hasAttribute("disabled")) control.focus({ preventScroll: true });

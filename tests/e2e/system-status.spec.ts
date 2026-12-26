@@ -67,6 +67,29 @@ test("explicit status destinations replace expanded content and reveal their sum
   await expectRevealed("server");
 });
 
+test("short-landscape status destinations keep the header and Close fully visible", async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 412 });
+  await page.goto("/");
+  await openSessionDrawerFooterAction(page, "System");
+  const card = page.locator("#systemStatusCard");
+  const body = card.locator(".systemStatusBody");
+  for (const id of ["server", "extensions", "diagnostics", "devices", "connection", "server"]) {
+    await page.evaluate(id => document.dispatchEvent(new CustomEvent("pi-web-open-settings", { detail: { scope: "system", page: id } })), id);
+    if (id === "server") await expect(page.locator("#systemInfoPanel")).toContainText("Host machine");
+    const summary = item(page, id).locator("summary");
+    await expect(summary).toBeFocused();
+    await expect.poll(() => summary.evaluate(node => {
+      const summary = node.getBoundingClientRect();
+      const body = node.closest(".systemStatusBody")!.getBoundingClientRect();
+      return summary.top >= body.top - 1 && summary.bottom <= body.bottom + 1;
+    })).toBe(true);
+    await expect(card.locator(".systemStatusHeader")).toBeInViewport({ ratio: 1 });
+    await expect(page.locator("#systemStatusClose")).toBeInViewport({ ratio: 1 });
+    expect(await card.evaluate(node => node.scrollTop)).toBe(0);
+    await body.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  }
+});
+
 test("Reload extensions stays focused while busy and prevents duplicate reloads", async ({ page }) => {
   let release!: () => void;
   const pending = new Promise<void>(resolve => { release = resolve; });

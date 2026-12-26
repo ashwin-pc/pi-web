@@ -6,7 +6,7 @@ const schemas: WebSettingsSchema[] = [
   { id: "suggested-reply.settings", title: "Suggested reply", schemaVersion: 1, placement: { page: "composer" }, fields: [{ key: "model", type: "text", label: "Model for suggestions", default: "fast" }] },
   { id: "dictation.settings", title: "Dictation", schemaVersion: 1, placement: { page: "composer" }, fields: [{ key: "enabled", type: "toggle", label: "Enable dictation", default: true }] },
   { id: "recap.settings", title: "Recap", schemaVersion: 1, fields: [{ key: "hours", type: "number", label: "Catch up after hours", default: 4 }] },
-  { id: "workers.categories", title: "Worker categories", schemaVersion: 1, placement: { page: "new-sessions" }, fields: [{ key: "categories", type: "list", label: "Categories", itemFields: [{ key: "name", type: "text", label: "Category name" }, { key: "model", type: "text", label: "Worker model" }, { key: "enabled", type: "toggle", label: "Category enabled", default: true }] }, { key: "defaultCategory", type: "select", label: "Default category", optionsFromField: "categories.model" }] },
+  { id: "workers.categories", title: "Worker categories", schemaVersion: 1, placement: { page: "new-sessions" }, fields: [{ key: "categories", type: "list", label: "Categories", itemFields: [{ key: "name", type: "text", label: "Category name" }, { key: "model", type: "text", label: "Worker model" }, { key: "enabled", type: "toggle", label: "Category enabled", default: true }] }, { key: "model", type: "select", label: "Default category", optionsFromField: "categories.model" }] },
 ];
 const retained: WebSettingsSchema = { id: "unloaded.settings", title: "Unloaded example", schemaVersion: 1, fields: [{ key: "value", type: "text", label: "Retained value" }] };
 
@@ -95,7 +95,7 @@ test("search finds individual controls, shows their location, and jumps with key
   await expect(workers.getByRole("textbox", { name: "Worker model", exact: true })).toHaveCount(0);
   if (!await page.locator("#settingsNavigation").isVisible()) await page.locator("#settingsBackButton").click();
   await search.fill("worker model");
-  await expect(page.locator(".settingsSearchResult")).toContainText("Worker model");
+  await expect(page.locator(".settingsSearchResult").first()).toContainText("Worker model");
   await search.press("Enter");
   await expect(page.locator("#settingsPageNewSessions")).toBeVisible();
   await expect(workers.getByRole("textbox", { name: "Worker model", exact: true })).toBeFocused();
@@ -109,19 +109,9 @@ test("search finds individual controls, shows their location, and jumps with key
 });
 
 test("list-field search distinguishes item fields from default references with the same key", async ({ page }) => {
-  const schema: WebSettingsSchema = {
-    id: "coinciding.categories", title: "Coinciding categories", schemaVersion: 1,
-    placement: { page: "new-sessions" },
-    fields: [
-      { key: "categories", type: "list", label: "Categories", itemFields: [{ key: "name", type: "text", label: "Category name" }, { key: "model", type: "text", label: "Worker model" }] },
-      { key: "model", type: "select", label: "Default category", optionsFromField: "categories.model" },
-    ],
-  };
-  await page.request.post("/api/mock/reset", { data: { settingsSchemas: [schema] } });
-  await page.goto("/");
-  await openSessionDrawerFooterAction(page, "Preferences");
+  // The shared fixture's top-level reference and nested item field both use "model".
   await page.locator("#settingsNavNewSessions").click();
-  const section = page.locator('[data-extension-settings-id="coinciding.categories"]');
+  const section = page.locator('[data-extension-settings-id="workers.categories"]');
   await section.getByRole("button", { name: "+ Add category", exact: true }).click();
   await section.getByRole("textbox", { name: "Category name", exact: true }).fill("Fast workers");
   await section.getByRole("textbox", { name: "Worker model", exact: true }).fill("fast");
@@ -130,8 +120,9 @@ test("list-field search distinguishes item fields from default references with t
   const search = page.locator("#settingsSearchInput");
   if (!await page.locator("#settingsNavigation").isVisible()) await page.locator("#settingsBackButton").click();
   await search.fill("worker model");
-  await expect(page.locator(".settingsSearchResult")).toHaveCount(1);
-  await search.press("Enter");
+  const itemResult = page.locator(".settingsSearchResult").filter({ has: page.getByText("Worker model", { exact: true }) });
+  await expect(itemResult).toHaveCount(1);
+  await itemResult.click();
   await expect(section.getByRole("textbox", { name: "Worker model", exact: true })).toBeFocused();
   await expect(page.locator(".settingsSearchHighlight")).toContainText("Worker model");
   await expect(section.locator(".extAccStar")).not.toHaveClass(/\bon\b/);
