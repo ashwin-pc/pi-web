@@ -122,15 +122,24 @@ export function createZenMode(options: {
   }
 
   /**
-   * Hiding the header moves the transcript up and hiding the composer makes it
-   * taller. Keep the reader's place: the latest message stays in view when they
-   * were following it, and otherwise the same line stays under their eyes.
+   * Hiding the header moves the transcript up, hiding the composer makes it
+   * taller, and a panel that closes or reopens beside it changes its width and
+   * so rewraps its text. Keep the reader's place through all of it: the latest
+   * message stays in view when they were following it, and otherwise the block
+   * at the top of the view stays where it was on screen.
    */
   function keepReadingPlace(change: () => void) {
     const following = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight <= 4;
     const top = messagesEl.getBoundingClientRect().top;
+    const reachesIntoView = (block: Element) => block.getBoundingClientRect().bottom > top + 1;
+    // The smallest block that reaches into view: what is above it may rewrap to any height.
+    const anchor = following ? undefined
+      : Array.from(messagesEl.querySelectorAll(".message .body > *")).find(reachesIntoView)
+        ?? Array.from(messagesEl.querySelectorAll(".message")).find(reachesIntoView);
+    const anchorTop = anchor?.getBoundingClientRect().top;
     change();
     if (following) messagesEl.scrollTop = messagesEl.scrollHeight;
+    else if (anchor?.isConnected && anchorTop !== undefined) messagesEl.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
     else messagesEl.scrollTop += messagesEl.getBoundingClientRect().top - top;
   }
 
@@ -150,11 +159,12 @@ export function createZenMode(options: {
     // place; focus left behind by a mouse click is not, or Space, pressed to read on, would press it.
     const focused = document.activeElement;
     const keyboardOnControl = (focused === zenButton || focused === zenExitButton) && focused.matches(":focus-visible");
-    if (active) closePanels();
     keepReadingPlace(() => {
+      if (active) closePanels();
       document.body.classList.toggle(zenModeClass, active);
       zenExitButton.hidden = !active;
       zenButton.setAttribute("aria-pressed", String(active));
+      if (!active) restorePanels();
     });
     if (active) {
       // Entered any other way, the user may not have meant it and is not looking at the corner.
@@ -164,7 +174,6 @@ export function createZenMode(options: {
     }
     endAnnouncement();
     showPinchProgress(0);
-    restorePanels();
     // Return the caret only to where it was taken from, so that Z can turn zen mode straight back on.
     if (promptHadFocus) focusIfKeyboardFriendly(promptEl);
     else if (keyboardOnControl) zenButton.focus({ preventScroll: true });

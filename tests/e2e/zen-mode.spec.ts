@@ -397,6 +397,55 @@ test.describe("zen mode", () => {
     await expect(page.locator("#sessionDrawer")).toBeVisible();
   });
 
+  test("the reader keeps their place when a docked panel changes the transcript's width", async ({ page }) => {
+    test.skip((page.viewportSize()?.width ?? 0) < 1025, "Panels dock beside the conversation only at pane width.");
+    await page.keyboard.press("Control+B");
+    await expect(page.locator("#sessionDrawer")).toBeVisible();
+    const messages = page.locator("#messages");
+    // Chromium would hold the view still by itself (scroll anchoring); Safari does not, so do without it here.
+    await messages.evaluate((element) => { element.style.overflowAnchor = "none"; });
+    // A long paragraph near the start, which takes fewer lines once the drawer is gone and the transcript is wider.
+    await messages.locator(".message.assistant .body").first().evaluate((body) => {
+      const paragraph = document.createElement("p");
+      paragraph.textContent = "The transcript rewraps when its width changes. ".repeat(60);
+      body.prepend(paragraph);
+    });
+    const height = () => messages.evaluate((element) => element.scrollHeight);
+    const narrow = await height();
+
+    await messages.evaluate((element) => { element.scrollTop = Math.round((element.scrollHeight - element.clientHeight) / 2); });
+    const markTopBlock = () => messages.evaluate((element) => {
+      const top = element.getBoundingClientRect().top;
+      const block = Array.from(element.querySelectorAll<HTMLElement>(".message .body > *")).find((node) => node.getBoundingClientRect().bottom > top + 1)!;
+      block.dataset.zenProbe = "1";
+      return block.getBoundingClientRect().top;
+    });
+    const blockTop = () => page.locator("[data-zen-probe]").evaluate((element) => element.getBoundingClientRect().top);
+    const before = await markTopBlock();
+
+    await page.getByRole("button", { name: "Zen mode", exact: true }).click();
+    await expectZen(page, true);
+    // The transcript really did rewrap, and the block at the top of the view did not move.
+    expect(await height()).toBeLessThan(narrow - 100);
+    expect(Math.abs(await blockTop() - before)).toBeLessThanOrEqual(1);
+
+    await page.getByRole("button", { name: "Leave zen mode", exact: true }).click();
+    await expectZen(page, false);
+    await expect(page.locator("#sessionDrawer")).toBeVisible();
+    expect(await height()).toBeGreaterThan(narrow - 60);
+    expect(Math.abs(await blockTop() - before)).toBeLessThanOrEqual(1);
+
+    // Following the latest message, it is still in view after the panel has come back.
+    const fromEnd = () => messages.evaluate((element) => Math.round(element.scrollHeight - element.scrollTop - element.clientHeight));
+    await messages.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+    await page.getByRole("button", { name: "Zen mode", exact: true }).click();
+    await expectZen(page, true);
+    expect(await fromEnd()).toBeLessThanOrEqual(1);
+    await page.getByRole("button", { name: "Leave zen mode", exact: true }).click();
+    await expectZen(page, false);
+    expect(await fromEnd()).toBeLessThanOrEqual(1);
+  });
+
   test("pinching in steps back one level: out of zen mode, then to the overview", async ({ page, context }) => {
     const cdp = await context.newCDPSession(page);
     await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 });
