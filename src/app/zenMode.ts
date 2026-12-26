@@ -137,18 +137,20 @@ export function createZenMode(options: {
   /** `fromControl`: the user pressed zen mode's own button, so they meant it and are looking at its corner. */
   function set(next: boolean, fromControl = false) {
     if (next === active || (next && !canEnter())) return;
+    if (next) {
+      promptHadFocus = document.activeElement === promptEl;
+      // Not every engine takes focus off an element that stops being rendered; typing must not reach a
+      // composer nobody can see. Done before the mode is on: a blur can fire the prompt's `change`,
+      // which the listener below would otherwise take for the composer being used.
+      if (promptHadFocus) promptEl.blur();
+    }
     active = next;
     store(active);
     // The control that was used disappears. Keyboard focus is carried to the one that takes its
     // place; focus left behind by a mouse click is not, or Space, pressed to read on, would press it.
     const focused = document.activeElement;
     const keyboardOnControl = (focused === zenButton || focused === zenExitButton) && focused.matches(":focus-visible");
-    if (active) {
-      promptHadFocus = document.activeElement === promptEl;
-      // Not every engine takes focus off an element that stops being rendered; typing must not reach a composer nobody can see.
-      if (promptHadFocus) promptEl.blur();
-      closePanels();
-    }
+    if (active) closePanels();
     keepReadingPlace(() => {
       document.body.classList.toggle(zenModeClass, active);
       zenExitButton.hidden = !active;
