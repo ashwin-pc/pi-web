@@ -41,11 +41,23 @@ export type FieldDescriptor = {
   uniqueCaseInsensitive?: boolean;
 };
 
+export const settingsPlacementPages = ["appearance", "composer", "notifications", "new-sessions", "buckets"] as const;
+export type SettingsPlacement = { page: typeof settingsPlacementPages[number] };
+
+/** Invalid placement is an additive hint, never a registration failure. */
+export function normalizeSettingsPlacement(value: unknown): SettingsPlacement | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const page = (value as Record<string, unknown>).page;
+  return typeof page === "string" && settingsPlacementPages.includes(page as SettingsPlacement["page"])
+    ? { page: page as SettingsPlacement["page"] } : undefined;
+}
+
 export type SettingsSchema = {
   id: string; // namespaced owner id
   title: string;
   schemaVersion: number;
   fields: FieldDescriptor[];
+  placement?: SettingsPlacement;
 };
 
 export type ValidationError = { path: string; message: string };
@@ -64,6 +76,7 @@ export function canonicalSchemaKey(schema: SettingsSchema): string {
     schemaVersion: schema.schemaVersion,
     title: schema.title,
     fields: schema.fields,
+    placement: normalizeSettingsPlacement(schema.placement),
   });
 }
 

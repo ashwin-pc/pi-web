@@ -1,14 +1,5 @@
 import { iconElement, isIconName } from "../app/icons.js";
-
-type SettingsShellElements = {
-  panel: HTMLElement;
-  navigation: HTMLElement;
-  content: HTMLElement;
-  searchInput: HTMLInputElement;
-  searchEmpty: HTMLElement;
-  backButton: HTMLButtonElement;
-  mobileTitle: HTMLElement;
-};
+import { matchSettingsResults, normalizedSearchText, type SettingsSearchResult } from "./settingsSearch.js";
 
 export type SettingsShellController = {
   init: () => void;
@@ -17,19 +8,16 @@ export type SettingsShellController = {
   setOpen: (open: boolean) => void;
   handleEscape: () => boolean;
   selectPage: (pageId: string, focus?: boolean) => void;
+  revealTarget: (pageId: string, target: HTMLElement) => void;
+  refreshEntries: () => void;
+  setAdditionalSearchResults: (provider: () => SettingsSearchResult[]) => void;
   setSummary: (pageId: string, summary: string) => void;
   setBadge: (pageId: string, label?: string, tone?: "neutral" | "ready" | "warning" | "danger") => void;
   setSearchTerms: (pageId: string, terms: string[]) => void;
   setScope: (scope: "preferences" | "system") => void;
 };
 
-type PageEntry = {
-  id: string;
-  title: string;
-  button: HTMLButtonElement;
-  page: HTMLElement;
-};
-
+type PageEntry = { id: string; title: string; button: HTMLButtonElement; page: HTMLElement };
 const mobileSettingsQuery = "(max-width: 640px)";
 
 function requiredWithin<T extends Element>(root: ParentNode, selector: string): T {
@@ -38,39 +26,31 @@ function requiredWithin<T extends Element>(root: ParentNode, selector: string): 
   return element;
 }
 
-function normalizedSearchText(value: string): string {
-  return value.toLocaleLowerCase().replace(/\s+/g, " ").trim();
-}
-
-function pageTitle(button: HTMLButtonElement): string {
-  return button.querySelector<HTMLElement>(".settingsNavTitle")?.textContent?.trim() || button.textContent?.trim() || "Settings";
-}
-
 export function createSettingsShell(panel: HTMLElement, onPageVisibilityChange?: (pageId: string | undefined) => void): SettingsShellController {
-  const elements: SettingsShellElements = {
-    panel,
-    navigation: requiredWithin(panel, "#settingsNavigation"),
-    content: requiredWithin(panel, "#settingsContent"),
-    searchInput: requiredWithin(panel, "#settingsSearchInput"),
-    searchEmpty: requiredWithin(panel, "#settingsSearchEmpty"),
-    backButton: requiredWithin(panel, "#settingsBackButton"),
-    mobileTitle: requiredWithin(panel, "#settingsMobileTitle"),
-  };
+  const navigation = requiredWithin<HTMLElement>(panel, "#settingsNavigation");
+  const content = requiredWithin<HTMLElement>(panel, "#settingsContent");
+  const searchInput = requiredWithin<HTMLInputElement>(panel, "#settingsSearchInput");
+  const searchEmpty = requiredWithin<HTMLElement>(panel, "#settingsSearchEmpty");
+  const searchResults = requiredWithin<HTMLElement>(panel, "#settingsSearchResults");
+  const backButton = requiredWithin<HTMLButtonElement>(panel, "#settingsBackButton");
+  const mobileTitle = requiredWithin<HTMLElement>(panel, "#settingsMobileTitle");
   const mobile = window.matchMedia(mobileSettingsQuery);
-  const entries = Array.from(panel.querySelectorAll<HTMLButtonElement>("[data-settings-page-target]")).map((button): PageEntry => {
-    const id = button.dataset.settingsPageTarget;
-    if (!id) throw new Error("Settings navigation button is missing data-settings-page-target");
-    const page = requiredWithin<HTMLElement>(panel, `[data-settings-page="${CSS.escape(id)}"]`);
-    return { id, title: pageTitle(button), button, page };
-  });
-  if (entries.length === 0) throw new Error("Settings must contain at least one destination");
-
-  const entriesById = new Map(entries.map((entry) => [entry.id, entry]));
-  let selectedId = entries.find((entry) => entry.button.getAttribute("aria-current") === "page")?.id || entries[0].id;
+  let entries: PageEntry[] = [];
+  let entriesById = new Map<string, PageEntry>();
+  let selectedId = "appearance";
   let showingMobileDetail = false;
   let activeScope: "preferences" | "system" = "preferences";
   let open = false;
   let visiblePage: string | undefined;
+  let additionalSearchResults: () => SettingsSearchResult[] = () => [];
+  let resultSequence = 0;
+  let highlightTimer: ReturnType<typeof setTimeout> | undefined;
+  let swipe: { pointerId: number; x: number; y: number; distance: number; dragging: boolean } | undefined;
+  let hintedSwipeBack = false;
+
+  function entryScope(entry: PageEntry) {
+    return entry.button.dataset.settingsScope || entry.button.closest<HTMLElement>("[data-settings-scope]")?.dataset.settingsScope || "preferences";
+  }
 
   function notifyPageVisibility() {
     const next = open && (!mobile.matches || showingMobileDetail) ? selectedId : undefined;
@@ -86,10 +66,10 @@ export function createSettingsShell(panel: HTMLElement, onPageVisibilityChange?:
 
   function updateMobilePresentation() {
     const showBack = mobile.matches && showingMobileDetail;
-    elements.panel.classList.toggle("settingsShowingDetail", showBack);
-    elements.backButton.hidden = !showBack;
+    panel.classList.toggle("settingsShowingDetail", showBack);
+    backButton.hidden = !showBack;
     const scopeLabel = activeScope === "system" ? "System" : "Preferences";
-    elements.mobileTitle.textContent = showBack ? entriesById.get(selectedId)?.title || scopeLabel : scopeLabel;
+    mobileTitle.textContent = showBack ? entriesById.get(selectedId)?.title || scopeLabel : scopeLabel;
     notifyPageVisibility();
   }
 
@@ -106,11 +86,32 @@ export function createSettingsShell(panel: HTMLElement, onPageVisibilityChange?:
     }
     showingMobileDetail = mobile.matches;
     updateMobilePresentation();
-    elements.content.scrollTop = 0;
-    if (focus) {
-      const focusTarget = mobile.matches ? elements.mobileTitle : selected.page.querySelector<HTMLElement>(".settingsPageTitle");
-      focusTarget?.focus({ preventScroll: true });
+    if (open && showingMobileDetail && !hintedSwipeBack) {
+      hintedSwipeBack = true;
+      content.classList.add("settingsBackSwipeHint");
+      content.addEventListener("animationend", () => content.classList.remove("settingsBackSwipeHint"), { once: true });
     }
+    content.scrollTop = 0;
+    if (focus) (mobile.matches ? mobileTitle : selected.page.querySelector<HTMLElement>(".settingsPageTitle"))?.focus({ preventScroll: true });
+  }
+
+  function revealTarget(pageId: string, target: HTMLElement) {
+    applySelection(pageId);
+    for (let parent = target.parentElement; parent && parent !== content; parent = parent.parentElement) {
+      if (parent instanceof HTMLDetailsElement) parent.open = true;
+    }
+    requestAnimationFrame(() => {
+      if (!target.isConnected) return;
+      target.scrollIntoView({ block: "center", behavior: "instant" });
+      const control = target.matches("input, select, textarea, button") ? target
+        : Array.from(target.querySelectorAll<HTMLElement>("input, select, textarea")).find(node => !node.closest("[hidden]") && !node.hasAttribute("disabled")) || target.querySelector<HTMLElement>("button");
+      if (control && !control.hasAttribute("disabled")) control.focus({ preventScroll: true });
+      else { target.tabIndex = -1; target.focus({ preventScroll: true }); }
+      panel.querySelectorAll(".settingsSearchHighlight").forEach(node => node.classList.remove("settingsSearchHighlight"));
+      target.classList.add("settingsSearchHighlight");
+      if (highlightTimer) clearTimeout(highlightTimer);
+      highlightTimer = setTimeout(() => target.classList.remove("settingsSearchHighlight"), 1800);
+    });
   }
 
   function showNavigation(focus: boolean) {
@@ -119,34 +120,106 @@ export function createSettingsShell(panel: HTMLElement, onPageVisibilityChange?:
     if (focus) entriesById.get(selectedId)?.button.focus({ preventScroll: true });
   }
 
-  const isEntryVisible = (entry: PageEntry) => !entry.button.hidden;
+  function settingsResults(): SettingsSearchResult[] {
+    return entries.filter(entry => entryScope(entry) === "preferences" && entry.button.dataset.settingsAvailable !== "false").flatMap(entry => {
+      const rows = Array.from(entry.page.querySelectorAll<HTMLElement>(".settingsField, .settingsCheckbox, .extSettingsFieldGroup, [data-settings-search-label], .settingsBucketNameRow, .identityFields label, .identityUploadLabel, .settingsActions > button"))
+        .filter(row => !row.closest(".settingsAccentPopover") && (!row.closest(".extSettingsFieldGroup") || row.classList.contains("extSettingsFieldGroup")));
+      return rows.flatMap(row => {
+        const label = row.dataset.settingsSearchLabel || row.querySelector<HTMLElement>(":scope > span:first-child, :scope > .extSettingsGroupLabel")?.textContent?.trim() || row.querySelector("input[aria-label]")?.getAttribute("aria-label") || row.textContent?.trim() || "Setting";
+        const section = row.closest<HTMLElement>(".settingsSection");
+        const sectionLabel = section?.querySelector("h4")?.textContent?.trim() || entry.title;
+        const id = row.dataset.settingsSearchId ||= `setting-${++resultSequence}`;
+        const result: SettingsSearchResult = {
+          id, kind: "setting", label,
+          location: `${entry.title} › ${sectionLabel}`,
+          keywords: `${row.dataset.settingsSearchTerms || ""} ${row.querySelector(".settingsHint")?.textContent || ""} ${row.classList.contains("settingsBucketNameRow") ? row.querySelector<HTMLInputElement>("input")?.value || "" : ""}`,
+          activate: () => revealTarget(entry.id, row),
+        };
+        const fields = JSON.parse(row.dataset.settingsSearchFields || "[]") as Array<{ label: string; keywords: string }>;
+        return [result, ...fields.map((field, index) => ({ ...result, id: `${id}-${index}`, label: field.label, keywords: `${field.keywords} ${label}` }))];
+      });
+    });
+  }
+
+  function renderSearchResults(query: string) {
+    const focusedId = searchResults.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.settingsResult : undefined;
+    searchResults.replaceChildren();
+    const results = matchSettingsResults([...settingsResults(), ...additionalSearchResults()], query);
+    for (const kind of ["setting", "status"] as const) {
+      const groupResults = results.filter(result => result.kind === kind);
+      if (!groupResults.length) continue;
+      const heading = document.createElement("h3");
+      heading.textContent = kind === "setting" ? "Settings" : "System status · Not a setting";
+      searchResults.append(heading);
+      for (const result of groupResults) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "settingsSearchResult";
+        button.dataset.settingsResult = result.id;
+        const label = document.createElement("span");
+        label.textContent = result.label;
+        const location = document.createElement("small");
+        location.textContent = result.location;
+        button.append(label, location);
+        button.addEventListener("click", result.activate);
+        searchResults.append(button);
+      }
+    }
+    if (focusedId) searchResults.querySelector<HTMLButtonElement>(`[data-settings-result="${CSS.escape(focusedId)}"]`)?.focus({ preventScroll: true });
+    searchEmpty.hidden = results.length > 0;
+  }
 
   function filterNavigation() {
-    const query = normalizedSearchText(elements.searchInput.value);
+    const query = normalizedSearchText(searchInput.value);
+    const searching = Boolean(query) && activeScope === "preferences";
+    panel.classList.toggle("settingsSearching", searching);
+    searchResults.hidden = !searching;
     let visibleCount = 0;
     for (const entry of entries) {
-      const dynamicTerms = entry.button.dataset.settingsDynamicSearch || "";
-      const searchText = normalizedSearchText(`${entry.button.dataset.settingsSearch || ""} ${dynamicTerms} ${entry.button.textContent || ""}`);
-      const entryScope = entry.button.dataset.settingsScope || entry.button.closest<HTMLElement>("[data-settings-scope]")?.dataset.settingsScope || "preferences";
+      const searchText = normalizedSearchText(`${entry.button.dataset.settingsSearch || ""} ${entry.button.dataset.settingsDynamicSearch || ""} ${entry.button.textContent || ""}`);
       const available = entry.button.dataset.settingsAvailable !== "false";
-      const visible = available && entryScope === activeScope && (!query || searchText.includes(query));
+      const visible = available && entryScope(entry) === activeScope && (searching || !query || searchText.includes(query));
       entry.button.hidden = !visible;
       if (visible) visibleCount += 1;
     }
     for (const group of panel.querySelectorAll<HTMLElement>("[data-settings-nav-group]")) {
-      group.hidden = !Array.from(group.querySelectorAll<HTMLButtonElement>("[data-settings-page-target]")).some((button) => !button.hidden);
+      group.hidden = !Array.from(group.querySelectorAll<HTMLButtonElement>("[data-settings-page-target]")).some(button => !button.hidden);
     }
-    elements.searchEmpty.hidden = visibleCount > 0;
+    if (searching) renderSearchResults(query);
+    else searchEmpty.hidden = visibleCount > 0;
+  }
+
+  function refreshEntries() {
+    entries = Array.from(navigation.querySelectorAll<HTMLButtonElement>("[data-settings-page-target]")).map(button => {
+      const id = button.dataset.settingsPageTarget!;
+      const page = requiredWithin<HTMLElement>(panel, `[data-settings-page="${CSS.escape(id)}"]`);
+      const title = button.querySelector(".settingsNavTitle")?.textContent?.trim() || button.textContent?.trim() || "Settings";
+      return { id, title, button, page };
+    });
+    entriesById = new Map(entries.map(entry => [entry.id, entry]));
+    if (!entriesById.has(selectedId)) selectedId = entries.find(entry => entryScope(entry) === activeScope)?.id || entries[0]?.id || "appearance";
+    for (const entry of entries) {
+      const active = entry.id === selectedId;
+      entry.page.hidden = !active;
+      entry.button.classList.toggle("active", active);
+      if (active) entry.button.setAttribute("aria-current", "page");
+      else entry.button.removeAttribute("aria-current");
+    }
+    filterNavigation();
+    updateMobilePresentation();
+  }
+
+  function searchButtons() {
+    return activeScope === "preferences" && searchInput.value.trim()
+      ? Array.from(searchResults.querySelectorAll<HTMLButtonElement>("button"))
+      : entries.filter(entry => !entry.button.hidden).map(entry => entry.button);
   }
 
   function moveSearchSelection(direction: 1 | -1) {
-    const visible = entries.filter(isEntryVisible).map((entry) => entry.button);
-    if (visible.length === 0) return;
-    const activeIndex = visible.indexOf(document.activeElement as HTMLButtonElement);
-    const nextIndex = activeIndex < 0
-      ? direction === 1 ? 0 : visible.length - 1
-      : (activeIndex + direction + visible.length) % visible.length;
-    visible[nextIndex].focus();
+    const visible = searchButtons();
+    if (!visible.length) return;
+    const index = visible.indexOf(document.activeElement as HTMLButtonElement);
+    visible[index < 0 ? direction === 1 ? 0 : visible.length - 1 : (index + direction + visible.length) % visible.length].focus();
   }
 
   function init() {
@@ -154,99 +227,86 @@ export function createSettingsShell(panel: HTMLElement, onPageVisibilityChange?:
       const name = host.dataset.settingsIcon;
       if (name && isIconName(name)) host.replaceChildren(iconElement(name));
     }
-    for (const entry of entries) entry.button.addEventListener("click", () => applySelection(entry.id, true));
-    elements.backButton.addEventListener("click", () => showNavigation(true));
-    elements.searchInput.addEventListener("input", filterNavigation);
-    elements.searchInput.addEventListener("keydown", (event) => {
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-        event.preventDefault();
-        moveSearchSelection(event.key === "ArrowDown" ? 1 : -1);
-        return;
-      }
-      if (event.key !== "Enter") return;
-      const first = entries.find(isEntryVisible);
-      if (!first) return;
-      event.preventDefault();
-      applySelection(first.id, true);
+    refreshEntries();
+    navigation.addEventListener("click", event => {
+      const button = (event.target as Element).closest<HTMLButtonElement>("[data-settings-page-target]");
+      if (button) applySelection(button.dataset.settingsPageTarget!, true);
     });
-    elements.navigation.addEventListener("keydown", (event) => {
-      if (event.target === elements.searchInput || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
+    backButton.addEventListener("click", () => showNavigation(true));
+    content.addEventListener("pointerdown", event => {
+      const target = event.target as Element;
+      if (event.pointerType !== "touch" || !event.isPrimary || !mobile.matches || !showingMobileDetail || event.clientX < 28 || target.closest("input, select, textarea, button, a, label, [role=slider]")) return;
+      swipe = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, distance: 0, dragging: false };
+    });
+    content.addEventListener("pointermove", event => {
+      if (!swipe || event.pointerId !== swipe.pointerId) return;
+      const dx = event.clientX - swipe.x;
+      const dy = event.clientY - swipe.y;
+      if (!swipe.dragging && Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { swipe = undefined; return; }
+      if (!swipe.dragging && dx > 14 && dx > Math.abs(dy) * 1.5) { swipe.dragging = true; content.classList.remove("settingsBackSwipeHint"); content.classList.add("settingsBackSwiping"); content.setPointerCapture(event.pointerId); }
+      if (!swipe.dragging) return;
+      swipe.distance = Math.max(0, dx);
+      content.style.transform = `translateX(${swipe.distance}px)`;
+      event.preventDefault();
+    });
+    const finishSwipe = (event: PointerEvent) => {
+      if (!swipe || event.pointerId !== swipe.pointerId) return;
+      const commit = event.type === "pointerup" && swipe.dragging && swipe.distance > Math.min(140, content.clientWidth * .3);
+      swipe = undefined;
+      content.classList.remove("settingsBackSwiping");
+      content.style.transform = "";
+      if (content.hasPointerCapture(event.pointerId)) content.releasePointerCapture(event.pointerId);
+      if (commit) showNavigation(true);
+    };
+    content.addEventListener("pointerup", finishSwipe);
+    content.addEventListener("pointercancel", finishSwipe);
+    searchInput.addEventListener("input", filterNavigation);
+    searchInput.addEventListener("keydown", event => {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); moveSearchSelection(event.key === "ArrowDown" ? 1 : -1); }
+      else if (event.key === "Enter") { event.preventDefault(); searchButtons()[0]?.click(); }
+    });
+    navigation.addEventListener("keydown", event => {
+      if (event.target === searchInput || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
       event.preventDefault();
       moveSearchSelection(event.key === "ArrowDown" ? 1 : -1);
     });
-    mobile.addEventListener("change", () => {
-      if (!mobile.matches) showingMobileDetail = false;
-      updateMobilePresentation();
-    });
-    applySelection(selectedId, false);
+    mobile.addEventListener("change", () => { if (!mobile.matches) showingMobileDetail = false; updateMobilePresentation(); });
+    applySelection(selectedId);
     if (mobile.matches) showNavigation(false);
-    filterNavigation();
-    new MutationObserver(filterNavigation).observe(elements.navigation, { attributes: true, subtree: true, attributeFilter: ["data-settings-available"] });
+    new MutationObserver(filterNavigation).observe(navigation, { attributes: true, subtree: true, attributeFilter: ["data-settings-available"] });
   }
 
   function prepareOpen() {
-    elements.searchInput.value = "";
+    searchInput.value = "";
     filterNavigation();
     if (mobile.matches) showNavigation(false);
-    else applySelection(selectedId, false);
-  }
-
-  function prepareClose() {
-    showNavigation(false);
-  }
-
-  function handleEscape() {
-    if (!mobile.matches || !showingMobileDetail) return false;
-    showNavigation(true);
-    return true;
-  }
-
-  function setSummary(pageId: string, summary: string) {
-    const summaryElement = entriesById.get(pageId)?.button.querySelector<HTMLElement>(".settingsNavSummary");
-    if (summaryElement) summaryElement.textContent = summary;
-  }
-
-  function setBadge(pageId: string, label?: string, tone: "neutral" | "ready" | "warning" | "danger" = "neutral") {
-    const badge = entriesById.get(pageId)?.button.querySelector<HTMLElement>(".settingsNavBadge");
-    if (!badge) return;
-    badge.hidden = !label;
-    badge.textContent = label || "";
-    badge.dataset.tone = tone;
-  }
-
-  function setSearchTerms(pageId: string, terms: string[]) {
-    const button = entriesById.get(pageId)?.button;
-    if (!button) return;
-    button.dataset.settingsDynamicSearch = terms.join(" ");
-    filterNavigation();
+    else applySelection(selectedId);
   }
 
   function setScope(scope: "preferences" | "system") {
     activeScope = scope;
     const scopeLabel = scope === "system" ? "System" : "Preferences";
-    elements.navigation.setAttribute("aria-label", `${scopeLabel} categories`);
-    elements.searchInput.setAttribute("aria-label", `Search ${scopeLabel.toLocaleLowerCase()}`);
-    elements.backButton.setAttribute("aria-label", `Back to ${scopeLabel.toLocaleLowerCase()} categories`);
-    elements.backButton.title = `Back to ${scopeLabel.toLocaleLowerCase()} categories`;
-    const closeButton = elements.panel.querySelector<HTMLButtonElement>("#settingsCloseButton");
+    navigation.setAttribute("aria-label", `${scopeLabel} categories`);
+    searchInput.setAttribute("aria-label", `Search ${scopeLabel.toLocaleLowerCase()}`);
+    backButton.setAttribute("aria-label", `Back to ${scopeLabel.toLocaleLowerCase()} categories`);
+    backButton.title = `Back to ${scopeLabel.toLocaleLowerCase()} categories`;
+    const closeButton = panel.querySelector<HTMLButtonElement>("#settingsCloseButton");
     closeButton?.setAttribute("aria-label", `Close ${scopeLabel.toLocaleLowerCase()}`);
     if (closeButton) closeButton.title = `Close ${scopeLabel.toLocaleLowerCase()}`;
-    elements.searchInput.value = "";
+    searchInput.value = "";
     filterNavigation();
-    const first = entries.find(isEntryVisible);
+    const first = entries.find(entry => !entry.button.hidden);
     if (first) applySelection(first.id);
   }
 
   return {
-    init,
-    prepareOpen,
-    prepareClose,
-    setOpen,
-    handleEscape,
-    selectPage: applySelection,
-    setSummary,
-    setBadge,
-    setSearchTerms,
+    init, prepareOpen, prepareClose: () => showNavigation(false), setOpen,
+    handleEscape: () => { if (!mobile.matches || !showingMobileDetail) return false; showNavigation(true); return true; },
+    selectPage: applySelection, revealTarget, refreshEntries,
+    setAdditionalSearchResults: provider => { additionalSearchResults = provider; filterNavigation(); },
+    setSummary: (id, summary) => { const node = entriesById.get(id)?.button.querySelector(".settingsNavSummary"); if (node) node.textContent = summary; },
+    setBadge: (id, label, tone = "neutral") => { const node = entriesById.get(id)?.button.querySelector<HTMLElement>(".settingsNavBadge"); if (node) { node.hidden = !label; node.textContent = label || ""; node.dataset.tone = tone; } },
+    setSearchTerms: (id, terms) => { const button = entriesById.get(id)?.button; if (button) { button.dataset.settingsDynamicSearch = terms.join(" "); filterNavigation(); } },
     setScope,
   };
 }

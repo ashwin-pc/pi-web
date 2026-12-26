@@ -19,7 +19,7 @@ test("desktop Preferences and System use scoped navigation and focused pages", a
   await expect(page.locator("#settingsNavigation")).toBeVisible();
   await expect(page.locator("#settingsNavDiagnostics")).toBeHidden();
   await expect(page.locator("#settingsNavAccess")).toBeHidden();
-  await expect(page.locator("#settingsNavExtensions")).toBeVisible();
+  await expect(page.locator("#settingsNavWorkspaceTrust")).toBeVisible();
   await expect(page.locator("#settingsNavBuckets")).toBeVisible();
   await expect(page.locator("#settingsPageAppearance")).toBeVisible();
   await expect(page.locator("#settingsPageNotifications")).toBeHidden();
@@ -37,7 +37,7 @@ test("desktop Preferences and System use scoped navigation and focused pages", a
   await expect(panel.locator(".settingsDesktopTitle")).toBeVisible();
   await expect(page.locator("#settingsNavAppearance")).toBeHidden();
   await expect(page.locator("#settingsNavBuckets")).toBeHidden();
-  await expect(page.locator("#settingsNavExtensions")).toBeHidden();
+  await expect(page.locator("#settingsNavWorkspaceTrust")).toBeHidden();
   await expect(page.locator("#settingsNavExtensionHealth")).toBeVisible();
   await page.locator("#settingsSearchInput").fill("debug report");
   await expect(page.locator("#settingsNavDiagnostics")).toBeVisible();
@@ -60,7 +60,8 @@ test("global Buckets page reorders, renames, persists, and propagates to bucket 
   await page.goto("/");
   await openSessionDrawerFooterAction(page, "Preferences");
   await page.locator("#settingsSearchInput").fill("global sessions organization");
-  await expect(page.locator("#settingsNavBuckets")).toBeVisible();
+  await expect(page.locator("#settingsSearchResults")).toContainText("Bucket names and order");
+  await expect(page.locator(".settingsSearchResult").first()).toContainText("Buckets › Session organization");
   await expect(page.locator("#settingsNavNewSessions")).toBeHidden();
   await page.locator("#settingsSearchInput").press("Enter");
   await expect(page.locator("#settingsPageBuckets")).toBeVisible();

@@ -118,7 +118,7 @@ and a saved grant overrides global `"never"`.
 The global `defaultProjectTrust` values are `"ask"` (the default), `"always"`,
 and `"never"`. Configure that global pi setting through pi; pi-web does not add
 a separate preference. `"always"` makes a protected current workspace appear
-in **Preferences → Extensions** so it can be explicitly revoked, but does not
+in **Preferences → Workspace trust** so it can be explicitly revoked, but does not
 save a per-workspace grant unless the owner chooses **Trust and load**.
 
 Extension-provided `project_trust` handlers are a scoped follow-up. The current
@@ -134,7 +134,7 @@ session cookie during normal UI startup before the trust action becomes
 available. An intentionally unauthenticated instance must configure and use a
 browser sign-in method before it can grant workspace extension trust.
 
-Workspace trust can be revoked from **Preferences → Extensions**. Revocation
+Workspace trust can be revoked from **Preferences → Workspace trust**. Revocation
 saves an explicit denial for that path so an inherited trusted-parent or global
 `"always"` decision cannot immediately re-enable it. Each live session keeps
 the trust state from its last completed resource load. Granting or revoking in
@@ -271,7 +271,7 @@ cp examples/pi-web-extensions/recap.ts ~/.pi/web/extensions/recap.ts
 
 Run `/reload` or restart pi-web after installation. Project-local installation requires workspace trust. Remove the installed file and reload to uninstall.
 
-**Preferences → Extensions → Recap** owns `recap.settings.catchUpAfterHours`: default **4 hours**, **0 = Never**, maximum **8760 hours**, with fractional values rounded to whole hours. Changes apply immediately to every live registration. Recap reads the current branch through public SDK transcript helpers; empty sessions and messages with unusable timestamps never qualify. Its own bounded, non-process-blocking timer refreshes a session left open at the staleness crossing, and turn completion, branch navigation and compaction recompute it. Shutdown clears the timer. No host timer or global composer preference is involved. Previous `composer.catchUpAfterHours` values do not migrate into this independent opt-in setting.
+**Preferences → Extension settings → Recap** owns `recap.settings.catchUpAfterHours`: default **4 hours**, **0 = Never**, maximum **8760 hours**, with fractional values rounded to whole hours. Changes apply immediately to every live registration. Recap reads the current branch through public SDK transcript helpers; empty sessions and messages with unusable timestamps never qualify. Its own bounded, non-process-blocking timer refreshes a session left open at the staleness crossing, and turn completion, branch navigation and compaction recompute it. Shutdown clears the timer. No host timer or global composer preference is involved. Previous `composer.catchUpAfterHours` values do not migrate into this independent opt-in setting.
 
 The separate [Suggested reply example](../examples/pi-web-extensions/suggested-reply.ts) demonstrates an opt-in, cached model-backed suggestion. Install it independently using the same directories, then enable its own **Suggested reply** extension setting and optionally select a model. It remains distinct from Recap and does not automatically generate replies after every turn.
 
@@ -646,8 +646,8 @@ ctx.ui.web.setGitTab("github", undefined);
 
 ## Settings API
 
-`ctx.ui.web.registerSettings(schema)` contributes a settings panel to pi-web's
-settings drawer. Core pi-web owns storage, validation, and rendering; the
+`ctx.ui.web.registerSettings(schema)` contributes a settings section to pi-web's
+Preferences. Core pi-web owns storage, validation, and rendering; the
 extension owns the schema and reacts to changes. Values are **global** (shared by
 every session) while the schema registration is **per session**, and they persist
 after the extension unloads.
@@ -657,6 +657,7 @@ pi.on("session_start", async (_event, ctx) => {
   await ctx.ui.web.registerSettings({
     id: "my-ext.prefs",          // namespaced: <extension>.<schema>
     title: "My extension",
+    placement: { page: "composer" }, // optional: alongside the feature it changes
     schemaVersion: 1,
     fields: [
       { key: "enabled", type: "toggle", label: "Enabled", default: true },
@@ -668,6 +669,21 @@ pi.on("session_start", async (_event, ctx) => {
   const { values } = await ctx.ui.web.getSettings("my-ext.prefs");
 });
 ```
+
+`placement.page` accepts `appearance`, `composer`, `notifications`, `new-sessions`,
+and `buckets`. Sections appear after the page's core controls, ordered by title.
+Without placement, each schema gets its own page in the **Extension settings**
+category group. A missing, malformed, or unknown placement never rejects a
+registration: it falls back to an independent page. Invalid hints produce a
+server warning for the extension author. Normalized placement is part of the
+canonical descriptor, so two valid but different placements for one id conflict.
+Older extensions need no changes and stored values need no migration.
+
+Each section names its extension (the schema id before the first dot). Its tag
+opens **System → Extension health**. A schema currently has no reliable source
+identity linking it to per-file health errors, so tags do not infer a health
+claim from its name. Preferences search finds built-in setting labels and
+extension fields, shows their page and section, and jumps to the matching row.
 
 Field types are `toggle`, `text`, `textarea`, `number`, `select`, and `list`
 (a repeater with `itemFields`). Constraints include `required`, `min`/`max`,
@@ -692,8 +708,9 @@ Storage notes:
 - Bump `schemaVersion` and supply `migrate(oldValues, oldVersion)` to upgrade
   stored values. A failed migration falls back to defaults and keeps a one-slot
   `backup`.
-- Owners with stored values but no live registration render as a read-only
-  "data retained" card. Their stored values can still be reset (reset needs only
+- Owners with stored values but no live registration render under the single
+  **Not loaded** entry at the end of **Extension settings**, as read-only
+  "data retained" cards. Their stored values can still be reset (reset needs only
   stored data, not a live schema); editing requires the schema.
 - Every live registrant of an id is notified on change, each with its own
   `onChange` and its own `info.sessionId`. The first registrant's descriptor is

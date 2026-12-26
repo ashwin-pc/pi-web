@@ -1,3 +1,4 @@
+import { iconElement } from "../app/icons.js";
 import type { ApiClient } from "../app/api.js";
 import type {
   AppState,
@@ -58,6 +59,7 @@ function newRow(itemFields: WebFieldDescriptor[]): Values {
 
 export type ExtensionSettingsController = {
   render: () => void;
+  destination: (id: string) => { pageId: string; target: HTMLElement } | undefined;
 };
 
 export function createExtensionSettings(options: {
@@ -67,8 +69,13 @@ export function createExtensionSettings(options: {
   fetchModels: () => Promise<ModelOption[]>;
   setStatus: (message: string, isError?: boolean) => void;
   notifyError: (message: string) => void;
+  onStructureChange: () => void;
+  openExtensionHealth: () => void;
 }): ExtensionSettingsController {
-  const { container, api, state, fetchModels, setStatus, notifyError } = options;
+  const { container, api, state, fetchModels, setStatus, notifyError, onStructureChange, openExtensionHealth } = options;
+  const panel = container.closest<HTMLElement>("#settingsPanel")!;
+  const navigation = panel.querySelector<HTMLElement>("#extensionSettingsNavigation")!;
+  const destinations = new Map<string, { pageId: string; target: HTMLElement }>();
 
   // Per-owner editable draft + last-seen errors, keyed by owner id.
   const drafts = new Map<string, Values>();
@@ -138,6 +145,8 @@ export function createExtensionSettings(options: {
     const label = el("label", { class: "settingsField extSettingsField" });
     label.append(el("span", {}, [labelText]));
     label.append(control);
+    const input = control.matches("input, select, textarea") ? control : control.querySelector("input, select, textarea");
+    input?.setAttribute("aria-label", labelText);
     if (descr) label.append(el("span", { class: "settingsHint extSettingsHint" }, [descr]));
     if (errText) {
       const err = el("span", { class: "extSettingsError" }, [errText]);
@@ -227,9 +236,11 @@ export function createExtensionSettings(options: {
     const input = el("input", { type: "text", value: typeof value === "string" ? value : "" });
     markRequired(input, field.required);
     if (field.maxLength) input.maxLength = field.maxLength;
-    // a text field may feed a select's optionsFromField → re-render on commit
+    // Keep controls mounted through blur: change fires between pointerdown and
+    // click, so a structural redraw here would swallow Save or a search jump.
+    // References follow the draft synchronously; actions redraw their labels.
     input.addEventListener("input", () => { assign(input.value); });
-    input.addEventListener("change", () => { assign(input.value); onStructural(); });
+    input.addEventListener("change", () => { assign(input.value); });
     return input;
   }
 
@@ -274,8 +285,10 @@ export function createExtensionSettings(options: {
       const rowEl = el("div", { class: `extAccRow${open ? " open" : ""}${hasError ? " hasError" : ""}` });
 
       const headRow = el("div", { class: "extAccHeadRow" });
+      const titleText = String((titleField && row[titleField.key]) || "").trim() || "(unnamed)";
       if (defaultRef) {
         const star = el("button", { type: "button", class: `extAccStar${isDefault ? " on" : ""}`, title: isDefault ? `Default ${defaultRef.label}` : `Make default ${defaultRef.label}` }, [isDefault ? "★" : "☆"]);
+        star.setAttribute("aria-label", `${isDefault ? "Default" : "Make default"} ${defaultRef.label}: ${titleText}`);
         star.setAttribute("aria-pressed", String(isDefault));
         if (defaultRef.required) star.setAttribute("aria-required", "true");
         if (referenceError) {
@@ -287,7 +300,7 @@ export function createExtensionSettings(options: {
       }
       const head = el("button", { type: "button", class: "extAccHead" });
       head.setAttribute("aria-expanded", String(open));
-      const titleText = String((titleField && row[titleField.key]) || "").trim() || "(unnamed)";
+      head.setAttribute("aria-label", `Edit ${field.label}: ${titleText}`);
       head.append(el("span", { class: "extAccName" }, [titleText]));
       if (metaField) {
         const val = row[metaField.key];
@@ -319,6 +332,7 @@ export function createExtensionSettings(options: {
         const actions = el("div", { class: "extAccRowActions" });
         if (defaultRef) {
           const mk = el("button", { type: "button", class: "extSettingsLink", disabled: isDefault }, [isDefault ? "★ Default" : "☆ Make default"]);
+          mk.setAttribute("aria-label", `${isDefault ? "Default" : "Make default"} ${defaultRef.label}: ${titleText}`);
           if (defaultRef.required) mk.setAttribute("aria-required", "true");
           if (referenceError) {
             mk.setAttribute("aria-invalid", "true");
@@ -328,6 +342,7 @@ export function createExtensionSettings(options: {
           actions.append(mk);
         }
         const remove = el("button", { type: "button", class: "extSettingsLink danger" }, ["Delete"]);
+        remove.setAttribute("aria-label", `Delete ${field.label} item: ${titleText}`);
         remove.addEventListener("click", () => {
           // Keep a deleted row's reference intact. Validation reports the
           // dangling value on the referencing field for the user to resolve.
@@ -470,7 +485,8 @@ export function createExtensionSettings(options: {
   function renderSchema(schema: WebSettingsSchema): HTMLElement {
     const draft = ensureDraft(schema);
     const section = el("section", { class: "settingsSection extSettingsSection" });
-    section.append(el("h4", {}, [schema.title]));
+    section.dataset.extensionSettingsId = schema.id;
+    section.append(el("div", { class: "extSettingsSectionHeader" }, [el("h4", {}, [schema.title]), extensionTag(schema.id)]));
     if (schema.migrationError) {
       const warning = el("div", { class: "extSettingsError extSettingsMigrationWarning" }, [
         "Your stored settings were reset to defaults because migration failed. The previous values were kept as a backup. ",
@@ -497,13 +513,20 @@ export function createExtensionSettings(options: {
       if (field.type === "select" && skipSelectKeys.has(field.key)) continue; // shown as row stars
       if (field.type === "list") {
         const group = el("div", { class: "extSettingsFieldGroup" });
+        const referenced = defaultRefByList.get(field.key);
+        group.dataset.settingsSearchFields = JSON.stringify([
+          ...(field.itemFields ?? []).map(item => ({ label: item.label, keywords: `${item.key} ${item.description || ""}` })),
+          ...(referenced ? [{ label: referenced.label, keywords: referenced.selectKey }] : []),
+        ]);
         group.append(el("span", { class: "extSettingsGroupLabel" }, [field.label]));
         if (field.description) group.append(el("span", { class: "settingsHint extSettingsHint" }, [field.description]));
         group.append(listControl(schema, field, draft, defaultRefByList.get(field.key)));
         section.append(group);
       } else {
         const ctrl = scalarControl(schema.id, field, draft, draft, () => render(true));
-        section.append(fieldRow(field.label, ctrl, field.description, errorAt(schema.id, field.key)));
+        const row = fieldRow(field.label, ctrl, field.description, errorAt(schema.id, field.key));
+        row.dataset.settingsSearchTerms = field.key;
+        section.append(row);
       }
     }
     const actions = el("div", { class: "settingsActions" });
@@ -519,7 +542,8 @@ export function createExtensionSettings(options: {
   // "Data retained" card for owners with stored values but no live schema.
   function renderRetained(id: string, valueCount: number): HTMLElement {
     const section = el("section", { class: "settingsSection extSettingsSection extSettingsRetained" });
-    section.append(el("h4", {}, [id]));
+    section.dataset.extensionSettingsId = id;
+    section.append(el("div", { class: "extSettingsSectionHeader" }, [el("h4", {}, [id]), extensionTag(id, true)]));
     section.append(el("p", { class: "settingsHint" }, [`Extension not loaded — ${valueCount} value${valueCount === 1 ? "" : "s"} retained. Load the extension to edit.`]));
     const actions = el("div", { class: "settingsActions" });
     const resetBtn = el("button", { type: "button" }, ["Reset"]);
@@ -527,6 +551,34 @@ export function createExtensionSettings(options: {
     actions.append(resetBtn);
     section.append(actions);
     return section;
+  }
+
+  function extensionTag(id: string, notLoaded = false) {
+    const name = id.split(".")[0];
+    const tag = el("button", { type: "button", class: "extSettingsSourceTag" }, [notLoaded ? `${name} · Not loaded` : name]);
+    // Schemas do not carry a source path. Runtime health paths cannot reliably
+    // identify their registrant, so never infer health from an id prefix.
+    tag.setAttribute("aria-label", `${name}, ${notLoaded ? "not loaded" : "health unavailable"}. Open extension health in System`);
+    tag.addEventListener("click", openExtensionHealth);
+    return tag;
+  }
+
+  function ownPage(id: string, title: string, summary: string) {
+    const pageId = `extension:${id}`;
+    const page = el("section", { class: "settingsPage", hidden: true });
+    page.dataset.settingsPage = pageId;
+    page.id = `extension-settings-page-${id}`;
+    const heading = el("h3", { class: "settingsPageTitle", tabIndex: -1, id: `${page.id}-title` }, [title]);
+    page.setAttribute("aria-labelledby", heading.id);
+    page.append(el("header", { class: "settingsPageHeader" }, [el("span", {}, ["Extension settings"]), heading]));
+    const button = el("button", { type: "button", class: "settingsNavButton" });
+    button.dataset.settingsPageTarget = pageId;
+    button.dataset.settingsSearch = `${title} ${id}`;
+    button.setAttribute("aria-controls", page.id);
+    button.append(el("span", { class: "settingsNavIcon" }, [iconElement("settings")]), el("span", { class: "settingsNavCopy" }, [el("span", { class: "settingsNavTitle" }, [title]), el("span", { class: "settingsNavSummary" }, [summary])]), el("span", { class: "settingsNavChevron" }, ["›"]));
+    navigation.append(button);
+    container.append(page);
+    return { pageId, page };
   }
 
   function render(force = false) {
@@ -537,18 +589,38 @@ export function createExtensionSettings(options: {
     // in that case so an in-progress edit keeps its focus, caret and selection.
     const structureKey = JSON.stringify({ schemas, ownerIds: Object.keys(stored).sort() });
     const active = document.activeElement;
-    if (!force && structureKey === lastRenderStructureKey && active && container.contains(active)) return;
+    if (!force && structureKey === lastRenderStructureKey && active instanceof Element && active.closest(".extSettingsSection")) return;
 
     const registeredIds = new Set(schemas.map((s) => s.id));
+    panel.querySelectorAll(".extSettingsSection").forEach(section => section.remove());
     container.replaceChildren();
+    navigation.querySelectorAll("button").forEach(button => button.remove());
+    destinations.clear();
     lastRenderStructureKey = structureKey;
 
-    for (const schema of schemas) container.append(renderSchema(schema));
-
-    for (const [id, rec] of Object.entries(stored)) {
-      if (registeredIds.has(id)) continue;
-      container.append(renderRetained(id, Object.keys(rec?.values ?? {}).length));
+    for (const schema of [...schemas].sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id))) {
+      const section = renderSchema(schema);
+      const host = schema.placement && panel.querySelector<HTMLElement>(`[data-settings-page="${CSS.escape(schema.placement.page)}"]`);
+      if (host) {
+        host.append(section);
+        destinations.set(schema.id, { pageId: schema.placement!.page, target: section });
+      } else {
+        const { pageId, page } = ownPage(schema.id, schema.title, schema.id.split(".")[0]);
+        page.append(section);
+        destinations.set(schema.id, { pageId, target: section });
+      }
     }
+
+    const retained = Object.entries(stored).filter(([id]) => !registeredIds.has(id)).sort(([a], [b]) => a.localeCompare(b));
+    if (retained.length) {
+      const { pageId, page } = ownPage("not-loaded", "Not loaded", "Retained settings · read-only");
+      for (const [id, rec] of retained) {
+        const section = renderRetained(id, Object.keys(rec?.values ?? {}).length);
+        page.append(section);
+        destinations.set(id, { pageId, target: section });
+      }
+    }
+    onStructureChange();
 
     // Drop drafts for owners no longer present so a fresh open re-syncs.
     for (const id of Array.from(drafts.keys())) {
@@ -556,5 +628,5 @@ export function createExtensionSettings(options: {
     }
   }
 
-  return { render };
+  return { render, destination: id => destinations.get(id) };
 }

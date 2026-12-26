@@ -184,21 +184,6 @@ export function createSettings(options: {
     return swatch?.dataset.accentName || "Custom";
   }
 
-  function updateExtensionSearchTerms() {
-    const terms = (state.webSettingsSchemas ?? []).flatMap((schema) => [
-      schema.id,
-      schema.title,
-      ...schema.fields.flatMap((field) => [
-        field.key,
-        field.label,
-        field.description || "",
-        ...(field.itemFields ?? []).flatMap((item) => [item.key, item.label, item.description || ""]),
-      ]),
-    ]);
-    terms.push(...Object.keys(state.settings.extensions ?? {}));
-    settingsShell?.setSearchTerms("extensions", terms);
-  }
-
   function setDocumentAccent(accentColor: string) {
     document.documentElement.style.setProperty("--accent", accentColor);
   }
@@ -304,7 +289,6 @@ export function createSettings(options: {
       settings.defaults.pinNewSessions ? "Pinned by default" : undefined,
     ].filter(Boolean).join(" · ") || "No defaults set");
     settingsShell?.setSummary("access", "Credentials and devices");
-    updateExtensionSearchTerms();
     updateQueueToggle();
     updateExpandedComposer();
     extSettings?.render();
@@ -729,6 +713,13 @@ export function createSettings(options: {
     afterOpenSettings();
   }
 
+  // Single routing seam for extension source tags. System status replaces this
+  // implementation in the next change; renderers do not know its presentation.
+  function openExtensionHealth() {
+    openSettings("system");
+    settingsShell?.selectPage("extension-health", true);
+  }
+
   function closeSettings() {
     if (settingsPanelHandle) {
       settingsPanelHandle.close();
@@ -758,6 +749,8 @@ export function createSettings(options: {
     restartSettings = createRestartSettings({ container: restartContainer, navButton: restartNavButton, api, setStatus: setSettingsStatus });
     extSettings = createExtensionSettings({
       container: elements.extensionSettingsContainer,
+      onStructureChange: () => settingsShell?.refreshEntries(),
+      openExtensionHealth,
       api,
       state,
       fetchModels: async () => {
@@ -901,7 +894,6 @@ export function createSettings(options: {
 
   function applyWebSettingsSchemas(schemas: WebSettingsSchema[]) {
     state.webSettingsSchemas = Array.isArray(schemas) ? schemas : [];
-    updateExtensionSearchTerms();
     extSettings?.render();
   }
 

@@ -136,6 +136,28 @@
   font-size: 12px;
 }
 .settingsSearch input::placeholder { color: color-mix(in srgb, var(--muted) 88%, transparent); }
+.settingsSwipeHint { display: none; }
+.settingsContent { touch-action: pan-y; transition: transform .16s ease-out; }
+.settingsContent.settingsBackSwiping { transition: none; }
+.settingsBackSwipeHint { animation: settingsSwipeHint .55s ease-out; }
+@keyframes settingsSwipeHint { 35% { transform: translateX(12px); } }
+@media (prefers-reduced-motion: reduce) { .settingsContent { transition: none; } .settingsBackSwipeHint { animation: none; } }
+@media (max-width: 640px) { .settingsShowingDetail .settingsSwipeHint { display: block; color: var(--muted); font-size: 9px; } }
+.settingsSearching .settingsNavGroups { display: none; }
+.settingsSearchResults { display: grid; gap: 3px; margin-top: 15px; }
+.settingsSearchResults[hidden] { display: none; }
+.settingsSearchResults h3 { margin: 8px 7px 4px; color: var(--muted); font-size: 10px; font-weight: 600; }
+.settingsSearchResult { display: grid; height: auto; min-height: 0; gap: 2px; min-width: 0; width: 100%; padding: 7px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--text); text-align: left; }
+.settingsSearchResult > span, .settingsSearchResult > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settingsSearchResult > span { font-size: 12px; }
+.settingsSearchResult > small { color: var(--muted); font-size: 10px; }
+.settingsSearchResult:hover, .settingsSearchResult:focus-visible { background: var(--panel-2); border-color: var(--accent); outline: none; }
+.settingsSearchHighlight { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
+.extensionSettingsPages { display: contents; }
+.extSettingsSectionHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.extSettingsSectionHeader h4 { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.extSettingsSection .extSettingsSourceTag { flex-shrink: 0; height: auto; min-height: 0; max-width: 65%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 6px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted); font-size: 10px; line-height: 1.4; }
+.extSettingsSourceTag:hover, .extSettingsSourceTag:focus-visible { color: var(--text); border-color: var(--accent); }
 .settingsNavGroups {
   display: grid;
   gap: 13px;
@@ -757,6 +779,8 @@
   align-items: stretch;
   gap: 5px;
 }
+.extSettingsSection .extSettingsField:has(input[type="checkbox"]) { flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.extSettingsSection .extSettingsField:has(input[type="checkbox"]) > .settingsHint { flex-basis: 100%; }
 .extSettingsField > span:first-child {
   color: var(--muted);
   font-size: 12px;
@@ -955,10 +979,16 @@
     min-height: 0;
   }
   .settingsNavigation {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
     height: 100%;
     border-right: 0;
-    padding: 14px 11px 28px;
+    padding: 14px 11px 14px;
+    overflow: hidden;
   }
+  .settingsNavigation .settingsSearch { order: 2; flex-shrink: 0; margin-top: auto; }
+  .settingsNavGroups, .settingsSearchResults { flex: 1; min-height: 0; overflow-y: auto; align-content: start; margin-top: 0; }
   .settingsNavGroups {
     gap: 15px;
   }

@@ -303,6 +303,7 @@
               <h2 class="settingsDesktopTitle">Preferences</h2>
               <h2 id="settingsMobileTitle" class="settingsMobileTitle" tabindex="-1">Preferences</h2>
               <p class="settingsDesktopSubtitle">Personalize pi-web</p>
+              <span class="settingsSwipeHint">Swipe right or tap Back</span>
             </div>
           </div>
           <div class="settingsHeaderActions">
@@ -350,13 +351,11 @@
                 </button>
               </section>
               <section class="settingsNavGroup" data-settings-nav-group data-settings-scope="preferences">
-                <h3>Extensions</h3>
-                <button id="settingsNavExtensions" class="settingsNavButton" type="button" data-settings-page-target="extensions" data-settings-search="extensions plugins configuration contributed settings" aria-controls="settingsPageExtensions">
-                  <span class="settingsNavIcon" data-settings-icon="settings" aria-hidden="true"></span>
-                  <span class="settingsNavCopy"><span class="settingsNavTitle">Extensions</span><span class="settingsNavSummary">Contributed configuration</span></span>
-                  <span class="settingsNavBadge" data-tone="neutral" hidden></span>
-                  <span class="settingsNavChevron" aria-hidden="true">›</span>
-                </button>
+                <h3>Workspace</h3>
+                <button id="settingsNavWorkspaceTrust" class="settingsNavButton" type="button" data-settings-page-target="workspace-trust" data-settings-search="workspace extension project trust revoke permissions" aria-controls="settingsPageWorkspaceTrust"><span class="settingsNavIcon" data-settings-icon="key-round" aria-hidden="true"></span><span class="settingsNavCopy"><span class="settingsNavTitle">Workspace trust</span><span class="settingsNavSummary">Project extension permissions</span></span><span class="settingsNavChevron" aria-hidden="true">›</span></button>
+              </section>
+              <section id="extensionSettingsNavigation" class="settingsNavGroup" data-settings-nav-group data-settings-scope="preferences" hidden>
+                <h3>Extension settings</h3>
               </section>
               <section class="settingsNavGroup" data-settings-nav-group data-settings-scope="system">
                 <h3>System</h3>
@@ -379,6 +378,7 @@
                 </button>
               </section>
             </div>
+            <div id="settingsSearchResults" class="settingsSearchResults" aria-label="Search results" hidden></div>
             <p id="settingsSearchEmpty" class="settingsSearchEmpty" hidden>No settings match your search.</p>
           </nav>
           <div id="settingsContent" class="settingsContent" tabindex="-1">
@@ -410,7 +410,7 @@
               </section>
               <section class="settingsSection">
                 <h4>Color</h4>
-          <div class="settingsField settingsAccentField">
+          <div class="settingsField settingsAccentField" data-settings-search-terms="custom hex signature accents theme">
             <span>Accent color</span>
             <div class="settingsAccentPicker">
               <button id="settingAccentMenuButton" class="settingsAccentMenuButton" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="settingAccentPopover">
@@ -544,7 +544,7 @@
           </label>
           <p class="settingsHint">When enabled, new tabs stay pinned until you close or unpin them. New session reuses an empty tab in the same folder; drafts count as work.</p>
           <p class="settingsHint">Choose a bucket color and saved model defaults for sessions you start from now on. Existing sessions are unchanged.</p>
-          <div class="settingsValue" id="settingModelDefaultsValue">No default model saved</div>
+          <div class="settingsValue" id="settingModelDefaultsValue" data-settings-search-label="Default model and thinking level">No default model saved</div>
           <div class="settingsActions">
             <button id="settingSaveModelDefaultsButton" type="button">Use current model</button>
             <button id="settingClearModelDefaultsButton" type="button">Clear model</button>
@@ -559,7 +559,7 @@
               </header>
               <section class="settingsSection">
                 <h4>Session organization</h4>
-                <div class="settingsBucketNamesField">
+                <div class="settingsBucketNamesField" data-settings-search-label="Bucket names and order" data-settings-search-terms="global sessions organization">
                   <span class="settingsBucketNamesTitle">Bucket names and order</span>
                   <p class="settingsHint">Changes apply throughout pi-web. Clear a name to restore its color name.</p>
                   <div id="settingBucketNames" class="settingsBucketNames" role="group" aria-label="Bucket names and display order"></div>
@@ -599,16 +599,11 @@
           </div>
               </section>
             </section>
-            <section id="settingsPageExtensions" class="settingsPage" data-settings-page="extensions" aria-labelledby="settingsPageExtensionsTitle" hidden>
-              <header class="settingsPageHeader">
-                <span>Preferences</span>
-                <h3 id="settingsPageExtensionsTitle" class="settingsPageTitle" tabindex="-1">Extensions</h3>
-                <p>Configure settings contributed by extensions.</p>
-              </header>
-
+            <section id="settingsPageWorkspaceTrust" class="settingsPage" data-settings-page="workspace-trust" aria-labelledby="settingsPageWorkspaceTrustTitle" hidden>
+              <header class="settingsPageHeader"><span>Preferences</span><h3 id="settingsPageWorkspaceTrustTitle" class="settingsPageTitle" tabindex="-1">Workspace trust</h3><p>Review project extension permissions.</p></header>
               <section id="workspaceExtensionTrustSettings" class="workspaceExtensionTrustSettings" aria-label="Workspace extension trust"></section>
-              <div id="extensionSettingsContainer" class="extensionSettings"></div>
             </section>
+            <div id="extensionSettingsContainer" class="extensionSettingsPages"></div>
             <section id="settingsPageExtensionHealth" class="settingsPage" data-settings-page="extension-health" aria-labelledby="settingsPageExtensionHealthTitle" hidden><header class="settingsPageHeader"><span>System</span><h3 id="settingsPageExtensionHealthTitle" class="settingsPageTitle" tabindex="-1">Extension health</h3><p>Review runtime failures and retry extension loading.</p></header>
               <section class="settingsSection settingsExtensions">
           <div class="settingsExtensionHeader">
