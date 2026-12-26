@@ -1,4 +1,4 @@
-import { ArrowLeft, Bell, Bookmark, Brain, Check, CheckCircle, ChevronRight, Columns3, Copy, CornerDownRight, createElement, Flag, FolderTree, Funnel, GitBranch, GitFork, Hourglass, Info, Keyboard, KeyRound, Laptop, LayoutGrid, List, LoaderCircle, LogOut, Maximize2, Mic, Minimize2, Menu, MessageCircle, MoreVertical, NotebookPen, Paperclip, Pencil, Pin, Plus, RotateCcw, Route, ScrollText, Search, SendHorizontal, Server, Settings, Smartphone, Square, SquarePen, Star, Tablet, Trash2, TriangleAlert, WifiOff, X } from "lucide";
+import { ArrowLeft, Bell, Bookmark, Brain, Check, CheckCircle, ChevronRight, Columns3, Copy, CornerDownRight, createElement, Flag, FolderTree, Funnel, GitBranch, GitFork, Hourglass, Info, Keyboard, KeyRound, Laptop, LayoutGrid, List, LoaderCircle, LogOut, Maximize2, Mic, Minimize2, Menu, MessageCircle, MoreVertical, NotebookPen, Paperclip, Pencil, Pin, Plus, RotateCcw, Route, ScrollText, Search, SendHorizontal, Server, Settings, Smartphone, Square, SquarePen, Star, StickyNote, Tablet, Trash2, TriangleAlert, WifiOff, X } from "lucide";
 
 const iconNodes = {
   "arrow-left": ArrowLeft,
@@ -46,6 +46,7 @@ const iconNodes = {
   square: Square,
   "square-pen": SquarePen,
   star: Star,
+  "sticky-note": StickyNote,
   "trash-2": Trash2,
   "triangle-alert": TriangleAlert,
   "wifi-off": WifiOff,

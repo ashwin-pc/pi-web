@@ -1331,11 +1331,19 @@ body[data-main-view="overview"] .app::before,body[data-main-view="overview"] .ap
    running and waiting effects. No state is spelled out; "Unread" stays as the dot's accessible name. */
 .sessionLaneDrawerStatus:not([data-state="unread"]) { display:none }
 .sessionLaneDrawerStatus[data-state="unread"] { flex:none;box-sizing:border-box;width:7px;height:7px;border-radius:999px;background:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--panel) 86%,black);font-size:0;line-height:0;overflow:hidden }
-/* In a card the dot sits on the title's line, before the actions button. */
-.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerItemCopy { display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:6px }
+/* In a card the note icon and the dot sit on the title's line: the icon right after the title, the dot before the actions button. */
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerItemCopy { display:grid;grid-template-columns:minmax(0,max-content) auto minmax(0,1fr) auto;column-gap:5px }
 .sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerItemCopy>span { grid-column:1/-1 }
 .sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerItemCopy>.sessionLaneDrawerItemTitle { grid-column:1 }
-.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerItemCopy>.sessionLaneDrawerStatus[data-state="unread"] { grid-column:2;grid-row:1;align-self:center;margin-right:4px }
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerItemCopy>.sessionLaneDrawerNoteIcon { grid-column:2;grid-row:1;align-self:center }
+.sessionLaneDrawer[data-layout="cards"] .sessionLaneDrawerItemCopy>.sessionLaneDrawerStatus[data-state="unread"] { grid-column:4;grid-row:1;align-self:center;margin-right:4px }
+/* A row with a note shows a note icon right after its title. The note itself opens in a popover, so no row grows. */
+.sessionLaneDrawerNoteIcon { flex:none;display:grid;place-items:center;width:18px;height:18px;border-radius:5px;color:color-mix(in srgb,var(--session-tab-accent) 70%,var(--muted));cursor:help;transition:color .12s ease,background .12s ease }
+.sessionLaneDrawerNoteIcon svg { width:13px;height:13px }
+.sessionLaneDrawerNoteIcon:hover,.sessionLaneDrawerNoteIcon.open { color:var(--session-tab-accent);background:color-mix(in srgb,var(--session-tab-accent) 16%,transparent) }
+:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] :is(.sessionLaneDrawerNoteIcon,.sessionLaneDrawerItemTitle:has(+ .sessionLaneDrawerNoteIcon:empty)) { margin-right:auto }
+.sessionOverviewNote { position:absolute;z-index:14;box-sizing:border-box;width:min(270px,calc(100% - 16px));max-height:132px;overflow:auto;padding:8px 10px;border:1px solid #353735;border-radius:9px;background:color-mix(in srgb,var(--panel) 96%,white);box-shadow:0 8px 20px rgba(0,0,0,.5);color:var(--text);font-size:12px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere }
+.sessionOverviewNote small { display:block;margin-bottom:3px;color:var(--muted);font-size:10px }
 .sessionLaneDrawerItemCopy>span:empty { display:none }
 .sessionLaneDrawerActions,.sessionLaneDragHandle { z-index:3;top:4px;width:30px!important;height:30px!important;min-width:30px!important;min-height:30px!important;padding:0!important }
 :is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="cards"] .sessionLaneDrawerSection { display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:8px;align-items:start }
@@ -1344,7 +1352,7 @@ body[data-main-view="overview"] .app::before,body[data-main-view="overview"] .ap
 :is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard { border:0;border-bottom:1px solid var(--border);border-left:2px solid transparent;border-radius:0 }
 :is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerItem { min-height:44px!important;padding-top:8px;padding-bottom:8px }
 :is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerItemCopy { flex-direction:row;align-items:center;gap:8px }
-:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerItemTitle { flex:1;min-width:0 }
+:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerItemTitle { flex:0 1 auto;min-width:0 }
 :is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerItemFirstMessage,:is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerItemNote { display:none }
 .sessionLaneDrawerCard.marked { --session-tab-accent:var(--session-marker-color);--overview-card-background:color-mix(in srgb,var(--session-tab-accent) 30%,transparent);color:color-mix(in srgb,var(--session-tab-accent) 78%,var(--text));background:color-mix(in srgb,var(--session-tab-accent) 30%,transparent) }
 :is(.sessionLaneDrawer,.sessionLaneDrawerBackdrop)[data-layout="list"] .sessionLaneDrawerCard:is(.current,.return-target) { border-left-color:var(--session-tab-accent);background:color-mix(in srgb,var(--session-tab-accent) 24%,#1f1f1f) }
