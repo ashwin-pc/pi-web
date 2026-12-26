@@ -855,10 +855,10 @@ sessions = createSessions({
   onUiStateUnavailable: handleSessionUiStateWarning,
   onDerivedSessionStateChanged: () => {
     workspaceTrust.settle(state.currentSessionId);
-    // Rehydrate inactive pinned parents too. Realtime dependency declarations
-    // are not replayed after a browser reconnect, while pinned indicators must
-    // remain correct without opening each parent first.
-    for (const sessionId of new Set([state.currentSessionId, ...state.pinnedSessions.map((item) => item.id)])) {
+    // Rehydrate the other tabs of the window in front too. Realtime dependency
+    // declarations are not replayed after a browser reconnect, while a tab's
+    // indicator must remain correct without opening each parent first.
+    for (const sessionId of new Set([state.currentSessionId, ...state.frontWindowSessions.map((item) => item.id)])) {
       refreshSettlementDependencies(sessionId);
     }
     activeWorkerDock?.refresh();

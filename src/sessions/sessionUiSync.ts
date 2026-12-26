@@ -145,6 +145,8 @@ export class SessionUiCoordinator {
   private readonly deletedSessionIds = new Set<string>();
   constructor(private readonly transport: UiTransport, private readonly render: (state: SessionUiState) => void, private readonly report: (message: string) => void) {}
   get ready() { return !this.failed && this.canonical !== undefined; }
+  /** The format the server speaks: 5, or 4 while a server on the previous version has not been restarted. */
+  get formatVersion() { return this.canonical?.version ?? 5; }
   get unavailable() { return this.failed; }
   hideDeletedSession(sessionId: string) {
     if (!sessionId) return;

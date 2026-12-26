@@ -103,6 +103,56 @@ test("no window is special: no parking note, no stale badge, and the setting onl
   await expect(page.locator("label", { has: page.locator("#settingPinNewSessionsCheckbox") })).toContainText("Keep new sessions in the window");
 });
 
+test("the Recents filter returns to all windows when the window it points at is deleted", async ({ page }) => {
+  await page.locator("#sessionButton").click();
+  await page.locator(".sessionColorFilterButton").click();
+  await page.getByRole("menuitemradio", { name: "Bookmarks" }).click();
+  await expect(page.locator(".sessionItem")).toHaveCount(0);
+  // The window is deleted elsewhere, for example in another tab.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const current = await state(page);
+    const response = await page.request.patch("/api/session-ui-state", { data: { expectedRevision: current.revision, laneSchemaVersion: 5, laneDefinitions: current.laneDefinitions.filter(lane => lane.id !== "bookmarks") } });
+    if (response.status() !== 409) { expect(response.status()).toBe(200); break; }
+  }
+  await expect(page.locator(".sessionItem").filter({ hasText: "Current mock session" })).toBeVisible();
+  await page.locator(".sessionColorFilterButton").click();
+  await expect(page.getByRole("menuitemradio")).toHaveText(["All windows", "Pinned", "Parked"]);
+  await expect(page.getByRole("menuitemradio", { name: "All windows" })).toHaveAttribute("aria-checked", "true");
+});
+
+test("against a server still on the previous version, an edit it would refuse is explained instead of sent", async ({ page }) => {
+  // Such a server answers with format version 4 and rejects a renamed or deleted starter window.
+  // Every snapshot the page receives, over HTTP or the socket, is made to look like that server's.
+  const asPrevious = (text: string) => text.replaceAll('"sessionUiState":{"version":5,', '"sessionUiState":{"version":4,');
+  await page.route("**/api/**", async route => {
+    const response = await route.fetch();
+    if (!(response.headers()["content-type"] || "").includes("json")) return route.fulfill({ response });
+    await route.fulfill({ response, body: asPrevious(await response.text()) });
+  });
+  await page.routeWebSocket(/.*/, socket => {
+    const server = socket.connectToServer();
+    server.onMessage(message => socket.send(typeof message === "string" ? asPrevious(message) : message));
+    socket.onMessage(message => server.send(message));
+  });
+  const writes: unknown[] = []; page.on("request", request => { if (request.method() === "PATCH" && request.url().endsWith("/api/session-ui-state") && "laneDefinitions" in (request.postDataJSON() ?? {})) writes.push(request.postDataJSON()); });
+  await page.reload();
+  await expect(page.locator('.sessionBarTab.laned[data-session-id="mock-current"]')).toBeVisible();
+  await openBoard(page);
+  await page.getByRole("button", { name: "Edit window: Parked", exact: true }).click();
+  // It stores no icons, so none is offered.
+  await expect(page.getByRole("radiogroup", { name: "Icon" })).toHaveCount(0);
+  const name = page.getByRole("textbox", { name: "Edit window" }); await name.fill("Later"); await name.press("Enter");
+  const notice = page.locator(".overviewNavigationError");
+  await expect(notice).toContainText("once the pi-web server is restarted");
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", { name: "Delete window: Pinned", exact: true }).click();
+  await expect(notice).toContainText("once the pi-web server is restarted");
+  await expect(page.getByRole("tab", { name: "Parked", exact: true })).toBeVisible();
+  await expect(page.locator(".sessionLaneDrawerSection")).toHaveCount(3);
+  expect(writes).toEqual([]);
+  expect((await state(page)).laneDefinitions.map(lane => lane.name)).toEqual(["Pinned", "Parked", "Bookmarks"]);
+});
+
 test("a tab on the previous version cannot change a window list it cannot read", async ({ page }) => {
   // The open page may write too (read markers), so a plain revision conflict is retried; a refusal is not.
   const patch = async (data: Record<string, unknown>) => {

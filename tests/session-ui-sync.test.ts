@@ -276,6 +276,16 @@ describe("session UI state causal sync", () => {
     expect(p.report).not.toHaveBeenCalled();
   });
 
+  it("writes in the format version of the snapshot it holds, so it also works against a server not yet restarted", async () => {
+    for (const version of [4, 5] as const) {
+      const p = peer(state({ version }));
+      await p.coordinator.start(state());
+      expect(p.coordinator.formatVersion).toBe(version);
+      expect(await p.coordinator.mutate({ favoriteFolders: ["/mine"] })).toBe(true);
+      expect(p.writes.at(-1)).toMatchObject({ laneSchemaVersion: version });
+    }
+  });
+
   it("commits a multi-ID, multi-field gesture in one CAS attempt after rebasing a conflict", async () => {
     const p = peer(state({ lanes: [lane("remove-a"), lane("remove-b"), lane("keep")], favoriteFolders: ["/old"] }));
     await p.coordinator.start(state());

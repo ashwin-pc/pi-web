@@ -604,7 +604,8 @@ export type AppState = {
   reconnectNoticeTimer: number | undefined;
   connectionLostTimer: number | undefined;
   reconnectedClearTimer: number | undefined;
-  pinnedSessions: PinnedSession[];
+  /** The sessions shown as tabs: those kept in the window in front. Seeded from pins saved before windows existed. */
+  frontWindowSessions: PinnedSession[];
   laneDefinitions: SessionLaneDefinition[];
   lanes: SessionLaneEntry[];
   sessionNotes: SessionNote[];
@@ -796,7 +797,7 @@ export function createAppState(): AppState {
     reconnectNoticeTimer: undefined,
     connectionLostTimer: undefined,
     reconnectedClearTimer: undefined,
-    pinnedSessions: readLegacyPinnedSessions(),
+    frontWindowSessions: readLegacyPinnedSessions(),
     laneDefinitions: defaultLaneDefinitions(),
     lanes: readLegacyPinnedSessions().map((item) => ({ sessionId: item.id, lane: "pinned" as const, ...(item.cwd ? { cwd: item.cwd } : {}), since: new Date().toISOString() })),
     sessionNotes: [],

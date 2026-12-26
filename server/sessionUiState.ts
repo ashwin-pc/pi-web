@@ -306,10 +306,11 @@ export function applySessionUiStatePatch(current: SessionUiState, patch: unknown
   const next = cloneState(current);
   if ("pinnedSessions" in patch && (!Array.isArray(patch.pinnedSessions) || !patch.pinnedSessions.every((item) => isRecord(item) && typeof item.id === "string" && item.id.trim() && (item.cwd === undefined || typeof item.cwd === "string")))) throw new SessionUiStatePreconditionError(400, "Invalid legacy pinned sessions");
 
-  // Compatibility policy: pre-v4 clients may edit unrelated metadata, but may
-  // not replace assignments once custom lanes exist. Legacy pinned-only edits
-  // preserve other lanes and cannot steal a custom-assigned session. Definition
-  // changes always require explicit v4 capability plus the store's revision CAS.
+  // Compatibility policy: any client may edit unrelated metadata. A client older
+  // than the stored format may move sessions only while it can read the whole
+  // window list (`laneListReadableBy`). Legacy pinned-only edits preserve other
+  // windows and cannot steal a session from a window that client does not know.
+  // Window definition changes require `laneSchemaVersion` 5 plus the store's revision CAS.
   if ("laneDefinitions" in patch) {
     if (patch.laneSchemaVersion !== sessionLaneSchemaVersion) throw new SessionUiStateConflictError(current.revision, "lane_schema_upgrade_required: Refresh this tab before editing lanes");
     let definitions: SessionLaneDefinition[];
