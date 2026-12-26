@@ -688,7 +688,10 @@ export function createSecuritySettings({ container, api, setStatus, openSession,
     const destination = (id: string, label: string, location: string, view: string, target: HTMLElement, keywords?: string) => {
       results.push({
         id: `security:${id}`, kind: "setting", label, location: `Security › ${location}`, keywords,
-        activate: () => { selectView(view); reveal("access", target); },
+        activate: () => {
+          selectView(view);
+          reveal("access", target);
+        },
       });
     };
     const sources = [

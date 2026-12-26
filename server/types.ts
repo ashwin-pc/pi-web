@@ -63,7 +63,7 @@ export interface PiWebSession {
     getSystemPromptSource?(): { path: string } | undefined;
     getAppendSystemPrompt?(): string[];
     getAppendSystemPromptSources?(): Array<{ path: string }>;
-    getStatus?(): ExtensionLoadStatus;
+    getStatus?(): Pick<ExtensionLoadStatus, "state" | "attempt" | "durationMs" | "extensionCount" | "errors" | "message">;
   };
   getActiveToolNames?(): string[];
   getAllTools?(): Array<{ name?: string; description?: string; promptGuidelines?: string[]; sourceInfo?: unknown; definition?: { name?: string; description?: string; promptGuidelines?: string[] } }>;

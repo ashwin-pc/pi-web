@@ -654,7 +654,10 @@ export function createSettings(options: {
   }
 
   function openSettings(scope: "preferences" | "system" = "preferences") {
-    if (scope === "system") { systemStatus.open(); return; }
+    if (scope === "system") {
+      systemStatus.open();
+      return;
+    }
     systemStatus.close(false);
     setPanelScope();
     if (!elements.settingsPanel.hidden) return;
@@ -713,7 +716,10 @@ export function createSettings(options: {
     ]);
     extSettings = createExtensionSettings({
       container: elements.extensionSettingsContainer,
-      onStructureChange: () => { settingsShell?.refreshEntries(); renderExtensionLinks(); },
+      onStructureChange: () => {
+        settingsShell?.refreshEntries();
+        renderExtensionLinks();
+      },
       openExtensionHealth,
       api,
       state,

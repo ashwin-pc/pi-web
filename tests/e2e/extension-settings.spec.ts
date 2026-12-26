@@ -163,6 +163,26 @@ test("list controls name their field and row, including default stars", async ({
   await expect(section.getByRole("button", { name: "Delete Categories item: fast", exact: true })).toBeVisible();
 });
 
+test("editing a list title updates its header and action labels without redrawing on blur", async ({ page }) => {
+  await page.locator("#settingsNavNewSessions").click();
+  const section = page.locator('[data-extension-settings-id="workers.categories"]');
+  await section.getByRole("button", { name: "+ Add category", exact: true }).click();
+  const title = section.getByRole("textbox", { name: "Category name", exact: true });
+  const header = section.locator(".extAccName");
+  await expect(header).toHaveText("(unnamed)");
+  await title.evaluate(node => { node.dataset.blurIdentity = "original"; });
+  for (const value of ["Fast workers", "Renamed workers", ""]) {
+    await title.fill(value);
+    await title.press("Tab");
+    const name = value || "(unnamed)";
+    await expect(header).toHaveText(name);
+    await expect(section.getByRole("button", { name: "Edit Categories: " + name, exact: true })).toBeVisible();
+    await expect(section.getByRole("button", { name: "Make default Default category: " + name, exact: true })).toHaveCount(2);
+    await expect(section.getByRole("button", { name: "Delete Categories item: " + name, exact: true })).toBeVisible();
+    await expect(title).toHaveAttribute("data-blur-identity", "original");
+  }
+});
+
 test("narrow pages hint swipe-back, follow the finger, and never commit a cancelled swipe", async ({ page, context }, testInfo) => {
   test.skip(testInfo.project.name !== "mobile");
   await page.emulateMedia({ reducedMotion: "reduce" });

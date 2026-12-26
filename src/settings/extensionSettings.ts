@@ -239,9 +239,11 @@ export function createExtensionSettings(options: {
     if (field.maxLength) input.maxLength = field.maxLength;
     // Keep controls mounted through blur: change fires between pointerdown and
     // click, so a structural redraw here would swallow Save or a search jump.
-    // References follow the draft synchronously; actions redraw their labels.
+    // References and list titles follow the draft synchronously without a redraw.
     input.addEventListener("input", () => { assign(input.value); });
-    input.addEventListener("change", () => { assign(input.value); });
+    input.addEventListener("change", () => {
+      assign(input.value);
+    });
     return input;
   }
 
@@ -316,6 +318,18 @@ export function createExtensionSettings(options: {
       headRow.append(head);
       rowEl.append(headRow);
 
+      function updateTitle() {
+        const title = String((titleField && row[titleField.key]) || "").trim() || "(unnamed)";
+        head.querySelector(".extAccName")!.textContent = title;
+        head.setAttribute("aria-label", `Edit ${field.label}: ${title}`);
+        if (defaultRef) {
+          for (const button of rowEl.querySelectorAll(".extAccStar, .extAccRowActions .extSettingsLink:not(.danger)")) {
+            button.setAttribute("aria-label", `${isDefault ? "Default" : "Make default"} ${defaultRef.label}: ${title}`);
+          }
+        }
+        rowEl.querySelector(".extAccRowActions .danger")?.setAttribute("aria-label", `Delete ${field.label} item: ${title}`);
+      }
+
       if (open) {
         const body = el("div", { class: "extAccBody" });
         for (const item of itemFields) {
@@ -328,7 +342,10 @@ export function createExtensionSettings(options: {
             row,
             ownerDraft,
             rerender,
-            followsReference ? (next) => { ownerDraft[defaultRef!.selectKey] = next; } : undefined,
+            next => {
+              if (followsReference) ownerDraft[defaultRef!.selectKey] = next;
+              if (item.key === titleField?.key) updateTitle();
+            },
           );
           const itemRow = fieldRow(item.label, ctrl, item.description, errorAt(schema.id, `${field.key}[${i}].${item.key}`));
           itemRow.dataset.settingsListField = `item:${item.key}`;

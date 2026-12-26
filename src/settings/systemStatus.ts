@@ -21,7 +21,15 @@ export type StatusItem = "connection" | "server" | "extensions" | "devices" | "d
 
 /** Legacy System pages and current item ids share a single destination map. */
 export function systemStatusDestination(page?: string): StatusItem | undefined {
-  const destinations: Record<string, StatusItem> = { overview: "server", server: "server", "extension-health": "extensions", diagnostics: "diagnostics", connection: "connection", extensions: "extensions", devices: "devices" };
+  const destinations: Record<string, StatusItem> = {
+    overview: "server",
+    server: "server",
+    "extension-health": "extensions",
+    diagnostics: "diagnostics",
+    connection: "connection",
+    extensions: "extensions",
+    devices: "devices",
+  };
   return page && Object.hasOwn(destinations, page) ? destinations[page] : undefined;
 }
 
@@ -187,6 +195,25 @@ export function createSystemStatus(options: {
   }
   sections.get("server")!.addEventListener("toggle", notifyServerVisibility);
 
+  function stopDevicePolling() {
+    generation++;
+    if (timer) clearInterval(timer);
+    timer = undefined;
+  }
+
+  function updateDevicePolling() {
+    if (!card.open || !sections.get("devices")!.open) {
+      stopDevicePolling();
+      return;
+    }
+    if (!timer) {
+      timer = setInterval(() => {
+        if (document.visibilityState === "visible") void refreshDevices();
+      }, 12_000);
+    }
+  }
+  sections.get("devices")!.addEventListener("toggle", updateDevicePolling);
+
   async function refreshDevices() {
     const owner = ++generation;
     const read = async <T,>(path: string) => {
@@ -217,6 +244,7 @@ export function createSystemStatus(options: {
 
   function close(restoreFocus = true) {
     if (!card.open) return;
+    stopDevicePolling();
     card.close();
     if (restoreFocus) {
       const preferencesHeading = options.preferences.querySelector<HTMLElement>(window.matchMedia("(max-width: 640px)").matches ? "#settingsMobileTitle" : ".settingsDesktopTitle");
@@ -227,7 +255,9 @@ export function createSystemStatus(options: {
   }
   function open(item?: StatusItem, opener?: HTMLElement) {
     const destination = ++navigation;
-    if (item) for (const [id, section] of sections) section.open = id === item;
+    if (item) {
+      for (const [id, section] of sections) section.open = id === item;
+    }
     if (!card.open) {
       previousFocus = opener || (document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
       card.showModal();
@@ -235,8 +265,8 @@ export function createSystemStatus(options: {
       trigger.classList.add("active");
       options.onOpen();
       void refreshDevices();
-      timer = setInterval(() => { if (document.visibilityState === "visible") void refreshDevices(); }, 12_000);
     }
+    if (sections.get("devices")!.open) updateDevicePolling();
     position();
     notifyServerVisibility();
     if (item) {
@@ -250,9 +280,7 @@ export function createSystemStatus(options: {
     } else heading.focus({ preventScroll: true });
   }
   card.addEventListener("close", () => {
-    generation++;
-    if (timer) clearInterval(timer);
-    timer = undefined;
+    stopDevicePolling();
     card.style.transform = "";
     card.classList.remove("systemStatusDragging");
     drag = undefined;
@@ -260,8 +288,13 @@ export function createSystemStatus(options: {
     trigger.classList.remove("active");
     notifyServerVisibility();
   });
-  card.addEventListener("cancel", event => { event.preventDefault(); close(); });
-  card.addEventListener("keydown", event => { if (event.key === "Escape") event.stopPropagation(); });
+  card.addEventListener("cancel", event => {
+    event.preventDefault();
+    close();
+  });
+  card.addEventListener("keydown", event => {
+    if (event.key === "Escape") event.stopPropagation();
+  });
   card.addEventListener("click", event => {
     if (event.target !== card) return;
     const rect = card.getBoundingClientRect();
@@ -269,7 +302,10 @@ export function createSystemStatus(options: {
   });
   card.querySelector("#systemStatusClose")!.addEventListener("click", () => close());
   for (const [selector, page] of [["[data-preferences]", undefined], ["[data-security]", "access"]] as const) {
-    card.querySelector(selector)!.addEventListener("click", () => { close(false); options.openPreferences(page); });
+    card.querySelector(selector)!.addEventListener("click", () => {
+      close(false);
+      options.openPreferences(page);
+    });
   }
   header.addEventListener("pointerdown", event => {
     if (drag || event.pointerType === "mouse" || !event.isPrimary || event.clientX < 28 || event.clientX > window.innerWidth - 28 || (event.target as Element).closest("button")) return;
@@ -279,7 +315,10 @@ export function createSystemStatus(options: {
     if (drag?.pointerId !== event.pointerId) return;
     const dx = event.clientX - drag.x;
     const dy = event.clientY - drag.y;
-    if (!drag.dragging && (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) || dy < -12)) { drag = undefined; return; }
+    if (!drag.dragging && (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) || dy < -12)) {
+      drag = undefined;
+      return;
+    }
     if (!drag.dragging && dy > 14 && dy > Math.abs(dx) * 1.5) {
       drag.dragging = true;
       header.setPointerCapture(event.pointerId);
@@ -320,7 +359,12 @@ export function createSystemStatus(options: {
   });
   window.addEventListener("resize", position);
   return {
-    open, close, renderExtensions, renderExtensionsError, setConnection, setSettingsLinks,
+    open,
+    close,
+    renderExtensions,
+    renderExtensionsError,
+    setConnection,
+    setSettingsLinks,
     initRestart: (setStatus: (message: string, error?: boolean) => void) => {
       restartSettings = createRestartSettings({ container: card.querySelector<HTMLElement>("#systemStatusRestart")!, api, setStatus });
     },

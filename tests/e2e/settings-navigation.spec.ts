@@ -34,6 +34,48 @@ test("Preferences has focused pages and Security; System opens a distinct status
   await expect(page.locator("#openDebugDiagnosticsButton")).toBeVisible();
 });
 
+test("every built-in Preferences section is covered by search or an explicit destination", async ({ page }) => {
+  await page.route("**/api/auth/security", route => route.fulfill({ json: {
+    mode: "passkey", policy: "authenticated", methods: ["passkey"], identity: { id: "owner" },
+    passkeys: [], sessions: [], apiTokens: [], deviceGrants: [],
+  } }));
+  await page.goto("/");
+  await openSessionDrawerFooterAction(page, "Preferences");
+  await expect(page.locator("#securitySettings")).not.toHaveAttribute("aria-busy", "true");
+  const pages = await page.locator("#settingsNavigation [data-settings-page-target]").evaluateAll(buttons => buttons.map(button => ({
+    id: (button as HTMLElement).dataset.settingsPageTarget!,
+    title: button.querySelector(".settingsNavTitle")!.textContent!.trim(),
+  })).filter(page => !page.id.startsWith("extension:")));
+  expect(pages.map(page => page.id).sort()).toEqual(["access", "appearance", "buckets", "composer", "identity", "new-sessions", "notifications", "workspace-trust"]);
+  for (const { id, title } of pages) {
+    await page.evaluate(id => document.dispatchEvent(new CustomEvent("pi-web-open-settings", { detail: { scope: "preferences", page: id } })), id);
+    const destination = page.locator('[data-settings-page="' + id + '"]');
+    await expect(destination).toBeVisible();
+    if (!await page.locator("#settingsNavigation").isVisible()) await page.locator("#settingsBackButton").click();
+    await page.locator("#settingsSearchInput").fill(title);
+    const results = page.locator("#settingsSearchResults .settingsSearchResult");
+    await expect(results.first(), title + " must contribute a search destination").toBeVisible();
+    if (id === "access") {
+      // Security indexes its detached panels explicitly, rather than scraping them.
+      await expect(page.locator('#settingsSearchResults .settingsSearchResult[data-settings-result^="security:"]').first()).toBeVisible();
+      continue;
+    }
+    if (id === "workspace-trust") {
+      // The empty trust list still has an explicit destination.
+      await expect(page.locator("#workspaceExtensionTrustSettings")).toHaveAttribute("data-settings-search-label", "Workspace trust");
+    }
+    const resultIds = await results.evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.settingsResult));
+    const sections = await destination.locator(".settingsSection").evaluateAll(sections => sections.map(section => ({
+      title: section.querySelector("h4")?.textContent?.trim() || "Untitled section",
+      ids: Array.from(section.querySelectorAll<HTMLElement>("[data-settings-search-id]"), row => row.dataset.settingsSearchId),
+    })));
+    for (const section of sections) {
+      expect(section.ids.some(id => resultIds.includes(id)), title + " › " + section.title + " must contribute at least one search result").toBe(true);
+    }
+    await page.locator("#settingsSearchInput").fill("");
+  }
+});
+
 test("global Buckets page reorders, renames, persists, and propagates to bucket controls", async ({ page }, testInfo) => {
   const selectSettingsPage = async (selector: string) => {
     if (!await page.locator("#settingsNavigation").isVisible()) await page.locator("#settingsBackButton").click();

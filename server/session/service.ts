@@ -14,7 +14,6 @@ import type { PiWebSession, PiWebSessionInfo } from "../types.js";
 import { createWebUiBridge } from "../extensions/webUi.js";
 import { resolveWebHomePath } from "../shared/webHome.js";
 import { EphemeralCaptureStore } from "../extensions/captureStore.js";
-import type { ResilientResourceLoader } from "../extensions/resilientLoader.js";
 import { mapPiEvent } from "./piEventMap.js";
 import { ResponsePreviewReader } from "./responsePreview.js";
 import { PiSessionHandle } from "./piHandle.js";
@@ -851,7 +850,7 @@ export class LocalSessionService implements SessionService {
   respondInteraction(response: InteractionResponseDto) { return this.webUiBridge.respond(response.id, response); }
   cancelInteractions() { this.webUiBridge.cancelPendingInteractions(); }
 
-  private extensionStatusFor(value: PiWebSession, status: ReturnType<ResilientResourceLoader["getStatus"]>) {
+  private extensionStatusFor(value: PiWebSession, status: ReturnType<NonNullable<NonNullable<PiWebSession["resourceLoader"]>["getStatus"]>>) {
     const loadedExtensions = (value.resourceLoader?.getExtensions?.().extensions || []).flatMap(extension => {
       const path = (extension as { path?: unknown })?.path;
       return typeof path === "string" && path ? [{ path }] : [];
@@ -869,6 +868,7 @@ export class LocalSessionService implements SessionService {
 
   extensionStatus(sessionId: string) {
     const value = this.openExtensionSession(sessionId);
+    // Non-factory sessions (the mock) supply status on their resource loader.
     const loader = this.productionFactory.loaderFor(value) || value.resourceLoader;
     const status = loader?.getStatus?.();
     if (!status) throw new SessionServiceError("Extension status is not available for this session.", 404);
@@ -887,6 +887,7 @@ export class LocalSessionService implements SessionService {
     const value = this.openExtensionSession(sessionId);
     if (value.isStreaming) throw new SessionServiceError("Wait for the current response to finish before retrying extensions.", 409);
     if (value.isCompacting) throw new SessionServiceError("Wait for compaction to finish before retrying extensions.", 409);
+    // Non-factory sessions (the mock) supply status on their resource loader.
     const loader = this.productionFactory.loaderFor(value) || value.resourceLoader;
     if (!loader?.getStatus || typeof value.reload !== "function") throw new SessionServiceError("Extension reload is not available for this session.", 404);
     await value.reload();

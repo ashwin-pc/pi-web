@@ -5,6 +5,15 @@ const item = (page: Page, name: string) => page.locator(`[data-status-item="${na
 
 test.beforeEach(async ({ page }) => { await page.request.post("/api/mock/reset"); });
 
+async function toggleDevices(page: Page) {
+  // Native toggle is queued asynchronously. Let its polling listener run before
+  // advancing the controlled clock, rather than racing the interval's start.
+  await item(page, "devices").evaluate(node => new Promise<void>(resolve => {
+    node.addEventListener("toggle", () => resolve(), { once: true });
+    (node as HTMLDetailsElement).open = !(node as HTMLDetailsElement).open;
+  }));
+}
+
 test("System status keeps focus, expansion state, and live status; closing returns to its chip", async ({ page }) => {
   await page.goto("/");
   await openSessionDrawerFooterAction(page, "System");
@@ -111,6 +120,86 @@ test("Reload extensions stays focused while busy and prevents duplicate reloads"
   await expect(reload).toHaveAttribute("aria-busy", "false");
   await expect(reload).toBeFocused();
   expect(requests).toBe(1);
+});
+
+test("Devices polls both endpoints only while expanded and stops on collapse or close", async ({ page }) => {
+  const requests = { security: 0, connections: 0 };
+  await page.route("**/api/auth/security", route => {
+    requests.security++;
+    return route.fulfill({ json: { sessions: [] } });
+  });
+  await page.route("**/api/connected-clients", route => {
+    requests.connections++;
+    return route.fulfill({ json: { clients: [] } });
+  });
+  await page.goto("/");
+  await expect(page.locator("#prompt")).toBeVisible();
+  await page.clock.install({ time: 0 });
+  await page.clock.pauseAt(1000);
+  await openSessionDrawerFooterAction(page, "System");
+  const devices = item(page, "devices");
+  await expect(devices).not.toHaveAttribute("open", "");
+  await expect.poll(() => requests).toEqual({ security: 1, connections: 1 });
+  await expect(devices.locator("[data-status-value]")).toHaveText("0 connections");
+  await page.clock.runFor(36_000);
+  expect(requests).toEqual({ security: 1, connections: 1 });
+
+  await toggleDevices(page);
+  await expect(devices).toHaveAttribute("open", "");
+  await page.clock.runFor(24_000);
+  await expect.poll(() => requests).toEqual({ security: 3, connections: 3 });
+  await toggleDevices(page);
+  await expect(devices).not.toHaveAttribute("open", "");
+  await page.clock.runFor(36_000);
+  expect(requests).toEqual({ security: 3, connections: 3 });
+
+  await toggleDevices(page);
+  await page.clock.runFor(12_000);
+  await expect.poll(() => requests).toEqual({ security: 4, connections: 4 });
+  await page.locator("#systemStatusClose").click();
+  await page.clock.runFor(36_000);
+  expect(requests).toEqual({ security: 4, connections: 4 });
+});
+
+test("Devices ignores in-flight responses after collapsing or closing", async ({ page }) => {
+  let pending: Promise<void> | undefined;
+  let release!: () => void;
+  let requests = 0;
+  await page.route("**/api/auth/security", async route => {
+    requests++;
+    const held = pending;
+    if (held) await held;
+    await route.fulfill(held ? { status: 503, json: {} } : { json: { sessions: [] } });
+  });
+  await page.route("**/api/connected-clients", async route => {
+    if (pending) await pending;
+    await route.fulfill({ json: { clients: [] } });
+  });
+  await page.goto("/");
+  await expect(page.locator("#prompt")).toBeVisible();
+  await page.clock.install({ time: 0 });
+  await page.clock.pauseAt(1000);
+  for (const boundary of ["collapse", "close"] as const) {
+    const beforeOpen = requests;
+    await openSessionDrawerFooterAction(page, "System");
+    await expect.poll(() => requests).toBe(beforeOpen + 1);
+    const devices = item(page, "devices");
+    await expect(devices.locator("[data-status-value]")).toHaveText("0 connections");
+    if (!await devices.evaluate(node => (node as HTMLDetailsElement).open)) await toggleDevices(page);
+    const before = requests;
+    pending = new Promise<void>(resolve => { release = resolve; });
+    await page.clock.runFor(12_000);
+    await expect.poll(() => requests).toBe(before + 1);
+    if (boundary === "collapse") await toggleDevices(page);
+    else await page.locator("#systemStatusClose").click();
+    const response = page.waitForResponse(response => response.url().endsWith("/api/auth/security") && response.status() === 503);
+    release();
+    await (await response).finished();
+    await page.clock.runFor(100);
+    await expect(devices.locator("[data-status-value]")).toHaveText("0 connections");
+    pending = undefined;
+    if (boundary === "collapse") await page.locator("#systemStatusClose").click();
+  }
 });
 
 test("Preferences search restores its field, or its heading when the field disappears", async ({ page }) => {
