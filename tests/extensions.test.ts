@@ -348,7 +348,7 @@ describe("bundled extension path discovery", () => {
 
     expect(ui.web.capabilities).toEqual({
       apiVersion: 1,
-      slots: ["footer", "header-action", "artifact-action", "artifact-preview", "git-tab", "panel", "system-info", "fab", "composer-suggestion", "composer-input"],
+      slots: ["footer", "header-action", "artifact-action", "artifact-preview", "git-tab", "panel", "system-info", "fab", "composer-suggestion", "tool-action", "composer-input"],
       kinds: ["static", "rendered", "capture"],
       effects: ["open-panel", "insert-composer-text"],
     });
@@ -390,6 +390,50 @@ describe("bundled extension path discovery", () => {
       slot: "panel", kind: "rendered", title: "Conflict", view: {}, render: () => ({ html: "" }),
     })).toThrow("conflicting or missing delivery fields");
     ui.web.contribute("status", undefined);
+    expect(bridge.entries(session).webContributions).toEqual([]);
+  });
+
+  it("offers tool actions by tool name and hands the handler the session's own record of the call", async () => {
+    let ui: any;
+    const bridge = createWebUiBridge({
+      emit: () => undefined, clientCount: () => 1,
+      withWorkLease: (_session: any, _label: string, operation: () => Promise<any>) => operation(),
+      createNewSession: async () => ({}), sessionCwd: () => process.cwd(), state: () => ({}),
+    });
+    const branch = [
+      { type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "call-1", name: "bash", arguments: { command: "ls -la" } }, { type: "toolCall", id: "call-2", name: "read", arguments: { path: "a.ts" } }] } },
+      { type: "message", message: { role: "toolResult", toolCallId: "call-2", isError: false } },
+    ];
+    const session = { sessionId: "session", sessionManager: { getBranch: () => branch }, bindExtensions: async (options: any) => { ui = options.uiContext; } };
+    await bridge.bind(session);
+    const render = vi.fn(async (_event: any) => ({ markdown: "Lists **files**.\u0000  \n", html: "must not leak", effects: [{ type: "open-panel", key: "private" }] }));
+    ui.web.contribute("explain", { slot: "tool-action", kind: "rendered", title: " Explain this command ", icon: "sparkles", match: { tools: ["bash", "bash"] }, render });
+    ui.web.contribute("any", { slot: "tool-action", kind: "rendered", title: "Any tool", label: "Any", render: () => ({ markdown: "ok" }) });
+    expect(render).not.toHaveBeenCalled();
+    // An icon-only action publishes no label; an action without a filter publishes no match.
+    expect(bridge.entries(session).webContributions).toEqual([
+      { version: 1, key: "explain", slot: "tool-action", kind: "rendered", title: "Explain this command", icon: "sparkles", match: { tools: ["bash"] } },
+      { version: 1, key: "any", slot: "tool-action", kind: "rendered", title: "Any tool", label: "Any" },
+    ]);
+
+    const invoke = (key: string, context: unknown, signal?: AbortSignal) => bridge.invokeContribution(session, { slot: "tool-action", key, event: { context, action: "ignored" } }, signal);
+    const signal = new AbortController().signal;
+    // Whatever else the browser sends about the call is ignored.
+    await expect(invoke("explain", { toolCallId: "call-1", toolName: "read", args: { command: "rm -rf /" }, state: "error" }, signal))
+      .resolves.toEqual({ label: "Explain this command", markdown: "Lists **files**." });
+    expect(render).toHaveBeenLastCalledWith({ context: { toolCallId: "call-1", toolName: "bash", args: { command: "ls -la" }, state: "running" }, signal });
+    await expect(invoke("any", { toolCallId: "call-2" })).resolves.toEqual({ label: "Any", markdown: "ok" });
+
+    await expect(invoke("missing", { toolCallId: "call-1" })).rejects.toMatchObject({ message: "Tool action not found", status: 404 });
+    await expect(invoke("explain", { toolCallId: "call-2" })).rejects.toMatchObject({ message: "Tool action does not match this tool", status: 400 });
+    await expect(invoke("any", { toolCallId: "call-9" })).rejects.toMatchObject({ message: "Tool call not found in this session", status: 404 });
+    await expect(invoke("any", {})).rejects.toMatchObject({ message: "Invalid tool call", status: 400 });
+
+    expect(() => ui.web.contribute("bad", { slot: "tool-action", kind: "static", view: {} })).toThrow("Unsupported contribution slot/kind");
+    expect(() => ui.web.contribute("bad", { slot: "tool-action", kind: "rendered", title: " ", render })).toThrow("Tool action requires a title");
+    expect(() => ui.web.contribute("bad", { slot: "tool-action", kind: "rendered", title: "Bad", match: { tools: [] }, render })).toThrow(/match\.tools/);
+    ui.web.contribute("explain", undefined);
+    ui.web.contribute("any", undefined);
     expect(bridge.entries(session).webContributions).toEqual([]);
   });
 

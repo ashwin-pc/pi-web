@@ -16,6 +16,8 @@
   - Reading another session moved into that tool as the `read` action. pi-web itself no longer declares `sessions_read`, so an instance without the extension has no tool for reading a session link. An older copy of the extension keeps working on this pi-web but has no reader.
   - Prompts, skills and notes that name the old tools need the new form, for example `sessions { action: "read", id, tail }`. Old transcripts keep showing the old tool names.
 
+- **Suggested reply example:** its model moved to a shared setting. If you installed `suggested-reply.ts` by copying it, copy it again, then choose the model under **Preferences → Extension settings → Helper model**. The on/off toggle is kept; until you choose, suggestions use each session's own model.
+
 ## Changed behavior
 
 - **Extension settings sit with the feature they change.** An extension can declare `placement: { page }` in `registerSettings`, with `appearance`, `composer`, `notifications`, `new-sessions` or `buckets`, and its settings appear as a section on that Preferences page. Without a placement, or with an unknown page, the extension gets its own entry under **Extension settings**; extensions written before this change need no update. Stored settings of an extension that is not loaded appear under **Not loaded**. The shared **Preferences → Extensions** page is gone, and workspace extension permissions moved to **Preferences → Workspace trust**. No stored data changes.
@@ -52,6 +54,9 @@
 
 ## New
 
+- Extensions can put actions on tool cards with the new `tool-action` slot. An action is a quiet button in the card's Arguments row (in the card header in comfortable density), as an icon, a label or both, and its Markdown answer opens inside the card: under the arguments, or beside them on a wide card. The button toggles the answer, which can also be hidden with its Hide button or a swipe to the left on touch screens, and stays open when the transcript is redrawn. See "Tool actions" in `docs/pi-web-extensions.md`.
+- A new opt-in example, `examples/pi-web-extensions/explain-command.ts`, uses that slot to explain a `bash` command on request: what it does, why the agent ran it, its steps in order, and what it changes. It makes one model call per command, only when you ask.
+- Explain and Suggested reply share one model, chosen under **Preferences → Extension settings → Helper model**. Leave it empty to use each session's own model.
 - A new window takes one click: the "+" at the end of the window tabs creates "Window N" and brings it in front, with nothing to fill in. "New window" is also in action search (`Ctrl/Cmd+K`). Edit a window by double-clicking its tab (right-click or long-press also works) or with the pencil beside its heading; the bin beside the heading deletes it.
 - Every window has an icon you can change. The edit dialog holds the name, in a one-line field that shows the chosen icon in front of it, and a palette of 24 icons. The icon shows on the window's tab, its heading, the overview button, the session inspector and the Recents rows.
 - Any number of windows is handled by one list of windows. It is used to move a session (from the Recents menu and the session inspector), to filter Recents by window, and to go to a window from the session overview, where an "All windows" button appears beside the window tabs once they no longer fit. The list is one line per window, scrolls, and from nine windows on has a field that narrows it as you type.
