@@ -68,7 +68,7 @@ describe("Suggested reply example", () => {
       fields: [{
         key: "model", type: "select", optionsSource: "models", default: "",
         label: "Model for helper features",
-        description: "Used by Suggested reply and Explain. Leave empty to use each session's own model.",
+        description: "Model for optional helper features. Leave empty to use each session's own model.",
       }],
     });
     expect(h.web.contribute).toHaveBeenCalledWith("suggested-reply.chip", expect.objectContaining({ slot: "composer-suggestion", kind: "rendered", title: "Suggested reply" }));

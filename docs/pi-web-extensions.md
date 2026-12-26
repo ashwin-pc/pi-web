@@ -301,17 +301,17 @@ ctx.ui.web.contribute("acme.explain", {
 
 The handler receives `{ context, signal }`:
 
-- `context` is `{ toolCallId, toolName, args, state }`, where `state` is `"running"`, `"success"` or `"error"`. These are the values the browser shows on the card. pi-web checks their shape and size (identifiers up to 200 characters, `args` up to 200,000 characters of JSON) but does not compare them with the session. Look the call up through `ctx.sessionManager` when the handler needs the recorded call or its result.
+- `context` is `{ toolCallId, toolName, args, state }`. pi-web reads it from the session's current branch: the browser names the call by id only, so a handler is never given a call the agent did not make, or arguments the agent did not send. `state` is `"running"` until the branch holds a result for the call, then `"success"` or `"error"`. Read the result itself through `ctx.sessionManager` when the handler needs it.
 - `signal` is aborted when the browser stops waiting, for example because the user hid the answer while it was loading. Pass it to slow work.
 
 The handler returns `{ markdown }`, at most 50,000 characters. Anything else in the result is ignored. Returning no Markdown, or throwing, shows the error in the card with a **Try again** button, so do not cache a failure.
 
 Where the button appears:
 
-- Compact and minimal density: in the card's Arguments row, straight after the word "Arguments", once the card is expanded. A card gains no extra row.
-- Comfortable density, which has no Arguments row: at the right of the card header.
+- Compact and minimal density: in the card's Arguments row, straight after the word "Arguments", once the card is expanded. A card gains no extra row, and the buttons stay when the arguments are folded.
+- Comfortable density, which has no Arguments row, and any card that has no Arguments row (a call without arguments, or the script tool's card): at the right of the card header. Opening an answer from the header of a folded card unfolds it.
 - A card shows at most four actions, in registration order; later ones are left out. When labelled actions do not fit the row, their labels are shortened, so prefer an icon alone or a one-word label.
-- Only cards for the agent's tool calls get actions. A shell command the user ran from the composer has no tool call, and the script tool's card has no Arguments row in compact and minimal density.
+- Only cards for the agent's tool calls get actions. A shell command the user ran from the composer has no tool call.
 
 How the answer behaves:
 
@@ -323,7 +323,7 @@ How the answer behaves:
 - Opening or closing an answer does not move the card on screen. The transcript scrolls only when the top of the answer would otherwise be out of view, and then only far enough to show it.
 - A wide table or code block scrolls sideways inside the answer.
 
-The browser receives metadata only (`version`, `key`, `slot`, `kind`, `title`, optional `label`, `icon` and `match`) and calls `POST /api/web-contributions/invoke` with body `{ sessionId, slot: "tool-action", key, event: { context } }`. The response is `{ ok: true, label, markdown }`. An unknown key returns 404; an invalid tool call, or a tool the action does not match, returns 400.
+The browser receives metadata only (`version`, `key`, `slot`, `kind`, `title`, optional `label`, `icon` and `match`) and calls `POST /api/web-contributions/invoke` with body `{ sessionId, slot: "tool-action", key, event: { context: { toolCallId } } }`. The response is `{ ok: true, label, markdown }`. An unknown key, or a tool call that is not on the session's current branch, returns 404; a missing call id, or a tool the action does not match, returns 400.
 
 #### Opt-in Explain example and the shared Helper model
 
@@ -334,7 +334,7 @@ mkdir -p ~/.pi/web/extensions
 cp examples/pi-web-extensions/explain-command.ts ~/.pi/web/extensions/explain-command.ts
 ```
 
-Explain and Suggested reply use one model, chosen under **Preferences → Extension settings → Helper model** (`helper.model`). Leave it empty to use each session's own model. The setting is shared because both examples register the same settings id with an identical schema, which pi-web shows as one card and stores as one value. An extension of your own can join by registering the same schema, copied exactly, and reading the value with `ctx.ui.web.getSettings("helper.model")` each time it needs a model. Read it on use, not in `onChange`: when two extensions in one session register the same id, only one of them is notified of a change.
+Explain and Suggested reply use one model, chosen under **Preferences → Extension settings → Helper model** (`helper.model`). Leave it empty to use each session's own model. The setting is shared because both examples register the same settings id with an identical schema, which pi-web shows as one card and stores as one value. The schema's wording names no extension, so a copy never has to change. An extension of your own can join by registering the same schema, copied exactly, and reading the value with `ctx.ui.web.getSettings("helper.model")` each time it needs a model. Read it on use, not in `onChange`: when two extensions in one session register the same id, only one of them is notified of a change.
 
 Suggested reply used to have its own model field. Its settings moved to schema version 2, which keeps the on/off toggle and drops that field, so choose the model again under Helper model after upgrading.
 

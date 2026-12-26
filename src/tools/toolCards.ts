@@ -649,7 +649,7 @@ export function createToolCards(messagesEl: HTMLDivElement, scrollToBottom: () =
     const id = record.toolCallId || raw.toolCallId || record.entryId;
     if (typeof id === "string") setActivityCardMetadata(card, { key: `tool:${id}` });
     // A shell command the user ran has no tool call, so it gets no actions.
-    describeToolCall(card, { toolCallId: record.toolCallId || raw.toolCallId, toolName, args });
+    describeToolCall(card, { toolCallId: record.toolCallId || raw.toolCallId, toolName });
     messagesEl.append(card);
     onTranscriptChanged();
   }
@@ -681,7 +681,7 @@ export function createToolCards(messagesEl: HTMLDivElement, scrollToBottom: () =
     }
     const card = addToolCard(toolName, args, knownStartedAt);
     if (toolCallId) setActivityCardMetadata(card, { key: `tool:${toolCallId}` });
-    describeToolCall(card, { toolCallId, toolName, args });
+    describeToolCall(card, { toolCallId, toolName });
     activeToolCards.set(cardKey, card);
   }
 
@@ -692,7 +692,7 @@ export function createToolCards(messagesEl: HTMLDivElement, scrollToBottom: () =
     if (!card?.isConnected && Object.keys(args).length > 0) {
       card = addToolCard(toolName, args, knownStartedAt);
       if (toolCallId) setActivityCardMetadata(card, { key: `tool:${toolCallId}` });
-      describeToolCall(card, { toolCallId, toolName, args });
+      describeToolCall(card, { toolCallId, toolName });
       activeToolCards.set(cardKey, card);
     }
     if (!card?.isConnected) return;

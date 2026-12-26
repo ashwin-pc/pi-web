@@ -6,12 +6,15 @@ const improve = { version: 1, key: "fixture.improve", slot: "tool-action", kind:
 const command = "git status --short && npm test";
 const messages = [
   { role: "user", entryId: "u1", text: "Is the tree clean?" },
+  // A call without arguments has no Arguments row in any density.
+  { role: "toolResult", toolName: "status", toolCallId: "status-1", text: "idle", toolArgs: {} },
   { role: "toolResult", toolName: "read", toolCallId: "read-1", text: "contents", toolArgs: { path: "README.md" } },
   { role: "toolResult", toolName: "bash", toolCallId: "bash-1", text: "nothing to commit", toolArgs: { command } },
   { role: "assistant", entryId: "a1", text: "The tree is clean." },
 ];
 const bash = (page: Page) => page.locator('.toolCard[data-tool-call-id="bash-1"]');
 const read = (page: Page) => page.locator('.toolCard[data-tool-call-id="read-1"]');
+const status = (page: Page) => page.locator('.toolCard[data-tool-call-id="status-1"]');
 const actions = (card: ReturnType<typeof bash>) => card.locator(".toolCardActions .toolCardAction:visible");
 const answer = (card: ReturnType<typeof bash>) => card.locator(".toolCardActionResult");
 
@@ -61,7 +64,10 @@ test("an action answers inside the card of a matching tool call, and its button 
   await expect(answer(bash(page)).locator(".toolCardActionResultTitle")).toHaveText("Explain");
   await expect(answer(bash(page)).locator("strong")).toHaveText("tests");
   await expect(button).toHaveAttribute("aria-pressed", "true");
-  expect(calls).toEqual([{ key: "fixture.explain", context: { toolCallId: "bash-1", toolName: "bash", args: { command }, state: "success" } }]);
+  // The browser names the call by id only; the server reads the call from the session.
+  expect(calls).toEqual([{ key: "fixture.explain", context: { toolCallId: "bash-1" } }]);
+  // The button is inside the Arguments row, and pressing it did not fold the row.
+  await expect(bash(page).locator(".toolCardArgs")).toBeVisible();
 
   // The button hides the answer; choosing it again shows the kept answer with no new call.
   await button.click();
@@ -82,7 +88,7 @@ test("the button holds still when the answer opens, and an open answer survives 
   const longCommand = Array.from({ length: 14 }, (_, index) => `gh pr checks ${300 + index} 2>&1 | rg -v "pass" | cut -c1-120`).join("; ");
   const transcript = [
     messages[0],
-    { ...messages[2], text: "ok\n".repeat(12), toolArgs: { command: longCommand } },
+    { ...messages.find(message => message.toolCallId === "bash-1"), text: "ok\n".repeat(12), toolArgs: { command: longCommand } },
     { role: "assistant", entryId: "a1", text: "Done. ".repeat(60) },
   ];
   const calls = await open(page, { transcript, reply: async key => { await gate; return { ok: true, markdown: `Answer from ${key}.\n\n1. One\n2. Two\n3. Three` }; } });
@@ -190,20 +196,33 @@ test("comfortable density, which has no Arguments row, offers the action in the 
   expect(shown!.width).toBeCloseTo(card!.width, 0);
 });
 
-test("keyboard: the button is reachable, and focus stays in the card after hiding", async ({ page, isMobile }) => {
+test("keyboard: the button is reachable, and focus returns to it after hiding", async ({ page, isMobile }) => {
   test.skip(isMobile, "Keyboard focus order is a desktop concern.");
   await open(page);
   const button = actions(bash(page));
   await button.focus();
   await page.keyboard.press("Enter");
   await expect(answer(bash(page))).toHaveAttribute("data-status", "done");
-  // With the Arguments row closed no action button is on screen, so focus falls back to that row.
-  await bash(page).locator(".toolCardSummary").click();
-  await expect(button).toBeHidden();
+  await expect(bash(page).locator(".toolCardArgs")).toBeVisible();
   await answer(bash(page)).getByRole("button", { name: "Hide" }).focus();
   await page.keyboard.press("Enter");
   await expect(answer(bash(page))).toHaveCount(0);
-  await expect(bash(page).locator(".toolCardSummary")).toBeFocused();
+  await expect(button).toBeFocused();
+});
+
+test("a card without an Arguments row offers the action in its header, and opening the answer unfolds the card", async ({ page }) => {
+  const calls = await open(page, { contributions: [{ ...inspect, label: "Inspect" }] });
+  await expect(status(page).locator(".toolCardSummary")).toHaveCount(0);
+  await expect(status(page)).toHaveClass(/toolCard--compactCollapsed/);
+  const button = status(page).locator(".toolCardHeader .toolCardAction");
+  await expect(button).toBeVisible();
+  // A card that has the row keeps its header clear.
+  await expect(bash(page).locator(".toolCardHeader .toolCardAction")).toBeHidden();
+  await button.click();
+  await expect(answer(status(page))).toBeVisible();
+  await expect(answer(status(page))).toContainText("fixture.inspect");
+  await expect(status(page)).not.toHaveClass(/toolCard--compactCollapsed/);
+  expect(calls).toEqual([{ key: "fixture.inspect", context: { toolCallId: "status-1" } }]);
 });
 
 test("on a touch screen a swipe to the left hides the answer, and a short one springs back", async ({ page, context, hasTouch }) => {

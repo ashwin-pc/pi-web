@@ -150,11 +150,12 @@ export type PiWebContribution =
       render: (event?: PiWebContributionEvent) => PiWebContributionView | Promise<PiWebContributionView>;
     };
 
-/** The tool call a `tool-action` was invoked on, as the browser shows it. */
+/** The tool call a `tool-action` was invoked on, read by pi-web from the session's current branch. */
 export type PiWebToolCallContext = {
   toolCallId: string;
   toolName: string;
   args: Record<string, unknown>;
+  /** "running" until the session holds a result for the call. */
   state: "running" | "success" | "error";
 };
 

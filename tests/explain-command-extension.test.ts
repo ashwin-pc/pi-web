@@ -124,6 +124,35 @@ describe("Explain command example", () => {
     expect(h.streamSimple).toHaveBeenCalledTimes(3);
   });
 
+  it("keeps working for a second caller when the first stops waiting, and stops when nobody waits", async () => {
+    const h = harness(); await h.start();
+    let finish!: (result: any) => void;
+    h.streamSimple.mockImplementation(() => ({ result: () => new Promise((resolve) => { finish = resolve; }) }));
+    const [first, second] = [new AbortController(), new AbortController()];
+    const one = h.explain(h.event({}, first.signal));
+    const two = h.explain(h.event({}, second.signal));
+    const left = expect(one).rejects.toThrow("cancelled");
+    await vi.waitFor(() => expect(h.streamSimple).toHaveBeenCalledTimes(1));
+    first.abort();
+    await left;
+    // The model call belongs to no single caller, so the other tab still gets its answer.
+    expect(h.streamSimple.mock.calls[0][2].signal.aborted).toBe(false);
+    finish({ content: [{ type: "text", text: "Lists files." }], stopReason: "stop" });
+    expect(await two).toEqual({ markdown: "Lists files." });
+    expect(await h.explain()).toEqual({ markdown: "Lists files." });
+    expect(h.streamSimple).toHaveBeenCalledTimes(1);
+
+    const [third, fourth] = [new AbortController(), new AbortController()];
+    const pending = [h.explain(h.event({ toolCallId: "call-2" }, third.signal)), h.explain(h.event({ toolCallId: "call-2" }, fourth.signal))];
+    const both = Promise.all(pending.map((work) => expect(work).rejects.toThrow("cancelled")));
+    await vi.waitFor(() => expect(h.streamSimple).toHaveBeenCalledTimes(2));
+    third.abort();
+    expect(h.streamSimple.mock.calls[1][2].signal.aborted).toBe(false);
+    fourth.abort();
+    await both;
+    expect(h.streamSimple.mock.calls[1][2].signal.aborted).toBe(true);
+  });
+
   it("reports a failure and forgets it, so asking again retries", async () => {
     const h = harness(); await h.start();
     h.setAnswer({ content: [], stopReason: "error", errorMessage: "Rate limited" });

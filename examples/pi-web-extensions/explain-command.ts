@@ -16,7 +16,7 @@ const HELPER_MODEL = {
   fields: [{
     key: "model", type: "select" as const, optionsSource: "models" as const, default: "",
     label: "Model for helper features",
-    description: "Used by Suggested reply and Explain. Leave empty to use each session's own model.",
+    description: "Model for optional helper features. Leave empty to use each session's own model.",
   }],
 };
 const SYSTEM_PROMPT = `You explain one shell command that a coding agent ran, for a developer reading on a phone.
@@ -60,8 +60,11 @@ export function notesBefore(messages: Array<{ role?: string; content?: unknown }
 }
 
 export default function explainCommandExtension(pi: PiWebExtensionAPI) {
-  // Oldest first. A failed or cancelled request is forgotten, so asking again retries.
-  const cache = new Map<string, Promise<PiWebToolActionView>>();
+  // Finished answers, oldest first. A failure is never kept, so asking again retries.
+  const answers = new Map<string, PiWebToolActionView>();
+  // One model call per command, however many tabs ask. It belongs to no single
+  // caller: it stops only when every caller has stopped waiting, or on its timeout.
+  const inFlight = new Map<string, { work: Promise<PiWebToolActionView>; controller: AbortController; waiters: number }>();
   let registered = false;
 
   async function helperModel(ctx: PiWebExtensionContext) {
@@ -71,31 +74,27 @@ export default function explainCommandExtension(pi: PiWebExtensionAPI) {
     return (separator > 0 ? ctx.modelRegistry.find(selected.slice(0, separator), selected.slice(separator + 1)) : undefined) ?? ctx.model;
   }
 
-  async function ask(ctx: PiWebExtensionContext, model: NonNullable<PiWebExtensionContext["model"]>, event: PiWebToolActionEvent, command: string): Promise<PiWebToolActionView> {
-    const notes = notesBefore(buildSessionContext(ctx.sessionManager.getBranch()).messages, event.context.toolCallId);
+  async function ask(ctx: PiWebExtensionContext, model: NonNullable<PiWebExtensionContext["model"]>, toolCallId: string, command: string, controller: AbortController): Promise<PiWebToolActionView> {
+    const notes = notesBefore(buildSessionContext(ctx.sessionManager.getBranch()).messages, toolCallId);
     const request = [
       `Working directory: ${ctx.cwd}`,
       notes ? `Agent's notes before the command:\n${notes}` : "Agent's notes before the command: none",
       `Command:\n${command.length > MAX_COMMAND_LENGTH ? `${command.slice(0, MAX_COMMAND_LENGTH)}\n… (cut short)` : command}`,
     ].join("\n\n");
-    const controller = new AbortController();
-    const abort = () => controller.abort();
-    event.signal.addEventListener("abort", abort, { once: true });
-    if (event.signal.aborted) abort();
     let timedOut = false;
     let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
       // Race as well as abort, so a provider that ignores the signal cannot hold the card up.
-      const expired = new Promise<never>((_resolve, reject) => {
+      const stopped = new Promise<never>((_resolve, reject) => {
         controller.signal.addEventListener("abort", () => reject(new Error("cancelled")), { once: true });
-        timeout = setTimeout(() => { timedOut = true; abort(); }, TIMEOUT_MS);
+        timeout = setTimeout(() => { timedOut = true; controller.abort(); }, TIMEOUT_MS);
       });
       const result = await Promise.race([
         ctx.modelRegistry.streamSimple(model, {
           systemPrompt: SYSTEM_PROMPT,
           messages: [{ role: "user", content: request, timestamp: Date.now() }],
         }, { maxTokens: 700, signal: controller.signal }).result(),
-        expired,
+        stopped,
       ]);
       if (result.stopReason === "error" || result.stopReason === "aborted") throw new Error(result.errorMessage || "The model did not answer.");
       const markdown = blocks(result).filter((part) => part.type === "text").map((part) => part.text).join("\n").trim();
@@ -106,7 +105,6 @@ export default function explainCommandExtension(pi: PiWebExtensionAPI) {
       throw error;
     } finally {
       clearTimeout(timeout);
-      event.signal.removeEventListener("abort", abort);
     }
   }
 
@@ -117,16 +115,35 @@ export default function explainCommandExtension(pi: PiWebExtensionAPI) {
     if (!model) throw new Error("No model is available. Choose one under Preferences, Extension settings, Helper model.");
     // A different helper model gives a different answer, so it is part of the key.
     const id = `${model.provider}:${model.id}\0${event.context.toolCallId}`;
-    const cached = cache.get(id);
-    if (cached) return cached;
-    const work = ask(ctx, model, event, command);
-    cache.set(id, work);
-    for (const key of cache.keys()) {
-      if (cache.size <= MAX_CACHED_ANSWERS) break;
-      cache.delete(key);
+    const answer = answers.get(id);
+    if (answer) return answer;
+    let shared = inFlight.get(id);
+    if (!shared) {
+      const controller = new AbortController();
+      const started = { controller, waiters: 0, work: ask(ctx, model, event.context.toolCallId, command, controller) };
+      shared = started;
+      inFlight.set(id, started);
+      started.work.then((view) => {
+        answers.set(id, view);
+        for (const oldest of answers.keys()) {
+          if (answers.size <= MAX_CACHED_ANSWERS) break;
+          answers.delete(oldest);
+        }
+      }, () => undefined).finally(() => { if (inFlight.get(id) === started) inFlight.delete(id); });
     }
-    work.catch(() => { if (cache.get(id) === work) cache.delete(id); });
-    return work;
+    const joined = shared;
+    joined.waiters += 1;
+    // This caller stops waiting on its own signal, without cancelling the others.
+    return new Promise<PiWebToolActionView>((resolve, reject) => {
+      const leave = () => {
+        joined.waiters -= 1;
+        if (joined.waiters === 0) joined.controller.abort();
+        reject(new Error("cancelled"));
+      };
+      if (event.signal.aborted) return leave();
+      event.signal.addEventListener("abort", leave, { once: true });
+      joined.work.then(resolve, reject).finally(() => event.signal.removeEventListener("abort", leave));
+    });
   }
 
   pi.on("session_start", async (_event, ctx) => {
@@ -144,7 +161,9 @@ export default function explainCommandExtension(pi: PiWebExtensionAPI) {
   });
 
   pi.on("session_shutdown", (_event, ctx) => {
-    cache.clear();
+    for (const shared of inFlight.values()) shared.controller.abort();
+    inFlight.clear();
+    answers.clear();
     if (registered) ctx.ui.web.contribute(KEY, undefined);
     registered = false;
   });

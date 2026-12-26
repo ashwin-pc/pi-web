@@ -17,7 +17,7 @@ const HELPER_MODEL = {
   fields: [{
     key: "model", type: "select" as const, optionsSource: "models" as const, default: "",
     label: "Model for helper features",
-    description: "Used by Suggested reply and Explain. Leave empty to use each session's own model.",
+    description: "Model for optional helper features. Leave empty to use each session's own model.",
   }],
 };
 const SYSTEM_PROMPT = `You suggest the next message a user could send to a coding agent.

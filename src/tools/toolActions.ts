@@ -12,7 +12,7 @@ import type { MarkdownRenderer } from "../markdown/render.js";
  */
 
 type ToolAction = { key: string; title: string; label?: string; icon?: IconName; tools?: string[] };
-type ToolCall = { toolCallId: string; toolName: string; args: Record<string, unknown> };
+type ToolCall = { toolCallId: string; toolName: string };
 type Answer = {
   actionKey: string;
   title: string;
@@ -68,12 +68,9 @@ export function toolActionsFor(list: readonly ToolAction[], toolName: string) {
   return list.filter((action) => !action.tools?.length || action.tools.includes(toolName)).slice(0, maxToolActionsPerCard);
 }
 
-export function configureToolActions(value: Host) {
-  host = value;
-}
-
 /** Replace the published actions and redraw the buttons on every card already on screen. */
-export function setToolActions(value: unknown) {
+export function setToolActions(value: unknown, from: Host) {
+  host = from;
   const next = parseToolActions(value);
   const signature = JSON.stringify(next);
   if (signature === published) return;
@@ -83,19 +80,15 @@ export function setToolActions(value: unknown) {
 }
 
 /** Tell the card which tool call it shows. Cards without a tool call id get no actions. */
-export function describeToolCall(card: HTMLElement, call: { toolCallId?: unknown; toolName: string; args?: Record<string, unknown> }) {
+export function describeToolCall(card: HTMLElement, call: { toolCallId?: unknown; toolName: string }) {
   if (typeof call.toolCallId !== "string" || !call.toolCallId) return;
-  calls.set(card, { toolCallId: call.toolCallId, toolName: call.toolName, args: call.args ?? {} });
+  calls.set(card, { toolCallId: call.toolCallId, toolName: call.toolName });
   card.dataset.toolCallId = call.toolCallId;
   refreshToolActions(card);
 }
 
 const callId = (sessionId: string, toolCallId: string) => `${sessionId}\0${toolCallId}`;
 const answerId = (call: string, actionKey: string) => `${call}\0${actionKey}`;
-
-function cardState(card: HTMLElement) {
-  return card.classList.contains("toolCard--running") ? "running" : card.classList.contains("toolCard--error") ? "error" : "success";
-}
 
 function actionButton(card: HTMLElement, call: ToolCall, action: ToolAction) {
   const button = document.createElement("button");
@@ -112,6 +105,8 @@ function actionButton(card: HTMLElement, call: ToolCall, action: ToolAction) {
     button.append(label);
   }
   button.addEventListener("click", (event) => {
+    // The Arguments row is a <summary>; a press on its button must not fold the row.
+    event.preventDefault();
     event.stopPropagation();
     toggle(card, call, action);
   });
@@ -120,11 +115,12 @@ function actionButton(card: HTMLElement, call: ToolCall, action: ToolAction) {
 
 /** Draw, or redraw, the action buttons and any open answer for one card. Safe to call repeatedly. */
 export function refreshToolActions(card: HTMLElement) {
-  card.querySelectorAll(":scope > .toolCardHeader > .toolCardActions, :scope > .toolCardDetails > .toolCardActions").forEach((node) => node.remove());
+  card.querySelectorAll(":scope > .toolCardHeader > .toolCardActions, :scope > .toolCardDetails > .toolCardSummary > .toolCardActions").forEach((node) => node.remove());
   const call = calls.get(card);
   const matching = call ? toolActionsFor(actions, call.toolName) : [];
-  const details = card.querySelector<HTMLElement>(":scope > .toolCardDetails");
-  details?.classList.toggle("toolCardDetails--actions", matching.length > 0);
+  const summary = matching.length ? card.querySelector<HTMLElement>(":scope > .toolCardDetails > .toolCardSummary") : null;
+  // Where the Arguments row exists and is shown, it carries the buttons and the header's copy is hidden.
+  card.classList.toggle("toolCard--argumentActions", Boolean(summary));
   if (!call || !matching.length) {
     card.querySelector(":scope > .toolCardActionResult")?.remove();
     card.classList.remove("toolCard--answerBesideArgs");
@@ -138,10 +134,10 @@ export function refreshToolActions(card: HTMLElement) {
     container.append(...matching.map((action) => actionButton(card, call, action)));
     return container;
   };
-  // The Arguments row carries the buttons wherever it is shown. Comfortable
-  // density has no Arguments row, so the same buttons also sit in the header;
-  // the stylesheet shows exactly one of the two groups.
-  details?.querySelector(":scope > .toolCardSummary")?.insertAdjacentElement("afterend", group());
+  // Comfortable density shows no Arguments row, and some cards have none at
+  // all, so the same buttons also sit in the header; the stylesheet shows
+  // exactly one of the two groups.
+  summary?.append(group());
   const header = card.querySelector<HTMLElement>(":scope > .toolCardHeader");
   header?.insertBefore(group(), header.querySelector(".toolCardProgress, .toolCardExpandToggle"));
   renderAnswer(card);
@@ -191,6 +187,8 @@ function toggle(card: HTMLElement, call: ToolCall, action: ToolAction) {
   if (openAnswers.get(id) === action.key) return hide(card, id);
   // Only one answer shows at a time; an answer still loading for another action is dropped.
   hide(card, id, false);
+  // A folded card shows only its header, so an answer opened from there needs the card open.
+  if (card.classList.contains("toolCard--compactCollapsed")) card.querySelector<HTMLElement>(":scope > .toolCardHeader .toolCardExpandToggle")?.click();
   if (answers.get(answerId(id, action.key))?.status === "done") {
     openAnswers.set(id, action.key);
     renderAnswer(card, true);
@@ -210,13 +208,9 @@ function hide(card: HTMLElement, id: string, restoreFocus = true) {
   }
   renderAnswer(card);
   if (!restoreFocus) return;
-  // Continue from the button that opened the answer. When its row is closed,
-  // fall back to the nearest control that is still on screen.
-  const visible = (node: HTMLElement) => node.offsetParent !== null;
-  const target = [...card.querySelectorAll<HTMLElement>(`.toolCardActions [data-action-key="${CSS.escape(actionKey)}"]`)].find(visible)
-    ?? [":scope > .toolCardDetails > .toolCardSummary", ":scope > .toolCardHeader .toolCardExpandToggle"]
-      .map((selector) => card.querySelector<HTMLElement>(selector)).find((node): node is HTMLElement => Boolean(node && visible(node)));
-  target?.focus({ preventScroll: true });
+  // Continue from the button that opened the answer; one of its two copies is on screen.
+  [...card.querySelectorAll<HTMLElement>(`.toolCardActions [data-action-key="${CSS.escape(actionKey)}"]`)]
+    .find((button) => button.offsetParent !== null)?.focus({ preventScroll: true });
 }
 
 async function ask(card: HTMLElement, call: ToolCall, action: ToolAction) {
@@ -237,7 +231,8 @@ async function ask(card: HTMLElement, call: ToolCall, action: ToolAction) {
       signal: controller.signal,
       body: JSON.stringify({
         sessionId, slot: "tool-action", key: action.key,
-        event: { context: { toolCallId: call.toolCallId, toolName: call.toolName, args: call.args, state: cardState(card) } },
+        // The call is named by id only; the server reads the call itself from the session.
+        event: { context: { toolCallId: call.toolCallId } },
       }),
     });
     const data = await response.json().catch(() => ({}));
@@ -273,6 +268,14 @@ function iconButton(name: IconName, title: string, onClick: () => void) {
  * moves the button out from under the finger that pressed it.
  */
 function renderAnswer(card: HTMLElement, reveal = false) {
+  const call = calls.get(card);
+  const showing = Boolean(host && call && openAnswers.has(callId(host.getSessionId(), call.toolCallId)));
+  // Most cards never show an answer. They are redrawn without measuring, so a
+  // long transcript is not laid out once per card when the actions change.
+  if (!showing && !card.querySelector(":scope > .toolCardActionResult")) {
+    drawAnswer(card);
+    return;
+  }
   const top = card.getBoundingClientRect().top;
   const result = drawAnswer(card);
   card.classList.toggle("toolCard--answerBesideArgs", Boolean(result && card.querySelector(":scope > .toolCardDetails")));
