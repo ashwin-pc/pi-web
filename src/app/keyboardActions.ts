@@ -60,6 +60,18 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       const launcher = menu.closest(".actionLauncher");
       return !launcher || Boolean(launcher.querySelector('.actionLauncherToggle[aria-expanded="true"]'));
     });
+  /** Something over the transcript that Escape dismisses: a panel, a menu or popover, or a text selection's toolbar. */
+  const hasEscapeTarget = () => Boolean(rightPanels.activeId()) || hasOpenMenu() || conversationTree.isOpen() || quoteReplies.hasReplyableSelection();
+  /**
+   * Escape presses that arrived with something else to dismiss. Several of
+   * those surfaces close themselves in listeners that run before the shortcut
+   * handler and do not mark the event, so by then nothing looks open. This is
+   * recorded on the way down, before any of them has run.
+   */
+  const escapesWithOtherWork = new WeakSet<KeyboardEvent>();
+  window.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && hasEscapeTarget()) escapesWithOtherWork.add(event);
+  }, true);
   const canCyclePinnedSessions = () => sessions.focusedLaneSessionCount() > 1
     && !elements.formEl.classList.contains("expanded");
   const inConversation = () => state.mainView.kind === "conversation";
@@ -405,8 +417,8 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       group: shortcutGroups.app,
       note: "to leave",
       palette: false,
-      // Esc first closes whatever is open over the transcript; only then does it end zen mode.
-      when: () => zenMode.isActive() && inConversation() && !rightPanels.activeId() && !hasOpenMenu() && !quoteReplies.hasReplyableSelection(),
+      // Esc first closes whatever is open over the transcript; only the next press ends zen mode.
+      when: ({ event }) => zenMode.isActive() && inConversation() && !hasEscapeTarget() && !(event && escapesWithOtherWork.has(event)),
       run: () => zenMode.set(false),
     },
     {

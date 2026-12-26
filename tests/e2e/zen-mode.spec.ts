@@ -186,6 +186,36 @@ test.describe("zen mode", () => {
     await expect(page.locator("#gitPanel")).toBeHidden();
     await expectZen(page, true);
 
+    // Preferences and the conversation tree close themselves before the shortcut handler sees the key.
+    await page.keyboard.press("Control+K");
+    await page.keyboard.type("Preferences");
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#settingsPanel")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#settingsPanel")).toBeHidden();
+    await expectZen(page, true);
+
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press("t");
+    await expect(page.locator(".conversationTreePanel")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".conversationTreePanel")).toBeHidden();
+    await expectZen(page, true);
+
+    // So does the toolbar of a text selection, which Esc clears.
+    await page.locator("#messages .message.assistant .body p").first().evaluate((paragraph) => {
+      const range = document.createRange();
+      range.selectNodeContents(paragraph);
+      const selection = getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    await expect.poll(() => page.evaluate(() => getSelection()!.toString().length)).toBeGreaterThan(0);
+    await page.keyboard.press("Escape");
+    await expectZen(page, true);
+    await page.evaluate(() => getSelection()!.removeAllRanges());
+
     await page.keyboard.press("Escape");
     await expectZen(page, false);
   });
