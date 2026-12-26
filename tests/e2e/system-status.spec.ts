@@ -161,6 +161,28 @@ test("Devices polls both endpoints only while expanded and stops on collapse or 
   expect(requests).toEqual({ security: 4, connections: 4 });
 });
 
+test("reopening on another item still applies the fetch made on open", async ({ page }) => {
+  let available = true;
+  await page.route("**/api/auth/security", route => route.fulfill(available ? { json: { sessions: [] } } : { status: 503, json: {} }));
+  await page.route("**/api/connected-clients", route => route.fulfill({ json: { clients: [] } }));
+  await page.goto("/");
+  await expect(page.locator("#prompt")).toBeVisible();
+  await openSessionDrawerFooterAction(page, "System");
+  const devices = item(page, "devices");
+  await expect(devices.locator("[data-status-value]")).toHaveText("0 connections");
+  // Leave Devices expanded, close, then reopen straight to another item. That collapses Devices
+  // after the fetch on open has started; its response must still fill the Devices line.
+  await toggleDevices(page);
+  await page.locator("#systemStatusClose").click();
+  available = false;
+  await page.evaluate(() => document.dispatchEvent(new CustomEvent("pi-web-open-settings", { detail: { scope: "system", page: "server" } })));
+  await expect(item(page, "server")).toHaveAttribute("open", "");
+  await expect(devices).not.toHaveAttribute("open", "");
+  await expect(devices.locator("[data-status-value]")).toHaveText("Unavailable");
+  // A reopening that overtakes the queued close event keeps the card marked as open.
+  await expect(page.locator("#sessionDrawerInfoButton")).toHaveAttribute("aria-expanded", "true");
+});
+
 test("Devices ignores in-flight responses after collapsing or closing", async ({ page }) => {
   let pending: Promise<void> | undefined;
   let release!: () => void;

@@ -196,8 +196,11 @@ export function createSystemStatus(options: {
   sections.get("server")!.addEventListener("toggle", notifyServerVisibility);
 
   function stopDevicePolling() {
+    // Collapsing Devices invalidates a poll in flight. When no poll was running, the only
+    // request that can be in flight is the one made on open, which must still fill the line.
+    if (!timer) return;
     generation++;
-    if (timer) clearInterval(timer);
+    clearInterval(timer);
     timer = undefined;
   }
 
@@ -245,6 +248,7 @@ export function createSystemStatus(options: {
   function close(restoreFocus = true) {
     if (!card.open) return;
     stopDevicePolling();
+    generation++;
     card.close();
     if (restoreFocus) {
       const preferencesHeading = options.preferences.querySelector<HTMLElement>(window.matchMedia("(max-width: 640px)").matches ? "#settingsMobileTitle" : ".settingsDesktopTitle");
@@ -280,7 +284,12 @@ export function createSystemStatus(options: {
     } else heading.focus({ preventScroll: true });
   }
   card.addEventListener("close", () => {
+    // The close event is queued. If the card was reopened before it ran, the card's state
+    // already belongs to the new opening and must not be reset.
+    if (card.open) return;
     stopDevicePolling();
+    // Nothing started while the card was open may update it after it closes.
+    generation++;
     card.style.transform = "";
     card.classList.remove("systemStatusDragging");
     drag = undefined;
