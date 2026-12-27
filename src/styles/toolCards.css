@@ -298,7 +298,8 @@
   display: none;
   border-top: 1px solid var(--border);
 }
-.toolCardSummary {
+.toolCardSummary,
+.toolCardActionsSpacer {
   display: block;
   padding: 5px 12px;
   color: var(--muted);
@@ -311,7 +312,8 @@
   list-style: none;
 }
 .toolCardSummary::-webkit-details-marker { display: none; }
-.toolCardSummary::before { content: "▶ "; font-size: 9px; opacity: .6; }
+.toolCardSummary::before,
+.toolCardActionsSpacer::before { content: "▶ "; font-size: 9px; opacity: .6; }
 details[open] > .toolCardSummary::before { content: "▼ "; }
 .toolCardArgs {
   display: flex;

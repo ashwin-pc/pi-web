@@ -45,6 +45,7 @@ export const ICON_NAMES = [
   "laptop",
   "log-out",
   "smartphone",
+  "sparkles",
   "tablet",
   "loader-circle",
   "layout-grid",
