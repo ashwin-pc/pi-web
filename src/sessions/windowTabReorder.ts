@@ -1,0 +1,53 @@
+/** Window-tab gestures only. The caller owns canonical order, persistence and selection. */
+export function attachWindowTabReorder(tabs: HTMLElement, options: {
+  writable(): boolean;
+  move(id: string, target: string): void;
+}) {
+  let cancel: (() => void) | undefined;
+  let suppressClick = false;
+  const tabAt = (target: EventTarget | null) => target instanceof Element ? target.closest<HTMLElement>('[role="tab"][data-lane]') : null;
+  const onClick = (event: MouseEvent) => {
+    if (!suppressClick || event.detail === 0) return;
+    suppressClick = false; event.preventDefault(); event.stopImmediatePropagation();
+  };
+  const onDown = (event: PointerEvent) => {
+    suppressClick = false;
+    if (!options.writable() || !event.isPrimary || event.button !== 0) return;
+    const tab = tabAt(event.target);
+    if (!tab) return;
+    cancel?.();
+    const start = event.clientX;
+    let dragging = false;
+    let target: HTMLElement | undefined;
+    const clearTarget = () => { target?.classList.remove("window-reorder-target"); target = undefined; };
+    const finish = (commit: boolean) => {
+      const destination = target?.dataset.lane;
+      clearTarget(); tab.classList.remove("window-reordering");
+      window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", pointerCancel); window.removeEventListener("blur", abort); window.removeEventListener("keydown", key, true);
+      cancel = undefined;
+      if (dragging) suppressClick = true;
+      if (commit && dragging && destination && options.writable()) options.move(tab.dataset.lane!, destination);
+    };
+    const move = (next: PointerEvent) => {
+      if (next.pointerId !== event.pointerId) return;
+      if (!dragging && Math.abs(next.clientX - start) < 6) return;
+      dragging = true; tab.classList.add("window-reordering"); next.preventDefault();
+      const bounds = tabs.getBoundingClientRect();
+      if (next.clientX < bounds.left + 24) tabs.scrollLeft -= 16;
+      if (next.clientX > bounds.right - 24) tabs.scrollLeft += 16;
+      const hit = tabAt(document.elementFromPoint(next.clientX, next.clientY));
+      clearTarget();
+      if (hit && hit !== tab && tabs.contains(hit)) { target = hit; target.classList.add("window-reorder-target"); }
+    };
+    const up = (next: PointerEvent) => { if (next.pointerId === event.pointerId) finish(true); };
+    const abort = () => finish(false);
+    const pointerCancel = (next: PointerEvent) => { if (next.pointerId === event.pointerId) abort(); };
+    const key = (next: KeyboardEvent) => { if (next.key === "Escape") { next.preventDefault(); next.stopImmediatePropagation(); abort(); } };
+    cancel = abort;
+    window.addEventListener("pointermove", move, { passive: false }); window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", pointerCancel); window.addEventListener("blur", abort); window.addEventListener("keydown", key, true);
+  };
+  tabs.addEventListener("pointerdown", onDown); tabs.addEventListener("click", onClick, true);
+  return () => { cancel?.(); tabs.removeEventListener("pointerdown", onDown); tabs.removeEventListener("click", onClick, true); };
+}

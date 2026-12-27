@@ -6,6 +6,7 @@ import { iconElement, setIcon, type IconName } from "../app/icons.js";
 import { renderSessionActivity, type SessionActivityIndicator } from "./sessionActivity.js";
 import { overviewCardSizes, readOverviewPreferences, writeOverviewPreferences, type OverviewLayout } from "./overviewPreferences.js";
 import { createOverviewHints } from "./overviewHints.js";
+import { attachWindowTabReorder } from "./windowTabReorder.js";
 import { attachWindowSwipe } from "./overviewWindowSwipe.js";
 import { createNotePopover } from "./overviewNotePopover.js";
 import { animateReorderLayout, prefersReducedReorderMotion } from "../components/reorderMotion.js";
@@ -34,6 +35,7 @@ interface OverviewActions {
   switchLane(lane: SessionLaneId): void;
   createLane(): void;
   renameLane(lane: SessionLaneId): void;
+  reorderWindows(id: SessionLaneId, target: SessionLaneId): void;
   deleteLane(lane: SessionLaneId): void;
   attachInspector(element: HTMLElement, id: string): void;
   inspect(element: HTMLElement, id: string): void;
@@ -61,6 +63,7 @@ export function createSessionOverview(actions: OverviewActions) {
   let search = saved?.search || "";
   let showRead = saved?.showRead || false;
   let optionsOpen = false;
+  let windowOrderAnnouncement = "";
   let bucket = saved?.bucket;
   let scrollTop = saved?.scrollTop || 0;
   let restoringScroll: { top: number; revealReturn: boolean } | undefined;
@@ -156,7 +159,7 @@ export function createSessionOverview(actions: OverviewActions) {
     scrollTop = restoringScroll?.top ?? body?.scrollTop ?? 0;
     restoringScroll = undefined;
     cleanup?.(); cleanup = undefined; previews.close(); root = body = undefined;
-    optionsOpen = false; shownLane = undefined; hints.hide(); notes.close();
+    optionsOpen = false; windowOrderAnnouncement = ""; shownLane = undefined; hints.hide(); notes.close();
     save();
     if (!document.querySelector(".sessionInspectorBackdrop,.sessionNoteEditorBackdrop")) (returnFocus?.isConnected ? returnFocus : document.querySelector<HTMLElement>(".sessionOverviewButton"))?.focus({ preventScroll: true });
     returnFocus = undefined;
@@ -186,18 +189,33 @@ export function createSessionOverview(actions: OverviewActions) {
     const strip = document.createElement("div"); strip.className = "sessionOverviewWindows";
     const tabs = document.createElement("div"); tabs.className = "sessionOverviewTabs"; tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "Windows");
     const choose = (next: SessionLaneId) => chooseWindow(next);
+    const moveWindow = (id: SessionLaneId, target: SessionLaneId) => {
+      windowOrderAnnouncement = `${laneLabel(id)} moved to position ${laneOrder().indexOf(target) + 1} of ${laneOrder().length}`;
+      actions.reorderWindows(id, target);
+    };
+    const removeReorder = attachWindowTabReorder(tabs, { writable: () => snapshot.writable, move: moveWindow });
     for (const id of laneOrder()) {
       const tab = button(laneLabel(id), () => choose(id)); tab.dataset.lane = id; tab.setAttribute("role", "tab");
       const label = document.createElement("span"); label.className = "sessionOverviewTabLabel"; label.textContent = laneLabel(id);
       const count = document.createElement("span"); count.className = "sessionOverviewTabCount"; count.setAttribute("aria-hidden", "true"); tab.replaceChildren(sessionLaneIcon(laneDefinition(id)), label, count);
-      tab.title = `${laneLabel(id)} — double-click to edit`;
+      tab.title = `${laneLabel(id)} — drag to reorder; Ctrl+Shift+Left/Right to move; double-click to edit`;
+      tab.setAttribute("aria-keyshortcuts", "Control+Shift+ArrowLeft Control+Shift+ArrowRight");
       const edit = (event: Event) => { if (!snapshot.writable) return; event.preventDefault(); actions.renameLane(id); };
       tab.addEventListener("dblclick", edit); tab.addEventListener("contextmenu", edit);
       tabs.append(tab);
     }
     tabs.addEventListener("keydown", event => {
       if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-      const ids = laneOrder(); const index = ids.indexOf(lane);
+      const ids = laneOrder();
+      if (event.ctrlKey && event.shiftKey && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
+        event.preventDefault();
+        const id = (event.target as HTMLElement).closest<HTMLElement>('[role="tab"]')?.dataset.lane;
+        const target = id && ids[ids.indexOf(id) + (event.key === "ArrowRight" ? 1 : -1)];
+        if (snapshot.writable && id && target) moveWindow(id, target);
+        return;
+      }
+      const focused = (event.target as HTMLElement).closest<HTMLElement>('[role="tab"]')?.dataset.lane;
+      const index = ids.indexOf(focused || lane);
       const next = event.key === "Home" ? 0 : event.key === "End" ? ids.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + ids.length) % ids.length;
       event.preventDefault(); choose(ids[next]);
     });
@@ -210,7 +228,11 @@ export function createSessionOverview(actions: OverviewActions) {
     all.className = "sessionOverviewAllWindows"; all.setAttribute("aria-haspopup", "listbox"); all.hidden = true;
     const create = iconButton("New window", "plus", actions.createLane); create.className = "sessionOverviewNewWindow"; create.dataset.createLane = "true";
     const line = document.createElement("div"); line.className = "sessionOverviewNotice"; line.setAttribute("role", "status"); line.hidden = true;
-    strip.append(tabs, all, create); drawer.append(strip, line);
+    const announcement = document.createElement("span"); announcement.className = "sessionWindowOrderAnnouncement"; announcement.setAttribute("role", "status"); announcement.setAttribute("aria-live", "polite");
+    strip.append(tabs, all, create, announcement); drawer.append(strip, line);
+    // Populate after mounting so assistive technology observes a live-region update.
+    queueMicrotask(() => { if (announcement.isConnected) announcement.textContent = windowOrderAnnouncement; });
+    return removeReorder;
   }
   function buildControls(drawer: HTMLElement) {
     const controls = document.createElement("div"); controls.className = "sessionLaneDrawerControls";
@@ -395,7 +417,7 @@ export function createSessionOverview(actions: OverviewActions) {
     const columnScroll = new Map([...body?.querySelectorAll<HTMLElement>(".sessionLaneDrawerSection") ?? []].map(section => [section.dataset.lane, section.scrollTop]));
     const focusedSearch = active?.matches('input[type="search"]') && root?.contains(active);
     const focusedLabel = active && root?.contains(active) ? active.getAttribute("aria-label") : null;
-    const focusedTab = active?.getAttribute("role") === "tab" && root?.contains(active);
+    const focusedTab = active?.getAttribute("role") === "tab" && root?.contains(active) ? active.dataset.lane : undefined;
     const focusedHandle = active?.matches(".sessionLaneDragHandle") && root?.contains(active) ? active.closest<HTMLElement>("[data-session-id]")?.dataset.sessionId : undefined;
     cleanup?.(); snapshot = actions.snapshot();
     lane = snapshot.focusedLane;
@@ -405,7 +427,7 @@ export function createSessionOverview(actions: OverviewActions) {
     const drawer = document.createElement("section"); drawer.className = "sessionLaneDrawer"; drawer.tabIndex = -1; drawer.setAttribute("role", "region"); drawer.setAttribute("aria-label", "Session overview");
     notes.mount(drawer, backdrop);
     // The window strip precedes the rows in the DOM, so it is reached first with Tab; CSS draws it at the bottom.
-    buildHeader(drawer); buildTabs(drawer); buildControls(drawer);
+    buildHeader(drawer); const removeTabReorder = buildTabs(drawer); buildControls(drawer);
     const container = document.createElement("div"); container.className = "sessionLaneDrawerBody";
     for (const id of laneOrder()) container.append(buildLaneSection(id, drawer, backdrop, container));
     const addWindow = iconButton("Add a window to the board", "plus", actions.createLane); addWindow.className = "sessionBoardAddWindow"; addWindow.dataset.createLane = "true"; container.append(addWindow);
@@ -448,7 +470,7 @@ export function createSessionOverview(actions: OverviewActions) {
     }, { root: container });
     for (const card of container.querySelectorAll<HTMLElement>(".sessionLaneDrawerCard")) observer.observe(card);
     cleanup = () => {
-      removeGesture(); removeSwipe(); closeWindowPicker(); window.removeEventListener("resize", onResize);
+      removeTabReorder(); removeGesture(); removeSwipe(); closeWindowPicker(); window.removeEventListener("resize", onResize);
       observer?.disconnect(); observer = undefined;
       if (saveTimer !== undefined) clearTimeout(saveTimer);
       saveTimer = undefined;
@@ -477,7 +499,10 @@ export function createSessionOverview(actions: OverviewActions) {
       if (layout === "board") handle?.closest<HTMLElement>(".sessionLaneDrawerCard")?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
     else if (focusedSearch) drawer.querySelector<HTMLInputElement>('input[type="search"]')?.focus({ preventScroll: true });
-    else if (focusedTab) drawer.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
+    else if (focusedTab) {
+      const tab = [...drawer.querySelectorAll<HTMLElement>('[role="tab"]')].find(value => value.dataset.lane === focusedTab);
+      tab?.focus({ preventScroll: true }); tab?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
     else if (focusedLabel && drawer.querySelector(`[aria-label="${CSS.escape(focusedLabel)}"]`)) drawer.querySelector<HTMLElement>(`[aria-label="${CSS.escape(focusedLabel)}"]`)?.focus({ preventScroll: true });
     else if (!restoring && !document.querySelector(".sessionInspectorBackdrop,.sessionNoteEditorBackdrop")) drawer.focus({ preventScroll: true });
   }

@@ -12,7 +12,7 @@ export type UiIntent =
   | { kind: "clear-strings"; field: StringField }
   | { kind: "scalar"; field: ScalarField; value: SessionUiState[ScalarField] }
   | { kind: "label"; id: keyof SessionUiState["bucketLabels"]; value?: string }
-  | { kind: "order"; field: "lanes" | "bucketOrder"; id: string; before?: string; after?: string };
+  | { kind: "order"; field: "lanes" | "bucketOrder" | "laneDefinitions"; id: string; before?: string; after?: string };
 
 const entryId = (entry: Entry) => entry.sessionId;
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -70,14 +70,13 @@ export function applyUiIntent(state: SessionUiState, intent: UiIntent): SessionU
     return { ...state, bucketLabels };
   }
   const entries = state[intent.field];
-  const item = intent.field === "lanes"
-    ? (entries as SessionUiState["lanes"]).find((entry) => entry.sessionId === intent.id)
-    : (entries as string[]).find((entry) => entry === intent.id);
+  const idOf = (value: string | SessionUiState["lanes"][number] | SessionUiState["laneDefinitions"][number]) =>
+    typeof value === "string" ? value : "sessionId" in value ? value.sessionId : value.id;
+  const item = entries.find((entry) => idOf(entry) === intent.id);
   if (!item) return state;
-  const idOf = (value: typeof item) => typeof value === "string" ? value : value.sessionId;
-  const remaining = entries.filter((value) => idOf(value as typeof item) !== intent.id);
-  const before = remaining.findIndex((value) => idOf(value as typeof item) === intent.before);
-  const after = remaining.findIndex((value) => idOf(value as typeof item) === intent.after);
+  const remaining = entries.filter((value) => idOf(value) !== intent.id);
+  const before = remaining.findIndex((value) => idOf(value) === intent.before);
+  const after = remaining.findIndex((value) => idOf(value) === intent.after);
   const index = before >= 0 ? before : after >= 0 ? after + 1 : remaining.length;
   const ordered = [...remaining.slice(0, index), item, ...remaining.slice(index)];
   return { ...state, [intent.field]: ordered };

@@ -36,6 +36,23 @@ function deferred<T>() {
 }
 
 describe("session UI state causal sync", () => {
+  it("rebases a window reorder without losing concurrent names, additions or deletions", async () => {
+    const p = peer();
+    await p.coordinator.start(state());
+    const definitions = p.server.laneDefinitions;
+    const id = definitions[0].id;
+    p.server = state({ revision: p.server.revision + 1, laneDefinitions: [
+      ...definitions.map(value => ({ ...value, name: `${value.name} renamed` })),
+      { id: "lane-11111111-1111-4111-8111-111111111111", name: "Concurrent window" },
+    ] });
+    await p.coordinator.mutate({ laneDefinitions: [definitions[1], definitions[0], ...definitions.slice(2)] },
+      { kind: "order", field: "laneDefinitions", id, after: definitions[1].id, before: definitions[2].id });
+    expect(p.server.laneDefinitions.map(value => value.id)).toEqual([definitions[1].id, id, definitions[2].id, "lane-11111111-1111-4111-8111-111111111111"]);
+    expect(p.server.laneDefinitions[1].name).toBe(`${definitions[0].name} renamed`);
+    const deleted = { ...p.server, laneDefinitions: p.server.laneDefinitions.filter(value => value.id !== id) };
+    expect(applyUiIntent(deleted, { kind: "order", field: "laneDefinitions", id, before: definitions[1].id })).toBe(deleted);
+    expect(p.report).not.toHaveBeenCalled();
+  });
   it("a confirmed deletion tombstones only that ID in display, not the authoritative snapshot", async () => {
     const old = state({ revision: 1,
       lanes: [lane("deleted"), lane("other")],

@@ -2044,6 +2044,19 @@ export function createSessions(options: {
       if (state.laneDefinitions.length <= 1 || !window.confirm(`Delete window “${laneLabel(id)}”? Sessions will remain in Recents. No sessions will be deleted or stopped.`)) return;
       changeWindows(state.laneDefinitions.filter(value => value.id !== id));
     },
+    reorderWindows: (id, target) => {
+      if (!uiSync.ready || id === target) return;
+      const definitions = [...state.laneDefinitions];
+      const from = definitions.findIndex(value => value.id === id);
+      const to = definitions.findIndex(value => value.id === target);
+      if (from < 0 || to < 0) return;
+      const [moved] = definitions.splice(from, 1);
+      definitions.splice(to, 0, moved);
+      void persistSessionUiState({ laneDefinitions: definitions }, {
+        kind: "order", field: "laneDefinitions", id,
+        before: definitions[to + 1]?.id, after: definitions[to - 1]?.id,
+      });
+    },
     attachInspector: (element, id) => sessionInspector.attach(element, id, "lane"),
     inspect: (element, id) => sessionInspector.openAt(element, id, "lane"),
     reorder: (nextLanes, movedId) => {
