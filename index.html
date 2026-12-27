@@ -357,7 +357,7 @@
                   <span class="settingsNavCopy"><span class="settingsNavTitle">Buckets</span><span class="settingsNavSummary">Names and display order</span></span>
                   <span class="settingsNavChevron" aria-hidden="true">›</span>
                 </button>
-                <button id="settingsNavNewSessions" class="settingsNavButton" type="button" data-settings-page-target="new-sessions" data-settings-search="new sessions defaults model reasoning thinking default bucket color pin pinned tabs reuse empty session" aria-controls="settingsPageNewSessions">
+                <button id="settingsNavNewSessions" class="settingsNavButton" type="button" data-settings-page-target="new-sessions" data-settings-search="new sessions defaults model reasoning thinking default bucket color pin pinned tabs reuse empty session helper model extensions" aria-controls="settingsPageNewSessions">
                   <span class="settingsNavIcon" data-settings-icon="square-pen" aria-hidden="true"></span>
                   <span class="settingsNavCopy"><span class="settingsNavTitle">New sessions</span><span class="settingsNavSummary">Model and bucket defaults</span></span>
                   <span class="settingsNavChevron" aria-hidden="true">›</span>
@@ -550,6 +550,14 @@
             <button id="settingSaveModelDefaultsButton" type="button">Use current model</button>
             <button id="settingClearModelDefaultsButton" type="button">Clear model</button>
           </div>
+              </section>
+              <section class="settingsSection">
+                <h4>Helper model</h4>
+          <label class="settingsField">
+            <span>Model</span>
+            <select id="settingHelperModelSelect" aria-label="Helper model" aria-describedby="settingHelperModelHint" data-settings-search-label="Helper model" data-settings-search-terms="extensions explain suggested reply side tasks quick small model"></select>
+          </label>
+          <p id="settingHelperModelHint" class="settingsHint">The model pi-web and its extensions ask for quick side tasks, such as explaining a command or suggesting a reply. It applies to every session at once. Leave it on "Each session's own model" to use whatever model a session is running.</p>
               </section>
             </section>
             <section id="settingsPageBuckets" class="settingsPage" data-settings-page="buckets" aria-labelledby="settingsPageBucketsTitle" hidden>

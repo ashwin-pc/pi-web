@@ -32,6 +32,8 @@ export interface WebUiBridgeDependencies {
   settingsStore: ReturnType<typeof createSettingsStore>;
   /** Allowed model tokens ("<provider>:<id>") for `optionsSource: "models"` fields. */
   modelOptions(): Set<string>;
+  /** Ask the helper model on behalf of a session's extension. */
+  helper?(session: any, request: import("../../src/extensions.js").PiWebHelperRequest): Promise<import("../../src/extensions.js").PiWebHelperAnswer>;
   captureStore?: {
     consume(id: string, owner: { sessionId: string; contributionKey: string; registrationId: string }, policy: AudioCapturePolicy): Promise<ValidatedAudioCapture>;
     releasePath(path: string): Promise<void>;
@@ -657,6 +659,7 @@ function createPiWebUi(value: any): PiWebUi {
   };
   return {
     capabilities: webCapabilities,
+    ...(deps.helper ? { helper: { complete: (request: import("../../src/extensions.js").PiWebHelperRequest) => deps.helper!(value, request) } } : {}),
     ...(deps.extensionHttp ? { createApiClient: (options: import("../../src/extensionHttp.js").PiWebHttpClientOptions) => {
       const runtime = value.extensionRunner;
       return deps.extensionHttp!.createClient(value, value.sessionId,

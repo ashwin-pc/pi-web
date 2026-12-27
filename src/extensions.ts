@@ -521,7 +521,40 @@ export interface PiWebSettlementDependencies {
 
 export type { PiWebHttpClient, PiWebHttpClientOptions, PiWebHttpScope } from "./extensionHttp.js";
 
+/** One request to the helper model: text in. */
+export type PiWebHelperRequest = {
+  /** What to answer. Put any context the model needs in here; it sees nothing else. */
+  prompt: string;
+  /** Optional instructions that frame the answer. */
+  system?: string;
+  /** Upper bound on the answer. Default 1,000, capped at 4,000. */
+  maxTokens?: number;
+  /** How hard the model should think first. Default "off", for a quick answer. */
+  reasoning?: "off" | "low" | "medium" | "high";
+  /** The caller's own cancel. pi-web also stops after 30 seconds. */
+  signal?: AbortSignal;
+};
+
+/** The helper model's answer: text out, and which model wrote it. */
+export type PiWebHelperAnswer = {
+  text: string;
+  model: { provider: string; id: string };
+};
+
+/**
+ * The helper model: one model, chosen once in Preferences, for quick side
+ * tasks such as explanations and suggestions. When none is chosen it is the
+ * session's own model. A call uses no tools, reads no session history and
+ * writes nothing to the transcript. Every failure is a thrown `Error` whose
+ * message a user can read.
+ */
+export type PiWebHelper = {
+  complete(request: PiWebHelperRequest): Promise<PiWebHelperAnswer>;
+};
+
 export type PiWebUi = {
+  /** Ask the helper model. Absent on a pi-web older than this API; check before use. */
+  helper?: PiWebHelper;
   /** Core-managed scoped HTTP access for trusted server-side extensions only. */
   createApiClient?(options: import("./extensionHttp.js").PiWebHttpClientOptions): import("./extensionHttp.js").PiWebHttpClient;
   /** Runtime feature discovery for independently distributed extensions. */

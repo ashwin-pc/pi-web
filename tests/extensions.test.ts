@@ -393,6 +393,29 @@ describe("bundled extension path discovery", () => {
     expect(bridge.entries(session).webContributions).toEqual([]);
   });
 
+  it("hands extensions the helper model as one call bound to their session", async () => {
+    let ui: any;
+    const helper = vi.fn(async (_session: any, request: any) => ({ text: `answer to ${request.prompt}`, model: { provider: "mock", id: "small" } }));
+    const base = {
+      emit: () => undefined, clientCount: () => 1,
+      withWorkLease: (_session: any, _label: string, operation: () => Promise<any>) => operation(),
+      createNewSession: async () => ({}), sessionCwd: () => process.cwd(), state: () => ({}),
+    };
+    const session = { sessionId: "session", model: { provider: "mock", id: "large" }, bindExtensions: async (options: any) => { ui = options.uiContext; } };
+    await createWebUiBridge({ ...base, helper }).bind(session);
+    const request = { prompt: "Explain this.", system: "Be brief.", maxTokens: 50 };
+    await expect(ui.web.helper.complete(request)).resolves.toEqual({ text: "answer to Explain this.", model: { provider: "mock", id: "small" } });
+    // The extension passes no session and no model; pi-web supplies the session it belongs to.
+    expect(helper).toHaveBeenCalledWith(session, request);
+    expect(Object.keys(ui.web.helper)).toEqual(["complete"]);
+    helper.mockRejectedValueOnce(new Error("The helper model did not answer in 30 seconds."));
+    await expect(ui.web.helper.complete(request)).rejects.toThrow("did not answer in 30 seconds");
+    // A host built without it leaves the handle out, which is how an extension detects it.
+    const bare = { sessionId: "bare", bindExtensions: async (options: any) => { ui = options.uiContext; } };
+    await createWebUiBridge(base).bind(bare);
+    expect(ui.web.helper).toBeUndefined();
+  });
+
   it("offers tool actions by tool name and hands the handler the session's own record of the call", async () => {
     let ui: any;
     const bridge = createWebUiBridge({

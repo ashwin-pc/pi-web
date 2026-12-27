@@ -12,6 +12,7 @@ import { isSessionReferenceId, type SessionReference } from "../shared/sessionRe
 import { assertDirectory } from "../shared/fsList.js";
 import type { PiWebSession, PiWebSessionInfo } from "../types.js";
 import { createWebUiBridge } from "../extensions/webUi.js";
+import { createHelperModel } from "../extensions/helperModel.js";
 import { resolveWebHomePath } from "../shared/webHome.js";
 import { EphemeralCaptureStore } from "../extensions/captureStore.js";
 import { mapPiEvent } from "./piEventMap.js";
@@ -330,6 +331,14 @@ export class LocalSessionService implements SessionService {
   private readonly captureStore = new EphemeralCaptureStore();
   private readonly noticeBook = new SessionNoticeBook((event) => this.emit({ type: "wire", value: event }), randomUUID);
   private readonly webUiBridge;
+  /** One model for quick side tasks, chosen in Preferences; see server/extensions/helperModel.ts. */
+  private readonly helperModel = createHelperModel({
+    models: {
+      getModel: (provider, id) => this.deps.modelRuntime.getModel(provider, id),
+      streamSimple: (model, context, options) => this.deps.modelRuntime.streamSimple(model, context as never, options),
+    },
+    chosen: async () => (await this.settingsStore.read()).helper.model,
+  });
   readonly responsePreviews = new ResponsePreviewReader({
     loaded: id => this.liveById.get(id),
     locate: id => this.findSessionLocationById(id),
@@ -372,6 +381,7 @@ export class LocalSessionService implements SessionService {
       state: (session) => this.projectState(session) as unknown as Record<string, unknown>,
       settingsStore: this.settingsStore,
       modelOptions: () => this.modelOptionTokens(),
+      helper: (session, request) => this.helperModel.complete(session?.model, request),
     });
   }
 

@@ -273,7 +273,7 @@ Run `/reload` or restart pi-web after installation. Project-local installation r
 
 **Preferences → Extension settings → Recap** owns `recap.settings.catchUpAfterHours`: default **4 hours**, **0 = Never**, maximum **8760 hours**, with fractional values rounded to whole hours. Changes apply immediately to every live registration. Recap reads the current branch through public SDK transcript helpers; empty sessions and messages with unusable timestamps never qualify. Its own bounded, non-process-blocking timer refreshes a session left open at the staleness crossing, and turn completion, branch navigation and compaction recompute it. Shutdown clears the timer. No host timer or global composer preference is involved. Previous `composer.catchUpAfterHours` values do not migrate into this independent opt-in setting.
 
-The separate [Suggested reply example](../examples/pi-web-extensions/suggested-reply.ts) demonstrates an opt-in, cached model-backed suggestion. Install it independently using the same directories, then enable its own **Suggested reply** extension setting. It remains distinct from Recap and does not automatically generate replies after every turn. Its model is the shared **Helper model** setting described under [Tool actions](#tool-actions).
+The separate [Suggested reply example](../examples/pi-web-extensions/suggested-reply.ts) demonstrates an opt-in, cached model-backed suggestion. Install it independently using the same directories, then enable its own **Suggested reply** extension setting. It remains distinct from Recap and does not automatically generate replies after every turn. Its model is pi-web's [helper model](#helper-model).
 
 ### Tool actions
 
@@ -325,7 +325,7 @@ How the answer behaves:
 
 The browser receives metadata only (`version`, `key`, `slot`, `kind`, `title`, optional `label`, `icon` and `match`) and calls `POST /api/web-contributions/invoke` with body `{ sessionId, slot: "tool-action", key, event: { context: { toolCallId } } }`. The response is `{ ok: true, label, markdown }`. An unknown key, or a tool call that is not on the session's current branch, returns 404; a missing call id, or a tool the action does not match, returns 400.
 
-#### Opt-in Explain example and the shared Helper model
+#### Opt-in Explain example
 
 The [Explain example](../examples/pi-web-extensions/explain-command.ts) adds an icon-only **Explain** button to `bash` cards. It makes one model call per command, only when asked, and caches the answer for the session. The model is given the working directory, what the agent wrote and thought just before the call, and the command; it answers with a one-sentence summary, why the agent ran it, the steps in order, and what the command changes. Install it like the other examples:
 
@@ -334,9 +334,9 @@ mkdir -p ~/.pi/web/extensions
 cp examples/pi-web-extensions/explain-command.ts ~/.pi/web/extensions/explain-command.ts
 ```
 
-Explain and Suggested reply use one model, chosen under **Preferences → Extension settings → Helper model** (`helper.model`). Leave it empty to use each session's own model. The setting is shared because both examples register the same settings id with an identical schema, which pi-web shows as one card and stores as one value. The schema's wording names no extension, so a copy never has to change. An extension of your own can join by registering the same schema, copied exactly, and reading the value with `ctx.ui.web.getSettings("helper.model")` each time it needs a model. Read it on use, not in `onChange`: when two extensions in one session register the same id, only one of them is notified of a change.
+Explain has no settings of its own. Its answer comes from pi-web's [helper model](#helper-model), the same one Suggested reply uses, so one choice in Preferences covers both. It registers only on a pi-web that has both the `tool-action` slot and the helper model.
 
-Suggested reply used to have its own model field. Its settings moved to schema version 2, which keeps the on/off toggle and drops that field, so choose the model again under Helper model after upgrading.
+Suggested reply used to have its own model field. Its settings moved to schema version 2, which keeps the on/off toggle and drops that field, so choose the model once under **Preferences → New sessions → Helper model** after upgrading.
 
 ### Composer audio capture
 
@@ -960,6 +960,55 @@ Storage notes:
 - If a migration fails, the stored values fall back to defaults, the previous
   values are kept in `backup`, and the schema is published with a
   `migrationError` so the UI can surface it.
+
+## Helper model
+
+`ctx.ui.web.helper.complete(request)` asks one model, chosen once by the user, for a quick answer. It is for side tasks an extension needs a little reasoning for: explaining a command, suggesting a reply, naming something. Text goes in and text comes out. The extension writes no provider code and holds no credentials.
+
+```ts
+async function explain(ctx: PiWebExtensionContext, command: string, signal: AbortSignal) {
+  // A pi-web older than this API has no helper.
+  if (!ctx.ui.web?.helper) throw new Error("This pi-web has no helper model.");
+  const { text } = await ctx.ui.web.helper.complete({
+    prompt: "Explain this command:\n" + command,
+    system: "You explain shell commands in three lines.",
+    maxTokens: 300,
+    signal,
+  });
+  return text;
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `prompt` | Required. The text to answer, at most 200,000 characters. The model sees this and `system`, and nothing else: no session history, no files, no tools. |
+| `system` | Optional instructions, at most 20,000 characters. |
+| `maxTokens` | Optional upper bound on the answer. Default 1,000; a larger value is lowered to 4,000. |
+| `reasoning` | Optional: `"off"`, `"low"`, `"medium"` or `"high"`. Default `"off"`, for a quick answer. Ask for more only when the task needs it; it costs time. |
+| `signal` | Optional `AbortSignal`, for the caller's own cancel. |
+
+It resolves to `{ text, model: { provider, id } }`. `text` is the answer with surrounding whitespace removed, and `model` names the model that wrote it.
+
+What pi-web does for every call:
+
+- **Chooses the model.** The user picks it under **Preferences → New sessions → Helper model**. With nothing chosen, or when the chosen model is no longer offered, the call uses the model of the session the extension is running in.
+- **Holds the credentials.** The call goes through the same model runtime as the session itself.
+- **Stops after 30 seconds**, and at once when `signal` aborts, even if the provider ignores the abort.
+- **Leaves the session alone.** Nothing is written to the transcript, and the call does not count towards the session's context.
+- **Reports every failure as a thrown `Error` with a sentence a user can read**, so an extension can show `error.message` as it is:
+
+| Message | When |
+| --- | --- |
+| `No model is available. Choose a Helper model in Preferences.` | Nothing is chosen and the session has no model either. |
+| `The helper model did not answer in 30 seconds.` | The time limit passed. |
+| `The request was cancelled.` | `signal` aborted. |
+| `The helper model returned no text.` | The model answered with no text. |
+| The provider's own message, or `The helper model did not answer.` | The provider reported an error. |
+
+A request pi-web cannot run (no `prompt`, a `prompt` or `system` over its limit, a `maxTokens` that is not a positive whole number, an unknown `reasoning`) throws a `TypeError` before any model is called.
+
+Each call is independent. pi-web does not cache answers or share a call between callers; an extension that may be asked the same thing twice should keep its own answer, as the [Explain example](../examples/pi-web-extensions/explain-command.ts) does.
+
 
 ## Scoped server-side HTTP client
 
