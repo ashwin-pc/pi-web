@@ -291,6 +291,34 @@ test.describe("session quick bar", () => {
     await expect(tab).not.toHaveClass(/dragging|reorder-ready|touch-gesture-active/);
   });
 
+  for (const releaseClick of [true, false]) test(`touch inspector ignores its opening release click and admits a new tap (release click=${releaseClick})`, async ({ page }) => {
+    await seedServerPinned(page, { id: "mock-current" }, { id: "mock-older" });
+    await page.goto("/");
+    const tab = page.locator('.sessionBarTab[data-session-id="mock-current"]');
+    await sessionTabBox(tab);
+    const pointer = { pointerId: 71, pointerType: "touch", isPrimary: true, button: 0, bubbles: true, cancelable: true };
+    await tab.dispatchEvent("pointerdown", pointer);
+    await expect(tab).toHaveClass(/\breorder-ready\b/);
+    await tab.dispatchEvent("pointerup", pointer);
+    const inspector = page.locator(".sessionInspector");
+    await expect(inspector).toBeVisible();
+    const remove = inspector.getByRole("button", { name: "Remove", exact: true });
+    if (releaseClick) {
+      // Reproduce Chromium retargeting the opening gesture's compatibility click
+      // to the new card before its first positioning frame, without a frame race.
+      await remove.evaluate((element, pointer) => element.dispatchEvent(new PointerEvent("click", pointer)), pointer);
+      await expect(inspector).toBeVisible();
+      await expect(tab).toHaveClass(/\blaned\b/);
+    }
+    // Even if the browser omits that compatibility click, a fresh contact must
+    // remain usable immediately, including platforms that reuse pointer IDs.
+    await remove.evaluate((element, pointer) => {
+      for (const type of ["pointerdown", "pointerup", "click"]) element.dispatchEvent(new PointerEvent(type, pointer));
+    }, pointer);
+    await expect(inspector).toHaveCount(0);
+    await expect(page.locator('.sessionBarTab.laned[data-session-id="mock-current"]')).toHaveCount(0);
+  });
+
   test("trusted stationary touch hold opens the temporary-tab inspector only on release", async ({ page }) => {
     await page.goto("/");
     const tab = page.locator('.sessionBarTab.temporary[data-session-id="mock-current"]');

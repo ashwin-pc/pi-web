@@ -39,11 +39,24 @@ export function buildSessionInspector(options: InspectorOptions) {
   document.addEventListener("pointerup", () => cancelActivePress?.());
   window.addEventListener("blur", () => cancelActivePress?.());
 
-  const show = (clientX: number, clientY: number, item: SessionInspectorItem, context: SessionInspectorInvocationContext) => {
+  const show = (clientX: number, clientY: number, item: SessionInspectorItem, context: SessionInspectorInvocationContext, openingPointer?: PointerEvent) => {
     close();
     // Where the keyboard was before the card opened, so that a move can hand focus back there.
     const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : undefined;
     backdrop = document.createElement("div"); backdrop.className = "sessionInspectorBackdrop";
+    if (openingPointer?.pointerType === "touch") {
+      // Chromium can retarget the release's click to this newly opened card,
+      // even to Remove before the card's first positioning frame. Consume only
+      // that gesture's click; a new pointerdown admits the next real tap.
+      const pointerId = openingPointer.pointerId;
+      let openingClickPending = true;
+      backdrop.addEventListener("pointerdown", () => { openingClickPending = false; }, { capture: true, once: true });
+      backdrop.addEventListener("click", event => {
+        if (openingClickPending && event instanceof PointerEvent && event.pointerType === "touch" && event.pointerId === pointerId) {
+          event.preventDefault(); event.stopImmediatePropagation();
+        }
+      }, { capture: true, once: true });
+    }
     const card = document.createElement("section"); card.className = "sessionInspector"; card.setAttribute("role", "dialog"); card.setAttribute("aria-label", `Actions for ${item.name}`);
     const header = document.createElement("header"); const title = document.createElement("strong"); title.textContent = item.name; header.append(title); card.append(header);
 
@@ -113,15 +126,15 @@ export function buildSessionInspector(options: InspectorOptions) {
         if (!element.isConnected) { cancel(); return; }
         timer = undefined; element.classList.remove("sessionInspectorPressing"); suppressClickUntil = performance.now() + 350;
         if (context === "tab" && event.pointerType !== "mouse") touchHoldReady = true;
-        else { element.dispatchEvent(new CustomEvent("session-inspector-open", { bubbles: true })); show(startX, startY, options.item(sessionId), context); }
+        else { element.dispatchEvent(new CustomEvent("session-inspector-open", { bubbles: true })); show(startX, startY, options.item(sessionId), context, event); }
       }, holdDelayMs);
     });
     element.addEventListener("pointermove", (event) => { if ((timer !== undefined || touchHoldReady) && Math.hypot(event.clientX - startX, event.clientY - startY) > 10) cancel(); });
-    element.addEventListener("pointerup", () => { if (touchHoldReady) show(startX, startY, options.item(sessionId), context); cancel(); });
+    element.addEventListener("pointerup", (event) => { if (touchHoldReady) show(startX, startY, options.item(sessionId), context, event); cancel(); });
     element.addEventListener("pointercancel", cancel);
     element.addEventListener("contextmenu", (event) => { if ((event.target as Element | null)?.closest(".sessionLaneDragHandle,.sessionLaneDrawerActions,.sessionBarTabAction")) return; event.preventDefault(); cancel(); if (context === "tab" && element.classList.contains("touch-gesture-active")) return; show(event.clientX, event.clientY, options.item(sessionId), context); });
     element.addEventListener("click", (event) => { if (performance.now() < suppressClickUntil) { event.preventDefault(); event.stopPropagation(); } }, true);
   };
-  const openAt = (element: HTMLElement, sessionId: string, context: SessionInspectorInvocationContext) => { const rect = element.getBoundingClientRect(); show(rect.left + rect.width / 2, rect.bottom, options.item(sessionId), context); };
+  const openAt = (element: HTMLElement, sessionId: string, context: SessionInspectorInvocationContext, openingPointer?: PointerEvent) => { const rect = element.getBoundingClientRect(); show(rect.left + rect.width / 2, rect.bottom, options.item(sessionId), context, openingPointer); };
   return { attach, openAt, close };
 }
