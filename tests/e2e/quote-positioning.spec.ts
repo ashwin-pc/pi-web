@@ -101,8 +101,13 @@ for (const surface of ["table", "Mermaid", "inline code", "code block", "inline 
     await page.locator("#messages").evaluate((el) => { el.scrollTop += 45; });
     await expect.poll(async () => {
       const pin = await page.locator(".quoteReplyPin").boundingBox();
-      const anchor = await mark.boundingBox();
-      return pin && anchor ? Math.abs(pin.y - (anchor.y - 18)) : Infinity;
+      // Footnote pins follow the final text line, not the union bounding box.
+      // At narrow widths the table quote wraps to a second line (22.5 px lower).
+      const anchorTop = await mark.evaluate((element) => {
+        const range = document.createRange(); range.selectNodeContents(element);
+        return Array.from(range.getClientRects()).filter(rect => rect.width > 0 && rect.height > 0).at(-1)?.top;
+      });
+      return pin && anchorTop !== undefined ? Math.abs(pin.y - (anchorTop - 18)) : Infinity;
     }).toBeLessThan(2);
     await page.locator("#statusTitle").click();
     await expect(note).toHaveCount(0);
