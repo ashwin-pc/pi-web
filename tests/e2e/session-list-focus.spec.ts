@@ -60,7 +60,7 @@ test("collapsing and expanding a folder from the keyboard keeps focus on the fol
   await expect(toggle).toBeFocused();
 });
 
-test("focus that was moved somewhere else on purpose is left alone", async ({ page }) => {
+test("a redraw does not pull focus into the list from outside it", async ({ page }) => {
   await openDrawer(page);
   await row(page, "Older mock session").locator(".sessionItemActionsBtn").focus();
   const search = page.locator(".sessionDrawerSearch");
@@ -68,4 +68,40 @@ test("focus that was moved somewhere else on purpose is left alone", async ({ pa
   await page.request.post("/api/mock/event", { data: { type: "session_runtime_changed", sessionId: "mock-older", runtime: runtime(true) } });
   await expect(row(page, "Older mock session").locator(".sessionSpinner")).toBeVisible();
   await expect(search).toBeFocused();
+});
+
+test("focus that something else takes while the list is drawn again is left with it", async ({ page }) => {
+  await openDrawer(page);
+  const actions = row(page, "Older mock session").locator(".sessionItemActionsBtn");
+  await actions.focus();
+  // Stand in for code that moves focus on purpose the moment the old control goes.
+  await page.evaluate(() => document.getElementById("sessionList")!.addEventListener("focusout", () => document.getElementById("prompt")!.focus(), { once: true }));
+  await page.request.post("/api/mock/event", { data: { type: "session_runtime_changed", sessionId: "mock-older", runtime: runtime(true) } });
+  await expect(row(page, "Older mock session").locator(".sessionSpinner")).toBeVisible();
+  await expect(page.locator("#prompt")).toBeFocused();
+});
+
+test("when the focused row goes away, focus is not handed to a different control", async ({ page }) => {
+  await openDrawer(page);
+  await row(page, "Older mock session").locator(".sessionItemActionsBtn").focus();
+  await page.request.post("/api/mock/event", { data: { type: "session_deleted", sessionId: "mock-older" } });
+  await expect(row(page, "Older mock session")).toHaveCount(0);
+  await expect(row(page, "Current mock session")).toBeVisible();
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+});
+
+test("a move keeps focus on the row even when the list was drawn again while the window list was open", async ({ page }) => {
+  await openDrawer(page);
+  const actions = row(page, "Older mock session").locator(".sessionItemActionsBtn");
+  await actions.click();
+  await page.locator(".sessionActionsMenuItem", { hasText: "Move to window" }).click();
+  await expect(page.locator(".windowPicker")).toBeVisible();
+  // The row the list was opened from is replaced behind it, so there is no old control to go back to.
+  await mark(page, ".sessionItem[data-session-id='mock-older']");
+  await seedSessionUiState(page, { sessionNotes: [{ sessionId: "mock-current", note: "Written in another tab", updatedAt: "2026-01-01T00:00:00.000Z" }] });
+  await expect(page.locator(".sessionItem[data-session-id='mock-older'][data-before]")).toHaveCount(0);
+  await expect(page.locator(".windowPicker")).toBeVisible();
+  await page.getByRole("option", { name: "Parked", exact: true }).click();
+  await expect(page.locator(".windowPicker")).toHaveCount(0);
+  await expect(actions).toBeFocused();
 });

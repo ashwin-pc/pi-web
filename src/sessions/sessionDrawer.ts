@@ -2381,7 +2381,8 @@ export function createSessions(options: {
         onPick: target => {
           if (target === lane) return;
           moveToLane(item.id, target, { cwd: item.cwd || cwd });
-          // The list is drawn again after a move, so focus goes to the same row's actions button in the new list.
+          // The list keeps focus through its own redraw, but only if this row's button still had it. If the list was
+          // drawn again while the window list was open, that button is gone, so name the row's new one.
           elements.sessionListEl.querySelector<HTMLElement>(`.sessionItem[data-session-id="${CSS.escape(item.id)}"] .sessionItemActionsBtn`)?.focus({ preventScroll: true });
         },
       }) },
