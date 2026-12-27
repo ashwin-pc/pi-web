@@ -1942,7 +1942,7 @@ export function createSessions(options: {
           settle(true);
         } else if (longPressReady) {
           suppressTabClickUntil = performance.now() + 400;
-          sessionInspector.openAt(tab, tab.dataset.sessionId!, "tab");
+          sessionInspector.openAt(tab, tab.dataset.sessionId!, "tab", event);
           finishPress();
         } else {
           // Keep the old tab alive until the synthetic click following pointerup.
