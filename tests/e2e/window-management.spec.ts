@@ -121,12 +121,44 @@ test("keyboard window reordering preserves an unselected tab's focus and does no
   expect((await entries(page)).map(({ sessionId, lane }) => ({ sessionId, lane }))).toEqual(lanes.map(({ sessionId, lane }) => ({ sessionId, lane })));
 });
 
-test("keyboard reordering keeps the moved tab visible in an overflowing strip", async ({ page }) => {
+async function overflowingStrip(page: Page) {
   const extra = Array.from({ length: 12 }, (_, index) => ({
     id: `lane-22222222-2222-4222-8222-${String(index).padStart(12, "0")}`, name: `Long window title ${index + 1}`,
   }));
   await seedSessionUiState(page, { laneSchemaVersion: 5, laneDefinitions: [...builtins, research, ...extra] });
   await page.reload(); await openOverview(page);
+}
+
+test("a touch swipe scrolls an overflowing window strip without reordering", async ({ page, context }) => {
+  await overflowingStrip(page);
+  const readOrder = async () => (await (await page.request.get("/api/session-ui-state")).json()).sessionUiState.laneDefinitions;
+  const before = await readOrder();
+  const strip = page.locator(".sessionOverviewTabs"); const box = (await strip.boundingBox())!;
+  const y = box.y + box.height / 2, from = box.x + Math.min(box.width - 16, 300), to = box.x + 24;
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: from, y, id: 1 }] });
+  for (let step = 1; step <= 8; step++) {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: from + (to - from) * step / 8, y, id: 1 }] });
+    await page.waitForTimeout(12);
+  }
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await cdp.detach();
+  await expect.poll(() => strip.evaluate(element => element.scrollLeft)).toBeGreaterThan(20);
+  expect(await readOrder()).toEqual(before);
+  await expect(page.locator(".window-reordering,.window-reorder-ready")).toHaveCount(0);
+});
+
+test("a window reorder announcement is consumed before an unrelated rebuild", async ({ page }) => {
+  await openOverview(page);
+  await page.getByRole("tab", { name: "Pinned", exact: true }).focus();
+  await page.keyboard.press("Control+Shift+ArrowRight");
+  await expect(page.locator(".sessionWindowOrderAnnouncement")).toHaveText("Pinned moved to position 2 of 4");
+  await page.getByRole("button", { name: "New window", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "Window 1", exact: true })).toBeVisible();
+  await expect(page.locator(".sessionWindowOrderAnnouncement")).toBeEmpty();
+});
+
+test("keyboard reordering keeps the moved tab visible in an overflowing strip", async ({ page }) => {
+  await overflowingStrip(page);
   const pinned = page.getByRole("tab", { name: "Pinned", exact: true });
   await pinned.focus();
   for (let index = 0; index < 10; index++) {

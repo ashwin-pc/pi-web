@@ -35,7 +35,7 @@ interface OverviewActions {
   switchLane(lane: SessionLaneId): void;
   createLane(): void;
   renameLane(lane: SessionLaneId): void;
-  reorderWindows(id: SessionLaneId, target: SessionLaneId): void;
+  reorderWindows(id: SessionLaneId, target: SessionLaneId): boolean;
   deleteLane(lane: SessionLaneId): void;
   attachInspector(element: HTMLElement, id: string): void;
   inspect(element: HTMLElement, id: string): void;
@@ -191,14 +191,14 @@ export function createSessionOverview(actions: OverviewActions) {
     const choose = (next: SessionLaneId) => chooseWindow(next);
     const moveWindow = (id: SessionLaneId, target: SessionLaneId) => {
       windowOrderAnnouncement = `${laneLabel(id)} moved to position ${laneOrder().indexOf(target) + 1} of ${laneOrder().length}`;
-      actions.reorderWindows(id, target);
+      if (!actions.reorderWindows(id, target)) windowOrderAnnouncement = "";
     };
     const removeReorder = attachWindowTabReorder(tabs, { writable: () => snapshot.writable, move: moveWindow });
     for (const id of laneOrder()) {
       const tab = button(laneLabel(id), () => choose(id)); tab.dataset.lane = id; tab.setAttribute("role", "tab");
       const label = document.createElement("span"); label.className = "sessionOverviewTabLabel"; label.textContent = laneLabel(id);
       const count = document.createElement("span"); count.className = "sessionOverviewTabCount"; count.setAttribute("aria-hidden", "true"); tab.replaceChildren(sessionLaneIcon(laneDefinition(id)), label, count);
-      tab.title = `${laneLabel(id)} — drag to reorder; Ctrl+Shift+Left/Right to move; double-click to edit`;
+      tab.title = `${laneLabel(id)} — drag to reorder (touch: hold first); Ctrl+Shift+Left/Right to move; double-click to edit`;
       tab.setAttribute("aria-keyshortcuts", "Control+Shift+ArrowLeft Control+Shift+ArrowRight");
       const edit = (event: Event) => { if (!snapshot.writable) return; event.preventDefault(); actions.renameLane(id); };
       tab.addEventListener("dblclick", edit); tab.addEventListener("contextmenu", edit);
@@ -231,7 +231,11 @@ export function createSessionOverview(actions: OverviewActions) {
     const announcement = document.createElement("span"); announcement.className = "sessionWindowOrderAnnouncement"; announcement.setAttribute("role", "status"); announcement.setAttribute("aria-live", "polite");
     strip.append(tabs, all, create, announcement); drawer.append(strip, line);
     // Populate after mounting so assistive technology observes a live-region update.
-    queueMicrotask(() => { if (announcement.isConnected) announcement.textContent = windowOrderAnnouncement; });
+    queueMicrotask(() => {
+      if (!announcement.isConnected) return;
+      announcement.textContent = windowOrderAnnouncement;
+      windowOrderAnnouncement = "";
+    });
     return removeReorder;
   }
   function buildControls(drawer: HTMLElement) {

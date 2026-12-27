@@ -1643,16 +1643,17 @@ export function createSessions(options: {
 
   /**
    * Store an edited window list. While the server is still on the previous version it would
-   * refuse a list it cannot read (a starter window renamed or deleted), and that refusal would
+   * refuse a list it cannot read (a starter window reordered, renamed or deleted), and that refusal would
    * leave this tab read-only. Say so instead of sending it.
    */
-  function changeWindows(next: SessionLaneDefinition[]) {
-    if (!uiSync.ready) return;
+  function changeWindows(next: SessionLaneDefinition[], order?: UiIntent) {
+    if (!uiSync.ready) return false;
     if (uiSync.formatVersion < 5 && !laneListReadableBy(next, uiSync.formatVersion)) {
       overview.showError("This window can be changed once the pi-web server is restarted; it is still on the previous version.");
-      return;
+      return false;
     }
-    void persistSessionUiState({ laneDefinitions: next });
+    void persistSessionUiState({ laneDefinitions: next }, order);
+    return true;
   }
 
   /** One step, like a new browser tab: the window exists and is in front at once; naming it is optional. */
@@ -1662,7 +1663,7 @@ export function createSessions(options: {
     let number = 1;
     while (names.has(`Window ${number}`)) number += 1;
     const definition = { id: `lane-${crypto.randomUUID()}`, name: `Window ${number}` };
-    void persistSessionUiState({ laneDefinitions: [...state.laneDefinitions, definition] });
+    changeWindows([...state.laneDefinitions, definition]);
     if (!laneOrder().includes(definition.id)) return;
     focusedLane = definition.id;
     saveLaneFocus();
@@ -2045,14 +2046,14 @@ export function createSessions(options: {
       changeWindows(state.laneDefinitions.filter(value => value.id !== id));
     },
     reorderWindows: (id, target) => {
-      if (!uiSync.ready || id === target) return;
+      if (!uiSync.ready || id === target) return false;
       const definitions = [...state.laneDefinitions];
       const from = definitions.findIndex(value => value.id === id);
       const to = definitions.findIndex(value => value.id === target);
-      if (from < 0 || to < 0) return;
+      if (from < 0 || to < 0) return false;
       const [moved] = definitions.splice(from, 1);
       definitions.splice(to, 0, moved);
-      void persistSessionUiState({ laneDefinitions: definitions }, {
+      return changeWindows(definitions, {
         kind: "order", field: "laneDefinitions", id,
         before: definitions[to + 1]?.id, after: definitions[to - 1]?.id,
       });
