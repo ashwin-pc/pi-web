@@ -983,8 +983,8 @@ async function explain(ctx: PiWebExtensionContext, command: string, signal: Abor
 | --- | --- |
 | `prompt` | Required. The text to answer, at most 200,000 characters. The model sees this and `system`, and nothing else: no session history, no files, no tools. |
 | `system` | Optional instructions, at most 20,000 characters. |
-| `maxTokens` | Optional upper bound on the answer. Default 1,000; a larger value is lowered to 4,000. When the model thinks before it answers, pi-web adds room for the thinking on top (2,000 to 16,000 tokens, by level), because providers count thinking against the same limit. The answer can then run longer than `maxTokens`, so bound the text yourself if its length matters. |
-| `reasoning` | Optional: `"off"`, `"low"`, `"medium"` or `"high"`. Default `"off"`, for a quick answer. Ask for more only when the task needs it; it costs time. A model that cannot stop thinking is asked for its lowest level instead of `"off"`. |
+| `maxTokens` | Optional upper bound on the answer. Default 1,000; a larger value is lowered to 4,000. One exception: when you leave `reasoning` off and the model cannot stop thinking, pi-web adds room for that thinking on top (2,000 tokens at the model's lowest level), because providers count thinking against the same limit. The answer can then run longer than `maxTokens`, so bound the text yourself if its length matters. |
+| `reasoning` | Optional: `"off"`, `"low"`, `"medium"` or `"high"`. Default `"off"`, for a quick answer. A model that cannot stop thinking is asked for its lowest level instead of `"off"`. A level you name is passed on as it is, with your `maxTokens`; it costs time, and you may need a larger `maxTokens` for the model to think and still answer. |
 | `signal` | Optional `AbortSignal`, for the caller's own cancel. |
 
 It resolves to `{ text, model: { provider, id } }`. `text` is the answer with surrounding whitespace removed, and `model` names the model that wrote it.

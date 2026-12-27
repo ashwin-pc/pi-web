@@ -1,3 +1,4 @@
+import { clampThinkingLevel } from "@earendil-works/pi-ai";
 import type { PiWebHelperAnswer, PiWebHelperRequest } from "../../src/extensions.js";
 
 /**
@@ -13,10 +14,12 @@ export const HELPER_MAX_TOKENS = 4_000;
 export const HELPER_MAX_PROMPT_LENGTH = 200_000;
 export const HELPER_MAX_SYSTEM_LENGTH = 20_000;
 const reasoningLevels = ["off", "low", "medium", "high"] as const;
-/** Tokens a model may spend thinking, given on top of the caller's limit on the answer. */
-export const HELPER_THINKING_ROOM = { minimal: 2_000, low: 4_000, medium: 8_000, high: 16_000 } as const;
-/** Pi's thinking levels, lowest first. */
-const thinkingLevels = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
+/**
+ * Tokens for thinking the caller did not ask for, given on top of the caller's
+ * limit, by the lowest level the model can be asked for.
+ */
+export const HELPER_FORCED_THINKING_ROOM: Readonly<Record<string, number>> = { minimal: 2_000, low: 4_000, medium: 8_000 };
+const HELPER_FORCED_THINKING_ROOM_AT_MOST = 16_000;
 
 type ModelRef = { provider: string; id: string };
 type Answer = { content?: unknown; stopReason?: unknown; errorMessage?: unknown };
@@ -35,21 +38,23 @@ export type HelperModelDependencies = {
 /**
  * What to ask this model for, given the reasoning the caller asked for.
  *
- * "off" means the caller wants a quick answer. Some models cannot stop
- * thinking (Pi marks them with `thinkingLevelMap.off: null`); the quickest
- * those can do is their lowest level, so that is what they are asked for.
+ * A level the caller names is passed on as it is, with the caller's limit.
+ * That is the caller's choice, and Pi's providers already give a model with a
+ * thinking budget room for it.
  *
- * Whenever the model will think, its thinking gets room of its own. A
- * provider counts thinking against the same limit as the answer, so without
- * that room a short limit is spent on thinking and no answer is written.
+ * "off" means the caller wants a quick answer. Some models cannot stop
+ * thinking; the quickest those can do is their lowest level, so that is what
+ * they are asked for. Pi decides which level that is. This thinking the
+ * caller never asked for gets room of its own: a provider counts thinking
+ * against the same limit as the answer, so without it a short limit is spent
+ * on thinking and no answer is written.
  */
 export function reasoningPlan(model: unknown, requested: NonNullable<PiWebHelperRequest["reasoning"]>): { reasoning?: string; room: number } {
-  const info = (model ?? {}) as { reasoning?: unknown; thinkingLevelMap?: Record<string, unknown> | null };
-  if (requested !== "off") return { reasoning: requested, room: info.reasoning === true ? HELPER_THINKING_ROOM[requested] : 0 };
-  const levels = info.thinkingLevelMap;
-  if (info.reasoning !== true || !levels || levels.off !== null) return { room: 0 };
-  const lowest = thinkingLevels.find((level) => levels[level] !== null) ?? "high";
-  return { reasoning: lowest, room: lowest in HELPER_THINKING_ROOM ? HELPER_THINKING_ROOM[lowest as keyof typeof HELPER_THINKING_ROOM] : HELPER_THINKING_ROOM.high };
+  if (requested !== "off") return { reasoning: requested, room: 0 };
+  let lowest: string = "off";
+  try { lowest = clampThinkingLevel((model ?? {}) as never, "off"); } catch { /* a model Pi cannot read is asked as before */ }
+  if (lowest === "off") return { room: 0 };
+  return { reasoning: lowest, room: HELPER_FORCED_THINKING_ROOM[lowest] ?? HELPER_FORCED_THINKING_ROOM_AT_MOST };
 }
 
 function normalized(request: unknown) {
@@ -89,7 +94,7 @@ export function createHelperModel(deps: HelperModelDependencies) {
     if (!model) throw new Error("No model is available. Choose a Helper model in Preferences.");
     if (request.signal?.aborted) throw new Error("The request was cancelled.");
     const plan = reasoningPlan(model, request.reasoning);
-    // The caller's limit is on the answer. Thinking is given its own room, within what the model allows.
+    // The caller's limit is on the answer. Thinking it did not ask for gets its own room, within what the model allows.
     const modelLimit = (model as { maxTokens?: unknown }).maxTokens;
     const maxTokens = Math.min(request.maxTokens + plan.room, typeof modelLimit === "number" && modelLimit > 0 ? modelLimit : Infinity);
     const controller = new AbortController();
