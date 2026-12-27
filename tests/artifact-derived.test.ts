@@ -8,7 +8,7 @@ vi.mock("node:fs/promises", async importOriginal => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   return { ...actual, rm: vi.fn(actual.rm) };
 });
-import { mkdtemp, writeFile, rm, symlink, readFile } from "node:fs/promises";
+import { mkdtemp, writeFile, rm, symlink, readFile, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ArtifactDerivations } from "../server/extensions/artifactDerived.js";
@@ -20,6 +20,9 @@ afterEach(async () => { await Promise.all(directories.splice(0).map(path => rm(p
 async function setup(timeout = 1000, maxBytes = 100) {
   const root = await mkdtemp(join(tmpdir(), "derived-test-")); directories.push(root);
   const source = join(root, "model.stl"); await writeFile(source, "original");
+  // Metadata identity detects timestamp changes, not writes within one filesystem
+  // clock tick (10 ms on some Linux kernels). Give later mutations a distinct mtime.
+  await utimes(source, 1, 1);
   const store = new ArtifactDerivations(timeout, maxBytes);
   const token = store.select({ sessionId: "one", key: "stl", registration: "revision", artifact: { name: "model.stl", path: "/api/artifacts/model.stl", kind: "file" }, url: "/api/session-artifacts/one/model.stl" });
   const bind = () => store.bind(token, "one", "/api/session-artifacts/one/model.stl", source);
