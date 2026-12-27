@@ -44,15 +44,16 @@ export function buildSessionInspector(options: InspectorOptions) {
     // Where the keyboard was before the card opened, so that a move can hand focus back there.
     const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : undefined;
     backdrop = document.createElement("div"); backdrop.className = "sessionInspectorBackdrop";
-    if (openingPointer?.pointerType === "touch") {
-      // Chromium can retarget the release's click to this newly opened card,
-      // even to Remove before the card's first positioning frame. Consume only
-      // that gesture's click; a new pointerdown admits the next real tap.
-      const pointerId = openingPointer.pointerId;
+    if (openingPointer && openingPointer.pointerType !== "mouse") {
+      // A finger or a pen opens the card when it lifts, and Chromium can send
+      // that lift's click to the new card, even to Remove before the card's
+      // first positioning frame. Consume only that gesture's click; a new
+      // pointerdown admits the next real tap.
+      const { pointerId, pointerType } = openingPointer;
       let openingClickPending = true;
       backdrop.addEventListener("pointerdown", () => { openingClickPending = false; }, { capture: true, once: true });
       backdrop.addEventListener("click", event => {
-        if (openingClickPending && event instanceof PointerEvent && event.pointerType === "touch" && event.pointerId === pointerId) {
+        if (openingClickPending && event instanceof PointerEvent && event.pointerType === pointerType && event.pointerId === pointerId) {
           event.preventDefault(); event.stopImmediatePropagation();
         }
       }, { capture: true, once: true });

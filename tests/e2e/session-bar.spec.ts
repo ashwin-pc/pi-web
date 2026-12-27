@@ -291,12 +291,12 @@ test.describe("session quick bar", () => {
     await expect(tab).not.toHaveClass(/dragging|reorder-ready|touch-gesture-active/);
   });
 
-  for (const releaseClick of [true, false]) test(`touch inspector ignores its opening release click and admits a new tap (release click=${releaseClick})`, async ({ page }) => {
+  for (const pointerType of ["touch", "pen"]) for (const releaseClick of [true, false]) test(`${pointerType} inspector ignores its opening release click and admits a new tap (release click=${releaseClick})`, async ({ page }) => {
     await seedServerPinned(page, { id: "mock-current" }, { id: "mock-older" });
     await page.goto("/");
     const tab = page.locator('.sessionBarTab[data-session-id="mock-current"]');
     await sessionTabBox(tab);
-    const pointer = { pointerId: 71, pointerType: "touch", isPrimary: true, button: 0, bubbles: true, cancelable: true };
+    const pointer = { pointerId: 71, pointerType, isPrimary: true, button: 0, bubbles: true, cancelable: true };
     await tab.dispatchEvent("pointerdown", pointer);
     await expect(tab).toHaveClass(/\breorder-ready\b/);
     await tab.dispatchEvent("pointerup", pointer);
