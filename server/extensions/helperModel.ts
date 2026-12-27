@@ -13,6 +13,10 @@ export const HELPER_MAX_TOKENS = 4_000;
 export const HELPER_MAX_PROMPT_LENGTH = 200_000;
 export const HELPER_MAX_SYSTEM_LENGTH = 20_000;
 const reasoningLevels = ["off", "low", "medium", "high"] as const;
+/** Tokens a model may spend thinking, given on top of the caller's limit on the answer. */
+export const HELPER_THINKING_ROOM = { minimal: 2_000, low: 4_000, medium: 8_000, high: 16_000 } as const;
+/** Pi's thinking levels, lowest first. */
+const thinkingLevels = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
 type ModelRef = { provider: string; id: string };
 type Answer = { content?: unknown; stopReason?: unknown; errorMessage?: unknown };
@@ -27,6 +31,26 @@ export type HelperModelDependencies = {
   stream(model: any, context: { systemPrompt?: string; messages: unknown[] }, options: Record<string, unknown>): { result(): Promise<Answer> };
   timeoutMs?: number;
 };
+
+/**
+ * What to ask this model for, given the reasoning the caller asked for.
+ *
+ * "off" means the caller wants a quick answer. Some models cannot stop
+ * thinking (Pi marks them with `thinkingLevelMap.off: null`); the quickest
+ * those can do is their lowest level, so that is what they are asked for.
+ *
+ * Whenever the model will think, its thinking gets room of its own. A
+ * provider counts thinking against the same limit as the answer, so without
+ * that room a short limit is spent on thinking and no answer is written.
+ */
+export function reasoningPlan(model: unknown, requested: NonNullable<PiWebHelperRequest["reasoning"]>): { reasoning?: string; room: number } {
+  const info = (model ?? {}) as { reasoning?: unknown; thinkingLevelMap?: Record<string, unknown> | null };
+  if (requested !== "off") return { reasoning: requested, room: info.reasoning === true ? HELPER_THINKING_ROOM[requested] : 0 };
+  const levels = info.thinkingLevelMap;
+  if (info.reasoning !== true || !levels || levels.off !== null) return { room: 0 };
+  const lowest = thinkingLevels.find((level) => levels[level] !== null) ?? "high";
+  return { reasoning: lowest, room: lowest in HELPER_THINKING_ROOM ? HELPER_THINKING_ROOM[lowest as keyof typeof HELPER_THINKING_ROOM] : HELPER_THINKING_ROOM.high };
+}
 
 function normalized(request: unknown) {
   const value = request && typeof request === "object" ? request as Record<string, unknown> : {};
@@ -64,6 +88,10 @@ export function createHelperModel(deps: HelperModelDependencies) {
     const model = await resolve(session);
     if (!model) throw new Error("No model is available. Choose a Helper model in Preferences.");
     if (request.signal?.aborted) throw new Error("The request was cancelled.");
+    const plan = reasoningPlan(model, request.reasoning);
+    // The caller's limit is on the answer. Thinking is given its own room, within what the model allows.
+    const modelLimit = (model as { maxTokens?: unknown }).maxTokens;
+    const maxTokens = Math.min(request.maxTokens + plan.room, typeof modelLimit === "number" && modelLimit > 0 ? modelLimit : Infinity);
     const controller = new AbortController();
     const cancel = () => controller.abort();
     request.signal?.addEventListener("abort", cancel, { once: true });
@@ -80,9 +108,9 @@ export function createHelperModel(deps: HelperModelDependencies) {
           ...(request.system ? { systemPrompt: request.system } : {}),
           messages: [{ role: "user", content: request.prompt, timestamp: Date.now() }],
         }, {
-          maxTokens: request.maxTokens,
+          maxTokens,
           signal: controller.signal,
-          ...(request.reasoning !== "off" ? { reasoning: request.reasoning } : {}),
+          ...(plan.reasoning ? { reasoning: plan.reasoning } : {}),
         }).result(),
         stopped,
       ]);
@@ -92,7 +120,11 @@ export function createHelperModel(deps: HelperModelDependencies) {
       const text = (Array.isArray(answer.content) ? answer.content : [])
         .filter((part): part is { type: "text"; text: string } => part?.type === "text" && typeof part.text === "string")
         .map((part) => part.text).join("\n").trim();
-      if (!text) throw new Error("The helper model returned no text.");
+      if (!text) {
+        throw new Error(answer.stopReason === "length"
+          ? "The helper model reached its length limit before writing an answer."
+          : "The helper model returned no text.");
+      }
       return { text, model: { provider: model.provider, id: model.id } };
     } catch (error) {
       if (timedOut) throw new Error(`The helper model did not answer in ${Math.round(timeoutMs / 1000)} seconds.`);

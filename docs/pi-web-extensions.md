@@ -983,15 +983,15 @@ async function explain(ctx: PiWebExtensionContext, command: string, signal: Abor
 | --- | --- |
 | `prompt` | Required. The text to answer, at most 200,000 characters. The model sees this and `system`, and nothing else: no session history, no files, no tools. |
 | `system` | Optional instructions, at most 20,000 characters. |
-| `maxTokens` | Optional upper bound on the answer. Default 1,000; a larger value is lowered to 4,000. |
-| `reasoning` | Optional: `"off"`, `"low"`, `"medium"` or `"high"`. Default `"off"`, for a quick answer. Ask for more only when the task needs it; it costs time. |
+| `maxTokens` | Optional upper bound on the answer. Default 1,000; a larger value is lowered to 4,000. When the model thinks before it answers, pi-web adds room for the thinking on top (2,000 to 16,000 tokens, by level), because providers count thinking against the same limit. The answer can then run longer than `maxTokens`, so bound the text yourself if its length matters. |
+| `reasoning` | Optional: `"off"`, `"low"`, `"medium"` or `"high"`. Default `"off"`, for a quick answer. Ask for more only when the task needs it; it costs time. A model that cannot stop thinking is asked for its lowest level instead of `"off"`. |
 | `signal` | Optional `AbortSignal`, for the caller's own cancel. |
 
 It resolves to `{ text, model: { provider, id } }`. `text` is the answer with surrounding whitespace removed, and `model` names the model that wrote it.
 
 What pi-web does for every call:
 
-- **Chooses the model.** The user picks it under **Preferences → Helper model**, from the same list the model picker offers. With nothing chosen, or when the chosen model is no longer in that list (it was retired, or its provider was signed out), the call uses the model of the session the extension is running in.
+- **Chooses the model.** The user picks it under **Preferences → Helper model**, from the same list the model picker offers. With nothing chosen, or when the chosen model is no longer in that list (it was retired, or its provider was signed out), the call uses the model of the session the extension is running in. That fallback always works, but a large session model can take most of the 30 seconds for a small task; a small, fast model suits the helper best.
 - **Holds the credentials.** The call goes through the same model runtime as the session itself.
 - **Stops after 30 seconds**, and at once when `signal` aborts, even if the provider ignores the abort. A `signal` that has already aborted costs nothing: no model is called.
 - **Leaves the session alone.** Nothing is written to the transcript, and the call does not count towards the session's context.
@@ -1002,6 +1002,7 @@ What pi-web does for every call:
 | `No model is available. Choose a Helper model in Preferences.` | Nothing is chosen and the session has no model either. |
 | `The helper model did not answer in 30 seconds.` | The time limit passed. |
 | `The request was cancelled.` | `signal` aborted. |
+| `The helper model reached its length limit before writing an answer.` | The model used the whole limit, thinking included, and wrote no answer. |
 | `The helper model returned no text.` | The model answered with no text. |
 | The provider's own message, or `The helper model did not answer.` | The provider reported an error. |
 

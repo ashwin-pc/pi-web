@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createHelperModel, HELPER_DEFAULT_MAX_TOKENS, HELPER_MAX_PROMPT_LENGTH, HELPER_MAX_SYSTEM_LENGTH, HELPER_MAX_TOKENS } from "../server/extensions/helperModel.js";
+import { createHelperModel, HELPER_DEFAULT_MAX_TOKENS, HELPER_MAX_PROMPT_LENGTH, HELPER_MAX_SYSTEM_LENGTH, HELPER_MAX_TOKENS, HELPER_THINKING_ROOM, reasoningPlan } from "../server/extensions/helperModel.js";
 
 const small = { provider: "acme", id: "small" };
 const sessionModel = { provider: "session", id: "large" };
@@ -52,6 +52,38 @@ describe("helper model", () => {
     expect(h.stream.mock.calls[1][2]).toEqual({ maxTokens: HELPER_MAX_TOKENS, signal: expect.any(AbortSignal), reasoning: "high" });
   });
 
+  it("asks a model that cannot stop thinking for its lowest level, and gives the thinking room of its own", async () => {
+    // Pi marks a level a model does not have with null. This one has no "off".
+    const alwaysThinks = { provider: "session", id: "thinker", reasoning: true, maxTokens: 128_000, thinkingLevelMap: { off: null, xhigh: "xhigh" } };
+    const h = harness();
+    await h.helper.complete({ model: alwaysThinks }, { prompt: "Hi", maxTokens: 700 });
+    // The caller's 700 is still the limit on the answer; the thinking is not taken out of it.
+    expect(h.stream.mock.calls[0][2]).toEqual({ maxTokens: 700 + HELPER_THINKING_ROOM.minimal, signal: expect.any(AbortSignal), reasoning: "minimal" });
+    // A level the caller asks for is passed on, with room that grows with it.
+    await h.helper.complete({ model: alwaysThinks }, { prompt: "Hi", maxTokens: 700, reasoning: "high" });
+    expect(h.stream.mock.calls[1][2]).toEqual({ maxTokens: 700 + HELPER_THINKING_ROOM.high, signal: expect.any(AbortSignal), reasoning: "high" });
+    // Never more than the model itself allows.
+    await h.helper.complete({ model: { ...alwaysThinks, maxTokens: 2_000 } }, { prompt: "Hi", maxTokens: 700 });
+    expect(h.stream.mock.calls[2][2].maxTokens).toBe(2_000);
+  });
+
+  it("plans reasoning from what the model can do", () => {
+    const thinker = (thinkingLevelMap?: Record<string, unknown> | null) => ({ reasoning: true, thinkingLevelMap });
+    // A model that can stop thinking is asked for nothing and given no room.
+    for (const model of [thinker(), thinker(null), thinker({}), thinker({ off: "none" }), { reasoning: false, thinkingLevelMap: { off: null } }, {}, undefined]) {
+      expect(reasoningPlan(model, "off")).toEqual({ room: 0 });
+    }
+    expect(reasoningPlan(thinker({ off: null }), "off")).toEqual({ reasoning: "minimal", room: 2_000 });
+    // The lowest level the model has, when it lacks the lower ones.
+    expect(reasoningPlan(thinker({ off: null, minimal: null }), "off")).toEqual({ reasoning: "low", room: 4_000 });
+    expect(reasoningPlan(thinker({ off: null, minimal: null, low: null, medium: null }), "off")).toEqual({ reasoning: "high", room: 16_000 });
+    expect(reasoningPlan(thinker({ off: null, minimal: null, low: null, medium: null, high: null }), "off")).toEqual({ reasoning: "xhigh", room: 16_000 });
+    // An asked-for level: room on a model that thinks, none on one that does not.
+    expect(reasoningPlan(thinker(), "low")).toEqual({ reasoning: "low", room: 4_000 });
+    expect(reasoningPlan(thinker(), "medium")).toEqual({ reasoning: "medium", room: 8_000 });
+    expect(reasoningPlan({ reasoning: false }, "high")).toEqual({ reasoning: "high", room: 0 });
+  });
+
   it("refuses a request it cannot run, before calling a model", async () => {
     const h = harness({ chosen: small });
     const bad: Array<[unknown, RegExp]> = [
@@ -73,6 +105,12 @@ describe("helper model", () => {
     await expect(h.helper.complete(session, { prompt: "Hi" })).rejects.toThrow("The helper model did not answer.");
     h.setAnswer({ content: [{ type: "thinking", thinking: "private" }], stopReason: "stop" });
     await expect(h.helper.complete(session, { prompt: "Hi" })).rejects.toThrow("The helper model returned no text.");
+    // Out of room is said as such, so the user knows a longer limit or another model would help.
+    h.setAnswer({ content: [{ type: "thinking", thinking: "" }], stopReason: "length" });
+    await expect(h.helper.complete(session, { prompt: "Hi" })).rejects.toThrow("The helper model reached its length limit before writing an answer.");
+    // A cut-off answer is still an answer.
+    h.setAnswer({ content: [{ type: "text", text: "Half an ans" }], stopReason: "length" });
+    await expect(h.helper.complete(session, { prompt: "Hi" })).resolves.toMatchObject({ text: "Half an ans" });
     h.stream.mockImplementationOnce(() => ({ result: async () => { throw new Error("socket hang up"); } }));
     await expect(h.helper.complete(session, { prompt: "Hi" })).rejects.toThrow("socket hang up");
   });
