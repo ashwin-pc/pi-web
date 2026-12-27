@@ -33,7 +33,10 @@ test.describe("folder picker", () => {
     await page.keyboard.press("ArrowUp");
     await expect(search).toBeFocused();
 
-    await search.fill("tests");
+    // Search covers the entire path. A checkout named "linux-tests" makes the
+    // bare "tests" query match src too; select the intended favorite uniquely.
+    await search.fill(`${root}/tests`);
+    await expect(dialog.locator(".folderPickerTile, .folderPickerSavedRow")).toHaveCount(1);
     // Enter that confirms an input-method composition must not pick a folder.
     await search.dispatchEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true });
     await search.dispatchEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true, cancelable: true });
