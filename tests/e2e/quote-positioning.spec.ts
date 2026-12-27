@@ -214,7 +214,10 @@ test("short transcript bands retain a usable quote editor", async ({ page }) => 
 });
 
 test("bottom-anchored editors and saved notes remain above the composer", async ({ page }) => {
-  await selectText(page, page.locator(".message.assistant > .body > p").last(), "Additional context makes the transcript scrollable.");
+  const paragraph = page.locator(".message.assistant > .body > p").last();
+  // Exercise a wrapped quote on every platform, not only wider Linux fonts.
+  await paragraph.evaluate((element: HTMLElement) => { element.style.maxWidth = "180px"; });
+  await selectText(page, paragraph, "Additional context makes the transcript scrollable.");
   await page.keyboard.press(".");
   const input = page.getByRole("textbox", { name: "Question for quote 1" });
   await input.fill(question);
