@@ -232,8 +232,18 @@ test("bottom-anchored editors and saved notes remain above the composer", async 
   await confirm.click();
   await expect(input).toBeHidden();
   await expect(page.locator("html")).not.toHaveClass(/quoteReplyTransition/);
-  await mark.evaluate((element) => element.scrollIntoView({ block: "end" }));
-  await page.locator(".quoteReplyPin").click();
+  // The saved comment's summary now floats over the transcript's lower edge, and
+  // whatever is parked under it is covered: with a wrapped quote that includes the
+  // pin on its last line. The transcript's own bottom padding keeps its last lines
+  // clear of the summary, so read the note from where the transcript really rests.
+  await page.locator("#messages").evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  const pin = page.locator(".quoteReplyPin");
+  // The pin follows its quote on the next frame.
+  await expect.poll(() => pin.evaluate((element) => {
+    const b = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+  })).toBe(true);
+  await pin.click();
   await expect(note).toBeVisible();
   await expect.poll(async () => {
     const [n, transcript] = await Promise.all([note.boundingBox(), page.locator("#messages").boundingBox()]);

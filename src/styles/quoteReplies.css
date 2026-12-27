@@ -286,9 +286,6 @@ html.quoteReplyTransition::view-transition-new(root) { animation: none; }
   z-index: 24;
 }
 .quoteReplyComposerSummary[hidden] { display: none; }
-/* The summary floats over the transcript's lower edge. Keep browser-scrolled
-   quote anchors above its 30px capsule, 8px offset and 6px clearance. */
-body:has(.quoteReplyComposerSummary:not([hidden])) .messages { scroll-padding-bottom: 44px; }
 .quoteReplySummaryButton {
   display: inline-flex;
   align-items: center;
