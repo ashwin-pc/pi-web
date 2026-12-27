@@ -70,6 +70,8 @@ describe("named lane lifecycle", () => {
       [{ id: "pinned", name: "Main" }, ...definitions.slice(1)],
       [{ id: "pinned", name: "Pinned", icon: "star" as const }, ...definitions.slice(1)],
       definitions.filter(lane => lane.id !== "pinned"),
+      [definitions[1], definitions[0], ...definitions.slice(2)],
+      [custom, ...defaultLaneDefinitions()],
     ]) {
       expect(laneListReadableBy(changed, 4)).toBe(false);
       expect(laneListReadableBy(changed, 5)).toBe(true);

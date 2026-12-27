@@ -292,7 +292,7 @@ test("long labels scroll without masks or page overflow and keep close reachable
     await expect(strip(page).getByRole("button", { name: "Hide suggestions" })).toBeInViewport();
   }
   await chips(page).last().click();
-  const geometry = await strip(page).evaluate(element => {
+  const geometry = () => strip(page).evaluate(element => {
     const section = element.getBoundingClientRect();
     const row = element.querySelector(".composerSuggestionChips")!.getBoundingClientRect();
     const last = element.querySelector('[aria-pressed="true"]')!.getBoundingClientRect();
@@ -305,9 +305,8 @@ test("long labels scroll without masks or page overflow and keep close reachable
       mask: getComputedStyle(element.querySelector(".composerSuggestionChips")!).maskImage,
     };
   });
-  expect(geometry.height).toBeLessThanOrEqual(34);
-  expect(geometry.fits).toBe(true);
-  expect(geometry.closeFits).toBe(true);
-  expect(geometry.overflow).toBe(false);
-  expect(geometry.mask).toBe("none");
+  // The view aligns the selected chip in requestAnimationFrame/ResizeObserver,
+  // after the composer changes width. Observe that settled layout, not the click's first frame.
+  await expect.poll(geometry).toMatchObject({ fits: true, closeFits: true, overflow: false, mask: "none" });
+  expect((await geometry()).height).toBeLessThanOrEqual(34);
 });

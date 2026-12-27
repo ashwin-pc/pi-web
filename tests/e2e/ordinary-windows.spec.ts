@@ -153,6 +153,9 @@ test("against a server still on the previous version, an edit it would refuse is
   await expect(page.getByRole("radiogroup", { name: "Icon" })).toHaveCount(0);
   const name = page.getByRole("textbox", { name: "Window name" }); await name.fill("Later"); await name.press("Enter");
   const notice = page.locator(".overviewNavigationError");
+  await page.getByRole("tab", { name: "Pinned", exact: true }).focus();
+  await page.keyboard.press("Control+Shift+ArrowRight");
+  await expect(page.getByRole("tablist", { name: "Windows", exact: true }).getByRole("tab").first()).toHaveAccessibleName("Pinned");
   await expect(notice).toContainText("once the pi-web server is restarted");
   page.once("dialog", dialog => dialog.accept());
   await page.getByRole("button", { name: "Delete window: Pinned", exact: true }).click();
@@ -177,6 +180,16 @@ test("a tab on the previous version cannot change a window list it cannot read",
   // It may still move sessions while the three starter windows are untouched, but never edit the list.
   expect((await patch({ laneSchemaVersion: 4, lanes: moved })).status).toBe(200);
   expect((await patch({ laneSchemaVersion: 4, laneDefinitions: definitions })).refused).toBe(true);
+  // Reordering the starter windows also exceeds v4's exact first-three ordering contract.
+  const reordered = [definitions[1], definitions[0], ...definitions.slice(2)];
+  expect((await patch({ laneSchemaVersion: 5, laneDefinitions: reordered })).status).toBe(200);
+  expect((await patch({ laneSchemaVersion: 4, lanes })).refused).toBe(true);
+  expect((await patch({ pinnedSessions: [{ id: "mock-current" }] })).refused).toBe(true);
+  expect((await patch({ laneSchemaVersion: 5, pinnedSessions: [{ id: "mock-current" }] })).refused).toBe(true);
+  // A refreshed client speaks v5 and can write again; legacy callers must upgrade or restore the starter layout.
+  expect((await patch({ laneSchemaVersion: 5, lanes: moved })).status).toBe(200);
+  expect((await patch({ laneSchemaVersion: 5, laneDefinitions: definitions })).status).toBe(200);
+  expect((await patch({ pinnedSessions: [{ id: "mock-current" }] })).status).toBe(200);
   // Once a starter window is renamed, that tab must be reloaded before it writes anything about windows.
   expect((await patch({ laneSchemaVersion: 5, laneDefinitions: definitions.map(lane => lane.id === "pinned" ? { ...lane, name: "Main" } : lane) })).status).toBe(200);
   expect((await patch({ laneSchemaVersion: 4, lanes })).refused).toBe(true);

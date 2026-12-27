@@ -78,6 +78,137 @@ test("the window strip sits on the session bar and selects which window that bar
   await expect(page.getByRole("tab", { name: "Research", exact: true })).toHaveAttribute("aria-selected", "true");
 });
 
+for (const input of ["mouse", "touch"] as const) test(`window tabs reorder by ${input} and keyboard without selecting a different window`, async ({ page, context }) => {
+  await openOverview(page);
+  const order = () => page.getByRole("tablist", { name: "Windows", exact: true }).getByRole("tab").allTextContents();
+  const stored = async () => (await (await page.request.get("/api/session-ui-state")).json()).sessionUiState.laneDefinitions.map((value: { id: string }) => value.id);
+  const pinned = page.getByRole("tab", { name: "Pinned", exact: true });
+  const parked = page.getByRole("tab", { name: "Parked", exact: true });
+  const source = (await pinned.boundingBox())!, target = (await parked.boundingBox())!;
+  await drag(page, context, input, { x: source.x + source.width / 2, y: source.y + source.height / 2 }, { x: target.x + target.width / 2, y: target.y + target.height / 2 });
+  await expect.poll(stored).toEqual(["parked", "pinned", "bookmarks", research.id]);
+  await expect(pinned).toHaveAttribute("aria-selected", "true");
+  await expect.poll(order).toEqual(["Parked", "Pinned3", "Bookmarks1", "Research2"]);
+  await pinned.focus(); await page.keyboard.press("Control+Shift+ArrowRight");
+  await expect.poll(stored).toEqual(["parked", "bookmarks", "pinned", research.id]);
+  await expect(pinned).toBeFocused();
+  await expect(page.locator(".sessionWindowOrderAnnouncement")).toHaveText("Pinned moved to position 3 of 4");
+  // Ordinary arrows still navigate rather than reorder.
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.getByRole("tab", { name: "Bookmarks", exact: true })).toHaveAttribute("aria-selected", "true");
+  await page.reload();
+  await expect.poll(stored).toEqual(["parked", "bookmarks", "pinned", research.id]);
+  await expect.poll(order).toEqual(["Parked", "Bookmarks1", "Pinned3", "Research2"]);
+});
+
+test("keyboard window reordering preserves an unselected tab's focus and does not wrap at boundaries", async ({ page }) => {
+  await openOverview(page);
+  const bookmarks = page.getByRole("tab", { name: "Bookmarks", exact: true });
+  await bookmarks.focus(); await page.keyboard.press("Control+Shift+ArrowLeft");
+  await expect(bookmarks).toBeFocused();
+  await expect(page.getByRole("tab", { name: "Pinned", exact: true })).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Control+Shift+ArrowLeft");
+  await expect(bookmarks).toBeFocused();
+  await page.keyboard.press("Control+Shift+ArrowLeft");
+  await expect(page.getByRole("tablist", { name: "Windows", exact: true }).getByRole("tab").first()).toHaveAccessibleName("Bookmarks");
+  // Navigation starts at the focused tab, even when another window is selected.
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("tab", { name: "Pinned", exact: true })).toBeFocused();
+  await expect(page.getByRole("tab", { name: "Pinned", exact: true })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("button", { name: "Board", exact: true }).click();
+  await expect.poll(() => page.locator(".sessionLaneDrawerSection").evaluateAll(elements => elements.map(element => (element as HTMLElement).dataset.lane)))
+    .toEqual(["bookmarks", "pinned", "parked", research.id]);
+  expect((await entries(page)).map(({ sessionId, lane }) => ({ sessionId, lane }))).toEqual(lanes.map(({ sessionId, lane }) => ({ sessionId, lane })));
+});
+
+async function overflowingStrip(page: Page) {
+  const extra = Array.from({ length: 12 }, (_, index) => ({
+    id: `lane-22222222-2222-4222-8222-${String(index).padStart(12, "0")}`, name: `Long window title ${index + 1}`,
+  }));
+  await seedSessionUiState(page, { laneSchemaVersion: 5, laneDefinitions: [...builtins, research, ...extra] });
+  await page.reload(); await openOverview(page);
+}
+
+test("a touch swipe scrolls an overflowing window strip without reordering", async ({ page, context }) => {
+  await overflowingStrip(page);
+  const readOrder = async () => (await (await page.request.get("/api/session-ui-state")).json()).sessionUiState.laneDefinitions;
+  const before = await readOrder();
+  const strip = page.locator(".sessionOverviewTabs"); const box = (await strip.boundingBox())!;
+  const y = box.y + box.height / 2, from = box.x + Math.min(box.width - 16, 300), to = box.x + 24;
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: from, y, id: 1 }] });
+  for (let step = 1; step <= 8; step++) {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: from + (to - from) * step / 8, y, id: 1 }] });
+    await page.waitForTimeout(12);
+  }
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await cdp.detach();
+  await expect.poll(() => strip.evaluate(element => element.scrollLeft)).toBeGreaterThan(20);
+  expect(await readOrder()).toEqual(before);
+  await expect(page.locator(".window-reordering,.window-reorder-ready")).toHaveCount(0);
+});
+
+for (const dragging of [false, true]) test(`touch context menu distinguishes a still hold from an active drag (dragging=${dragging})`, async ({ page, context }) => {
+  await openOverview(page);
+  const source = page.getByRole("tab", { name: "Pinned", exact: true });
+  const destination = page.getByRole("tab", { name: "Parked", exact: true });
+  const from = (await source.boundingBox())!, to = (await destination.boundingBox())!;
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: from.x + from.width / 2, y: from.y + from.height / 2, id: 1 }] });
+  await expect(source).toHaveClass(/window-reorder-ready/);
+  if (dragging) {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: to.x + to.width / 2, y: to.y + to.height / 2, id: 1 }] });
+    await expect(source).toHaveClass(/window-reordering/);
+  }
+  // CDP touch does not synthesize Android's long-press contextmenu; explicitly exercise that event.
+  await source.dispatchEvent("contextmenu", { bubbles: true, cancelable: true });
+  if (dragging) {
+    await expect(page.locator(".sessionNoteEditorBackdrop")).toHaveCount(0);
+    await expect(source).toHaveClass(/window-reordering/);
+  } else {
+    await expect(page.getByRole("textbox", { name: "Window name" })).toBeVisible();
+    await expect(page.locator(".window-reordering,.window-reorder-ready")).toHaveCount(0);
+  }
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await cdp.detach();
+  await expect.poll(async () => (await (await page.request.get("/api/session-ui-state")).json()).sessionUiState.laneDefinitions.map((value: { id: string }) => value.id))
+    .toEqual(dragging ? ["parked", "pinned", "bookmarks", research.id] : ["pinned", "parked", "bookmarks", research.id]);
+});
+
+test("a window reorder announcement is consumed before an unrelated rebuild", async ({ page }) => {
+  await openOverview(page);
+  await page.getByRole("tab", { name: "Pinned", exact: true }).focus();
+  await page.keyboard.press("Control+Shift+ArrowRight");
+  await expect(page.locator(".sessionWindowOrderAnnouncement")).toHaveText("Pinned moved to position 2 of 4");
+  await page.getByRole("button", { name: "New window", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "Window 1", exact: true })).toBeVisible();
+  await expect(page.locator(".sessionWindowOrderAnnouncement")).toBeEmpty();
+});
+
+test("keyboard reordering keeps the moved tab visible in an overflowing strip", async ({ page }) => {
+  await overflowingStrip(page);
+  const pinned = page.getByRole("tab", { name: "Pinned", exact: true });
+  await pinned.focus();
+  for (let index = 0; index < 10; index++) {
+    await page.keyboard.press("Control+Shift+ArrowRight");
+    await expect(pinned).toBeFocused(); await expect(pinned).toBeInViewport({ ratio: .9 });
+  }
+  await expect.poll(() => page.getByRole("tablist", { name: "Windows", exact: true }).getByRole("tab").allTextContents()).toContain("Pinned3");
+  expect(await page.locator(".sessionOverviewTabs").evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+});
+
+test("Escape cancels a window tab drag without changing order", async ({ page }) => {
+  await openOverview(page);
+  const from = (await page.getByRole("tab", { name: "Pinned", exact: true }).boundingBox())!;
+  const to = (await page.getByRole("tab", { name: "Parked", exact: true }).boundingBox())!;
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2); await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 10 });
+  await expect(page.locator(".window-reorder-target")).toHaveCount(1);
+  await page.keyboard.press("Escape"); await page.mouse.up();
+  await expect(page.getByRole("region", { name: "Session overview", exact: true })).toBeVisible();
+  await expect(page.locator(".window-reorder-target,.window-reordering")).toHaveCount(0);
+  const state = (await (await page.request.get("/api/session-ui-state")).json()).sessionUiState;
+  expect(state.laneDefinitions.map((value: { id: string }) => value.id)).toEqual(["pinned", "parked", "bookmarks", research.id]);
+});
+
 test("a new window takes one click and tabs look the same in every window", async ({ page }) => {
   await openOverview(page);
   const pinnedTab = page.locator('.sessionBarTab.laned[data-session-id="window-third"]');
