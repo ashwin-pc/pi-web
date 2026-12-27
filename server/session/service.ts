@@ -333,11 +333,11 @@ export class LocalSessionService implements SessionService {
   private readonly webUiBridge;
   /** One model for quick side tasks, chosen in Preferences; see server/extensions/helperModel.ts. */
   private readonly helperModel = createHelperModel({
-    models: {
-      getModel: (provider, id) => this.deps.modelRuntime.getModel(provider, id),
-      streamSimple: (model, context, options) => this.deps.modelRuntime.streamSimple(model, context as never, options),
-    },
     chosen: async () => (await this.settingsStore.read()).helper.model,
+    // The list Preferences offers, so a model whose provider was signed out falls back too.
+    offered: (session, chosen) => this.availableModels(session as PiWebSession).find((model) => model.provider === chosen.provider && model.id === chosen.id),
+    own: (session) => (session as PiWebSession | undefined)?.model,
+    stream: (model, context, options) => this.deps.modelRuntime.streamSimple(model, context as never, options),
   });
   readonly responsePreviews = new ResponsePreviewReader({
     loaded: id => this.liveById.get(id),
@@ -381,7 +381,7 @@ export class LocalSessionService implements SessionService {
       state: (session) => this.projectState(session) as unknown as Record<string, unknown>,
       settingsStore: this.settingsStore,
       modelOptions: () => this.modelOptionTokens(),
-      helper: (session, request) => this.helperModel.complete(session?.model, request),
+      helper: (session, request) => this.helperModel.complete(session, request),
     });
   }
 

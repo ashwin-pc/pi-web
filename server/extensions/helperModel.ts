@@ -16,16 +16,15 @@ const reasoningLevels = ["off", "low", "medium", "high"] as const;
 
 type ModelRef = { provider: string; id: string };
 type Answer = { content?: unknown; stopReason?: unknown; errorMessage?: unknown };
-/** The two things asked of Pi's model runtime. Kept this narrow so tests need no provider. */
-export type HelperModels = {
-  getModel(provider: string, id: string): ModelRef | undefined;
-  streamSimple(model: any, context: { systemPrompt?: string; messages: unknown[] }, options: Record<string, unknown>): { result(): Promise<Answer> };
-};
-
+/** What the helper needs from the host. Kept this narrow so tests need no provider. */
 export type HelperModelDependencies = {
-  models: HelperModels;
   /** The model chosen in Preferences, if any. */
   chosen(): Promise<ModelRef | undefined> | ModelRef | undefined;
+  /** That model, when this session is still offered it: the same list Preferences shows. */
+  offered(session: unknown, model: ModelRef): ModelRef | undefined;
+  /** The session's own model, used when nothing is chosen or the choice is no longer offered. */
+  own(session: unknown): ModelRef | undefined;
+  stream(model: any, context: { systemPrompt?: string; messages: unknown[] }, options: Record<string, unknown>): { result(): Promise<Answer> };
   timeoutMs?: number;
 };
 
@@ -51,35 +50,33 @@ function normalized(request: unknown) {
 export function createHelperModel(deps: HelperModelDependencies) {
   const timeoutMs = deps.timeoutMs ?? HELPER_TIMEOUT_MS;
 
-  /** The chosen model when it is still available, otherwise the session's own. */
-  async function resolve(sessionModel: unknown): Promise<ModelRef | undefined> {
+  /** The chosen model while it is still offered, otherwise the session's own. */
+  async function resolve(session: unknown): Promise<ModelRef | undefined> {
     const chosen = await deps.chosen();
-    const model = chosen ? deps.models.getModel(chosen.provider, chosen.id) : undefined;
-    if (model) return model;
-    const own = sessionModel as Partial<ModelRef> | undefined;
-    return own && typeof own.provider === "string" && typeof own.id === "string" ? own as ModelRef : undefined;
+    const model = (chosen ? deps.offered(session, chosen) : undefined) ?? deps.own(session);
+    return model && typeof model.provider === "string" && typeof model.id === "string" ? model : undefined;
   }
 
-  async function complete(sessionModel: unknown, input: PiWebHelperRequest): Promise<PiWebHelperAnswer> {
+  async function complete(session: unknown, input: PiWebHelperRequest): Promise<PiWebHelperAnswer> {
     const request = normalized(input);
-    const model = await resolve(sessionModel);
+    // A caller that has already given up costs nothing: no model is looked up or called.
+    if (request.signal?.aborted) throw new Error("The request was cancelled.");
+    const model = await resolve(session);
     if (!model) throw new Error("No model is available. Choose a Helper model in Preferences.");
+    if (request.signal?.aborted) throw new Error("The request was cancelled.");
     const controller = new AbortController();
     const cancel = () => controller.abort();
-    if (request.signal?.aborted) cancel();
     request.signal?.addEventListener("abort", cancel, { once: true });
     let timedOut = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       // Race as well as abort, so a provider that ignores the signal cannot hold a caller up.
       const stopped = new Promise<never>((_resolve, reject) => {
-        const stop = () => reject(new Error("The request was cancelled."));
-        if (controller.signal.aborted) stop();
-        else controller.signal.addEventListener("abort", stop, { once: true });
+        controller.signal.addEventListener("abort", () => reject(new Error("The request was cancelled.")), { once: true });
         timer = setTimeout(() => { timedOut = true; cancel(); }, timeoutMs);
       });
       const answer = await Promise.race([
-        deps.models.streamSimple(model, {
+        deps.stream(model, {
           ...(request.system ? { systemPrompt: request.system } : {}),
           messages: [{ role: "user", content: request.prompt, timestamp: Date.now() }],
         }, {

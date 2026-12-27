@@ -336,7 +336,7 @@ cp examples/pi-web-extensions/explain-command.ts ~/.pi/web/extensions/explain-co
 
 Explain has no settings of its own. Its answer comes from pi-web's [helper model](#helper-model), the same one Suggested reply uses, so one choice in Preferences covers both. It registers only on a pi-web that has both the `tool-action` slot and the helper model.
 
-Suggested reply used to have its own model field. Its settings moved to schema version 2, which keeps the on/off toggle and drops that field, so choose the model once under **Preferences → New sessions → Helper model** after upgrading.
+Suggested reply used to have its own model field. Its settings moved to schema version 2, which keeps the on/off toggle and drops that field, so choose the model once under **Preferences → Helper model** after upgrading.
 
 ### Composer audio capture
 
@@ -991,9 +991,9 @@ It resolves to `{ text, model: { provider, id } }`. `text` is the answer with su
 
 What pi-web does for every call:
 
-- **Chooses the model.** The user picks it under **Preferences → New sessions → Helper model**. With nothing chosen, or when the chosen model is no longer offered, the call uses the model of the session the extension is running in.
+- **Chooses the model.** The user picks it under **Preferences → Helper model**, from the same list the model picker offers. With nothing chosen, or when the chosen model is no longer in that list (it was retired, or its provider was signed out), the call uses the model of the session the extension is running in.
 - **Holds the credentials.** The call goes through the same model runtime as the session itself.
-- **Stops after 30 seconds**, and at once when `signal` aborts, even if the provider ignores the abort.
+- **Stops after 30 seconds**, and at once when `signal` aborts, even if the provider ignores the abort. A `signal` that has already aborted costs nothing: no model is called.
 - **Leaves the session alone.** Nothing is written to the transcript, and the call does not count towards the session's context.
 - **Reports every failure as a thrown `Error` with a sentence a user can read**, so an extension can show `error.message` as it is:
 

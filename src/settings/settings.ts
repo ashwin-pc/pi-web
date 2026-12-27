@@ -6,6 +6,7 @@ import { setIcon } from "../app/icons.js";
 import { defaultAccentColor, defaultLoadingAnimation, defaultPiWebSettings, normalizeMarkerColor, orderedSessionMarkerColors, type AppState, type LoadingAnimation, type PiWebModelSetting, type PiWebSettings, type SessionMarkerColorId, type SessionUiState, type WebSettingsSchema } from "../app/types.js";
 import type { RightPanelHandle, RightPanelManager } from "../layout/rightPanel.js";
 import { createExtensionSettings, type ExtensionSettingsController } from "./extensionSettings.js";
+import { createHelperModelSettings } from "./helperModelSettings.js";
 import { createRunNotifications } from "./runNotifications.js";
 import { createSettingsShell, type SettingsShellController } from "./settingsShell.js";
 import { edgeScrollVelocity, insertionIndex, prefersReducedReorderMotion } from "../components/reorderMotion.js";
@@ -124,6 +125,7 @@ export function createSettings(options: {
   let hasAppliedSettings = false;
   let settingsPanelHandle: RightPanelHandle | undefined;
   let extSettings: ExtensionSettingsController | undefined;
+  let helperModelSettings: ReturnType<typeof createHelperModelSettings> | undefined;
   let settingsShell: SettingsShellController | undefined;
   let identitySettings: ReturnType<typeof createIdentitySettings> | undefined;
   let securitySettings: ReturnType<typeof createSecuritySettings> | undefined;
@@ -276,7 +278,7 @@ export function createSettings(options: {
     elements.settingDefaultBucketColorSelect.value = settings.defaults.sessionBucketColor || "";
     elements.settingPinNewSessionsCheckbox.checked = settings.defaults.pinNewSessions === true;
     elements.settingModelDefaultsValue.textContent = settingsLabel(settings);
-    renderHelperModelSelect(settings);
+    helperModelSettings?.render(settings);
 
     const density = settings.appearance.density === "minimal" ? "Minimal" : settings.appearance.density === "compact" ? "Compact" : "Comfortable";
     const queueMode = settings.composer.queueMode === "steer" ? "Steer" : "Follow up";
@@ -293,40 +295,6 @@ export function createSettings(options: {
     updateExpandedComposer();
     extSettings?.render();
     if (settings.appearance.density !== previousDensity) onAppearanceChange?.(settings.appearance.density);
-  }
-
-  // The helper model. The list is fetched the first time Preferences opens; a
-  // saved choice is shown before then, and kept in the list if it is no longer offered.
-  type ListedModel = { provider: string; id: string; name?: string };
-  let helperModels: ListedModel[] | undefined;
-  let helperModelsLoading = false;
-  const modelToken = (model: { provider: string; id: string }) => `${model.provider}:${model.id}`;
-
-  function renderHelperModelSelect(settings: PiWebSettings) {
-    const select = elements.settingHelperModelSelect;
-    const chosen = settings.helper.model;
-    const listed = helperModels ?? [];
-    const option = (value: string, label: string) => Object.assign(document.createElement("option"), { value, textContent: label });
-    select.replaceChildren(
-      option("", "Each session's own model"),
-      ...(chosen && !listed.some((model) => modelToken(model) === modelToken(chosen))
-        ? [option(modelToken(chosen), `${chosen.provider}/${chosen.id}${helperModels ? " (not available)" : ""}`)] : []),
-      ...listed.map((model) => option(modelToken(model), model.name || `${model.provider}/${model.id}`)),
-    );
-    select.value = chosen ? modelToken(chosen) : "";
-  }
-
-  async function loadHelperModels() {
-    if (helperModels || helperModelsLoading) return;
-    helperModelsLoading = true;
-    try {
-      const res = await fetch("/api/models", { headers: api.headers() });
-      const data = res.ok ? await res.json().catch(() => ({})) : {};
-      if (!res.ok || !Array.isArray(data.models)) return;
-      helperModels = data.models.filter((model: ListedModel) => typeof model?.provider === "string" && typeof model?.id === "string");
-      renderHelperModelSelect(state.settings);
-    } catch { /* The saved choice stays shown; the list is asked for again next time. */ }
-    finally { helperModelsLoading = false; }
   }
 
   function setSettingsStatus(message: string, isError = false) {
@@ -674,7 +642,7 @@ export function createSettings(options: {
   }
 
   function afterOpenSettings() {
-    void loadHelperModels();
+    void helperModelSettings?.load();
     settingsShell?.setOpen(true);
     elements.settingsCloseButton.focus();
   }
@@ -755,6 +723,19 @@ export function createSettings(options: {
       ...systemStatus.searchResults(),
       ...(securitySettings?.searchResults((page, target) => settingsShell?.revealTarget(page, target)) || []),
     ]);
+    const fetchModels = async () => {
+      const res = await fetch("/api/models", { headers: api.headers() });
+      if (!res.ok) return [];
+      const data = await res.json().catch(() => ({}));
+      return Array.isArray(data.models) ? data.models : [];
+    };
+    helperModelSettings = createHelperModelSettings({
+      select: elements.settingHelperModelSelect,
+      fetchModels,
+      patchSettings,
+      onError: (message) => { setSettingsStatus(message, true); addMessage("system", message, "error"); },
+      onSummary: (label) => settingsShell?.setSummary("helper-model", label),
+    });
     extSettings = createExtensionSettings({
       container: elements.extensionSettingsContainer,
       onStructureChange: () => {
@@ -764,12 +745,7 @@ export function createSettings(options: {
       openExtensionHealth,
       api,
       state,
-      fetchModels: async () => {
-        const res = await fetch("/api/models", { headers: api.headers() });
-        if (!res.ok) return [];
-        const data = await res.json().catch(() => ({}));
-        return Array.isArray(data.models) ? data.models : [];
-      },
+      fetchModels,
       setStatus: setSettingsStatus,
       notifyError: (message) => addMessage("system", message, "error"),
     });
@@ -867,16 +843,6 @@ export function createSettings(options: {
 
     elements.settingDefaultBucketColorSelect.addEventListener("change", () => {
       patchSettings({ defaults: { sessionBucketColor: elements.settingDefaultBucketColorSelect.value || null } }).catch((error) => {
-        setSettingsStatus(error instanceof Error ? error.message : String(error), true);
-        addMessage("system", error instanceof Error ? error.message : String(error), "error");
-      });
-    });
-
-    elements.settingHelperModelSelect.addEventListener("change", () => {
-      const token = elements.settingHelperModelSelect.value;
-      const separator = token.indexOf(":");
-      const model = separator > 0 ? { provider: token.slice(0, separator), id: token.slice(separator + 1) } : null;
-      patchSettings({ helper: { model } }).catch((error) => {
         setSettingsStatus(error instanceof Error ? error.message : String(error), true);
         addMessage("system", error instanceof Error ? error.message : String(error), "error");
       });
