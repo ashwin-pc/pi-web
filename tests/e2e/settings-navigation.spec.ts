@@ -46,7 +46,7 @@ test("every built-in Preferences section is covered by search or an explicit des
     id: (button as HTMLElement).dataset.settingsPageTarget!,
     title: button.querySelector(".settingsNavTitle")!.textContent!.trim(),
   })).filter(page => !page.id.startsWith("extension:")));
-  expect(pages.map(page => page.id).sort()).toEqual(["access", "appearance", "buckets", "composer", "identity", "new-sessions", "notifications", "workspace-trust"]);
+  expect(pages.map(page => page.id).sort()).toEqual(["access", "appearance", "buckets", "composer", "helper-model", "identity", "new-sessions", "notifications", "workspace-trust"]);
   for (const { id, title } of pages) {
     await page.evaluate(id => document.dispatchEvent(new CustomEvent("pi-web-open-settings", { detail: { scope: "preferences", page: id } })), id);
     const destination = page.locator('[data-settings-page="' + id + '"]');

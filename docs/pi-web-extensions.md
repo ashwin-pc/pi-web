@@ -167,7 +167,7 @@ ctx.ui.web.contribute("worker-status", {
 });
 ```
 
-Rendered contributions receive the shared `{ action, payload, fields, context }` event envelope. Static contributions currently support the `footer`, `title-bar`, and `fab` slots; rendered contributions support `header-action`, `artifact-action`, `artifact-preview`, `git-tab`, `panel`, `system-info`, and `composer-suggestion`.
+Rendered contributions receive the shared `{ action, payload, fields, context }` event envelope. Static contributions currently support the `footer`, `title-bar`, and `fab` slots; rendered contributions support `header-action`, `artifact-action`, `artifact-preview`, `git-tab`, `panel`, `system-info`, `composer-suggestion`, and `tool-action`.
 
 Independently distributed extensions should inspect `ctx.ui.web.capabilities` before using newer facilities. It reports the additive runtime contract: `apiVersion`, `slots`, `kinds`, and `effects`.
 
@@ -273,7 +273,70 @@ Run `/reload` or restart pi-web after installation. Project-local installation r
 
 **Preferences → Extension settings → Recap** owns `recap.settings.catchUpAfterHours`: default **4 hours**, **0 = Never**, maximum **8760 hours**, with fractional values rounded to whole hours. Changes apply immediately to every live registration. Recap reads the current branch through public SDK transcript helpers; empty sessions and messages with unusable timestamps never qualify. Its own bounded, non-process-blocking timer refreshes a session left open at the staleness crossing, and turn completion, branch navigation and compaction recompute it. Shutdown clears the timer. No host timer or global composer preference is involved. Previous `composer.catchUpAfterHours` values do not migrate into this independent opt-in setting.
 
-The separate [Suggested reply example](../examples/pi-web-extensions/suggested-reply.ts) demonstrates an opt-in, cached model-backed suggestion. Install it independently using the same directories, then enable its own **Suggested reply** extension setting and optionally select a model. It remains distinct from Recap and does not automatically generate replies after every turn.
+The separate [Suggested reply example](../examples/pi-web-extensions/suggested-reply.ts) demonstrates an opt-in, cached model-backed suggestion. Install it independently using the same directories, then enable its own **Suggested reply** extension setting. It remains distinct from Recap and does not automatically generate replies after every turn. Its model is pi-web's [helper model](#helper-model).
+
+### Tool actions
+
+A `tool-action` / `rendered` contribution puts a button on tool cards in the transcript. Choosing it calls the extension with that tool call, and the Markdown it returns is shown inside the card, under the arguments. Check `ctx.ui.web.capabilities.slots` before registering on older hosts.
+
+```ts
+ctx.ui.web.contribute("acme.explain", {
+  slot: "tool-action",
+  kind: "rendered",
+  title: "Explain",            // tooltip, accessible name, and heading of the answer
+  icon: "sparkles",            // icon-only button; add `label` to show text as well
+  match: { tools: ["bash"] },  // omit to offer the action on every tool call
+  render: async ({ context, signal }) => ({
+    markdown: await explain(context.args.command, signal),
+  }),
+});
+```
+
+| Field | Meaning |
+| --- | --- |
+| `title` | Required. The button's tooltip and accessible name. Also the heading of the answer when there is no `label`. |
+| `label` | Optional text on the button. |
+| `icon` | Optional icon name from pi-web's icon set. With an `icon` and no `label` the button is icon-only. With neither, the button shows the `title`. |
+| `match.tools` | Optional list of 1 to 50 tool names. The action is offered only on calls to those tools. |
+
+The handler receives `{ context, signal }`:
+
+- `context` is `{ toolCallId, toolName, args, state }`. pi-web reads it from the session's current branch: the browser names the call by id only, so a handler is never given a call the agent did not make, or arguments the agent did not send. `state` is `"running"` until the branch holds a result for the call, then `"success"` or `"error"`. Read the result itself through `ctx.sessionManager` when the handler needs it.
+- `signal` is aborted when the browser stops waiting, for example because the user hid the answer while it was loading. Pass it to slow work.
+
+The handler returns `{ markdown }`, at most 50,000 characters. Anything else in the result is ignored. Returning no Markdown, or throwing, shows the error in the card with a **Try again** button, so do not cache a failure.
+
+Where the button appears:
+
+- Compact and minimal density: in the card's Arguments row, straight after the word "Arguments", once the card is expanded. A card gains no extra row. Folding the arguments hides the buttons with them.
+- Comfortable density, which has no Arguments row, and any card that has no Arguments row (a call without arguments, or the script tool's card): at the right of the card header. Opening an answer from the header of a folded card unfolds it.
+- A card shows at most four actions, in registration order; later ones are left out. When labelled actions do not fit the row, their labels are shortened, so prefer an icon alone or a one-word label.
+- Only cards for the agent's tool calls get actions. A shell command the user ran from the composer has no tool call.
+
+How the answer behaves:
+
+- It opens under the arguments. On a card at least 640 pixels wide, in compact and minimal density, it opens beside them.
+- The button is a toggle: choosing it again hides the answer. The answer also has a **Hide** button, and on a touch screen a swipe to the left hides it. The answer's header names the swipe until it has been used once in that browser.
+- One answer shows per card. Choosing another action on the same card replaces it.
+- A hidden answer is kept by the browser, per tool call and action, until the page is reloaded, so the button shows it again without calling the extension. The extension is called again only after a failure or a reload. Cache on the extension side, by `toolCallId`, when the work is expensive.
+- An answer belongs to its tool call, so it stays open when the transcript is redrawn.
+- Opening or closing an answer does not move the card on screen. The transcript scrolls only when the top of the answer would otherwise be out of view, and then only far enough to show it.
+- A wide table or code block scrolls sideways inside the answer.
+
+The browser receives metadata only (`version`, `key`, `slot`, `kind`, `title`, optional `label`, `icon` and `match`) and calls `POST /api/web-contributions/invoke` with body `{ sessionId, slot: "tool-action", key, event: { context: { toolCallId } } }`. The response is `{ ok: true, label, markdown }`. An unknown key, or a tool call that is not on the session's current branch, returns 404; a missing call id, or a tool the action does not match, returns 400.
+
+#### Opt-in Explain example
+
+The [Explain example](../examples/pi-web-extensions/explain-command.ts) adds an icon-only **Explain** button to `bash` cards. It makes one model call per command, only when asked, and caches the answer for the session. The model is given the working directory, what the agent wrote and thought just before the call, and the command; it answers with a one-sentence summary, why the agent ran it, the steps in order, and what the command changes. Install it like the other examples:
+
+```sh
+mkdir -p ~/.pi/web/extensions
+cp examples/pi-web-extensions/explain-command.ts ~/.pi/web/extensions/explain-command.ts
+```
+
+Explain has no settings of its own. Its answer comes from pi-web's [helper model](#helper-model), the same one Suggested reply uses, so one choice in Preferences covers both. It registers only on a pi-web that has both the `tool-action` slot and the helper model.
+
+Suggested reply used to have its own model field. Its settings moved to schema version 2, which keeps the on/off toggle and drops that field, so choose the model once under **Preferences → Helper model** after upgrading.
 
 ### Composer audio capture
 
@@ -897,6 +960,55 @@ Storage notes:
 - If a migration fails, the stored values fall back to defaults, the previous
   values are kept in `backup`, and the schema is published with a
   `migrationError` so the UI can surface it.
+
+## Helper model
+
+`ctx.ui.web.helper.complete(request)` asks one model, chosen once by the user, for a quick answer. It is for side tasks an extension needs a little reasoning for: explaining a command, suggesting a reply, naming something. Text goes in and text comes out. The extension writes no provider code and holds no credentials.
+
+```ts
+async function explain(ctx: PiWebExtensionContext, command: string, signal: AbortSignal) {
+  // A pi-web older than this API has no helper.
+  if (!ctx.ui.web?.helper) throw new Error("This pi-web has no helper model.");
+  const { text } = await ctx.ui.web.helper.complete({
+    prompt: "Explain this command:\n" + command,
+    system: "You explain shell commands in three lines.",
+    maxTokens: 300,
+    signal,
+  });
+  return text;
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `prompt` | Required. The text to answer, at most 200,000 characters. The model sees this and `system`, and nothing else: no session history, no files, no tools. |
+| `system` | Optional instructions, at most 20,000 characters. |
+| `maxTokens` | Optional upper bound on the answer. Default 1,000; a larger value is lowered to 4,000. |
+| `reasoning` | Optional: `"off"`, `"low"`, `"medium"` or `"high"`. Default `"off"`, for a quick answer. Ask for more only when the task needs it; it costs time. |
+| `signal` | Optional `AbortSignal`, for the caller's own cancel. |
+
+It resolves to `{ text, model: { provider, id } }`. `text` is the answer with surrounding whitespace removed, and `model` names the model that wrote it.
+
+What pi-web does for every call:
+
+- **Chooses the model.** The user picks it under **Preferences → Helper model**, from the same list the model picker offers. With nothing chosen, or when the chosen model is no longer in that list (it was retired, or its provider was signed out), the call uses the model of the session the extension is running in.
+- **Holds the credentials.** The call goes through the same model runtime as the session itself.
+- **Stops after 30 seconds**, and at once when `signal` aborts, even if the provider ignores the abort. A `signal` that has already aborted costs nothing: no model is called.
+- **Leaves the session alone.** Nothing is written to the transcript, and the call does not count towards the session's context.
+- **Reports every failure as a thrown `Error` with a sentence a user can read**, so an extension can show `error.message` as it is:
+
+| Message | When |
+| --- | --- |
+| `No model is available. Choose a Helper model in Preferences.` | Nothing is chosen and the session has no model either. |
+| `The helper model did not answer in 30 seconds.` | The time limit passed. |
+| `The request was cancelled.` | `signal` aborted. |
+| `The helper model returned no text.` | The model answered with no text. |
+| The provider's own message, or `The helper model did not answer.` | The provider reported an error. |
+
+A request pi-web cannot run (no `prompt`, a `prompt` or `system` over its limit, a `maxTokens` that is not a positive whole number, an unknown `reasoning`) throws a `TypeError` before any model is called.
+
+Each call is independent. pi-web does not cache answers or share a call between callers; an extension that may be asked the same thing twice should keep its own answer, as the [Explain example](../examples/pi-web-extensions/explain-command.ts) does.
+
 
 ## Scoped server-side HTTP client
 

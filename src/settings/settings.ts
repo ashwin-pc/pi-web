@@ -6,6 +6,7 @@ import { setIcon } from "../app/icons.js";
 import { defaultAccentColor, defaultLoadingAnimation, defaultPiWebSettings, normalizeMarkerColor, orderedSessionMarkerColors, type AppState, type LoadingAnimation, type PiWebModelSetting, type PiWebSettings, type SessionMarkerColorId, type SessionUiState, type WebSettingsSchema } from "../app/types.js";
 import type { RightPanelHandle, RightPanelManager } from "../layout/rightPanel.js";
 import { createExtensionSettings, type ExtensionSettingsController } from "./extensionSettings.js";
+import { createHelperModelSettings } from "./helperModelSettings.js";
 import { createRunNotifications } from "./runNotifications.js";
 import { createSettingsShell, type SettingsShellController } from "./settingsShell.js";
 import { edgeScrollVelocity, insertionIndex, prefersReducedReorderMotion } from "../components/reorderMotion.js";
@@ -68,6 +69,11 @@ function normalizeSettings(value: unknown): PiWebSettings {
   // Omitted on older settings files means false; retain the optional shape.
   if (typeof defaults?.pinNewSessions === "boolean") settings.defaults.pinNewSessions = defaults.pinNewSessions;
 
+  const helperModel = isRecord(value.helper) && isRecord(value.helper.model) ? value.helper.model : undefined;
+  const helperProvider = typeof helperModel?.provider === "string" ? helperModel.provider.trim() : "";
+  const helperId = typeof helperModel?.id === "string" ? helperModel.id.trim() : "";
+  if (helperProvider && helperId) settings.helper.model = { provider: helperProvider, id: helperId };
+
   // Carry the extension-settings blob through verbatim (server owns validation).
   if (isRecord(value.extensions)) settings.extensions = value.extensions as PiWebSettings["extensions"];
 
@@ -119,6 +125,7 @@ export function createSettings(options: {
   let hasAppliedSettings = false;
   let settingsPanelHandle: RightPanelHandle | undefined;
   let extSettings: ExtensionSettingsController | undefined;
+  let helperModelSettings: ReturnType<typeof createHelperModelSettings> | undefined;
   let settingsShell: SettingsShellController | undefined;
   let identitySettings: ReturnType<typeof createIdentitySettings> | undefined;
   let securitySettings: ReturnType<typeof createSecuritySettings> | undefined;
@@ -271,6 +278,7 @@ export function createSettings(options: {
     elements.settingDefaultBucketColorSelect.value = settings.defaults.sessionBucketColor || "";
     elements.settingPinNewSessionsCheckbox.checked = settings.defaults.pinNewSessions === true;
     elements.settingModelDefaultsValue.textContent = settingsLabel(settings);
+    helperModelSettings?.render(settings);
 
     const density = settings.appearance.density === "minimal" ? "Minimal" : settings.appearance.density === "compact" ? "Compact" : "Comfortable";
     const queueMode = settings.composer.queueMode === "steer" ? "Steer" : "Follow up";
@@ -634,6 +642,7 @@ export function createSettings(options: {
   }
 
   function afterOpenSettings() {
+    void helperModelSettings?.load();
     settingsShell?.setOpen(true);
     elements.settingsCloseButton.focus();
   }
@@ -714,6 +723,19 @@ export function createSettings(options: {
       ...systemStatus.searchResults(),
       ...(securitySettings?.searchResults((page, target) => settingsShell?.revealTarget(page, target)) || []),
     ]);
+    const fetchModels = async () => {
+      const res = await fetch("/api/models", { headers: api.headers() });
+      if (!res.ok) return [];
+      const data = await res.json().catch(() => ({}));
+      return Array.isArray(data.models) ? data.models : [];
+    };
+    helperModelSettings = createHelperModelSettings({
+      select: elements.settingHelperModelSelect,
+      fetchModels,
+      patchSettings,
+      onError: (message) => { setSettingsStatus(message, true); addMessage("system", message, "error"); },
+      onSummary: (label) => settingsShell?.setSummary("helper-model", label),
+    });
     extSettings = createExtensionSettings({
       container: elements.extensionSettingsContainer,
       onStructureChange: () => {
@@ -723,12 +745,7 @@ export function createSettings(options: {
       openExtensionHealth,
       api,
       state,
-      fetchModels: async () => {
-        const res = await fetch("/api/models", { headers: api.headers() });
-        if (!res.ok) return [];
-        const data = await res.json().catch(() => ({}));
-        return Array.isArray(data.models) ? data.models : [];
-      },
+      fetchModels,
       setStatus: setSettingsStatus,
       notifyError: (message) => addMessage("system", message, "error"),
     });

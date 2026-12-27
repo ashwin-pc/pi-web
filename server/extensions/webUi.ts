@@ -9,6 +9,7 @@ import type { AudioCapturePolicy, ValidatedAudioCapture } from "./captureStore.j
 import { MAX_CAPTURE_BYTES, MAX_CAPTURE_SECONDS } from "./captureStore.js";
 import { HttpError } from "../shared/httpError.js";
 import { normalizeContributionShortcuts } from "../shared/contributionShortcuts.js";
+import { normalizeToolActionTools, runToolAction, TOOL_ACTION_MARKDOWN_LIMIT } from "./toolAction.js";
 import { ExtensionRevisionConflictError, isValidExtensionOwnerId } from "../settings.js";
 import { canonicalSchemaKey, defaultSettingsValues, normalizeSettingsPlacement, validateSettingsValues } from "../extensionSettings.js";
 
@@ -31,6 +32,8 @@ export interface WebUiBridgeDependencies {
   settingsStore: ReturnType<typeof createSettingsStore>;
   /** Allowed model tokens ("<provider>:<id>") for `optionsSource: "models"` fields. */
   modelOptions(): Set<string>;
+  /** Ask the helper model on behalf of a session's extension. */
+  helper?(session: any, request: import("../../src/extensions.js").PiWebHelperRequest): Promise<import("../../src/extensions.js").PiWebHelperAnswer>;
   captureStore?: {
     consume(id: string, owner: { sessionId: string; contributionKey: string; registrationId: string }, policy: AudioCapturePolicy): Promise<ValidatedAudioCapture>;
     releasePath(path: string): Promise<void>;
@@ -75,6 +78,7 @@ type WebContribution =
   | { version: 1; key: string; slot: "panel"; kind: "rendered"; source: PiWebPanel }
   | { version: 1; key: string; slot: "system-info"; kind: "rendered"; source: PiWebPanel }
   | { version: 1; key: string; slot: "composer-suggestion"; kind: "rendered"; source: Extract<PiWebContribution, { slot: "composer-suggestion" }> }
+  | { version: 1; key: string; slot: "tool-action"; kind: "rendered"; source: Extract<PiWebContribution, { slot: "tool-action" }>; tools: string[] }
   | { version: 1; key: string; slot: "fab"; kind: "static"; source: PiWebFabAction }
   | { version: 1; key: string; slot: "composer-input"; kind: "capture"; source: Extract<PiWebContribution, { slot: "composer-input" }>; policy: AudioCapturePolicy; registrationId: string };
 
@@ -509,6 +513,11 @@ const contributionPolicies = {
     allowedKinds: ["rendered"], viewFields: ["suggestions"], viewBudget: 8_000,
     descriptor: (_entry: Extract<WebContribution, { slot: "composer-suggestion" }>) => ({}),
   },
+  "tool-action": {
+    allowedKinds: ["rendered"], viewFields: ["markdown"], viewBudget: TOOL_ACTION_MARKDOWN_LIMIT,
+    // An empty list means every tool, so it is left out of the descriptor.
+    descriptor: (entry: Extract<WebContribution, { slot: "tool-action" }>) => (entry.tools.length ? { match: { tools: entry.tools } } : {}),
+  },
   "composer-input": {
     allowedKinds: ["capture"], viewFields: [], effects: ["insert-composer-text"], viewBudget: 100_000,
     descriptor: (entry: Extract<WebContribution, { slot: "composer-input" }>) => ({ capture: { ...entry.policy, registrationId: entry.registrationId } }),
@@ -610,6 +619,10 @@ function normalizedPublicContribution(key: string, spec: PiWebContribution): Web
   if (spec.slot === "composer-suggestion" && spec.kind === "rendered" && typeof spec.render === "function") {
     return { version: 1, key, slot: "composer-suggestion", kind: "rendered", source: spec };
   }
+  if (spec.slot === "tool-action" && spec.kind === "rendered" && typeof spec.render === "function") {
+    if (!cleanHeaderActionText(spec.title)) throw new TypeError("Tool action requires a title");
+    return { version: 1, key, slot: "tool-action", kind: "rendered", source: spec, tools: normalizeToolActionTools(spec.match) };
+  }
   if ((spec.slot === "header-action" || spec.slot === "artifact-action" || spec.slot === "artifact-preview" || spec.slot === "git-tab" || spec.slot === "panel" || spec.slot === "system-info")
     && spec.kind === "rendered" && typeof spec.render === "function") {
     if (spec.slot === "header-action") return {
@@ -646,6 +659,7 @@ function createPiWebUi(value: any): PiWebUi {
   };
   return {
     capabilities: webCapabilities,
+    ...(deps.helper ? { helper: { complete: (request: import("../../src/extensions.js").PiWebHelperRequest) => deps.helper!(value, request) } } : {}),
     ...(deps.extensionHttp ? { createApiClient: (options: import("../../src/extensionHttp.js").PiWebHttpClientOptions) => {
       const runtime = value.extensionRunner;
       return deps.extensionHttp!.createClient(value, value.sessionId,
@@ -1159,6 +1173,12 @@ async function bindWebExtensions(value: any) {
     const slot = input.slot;
     const event = input.event && typeof input.event === "object" ? input.event as Record<string, unknown> : {};
     if (slot === "composer-suggestion") return invokeComposerSuggestions(value, input.key);
+    if (slot === "tool-action") {
+      const key = cleanContributionKey(input.key);
+      const action = key ? contributionState(value).get(contributionId("tool-action", key)) : undefined;
+      if (action?.slot !== "tool-action") throw new HttpError("Tool action not found", 404);
+      return runToolAction(action, value?.sessionManager?.getBranch?.(), event.context, signal);
+    }
     if (slot === "header-action" || slot === "title-bar") return invokeBarAction(value, slot, { key: input.key, action: event.action, payload: event.payload, fields: event.fields });
     if (slot === "artifact-action" || slot === "artifact-preview") {
       const context = event.context && typeof event.context === "object" ? event.context as Record<string, unknown> : {};

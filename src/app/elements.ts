@@ -78,6 +78,7 @@ export type AppElements = {
   settingModelDefaultsValue: HTMLSpanElement;
   settingSaveModelDefaultsButton: HTMLButtonElement;
   settingClearModelDefaultsButton: HTMLButtonElement;
+  settingHelperModelSelect: HTMLSelectElement;
   extensionStatusBadge: HTMLSpanElement;
   extensionStatusMessage: HTMLParagraphElement;
   extensionStatusDetails: HTMLDivElement;
@@ -179,6 +180,7 @@ export function getAppElements(): AppElements {
     settingModelDefaultsValue: requiredElement<HTMLSpanElement>("#settingModelDefaultsValue"),
     settingSaveModelDefaultsButton: requiredElement<HTMLButtonElement>("#settingSaveModelDefaultsButton"),
     settingClearModelDefaultsButton: requiredElement<HTMLButtonElement>("#settingClearModelDefaultsButton"),
+    settingHelperModelSelect: requiredElement<HTMLSelectElement>("#settingHelperModelSelect"),
     extensionStatusBadge: requiredElement<HTMLSpanElement>("#extensionStatusBadge"),
     extensionStatusMessage: requiredElement<HTMLParagraphElement>("#extensionStatusMessage"),
     extensionStatusDetails: requiredElement<HTMLDivElement>("#extensionStatusDetails"),

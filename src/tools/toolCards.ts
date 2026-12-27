@@ -13,6 +13,7 @@ import { scopeArtifactUrl } from "../artifacts/url.js";
 import { fetchSameOriginAttachmentImage } from "../messages/attachmentImageFetch.js";
 import { nestedCallsOf, scriptFailureCause, scriptWallTimeSeconds, type NestedCall } from "./scriptFormat.js";
 import { renderCalls, renderOutput, renderScript, scriptSubtitle, scriptToolName } from "./scriptCard.js";
+import { describeToolCall, refreshToolActions } from "./toolActions.js";
 
 export type RuntimeErrorPresentation = { title: string; subtitle?: string; technicalDetails?: string };
 
@@ -149,6 +150,7 @@ function addToolArgsDetails(card: HTMLDivElement, args?: Record<string, unknown>
 
   details.append(summary, argsEl);
   card.append(details);
+  refreshToolActions(card);
 }
 
 /**
@@ -646,6 +648,8 @@ export function createToolCards(messagesEl: HTMLDivElement, scrollToBottom: () =
     const raw = record.raw && typeof record.raw === "object" ? record.raw as Record<string, unknown> : {};
     const id = record.toolCallId || raw.toolCallId || record.entryId;
     if (typeof id === "string") setActivityCardMetadata(card, { key: `tool:${id}` });
+    // A shell command the user ran has no tool call, so it gets no actions.
+    describeToolCall(card, { toolCallId: record.toolCallId || raw.toolCallId, toolName });
     messagesEl.append(card);
     onTranscriptChanged();
   }
@@ -677,6 +681,7 @@ export function createToolCards(messagesEl: HTMLDivElement, scrollToBottom: () =
     }
     const card = addToolCard(toolName, args, knownStartedAt);
     if (toolCallId) setActivityCardMetadata(card, { key: `tool:${toolCallId}` });
+    describeToolCall(card, { toolCallId, toolName });
     activeToolCards.set(cardKey, card);
   }
 
@@ -687,6 +692,7 @@ export function createToolCards(messagesEl: HTMLDivElement, scrollToBottom: () =
     if (!card?.isConnected && Object.keys(args).length > 0) {
       card = addToolCard(toolName, args, knownStartedAt);
       if (toolCallId) setActivityCardMetadata(card, { key: `tool:${toolCallId}` });
+      describeToolCall(card, { toolCallId, toolName });
       activeToolCards.set(cardKey, card);
     }
     if (!card?.isConnected) return;

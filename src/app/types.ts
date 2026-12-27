@@ -126,6 +126,10 @@ export type PiWebSettings = {
     /** Opt in to pinning sessions created after this preference is saved. */
     pinNewSessions?: boolean;
   };
+  /** The model for quick side tasks. Unset means each session's own model. */
+  helper: {
+    model?: PiWebModelSetting;
+  };
   extensions?: Record<string, StoredExtensionSettings>;
 };
 
@@ -642,6 +646,7 @@ export const defaultPiWebSettings: PiWebSettings = {
   appearance: { density: "comfortable", accentColor: defaultAccentColor, loadingAnimation: defaultLoadingAnimation },
   composer: { queueMode: "steer", expanded: false },
   defaults: {},
+  helper: {},
 };
 
 const collapsedFoldersStorageKey = "pi-web-collapsed-session-folders";
