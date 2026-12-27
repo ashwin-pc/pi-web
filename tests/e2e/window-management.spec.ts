@@ -147,6 +147,32 @@ test("a touch swipe scrolls an overflowing window strip without reordering", asy
   await expect(page.locator(".window-reordering,.window-reorder-ready")).toHaveCount(0);
 });
 
+for (const dragging of [false, true]) test(`touch context menu distinguishes a still hold from an active drag (dragging=${dragging})`, async ({ page, context }) => {
+  await openOverview(page);
+  const source = page.getByRole("tab", { name: "Pinned", exact: true });
+  const destination = page.getByRole("tab", { name: "Parked", exact: true });
+  const from = (await source.boundingBox())!, to = (await destination.boundingBox())!;
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: from.x + from.width / 2, y: from.y + from.height / 2, id: 1 }] });
+  await expect(source).toHaveClass(/window-reorder-ready/);
+  if (dragging) {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: to.x + to.width / 2, y: to.y + to.height / 2, id: 1 }] });
+    await expect(source).toHaveClass(/window-reordering/);
+  }
+  // CDP touch does not synthesize Android's long-press contextmenu; explicitly exercise that event.
+  await source.dispatchEvent("contextmenu", { bubbles: true, cancelable: true });
+  if (dragging) {
+    await expect(page.locator(".sessionNoteEditorBackdrop")).toHaveCount(0);
+    await expect(source).toHaveClass(/window-reordering/);
+  } else {
+    await expect(page.getByRole("textbox", { name: "Window name" })).toBeVisible();
+    await expect(page.locator(".window-reordering,.window-reorder-ready")).toHaveCount(0);
+  }
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await cdp.detach();
+  await expect.poll(async () => (await (await page.request.get("/api/session-ui-state")).json()).sessionUiState.laneDefinitions.map((value: { id: string }) => value.id))
+    .toEqual(dragging ? ["parked", "pinned", "bookmarks", research.id] : ["pinned", "parked", "bookmarks", research.id]);
+});
+
 test("a window reorder announcement is consumed before an unrelated rebuild", async ({ page }) => {
   await openOverview(page);
   await page.getByRole("tab", { name: "Pinned", exact: true }).focus();

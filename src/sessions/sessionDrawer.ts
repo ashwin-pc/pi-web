@@ -2554,6 +2554,11 @@ export function createSessions(options: {
   }
 
   function renderSessionList(sessions: SessionInfo[]) {
+    // Optimistic changes and their later authoritative confirmation both redraw this list.
+    // Preserve an actions button that owns focus, without stealing focus from another surface.
+    const active = document.activeElement;
+    const focusedActionsId = active instanceof HTMLElement && active.matches(".sessionItemActionsBtn") && elements.sessionListEl.contains(active)
+      ? active.closest<HTMLElement>(".sessionItem")?.dataset.sessionId : undefined;
     // A window can be deleted, here or in another tab, while the filter points at it.
     if (laneFilter !== "all" && uiSync.ready && !laneOrder().includes(laneFilter)) laneFilter = "all";
     if (sessionListRenderFrame !== undefined) {
@@ -2802,6 +2807,9 @@ export function createSessions(options: {
             ? "No sessions in the selected window."
             : "No sessions in the selected colors.";
       elements.sessionListEl.append(empty);
+    }
+    if (focusedActionsId && active && !active.isConnected && document.activeElement === document.body) {
+      elements.sessionListEl.querySelector<HTMLElement>(`.sessionItem[data-session-id="${CSS.escape(focusedActionsId)}"] .sessionItemActionsBtn`)?.focus({ preventScroll: true });
     }
   }
 

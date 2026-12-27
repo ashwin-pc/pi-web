@@ -193,14 +193,20 @@ export function createSessionOverview(actions: OverviewActions) {
       windowOrderAnnouncement = `${laneLabel(id)} moved to position ${laneOrder().indexOf(target) + 1} of ${laneOrder().length}`;
       if (!actions.reorderWindows(id, target)) windowOrderAnnouncement = "";
     };
-    const removeReorder = attachWindowTabReorder(tabs, { writable: () => snapshot.writable, move: moveWindow });
+    const tabReorder = attachWindowTabReorder(tabs, { writable: () => snapshot.writable, move: moveWindow });
     for (const id of laneOrder()) {
       const tab = button(laneLabel(id), () => choose(id)); tab.dataset.lane = id; tab.setAttribute("role", "tab");
       const label = document.createElement("span"); label.className = "sessionOverviewTabLabel"; label.textContent = laneLabel(id);
       const count = document.createElement("span"); count.className = "sessionOverviewTabCount"; count.setAttribute("aria-hidden", "true"); tab.replaceChildren(sessionLaneIcon(laneDefinition(id)), label, count);
       tab.title = `${laneLabel(id)} — drag to reorder (touch: hold first); Ctrl+Shift+Left/Right to move; double-click to edit`;
       tab.setAttribute("aria-keyshortcuts", "Control+Shift+ArrowLeft Control+Shift+ArrowRight");
-      const edit = (event: Event) => { if (!snapshot.writable) return; event.preventDefault(); actions.renameLane(id); };
+      const edit = (event: Event) => {
+        if (!snapshot.writable) return;
+        event.preventDefault();
+        // Still long-press edits; a hold followed by movement belongs to the drag.
+        if (event.type === "contextmenu" && tabReorder.isDragging()) return;
+        tabReorder.cancel(); actions.renameLane(id);
+      };
       tab.addEventListener("dblclick", edit); tab.addEventListener("contextmenu", edit);
       tabs.append(tab);
     }
@@ -236,7 +242,7 @@ export function createSessionOverview(actions: OverviewActions) {
       announcement.textContent = windowOrderAnnouncement;
       windowOrderAnnouncement = "";
     });
-    return removeReorder;
+    return tabReorder.dispose;
   }
   function buildControls(drawer: HTMLElement) {
     const controls = document.createElement("div"); controls.className = "sessionLaneDrawerControls";

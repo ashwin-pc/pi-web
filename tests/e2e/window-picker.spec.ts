@@ -109,6 +109,29 @@ test("Recents has one Move entry and one Window filter entry however many window
   await expect(page.getByRole("menuitem", { name: "Window: On call", exact: true })).toBeVisible();
 });
 
+for (const focusElsewhere of [false, true]) test(`Recents preserves actions focus through delayed move confirmation (focus elsewhere=${focusElsewhere})`, async ({ page }) => {
+  await start(page); await page.locator("#sessionButton").click();
+  const older = page.locator('.sessionItem[data-session-id="mock-older"]');
+  await older.locator(".sessionItemActionsBtn").click();
+  await page.locator(".sessionActionsMenuItem", { hasText: "Move to window" }).click();
+  let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
+  let entered = false;
+  await page.route("**/api/session-ui-state", async route => {
+    if (route.request().method() === "PATCH" && route.request().postDataJSON()?.lanes) { entered = true; await gate; }
+    await route.continue();
+  });
+  await page.getByRole("option", { name: "On call", exact: true }).click();
+  await expect.poll(() => entered).toBe(true);
+  await expect(older.locator(".sessionItemActionsBtn")).toBeFocused();
+  const beforeConfirmation = await older.locator(".sessionItemActionsBtn").elementHandle();
+  if (focusElsewhere) await page.getByRole("searchbox", { name: "Search sessions", exact: true }).focus();
+  release();
+  await expect.poll(() => laneOf(page, "mock-older")).toBe(idOf("On call"));
+  // Observe the actual authoritative redraw, not merely the optimistic marker.
+  await expect.poll(() => beforeConfirmation!.evaluate(element => element.isConnected)).toBe(false);
+  await expect(focusElsewhere ? page.getByRole("searchbox", { name: "Search sessions", exact: true }) : older.locator(".sessionItemActionsBtn")).toBeFocused();
+});
+
 test("a move from an overview row's inspector hands focus back to the overview", async ({ page }) => {
   await start(page);
   await openOverview(page);
