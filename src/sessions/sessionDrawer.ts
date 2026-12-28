@@ -12,6 +12,7 @@ import { defaultSessionUiState, normalizeSessionUiState, orderedSessionMarkerCol
 import { SessionUiCoordinator, type UiIntent } from "./sessionUiSync.js";
 import { activeWorkersFrom, runningChildIdsOf, sessionIndicatorKind, waitingInfoFrom, type ActiveWorker, type WaitingInfo } from "./lineage.js";
 import { buildSpawnWorkerForest, deriveWorkerBranchView, type WorkerBranchView } from "./workerBranches.js";
+import { keepFocusAcrossRedraw } from "./redrawFocus.js";
 import { buildSessionInspector } from "./sessionInspector.js";
 import { sessionLaneIcon } from "./lanes.js";
 import { openWindowEditor } from "./windowEditor.js";
@@ -2380,7 +2381,8 @@ export function createSessions(options: {
         onPick: target => {
           if (target === lane) return;
           moveToLane(item.id, target, { cwd: item.cwd || cwd });
-          // The list is drawn again after a move, so focus goes to the same row's actions button in the new list.
+          // The list keeps focus through its own redraw, but only if this row's button still had it. If the list was
+          // drawn again while the window list was open, that button is gone, so name the row's new one.
           elements.sessionListEl.querySelector<HTMLElement>(`.sessionItem[data-session-id="${CSS.escape(item.id)}"] .sessionItemActionsBtn`)?.focus({ preventScroll: true });
         },
       }) },
@@ -2532,6 +2534,7 @@ export function createSessions(options: {
       stack.push(...branch.children);
     }
 
+    const giveFocusBack = keepFocusAcrossRedraw(elements.sessionListEl);
     const affectedIds = new Set<string>();
     let currentId: string | undefined = sessionId;
     while (currentId && !affectedIds.has(currentId)) {
@@ -2550,15 +2553,18 @@ export function createSessions(options: {
         }));
       }
     }
+    giveFocusBack();
     return true;
   }
 
+  /** Draw the list again. Whatever in it has keyboard focus keeps it, although every element is replaced. */
   function renderSessionList(sessions: SessionInfo[]) {
-    // Optimistic changes and their later authoritative confirmation both redraw this list.
-    // Preserve an actions button that owns focus, without stealing focus from another surface.
-    const active = document.activeElement;
-    const focusedActionsId = active?.matches?.(".sessionItemActionsBtn") && elements.sessionListEl.contains(active)
-      ? active.closest<HTMLElement>(".sessionItem")?.dataset.sessionId : undefined;
+    const giveFocusBack = keepFocusAcrossRedraw(elements.sessionListEl);
+    drawSessionList(sessions);
+    giveFocusBack();
+  }
+
+  function drawSessionList(sessions: SessionInfo[]) {
     // A window can be deleted, here or in another tab, while the filter points at it.
     if (laneFilter !== "all" && uiSync.ready && !laneOrder().includes(laneFilter)) laneFilter = "all";
     if (sessionListRenderFrame !== undefined) {
@@ -2672,6 +2678,7 @@ export function createSessions(options: {
       const folderOpen = !folderCollapsed || filterActive || containsCurrentWorker;
       const group = document.createElement("section");
       group.className = `sessionFolderGroup${folderPinned ? " pinned" : ""}`;
+      group.dataset.focusScope = `folder:${cwd}`;
 
       const header = document.createElement("div");
       header.className = "sessionFolderHeader";
@@ -2760,6 +2767,7 @@ export function createSessions(options: {
       const open = forcedOpen || state.expandedWorkerBranches.has(unattachedWorkersExpansionId);
       const group = document.createElement("section");
       group.className = "sessionFolderGroup sessionUnattachedWorkerGroup";
+      group.dataset.focusScope = "unattached-workers";
       const header = document.createElement("div");
       header.className = "sessionFolderHeader";
       const toggle = document.createElement("button");
@@ -2807,9 +2815,6 @@ export function createSessions(options: {
             ? "No sessions in the selected window."
             : "No sessions in the selected colors.";
       elements.sessionListEl.append(empty);
-    }
-    if (focusedActionsId && active && !active.isConnected && document.activeElement === document.body) {
-      elements.sessionListEl.querySelector<HTMLElement>(`.sessionItem[data-session-id="${CSS.escape(focusedActionsId)}"] .sessionItemActionsBtn`)?.focus({ preventScroll: true });
     }
   }
 
