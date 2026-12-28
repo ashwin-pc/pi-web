@@ -156,7 +156,10 @@ export function installStage({
       : null;
   }
   function prepare() {
-    if (!style || mode !== "lake" || !empty() || document.hidden || !visible || !base?.naturalWidth || !painter) return;
+    // naturalWidth is available as soon as the header arrives. Drawing before
+    // the load completes would cache a transparent canvas for this palette.
+    if (!style || mode !== "lake" || !displayed || document.hidden || !visible || !painter) return;
+    if (!base?.complete || !base.naturalWidth) return;
     const s = style,
       image = avatar(),
       l = [s.night, s.mountains, s.haze, s.horizon, s.stars, s.mist].join(" "),

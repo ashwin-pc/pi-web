@@ -24,7 +24,13 @@ async function scrollMessagesToBottom(page: import("@playwright/test").Page) {
 
 async function expectStillwater(page: import("@playwright/test").Page) {
   // The artwork and native avatar load independently of transcript hydration.
-  await expect(page.locator("#sessionScene .swLand")).toBeVisible();
+  const land = page.locator("#sessionScene .swLand");
+  await expect(land).toBeVisible();
+  // A canvas painted with only stars, before the landscape finishes loading,
+  // has the right size but transparent water. Never accept it as a baseline.
+  expect(await land.evaluate((canvas: HTMLCanvasElement) =>
+    canvas.getContext("2d")!.getImageData(canvas.width / 2, canvas.height * .75, 1, 1).data[3],
+  )).toBe(255);
   await expect(page.locator("#sessionScene .swLight")).toBeVisible();
   await expect(page.locator("#stillwaterLake")).toBeHidden();
 }

@@ -154,6 +154,22 @@ describe("Stillwater renderer policy", () => {
     expect(paint.landscape).toHaveBeenCalledTimes(1);
     expect(scene.children[0].children[1].hidden).toBe(true);
   });
+  it("does not cache a transparent lake when resize runs between the image header and pixels", async () => {
+    const { chooser, update, images, observed, scene } = environment();
+    chooser.hidden = false;
+    update({ ...defaults }, "lake", null);
+    await vi.waitFor(() => expect(images).toHaveLength(1));
+    const image = images[0];
+    image.complete = false;
+    image.naturalWidth = 1920;
+    observed[0]();
+    expect(paint.landscape).not.toHaveBeenCalled();
+    expect(scene.classes.has("swPrepared")).toBe(false);
+    image.complete = true;
+    image.onload();
+    expect(paint.landscape).toHaveBeenCalledTimes(1);
+    expect(scene.classes.has("swPrepared")).toBe(true);
+  });
   it("does not paint a plate that finishes loading after Send, then prepares it when empty again", async () => {
     const { chooser, update, images, observed } = environment();
     chooser.hidden = false;
