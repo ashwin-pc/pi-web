@@ -73,6 +73,7 @@ import { createSessionDraftStore } from "./drafts/sessionDraftStore.js";
 import { createModelSettings, modelKey, modelLabel, type ModelSettings } from "./models/modelSettings.js";
 import { createRealtime, type RealtimeController } from "./realtime/realtime.js";
 import { createSessions, type SessionsController } from "./sessions/sessionDrawer.js";
+import { createNewSessionView } from "./sessions/stillwater/index.js";
 import { createSettlementDependencyStore } from "./sessions/settlementDependencies.js";
 import { createSettings, type SettingsController } from "./settings/settings.js";
 import { createSystemInfo, type SystemInfoController } from "./systemInfo/systemInfo.js";
@@ -884,6 +885,7 @@ sessions = createSessions({
   },
   addMessage: messages.addMessage,
   hasSessionDraft: (sessionId) => composer?.hasSessionDraft(sessionId) ?? false,
+  onEmptySessionChange: createNewSessionView(elements, () => composer?.syncCompactState()),
   copySessionDraft: (sourceId, targetId) => {
     sessionDrafts.flush();
     const target = sessionDrafts.get(targetId);

@@ -1152,7 +1152,8 @@ test.describe("sessions drawer", () => {
     await expect(animation).toBeVisible();
     await expect.poll(() => animation.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
     const cwdButton = emptyState.getByRole("button", { name: "Change working directory" });
-    await expect(cwdButton.locator(".emptyCwdPath")).toHaveText(fixtureCwd);
+    await expect(cwdButton).toHaveAccessibleDescription(fixtureCwd);
+    await expect(cwdButton.locator(".emptyCwdPath")).toHaveText(fixtureCwd.split(/[\\/]/).at(-1)!);
     const trailingSpace = await cwdButton.evaluate((button) => {
       const buttonRect = button.getBoundingClientRect();
       const chevronRect = button.querySelector(".emptyControlChevron")!.getBoundingClientRect();

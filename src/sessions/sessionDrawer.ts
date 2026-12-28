@@ -203,6 +203,7 @@ export function createSessions(options: {
   clearMessages: () => void;
   addMessage: (role: "system", text: string, extraClass?: string) => void;
   hasSessionDraft: (sessionId: string) => boolean;
+  onEmptySessionChange?: (empty: boolean) => void;
   copySessionDraft?: (sourceId: string, targetId: string) => void;
   /** Called whenever derived per-session state (e.g. waiting-on-spawned/active workers) may have changed. */
   onDerivedSessionStateChanged?: () => void;
@@ -404,12 +405,18 @@ export function createSessions(options: {
   }
 
   function updateEmptyCwdChooser() {
-    elements.emptyCwdPathEl.textContent = state.currentCwd;
+    elements.emptyCwdPathEl.textContent = folderName(state.currentCwd);
+    elements.emptyCwdButton.setAttribute("aria-description", state.currentCwd);
+    elements.emptyCwdPathEl.title = state.currentCwd;
     const capabilities = state.sessionsById[state.currentSessionId]?.capabilities;
     const canChange = !capabilities || !('cwdChange' in capabilities) || capabilities.cwdChange !== false;
     elements.emptyCwdButton.disabled = !canChange;
     elements.emptyCwdButton.title = canChange ? 'Change working directory' : 'Choose a directory when creating a new session';
-    elements.emptyCwdChooserEl.hidden = state.mainView.kind === "overview" || transcriptLoading || elements.messagesEl.children.length > 0 || sessionRuntime(state).isStreaming;
+    const hidden = state.mainView.kind === "overview" || transcriptLoading || elements.messagesEl.children.length > 0 || sessionRuntime(state).isStreaming;
+    if (elements.emptyCwdChooserEl.hidden !== hidden) {
+      elements.emptyCwdChooserEl.hidden = hidden;
+      options.onEmptySessionChange?.(!hidden);
+    }
     creation.refresh();
   }
 

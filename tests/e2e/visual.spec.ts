@@ -22,6 +22,13 @@ async function scrollMessagesToBottom(page: import("@playwright/test").Page) {
   });
 }
 
+async function expectStillwater(page: import("@playwright/test").Page) {
+  // The artwork and native avatar load independently of transcript hydration.
+  await expect(page.locator("#sessionScene .swLand")).toBeVisible();
+  await expect(page.locator("#sessionScene .swLight")).toBeVisible();
+  await expect(page.locator("#stillwaterLake")).toBeHidden();
+}
+
 async function startEmptySession(page: import("@playwright/test").Page) {
   await page.locator("#sessionButton").click();
   const created = page.waitForResponse((response) => response.url().endsWith("/api/sessions/new") && response.request().method() === "POST");
@@ -39,6 +46,7 @@ async function startEmptySession(page: import("@playwright/test").Page) {
   if (await page.locator("#sessionDrawer").isVisible()) {
     await page.locator("#sessionCloseButton").evaluate((button: HTMLButtonElement) => button.click());
   }
+  await expectStillwater(page);
   return sessionId as string;
 }
 
@@ -447,6 +455,7 @@ test.describe("visual regression", () => {
     await expect(page.locator(".attachmentChip")).toHaveCount(2);
     await expect(page.locator("#prompt")).toHaveValue("");
     await expect(page.locator("#primaryButton")).toBeEnabled();
+    await expectStillwater(page);
     await expect(page).toHaveScreenshot(`capability-attachments-${testInfo.project.name}.png`, { fullPage: true, animations: "disabled", scale: testInfo.project.name === "mobile" ? "device" : "css" });
   });
 

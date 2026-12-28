@@ -1,0 +1,41 @@
+<dialog id="sheet" aria-labelledby="title">
+  <div class="handle"></div>
+  <header>
+    <button hidden id="back" aria-label="Back" data-icon="back"></button>
+    <h2 id="title">Background</h2>
+    <button id="close" aria-label="Cancel" data-icon="x"></button>
+  </header>
+  <section id="main">
+    <div class="source" role="group" aria-label="Background source">
+      <button id="lake"><i data-icon="lake"></i>Stillwater</button
+      ><button id="photo"><i data-icon="photo"></i>Photo</button
+      ><button id="plain"><i data-icon="plain"></i>Plain</button>
+      <input hidden type="file" id="file" accept="image/png,image/jpeg,image/webp" />
+    </div>
+    <label class="level">Dim<input type="range" min="0" max="100" id="dim" /><output id="level"></output></label>
+    <div class="options">
+      <button id="motion" role="switch"><i></i>Motion</button><button id="mascot" role="switch"><i></i>Avatar</button
+      ><button id="keepInChat" role="switch"><i></i>Keep in chat</button>
+    </div>
+    <button id="custom"><i data-icon="spark"></i>Customize with your agent<i data-icon="next"></i></button>
+  </section>
+  <section id="agent" hidden>
+    <p>Give your agent the current settings and describe what you’d like to change. Nothing is sent automatically.</p>
+    <button id="copy"><i data-icon="copy"></i>Copy instructions &amp; settings</button>
+    <textarea id="manual" aria-label="Instructions and settings to copy" readonly hidden></textarea>
+    <div class="reply">
+      <label for="json">Agent’s reply</label><button id="import"><i data-icon="file"></i>Open JSON file</button>
+    </div>
+    <input id="recipe" type="file" accept=".json,application/json" hidden />
+    <textarea
+      id="json"
+      autocapitalize="off"
+      spellcheck="false"
+      autocomplete="off"
+      placeholder="Or paste the settings here…"
+      maxlength="4096"
+    ></textarea>
+  </section>
+  <p id="notice" role="status" aria-live="polite" hidden></p>
+  <footer><button id="reset">Reset</button><button id="apply">Done</button></footer>
+</dialog>

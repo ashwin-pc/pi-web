@@ -16,7 +16,7 @@ async function capture(page: Page, name: string) {
 const viewports = [{ name: 'desktop', width: 1280, height: 900 }, { name: 'mobile', width: 390, height: 844 }];
 async function countThreads(root: string) { return (await Promise.all((await readdir(join(root, 'codex-peer/peers')).catch(() => [])).map(pid => readObserved({ pid: Number(pid), directory: join(root, 'codex-peer/peers', pid) })))).flat().filter(r => r.direction === 'client' && r.message.method === 'thread/start').length; }
 
-it.each(viewports)('immediate New has one inline agent beside folder; first submit materializes exact configuration once on $name', async viewport => {
+it.each(viewports)('immediate New has one segmented agent row above workspace; first submit materializes exact configuration once on $name', async viewport => {
  const app = await startAntigravityHostApp(); cleanups.push(app.stop);
  const selectedFolder = join(app.cwd, 'chosen-project'); await mkdir(selectedFolder);
  const initial = (await app.request('/api/state')).body;
@@ -25,48 +25,62 @@ it.each(viewports)('immediate New has one inline agent beside folder; first subm
  await page.goto(`${app.origin}/?sessionId=${initial.sessionId}`);
  await page.locator('#prompt').fill('Other tab draft must stay untouched');
  await openLauncherAction(page, 'New session');
- await page.locator('#emptyCwdChooser #harnessSelect').waitFor({ state: 'visible' });
+ await page.locator('#emptyCwdChooser #sessionAgents').waitFor({ state: 'visible' });
+ await browserExpect(page.locator('#harnessSelect')).toBeHidden();
+ await browserExpect(page.locator('#sessionAgents')).toHaveAccessibleName('Session agent');
+ expect(await page.locator('#sessionAgents [data-agent]').count()).toBe(3);
  const piEmptyId = new URL(page.url()).searchParams.get('sessionId')!; expect(piEmptyId).not.toBe(initial.sessionId);
  expect(await page.locator('.sessionCreation,[role="dialog"][aria-labelledby="sessionCreationTitle"]').count()).toBe(0);
  expect(await page.locator('#sessionHarnessIdentity').count()).toBe(0);
  expect(await page.locator('#promptForm #harnessSelect').count()).toBe(0);
  await page.locator('#prompt').fill('Keep my text while choosing agent and folder');
- await page.selectOption('#harnessSelect', 'codex');
+ await page.locator('[data-agent="codex"]').click();
  await expect.poll(() => new URL(page.url()).searchParams.get('sessionId')).not.toBe(piEmptyId);
  const draftId = new URL(page.url()).searchParams.get('sessionId')!;
  await expect.poll(async () => (await app.request(`/api/state?sessionId=${draftId}`)).body.isCreationDraft).toBe(true);
  expect(await page.locator('#prompt').inputValue()).toBe('Keep my text while choosing agent and folder');
+ if (viewport.name === 'mobile') await browserExpect(page.locator('#prompt')).not.toBeFocused();
+ else await browserExpect(page.locator('#prompt')).toBeFocused();
  await page.locator('#emptyCwdButton').click(); await page.getByRole('button', { name: 'Browse folders', exact: true }).click();
  await page.getByRole('button', { name: `Open ${selectedFolder}`, exact: true }).click(); await page.getByRole('button', { name: `Use ${selectedFolder}`, exact: true }).click();
  await expect.poll(() => page.locator('.folderPickerBackdrop').count()).toBe(0);
  await expect.poll(async () => (await app.request(`/api/state?sessionId=${draftId}`)).body.cwd).toBe(selectedFolder);
  expect(await page.locator('#prompt').inputValue()).toBe('Keep my text while choosing agent and folder');
- await page.selectOption('#harnessSelect', 'antigravity');
+ const agentBefore = await page.locator('#sessionAgents').boundingBox();
+ await page.locator('[data-agent="antigravity"]').click();
  await expect.poll(async () => (await app.request(`/api/state?sessionId=${draftId}`)).body.capabilities.harness).toBe('antigravity');
- const notice = page.getByText('After a server restart, only verified text conversations can reopen. Tool use or interruptions prevent recovery.', { exact: true });
- await browserExpect(notice).toBeInViewport({ ratio: 1 });
- await browserExpect(page.locator('#harnessSelect')).toHaveAccessibleDescription(/After a server restart, only verified text conversations can reopen/);
- await capture(page, `live-only-${viewport.name}`);
+ const notice = page.locator('#harnessLifetime');
+ await browserExpect(page.locator('#prompt')).toHaveAttribute('placeholder', 'Ask Antigravity…');
+ await browserExpect(notice).toBeHidden();
+ await browserExpect(page.locator('[data-agent="antigravity"]')).toHaveAccessibleDescription('Choose agent before the first prompt');
+ expect((await page.locator('#sessionAgents').boundingBox())?.y).toBe(agentBefore!.y);
+ await browserExpect(page.locator('#prompt')).toHaveValue('Keep my text while choosing agent and folder');
+ await capture(page, `antigravity-new-${viewport.name}`);
  expect(await readdir(app.peers)).toEqual([]); // no AG process/profile/thread before explicit picker setup or a real first prompt
  expect((await app.request(`/api/state?sessionId=${draftId}`)).body.cwd).toBe(selectedFolder);
- await page.selectOption('#harnessSelect', 'codex');
+ await page.locator('[data-agent="codex"]').click();
  await expect.poll(async () => (await app.request(`/api/state?sessionId=${draftId}`)).body.capabilities.harness).toBe('codex');
  await browserExpect(notice).toBeHidden();
- await browserExpect(page.locator('#harnessSelect')).toHaveAccessibleDescription('Choose agent before the first prompt');
+ await browserExpect(page.locator('[data-agent="codex"]')).toHaveAccessibleDescription('Choose agent before the first prompt');
  await page.locator('#modelSettingsButton').click(); await page.locator('.modelPickerChoice[data-model-key="codex/selected-model"]').click();
  await expect.poll(async () => (await app.request(`/api/state?sessionId=${draftId}`)).body.pendingModel?.id).toBe('selected-model');
  expect((await app.request(`/api/state?sessionId=${draftId}`)).body.model).toBeUndefined();
  expect(await page.locator('#modelSettingsLabel').innerText()).not.toContain('Next turn');
  expect(await countThreads(app.root)).toBe(0);
- await page.reload(); await page.locator('#harnessSelect').waitFor({ state: 'visible' });
+ await page.reload(); await page.locator('#sessionAgents').waitFor({ state: 'visible' });
  expect(new URL(page.url()).searchParams.get('sessionId')).toBe(draftId);
  expect(await page.locator('#prompt').inputValue()).toBe('Keep my text while choosing agent and folder');
  expect((await app.request(`/api/state?sessionId=${draftId}`)).body.cwd).toBe(selectedFolder);
  expect((await app.request(`/api/state?sessionId=${draftId}`)).body.pendingModel.id).toBe('selected-model');
  expect(await countThreads(app.root)).toBe(0);
  await page.locator('#prompt').blur();
- const folder = await page.locator('#emptyCwdButton').boundingBox(), agent = await page.locator('#harnessSelect').boundingBox();
- expect(folder!.x + folder!.width).toBeLessThanOrEqual(agent!.x + 1); expect(Math.abs(folder!.y - agent!.y)).toBeLessThan(3); expect(agent!.x + agent!.width).toBeLessThanOrEqual(viewport.width);
+ const folder = await page.locator('#emptyCwdButton').boundingBox(), agent = await page.locator('#sessionAgents').boundingBox();
+ expect(agent!.y + agent!.height).toBeLessThanOrEqual(folder!.y + 1);
+ expect(agent!.x).toBeGreaterThanOrEqual(0); expect(agent!.x + agent!.width).toBeLessThanOrEqual(viewport.width);
+ expect(folder!.x).toBeGreaterThanOrEqual(0); expect(folder!.x + folder!.width).toBeLessThanOrEqual(viewport.width);
+ for (const button of await page.locator('#sessionAgents [data-agent]').all()) {
+  const bounds = await button.boundingBox(); expect(bounds!.width).toBeGreaterThanOrEqual(44); expect(bounds!.height).toBeGreaterThanOrEqual(44);
+ }
  await capture(page, `inline-new-session-${viewport.name}`);
  const submitted = page.waitForRequest(req => req.method() === 'POST' && new URL(req.url()).pathname === '/api/prompt');
  await page.locator('#prompt').fill('Keep my text while choosing agent and folder'); await page.locator('#primaryButton').click(); const body = (await submitted).postDataJSON();
@@ -79,7 +93,8 @@ it.each(viewports)('immediate New has one inline agent beside folder; first subm
  expect((await app.request('/api/prompt', body)).status).toBe(200); // duplicate client ID is a receipt read, never replay
  expect((await readObserved(peer)).filter(r => r.direction === 'client' && r.message.method === 'turn/start')).toHaveLength(1);
  expect((await app.request('/api/session/selection', { sessionId: draftId, harnessId: 'antigravity', cwd: app.cwd })).status).toBe(409);
- await expect.poll(() => page.locator('#harnessSelect').isVisible()).toBe(false);
+ await expect.poll(() => page.locator('#sessionAgents').isVisible()).toBe(false);
+ await browserExpect(page.locator('#harnessSelect')).toBeHidden();
  await controlPeer(peer, { action: 'emit', message: { method: 'item/started', params: { ...turn, item: { id: 'inline-answer', type: 'agentMessage', text: '' } } } });
  await controlPeer(peer, { action: 'emit', message: { method: 'item/agentMessage/delta', params: { ...turn, itemId: 'inline-answer', delta: 'Normal inline session — unchanged composer controls' } } });
  await expect.poll(() => page.locator('#messages').innerText()).toContain('Normal inline session');
@@ -89,8 +104,8 @@ it.each(viewports)('immediate New has one inline agent beside folder; first subm
  await controlPeer(peer, { action: 'complete' });
  await page.goto(`${app.origin}/?sessionId=${initial.sessionId}`);
  await expect.poll(() => page.locator('#prompt').inputValue()).toBe('Other tab draft must stay untouched');
- await openLauncherAction(page, 'New session'); await page.locator('#harnessSelect').waitFor({ state: 'visible' });
- expect(await page.locator('#harnessSelect').inputValue()).toBe('codex'); expect(await countThreads(app.root)).toBe(1);
+ await openLauncherAction(page, 'New session'); await page.locator('#sessionAgents').waitFor({ state: 'visible' });
+ await browserExpect(page.locator('[data-agent="codex"]')).toHaveAttribute('aria-pressed', 'true'); expect(await countThreads(app.root)).toBe(1);
 }, 40_000);
 
 it.each(viewports)('Pi-only New stays immediate and folder selection preserves text on $name', async viewport => {
@@ -101,6 +116,8 @@ it.each(viewports)('Pi-only New stays immediate and folder selection preserves t
  await page.goto(`${app.origin}/?sessionId=${initial.sessionId}`); await openLauncherAction(page, 'New session');
  await expect.poll(() => new URL(page.url()).searchParams.get('sessionId')).not.toBe(initial.sessionId);
  expect(await page.locator('.sessionCreation').count()).toBe(0); expect(await page.locator('#harnessSelect').isVisible()).toBe(false);
+ await browserExpect(page.locator('#sessionAgents')).toBeHidden();
+ expect(await page.locator('#sessionAgents [data-agent]').count()).toBe(1);
  await page.locator('#prompt').fill('Pi draft kept');
  await capture(page, `pi-only-${viewport.name}`);
  await page.locator('#emptyCwdButton').click(); await page.getByRole('button', { name: 'Browse folders', exact: true }).click();
@@ -115,8 +132,8 @@ it.each(['accepted', 'blocked'])('reload during first admission retains text/rec
  const initial = (await app.request('/api/state')).body;
  const browser = await chromium.launch({ headless: true }); cleanups.push(() => browser.close());
  const page = await browser.newPage({ extraHTTPHeaders: { 'x-ag-fixture-user': 'synthetic-owner' }, serviceWorkers: 'block' }); page.setDefaultTimeout(5000); page.setDefaultNavigationTimeout(5000);
- await page.goto(`${app.origin}/?sessionId=${initial.sessionId}`); await openLauncherAction(page, 'New session'); await page.locator('#harnessSelect').waitFor({ state: 'visible' });
- const piId = new URL(page.url()).searchParams.get('sessionId'); await page.selectOption('#harnessSelect', 'codex');
+ await page.goto(`${app.origin}/?sessionId=${initial.sessionId}`); await openLauncherAction(page, 'New session'); await page.locator('#sessionAgents').waitFor({ state: 'visible' });
+ const piId = new URL(page.url()).searchParams.get('sessionId'); await page.locator('[data-agent="codex"]').click();
  await expect.poll(() => new URL(page.url()).searchParams.get('sessionId')).not.toBe(piId);
  const id = new URL(page.url()).searchParams.get('sessionId')!; const text = `Recover this ${outcome} first submission`;
  await expect.poll(() => page.locator('#promptForm').evaluate((el: HTMLElement) => el.inert)).toBe(false);

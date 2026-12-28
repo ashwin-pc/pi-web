@@ -191,7 +191,9 @@ The README references the same deterministic Playwright visual snapshots used by
 
 ### New session
 
-New sessions open with a lightweight animated empty state and a compact working-directory control. The visual baseline waits for the animation’s settled final frame so screenshot comparisons stay deterministic.
+New sessions open on **Stillwater** with extra room for your first prompt. Start typing on a keyboard, or tap the input on a touch screen. Select the folder name to change projects. The same composer returns to its usual size after Send. The lake stops animating then, and stays still if you prefer reduced motion or WebGL 2 is unavailable.
+
+Use **Background** to adjust the scene, pick a photo, or choose Plain. **Done** saves preferences in this browser only; photos stay in memory until reload. For custom colors and effects, select **Customize with your agent**, copy the settings, and tell your agent what to change. Paste the returned JSON or open its file, preview it, then choose **Done** or **Cancel**. Nothing is sent to an agent automatically.
 
 | Desktop | Mobile |
 | --- | --- |

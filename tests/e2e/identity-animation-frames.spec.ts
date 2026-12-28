@@ -27,7 +27,11 @@ test("new-session APNG has moving frames, settles, and respects reduced motion",
     release();
     const image = page.locator("#identityNewSessionAnimation");
     await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0);
-    const fingerprint = async () => createHash("sha256").update(await image.screenshot({ animations: "disabled" })).digest("hex");
+    // The transparent APNG reveals a continuously animated lake. Isolate just
+    // the avatar for this exact pixel comparison, without pausing its playback.
+    const fingerprint = async () => createHash("sha256").update(await image.screenshot({
+      animations: "disabled", style: "#sessionScene { visibility: hidden; }",
+    })).digest("hex");
     const frames: string[] = [];
     for (let i = 0; i < 7; i++) {
       frames.push(await fingerprint());
