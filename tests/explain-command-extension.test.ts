@@ -81,7 +81,10 @@ describe("Explain command example", () => {
     expect(request.prompt).not.toContain("after the call");
     expect(request.prompt).toContain(`Command:\n${command}`);
     // One helper call: no model, no credentials and no timer of its own.
-    expect(request).toEqual({ system: request.system, prompt: request.prompt, maxTokens: 700, signal: expect.any(AbortSignal) });
+    expect(request).toEqual({ system: request.system, prompt: request.prompt, maxTokens: 1_500, signal: expect.any(AbortSignal) });
+    // The answer breaks down the command as written, so the model is told to quote it, not to retell it.
+    expect(request.system).toContain("Copy each piece character for character");
+    expect(request.system).toContain("`2>/dev/null` or `-F'\\t'`");
   });
 
   it("answers a repeated request from its cache, per tool call", async () => {
