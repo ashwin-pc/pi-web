@@ -1166,7 +1166,7 @@ test.describe("session quick bar", () => {
     await page.goto("/"); await page.locator("#sessionButton").click();
     const older = page.locator(".sessionItem").filter({ hasText: "Older mock session" });
     await older.locator(".sessionItemActionsBtn").click(); await page.locator(".sessionActionsMarkerButton.marker-red").click();
-    await expect(older).toHaveClass(/marker-red/); await expect(older.locator(".sessionItemMarkerDot")).toHaveCount(1);
+    await expect(older).toHaveClass(/marker-red/); await expect(older.locator(".sessionItemTime")).toHaveCSS("color", "rgb(251, 113, 133)");
     await page.locator(".sessionColorFilterButton").click(); await page.getByRole("menuitemcheckbox", { name: "Red" }).click();
     await expect(page.locator(".sessionItem")).toHaveCount(1); await expect(page.locator(".sessionItem")).toContainText("Older mock session");
   });
@@ -1178,22 +1178,28 @@ test.describe("session quick bar", () => {
     await expect(page.locator(".sessionItem")).toHaveCount(0); const uiState = await (await page.request.get("/api/session-ui-state")).json(); expect(uiState.sessionUiState.sessionMarkers).toEqual(expect.arrayContaining([expect.objectContaining({ sessionId: "mock-older", color: "blue" })]));
   });
 
-  test("session drawer row shows which window keeps the session and offers no pin control", async ({ page }) => {
-    await page.goto("/"); await page.locator("#sessionButton").click(); const older = page.locator(".sessionItem").filter({ hasText: "Older mock session" }); const slot = older.locator(".sessionItemMarkerBtn");
-    // Outside quick-bucket mode the leading slot is not a control, and it is empty for a session in no window.
-    await expect(slot).toHaveJSProperty("tagName", "SPAN"); await expect(slot.locator("svg")).toHaveCount(0); await expect(older).not.toHaveClass(/inWindow/);
+  test("session drawer row shows which window keeps the session in front of the time, with no leading column", async ({ page }) => {
+    await page.goto("/"); await page.locator("#sessionButton").click(); const older = page.locator(".sessionItem").filter({ hasText: "Older mock session" }); const icon = older.locator(".sessionItemMeta .sessionItemWindowIcon");
+    // Outside quick-bucket mode there is no leading slot, and no icon for a session in no window.
+    await expect(older.locator(".sessionItemMarkerBtn")).toHaveCount(0); await expect(icon).toHaveCount(0); await expect(older).not.toHaveClass(/inWindow/);
     await older.locator(".sessionItemActionsBtn").click(); await page.locator(".sessionActionsMenuItem", { hasText: "Move to window" }).click(); await page.getByRole("option", { name: "Parked", exact: true }).click();
-    await expect(older).toHaveClass(/inWindow/); await expect(slot).toHaveAttribute("title", "In Parked"); await expect(slot.locator("svg")).toHaveAttribute("data-window-icon", "pause");
-    await slot.click(); await expect(older).toHaveClass(/inWindow/);
+    await expect(older).toHaveClass(/inWindow/); await expect(icon).toHaveAttribute("title", "In Parked"); await expect(icon.locator("svg")).toHaveAttribute("data-window-icon", "pause");
+    // The list can redraw at any moment, so measure the icon and the time in one read of the same row.
+    await expect.poll(() => older.locator(".sessionItemMeta").evaluate(meta => {
+      const iconBox = meta.querySelector(".sessionItemWindowIcon")?.getBoundingClientRect(), timeBox = meta.querySelector(".sessionItemTime")?.getBoundingClientRect();
+      return Boolean(iconBox && timeBox && iconBox.width > 0 && iconBox.right <= timeBox.left);
+    })).toBe(true);
     await older.locator(".sessionItemActionsBtn").click(); await page.locator(".sessionActionsMenuItem", { hasText: "Remove from Parked" }).click();
-    await expect(older).not.toHaveClass(/inWindow/); await expect(slot.locator("svg")).toHaveCount(0);
+    await expect(older).not.toHaveClass(/inWindow/); await expect(icon).toHaveCount(0);
   });
 
-  test("session drawer row shows its bucket dot beside the window icon", async ({ page }) => {
-    await page.goto("/"); await page.locator("#sessionButton").click(); const older = page.locator(".sessionItem").filter({ hasText: "Older mock session" });
-    await older.locator(".sessionItemActionsBtn").click(); await page.locator(".sessionActionsMarkerButton.marker-green").click(); await expect(older.locator(".sessionItemMarkerDot")).toHaveCount(1);
+  test("session drawer row colours its time with its bucket", async ({ page }) => {
+    await page.goto("/"); await page.locator("#sessionButton").click(); const older = page.locator(".sessionItem").filter({ hasText: "Older mock session" }); const time = older.locator(".sessionItemTime");
+    const plain = await time.evaluate(node => getComputedStyle(node).color);
+    await older.locator(".sessionItemActionsBtn").click(); await page.locator(".sessionActionsMarkerButton.marker-green").click();
+    await expect(time).toHaveCSS("color", "rgb(74, 222, 128)"); expect(plain).not.toBe("rgb(74, 222, 128)");
     await older.locator(".sessionItemActionsBtn").click(); await page.locator(".sessionActionsMenuItem", { hasText: "Move to window" }).click(); await page.getByRole("option", { name: "Pinned", exact: true }).click();
-    await expect(older).toHaveClass(/inWindow/); await expect(older.locator(".sessionItemMarkerDot")).toHaveCount(1); await expect(older.locator(".sessionItemMarkerBtn svg")).toHaveAttribute("data-window-icon", "pin");
+    await expect(older).toHaveClass(/inWindow/); await expect(time).toHaveCSS("color", "rgb(74, 222, 128)"); await expect(older.locator(".sessionItemWindowIcon svg")).toHaveAttribute("data-window-icon", "pin");
   });
 
   test("uses one filter menu, keeps quick buckets visible, and preserves row geometry", async ({ page }) => {
@@ -1234,30 +1240,37 @@ test.describe("session quick bar", () => {
     await page.getByRole("option", { name: "All windows", exact: true }).click();
 
     const parent = page.locator('.sessionItem[data-session-id="mock-current"]');
-    const markerIcon = parent.locator(".sessionItemMarkerBtn svg");
-    const chevron = parent.locator(".sessionWorkerBranchChevron");
-    const nav = parent.locator(".sessionItemNavBtn");
-    const markerBox = await markerIcon.boundingBox();
-    const chevronBox = await chevron.boundingBox();
-    const navBox = await nav.boundingBox();
-    const leftGap = chevronBox!.x - (markerBox!.x + markerBox!.width);
-    const rightGap = navBox!.x - (chevronBox!.x + chevronBox!.width);
-    expect(Math.abs(leftGap - rightGap)).toBeLessThanOrEqual(1);
+    // With no leading slot, the chevron is the first column and a worker's title sits right of its parent's.
+    await expect(parent.locator(".sessionItemMarkerBtn")).toHaveCount(0);
+    // The folder and the session use the same chevron, centred in one column, and their labels start together.
+    const header = page.locator(".sessionFolderHeader").first();
+    await expect(header.locator(".sessionFolderChevron svg")).toHaveCount(1);
+    const folderChevronBox = (await header.locator(".sessionFolderChevron svg").boundingBox())!, rowChevronBox = (await parent.locator(".sessionWorkerBranchChevron").boundingBox())!;
+    expect(Math.abs((folderChevronBox.x + folderChevronBox.width / 2) - (rowChevronBox.x + rowChevronBox.width / 2))).toBeLessThanOrEqual(1);
+    const folderNameBox = (await header.locator(".sessionFolderName").boundingBox())!, rowTitleBox = (await parent.locator(".sessionItemTitle").boundingBox())!;
+    expect(Math.abs(folderNameBox.x - rowTitleBox.x)).toBeLessThanOrEqual(1);
+    await expect(parent.locator(".sessionItemWindowIcon svg")).toHaveAttribute("data-window-icon", "pin");
 
     await parent.locator(".sessionWorkerBranchToggle").click();
     const worker = page.locator('.sessionItem[data-session-id="mock-older"]');
-    await expect(worker.locator(".sessionWorkerBranchSpacer")).toHaveCount(0);
+    await expect(worker.locator(".sessionWorkerBranchSpacer")).toHaveCount(1);
+    const parentTitleBox = (await parent.locator(".sessionItemTitle").boundingBox())!;
+    const workerTitleBox = (await worker.locator(".sessionItemTitle").boundingBox())!;
+    expect(workerTitleBox.x).toBeGreaterThan(parentTitleBox.x);
 
     const quickBlue = filters.locator(".sessionBucketFilter.marker-blue");
     await quickBlue.click();
     await expect(quickBlue).toHaveAttribute("aria-pressed", "true");
+    // A green row's blue flag is an outline, so it does not look already blue; it fills once marked.
+    await expect(worker.locator(".sessionItemMarkerBtn svg")).toHaveCSS("fill", "none");
     await parent.locator(".sessionItemMarkerBtn").click();
     await worker.locator(".sessionItemMarkerBtn").click();
     await expect(parent).toHaveClass(/marker-blue/);
     await expect(worker).toHaveClass(/marker-blue/);
+    await expect(worker.locator(".sessionItemMarkerBtn svg")).toHaveCSS("fill", "rgb(96, 165, 250)");
     await expect(page.locator(".sessionItem")).toHaveCount(2);
     await quickBlue.click();
-    await expect(parent.locator(".sessionItemMarkerBtn")).toHaveClass(/toolWindow/);
+    await expect(parent.locator(".sessionItemMarkerBtn")).toHaveCount(0);
   });
 
   test("collapses spawned workers under their parent and reveals filtered matches", async ({ page }) => {
@@ -1289,19 +1302,25 @@ test.describe("session quick bar", () => {
     await expect(worker).toBeVisible();
   });
 
-  test("groups workers whose parent is unavailable under Unattached workers", async ({ page }) => {
+  test("shows a worker whose parent is not listed as an ordinary row in its own folder", async ({ page }) => {
     await seedServerSessionUiState(page, {
       sessionOrigins: [{ sessionId: "mock-older", originSessionId: "missing-parent", kind: "spawn", updatedAt: "2026-01-01T00:00:00.000Z" }],
     });
     await page.goto("/");
     await page.locator("#sessionButton").click();
 
-    const group = page.locator(".sessionUnattachedWorkerGroup");
-    const worker = page.locator('.sessionItem[data-session-id="mock-older"]');
-    await expect(group).toContainText("Unattached workers");
-    await expect(worker).toHaveCount(0);
-    await group.locator(".sessionFolderToggle").click();
+    // No separate group: the worker sits in its folder, in recency order, like a session with no parent.
+    const folder = page.locator(".sessionFolderGroup");
+    const worker = folder.locator('.sessionItem[data-session-id="mock-older"]');
+    await expect(page.locator(".sessionUnattachedWorkerGroup")).toHaveCount(0);
+    await expect(page.getByText("Unattached workers")).toHaveCount(0);
+    await expect(folder).toHaveCount(1);
     await expect(worker).toBeVisible();
+    await expect(worker).not.toHaveClass(/sessionItemWorker/);
+    await expect(worker).toHaveAttribute("data-worker-depth", "0");
+    await expect(folder.locator(".sessionItem")).toHaveCount(2);
+    await expect(folder.locator(".sessionItem").nth(0)).toHaveAttribute("data-session-id", "mock-current");
+    await expect(folder.locator(".sessionFolderMatchCount")).toHaveText("2");
   });
 
   test("worker branches do not consume folder preview slots", async ({ page }) => {
