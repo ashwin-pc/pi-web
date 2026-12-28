@@ -95,7 +95,7 @@ test("Recents has one Move entry and one Window filter entry however many window
   expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(view.width); expect(box.y + box.height).toBeLessThanOrEqual(view.height);
   await page.getByRole("option", { name: "On call", exact: true }).click();
   await expect.poll(() => laneOf(page, "mock-older")).toBe(idOf("On call"));
-  await expect(older.locator(".sessionItemMarkerBtn")).toHaveAttribute("title", "In On call");
+  await expect(older.locator(".sessionItemWindowIcon")).toHaveAttribute("title", "In On call");
   // The keyboard keeps its place: focus is on the moved row's actions button in the list drawn after the move.
   await expect(older.locator(".sessionItemActionsBtn")).toBeFocused();
 

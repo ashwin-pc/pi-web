@@ -103,7 +103,7 @@ test("no window is special: no parking note, no stale badge, and the setting onl
   await page.locator("#sessionButton").click();
   const older = page.locator(".sessionItem").filter({ hasText: "Older mock session" });
   await expect(older).toBeVisible(); await expect(older).not.toContainText("stale");
-  await expect(older.locator(".sessionItemMarkerBtn")).toHaveAttribute("title", "In Parked");
+  await expect(older.locator(".sessionItemWindowIcon")).toHaveAttribute("title", "In Parked");
   const current = page.locator(".sessionItem").filter({ hasText: "Current mock session" });
   await current.locator(".sessionItemActionsBtn").click(); await page.locator(".sessionActionsMenuItem", { hasText: "Move to window" }).click(); await page.getByRole("option", { name: "Parked", exact: true }).click();
   await expect.poll(async () => (await state(page)).lanes.find(entry => entry.sessionId === "mock-current")?.lane).toBe("parked");
