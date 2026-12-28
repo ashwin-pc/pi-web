@@ -73,14 +73,12 @@ export function installShortcutDiscovery(options: {
   attachShortcutHint(elements.attachButton, shortcutById("composer.attach"));
   attachShortcutHint(elements.expandButton, shortcutById("composer.toggleExpanded"));
   attachShortcutHint(elements.modelSettingsButton, shortcutById("model.choose"));
-  attachShortcutHint(elements.gitButton, shortcutById("panels.git"));
   attachShortcutHint(elements.filesButton, shortcutById("panels.files"));
   attachShortcutHint(elements.conversationTreeButton, shortcutById("panels.conversationTree"));
   attachShortcutHint(elements.zenExitButton, shortcutById("app.zenMode.leave"));
   options.actionLauncher.setShortcutHints({
     "Session details": label("panels.sessionDetails"),
-    Git: label("panels.git"),
-    "File explorer": label("panels.files"),
+    Files: label("panels.files"),
     "Conversation tree": label("panels.conversationTree"),
     "New session": label("sessions.new"),
     "Search actions": shortcutLabel(options.paletteShortcut),

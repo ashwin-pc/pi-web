@@ -35,6 +35,8 @@ export type KeyboardActionDeps = {
   shortcutHelp: () => ShortcutHelpController;
   /** Whether any extension contributes a capture (dictation); recording keys are listed only then. */
   hasCaptures: () => boolean;
+  /** Shows what git sees as changed, or closes it. */
+  toggleChanges: () => void;
   onError: (error: unknown) => void;
 };
 
@@ -369,10 +371,10 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
     {
       id: "panels.git",
       key: "g",
-      description: "Git",
+      description: "Changes in Git",
       group: shortcutGroups.panels,
       when: () => inConversation(),
-      run: () => elements.gitButton.click(),
+      run: () => deps.toggleChanges(),
     },
     {
       id: "panels.files",
@@ -475,7 +477,6 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       if (conversationTree.isOpen()) scopes.push("conversationTree");
       if (document.activeElement === elements.promptEl) scopes.push("composer");
       if (!elements.sessionDrawer.hidden) scopes.push("sessions");
-      if (!elements.gitPanel.hidden) scopes.push("git");
       if (!elements.filesPanel.hidden) scopes.push("files");
       return scopes;
     },

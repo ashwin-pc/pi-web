@@ -110,8 +110,7 @@ test("settings lives in the drawer and the FAB contains session actions only", a
   const launcher = page.locator(".actionLauncherMenu");
   await expect(launcher.getByRole("menuitem", { name: "Settings" })).toHaveCount(0);
   await expect(launcher.getByRole("menuitem", { name: "Session details" })).toBeVisible();
-  await expect(launcher.getByRole("menuitem", { name: "Git" })).toBeVisible();
-  await expect(launcher.getByRole("menuitem", { name: "File explorer" })).toBeVisible();
+  await expect(launcher.getByRole("menuitem", { name: "Files" })).toBeVisible();
   await expect(launcher.getByRole("menuitem", { name: "Conversation tree" })).toBeVisible();
   await expect(launcher.getByRole("menuitem", { name: "New session" })).toBeVisible();
   // The staggered scale animation can make an incorrectly sorted menu look sorted.

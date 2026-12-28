@@ -3,7 +3,6 @@ import "./styles/resizeHandle.css";
 import "./components/diff.css";
 import "./git/git.css";
 import "./files/files.css";
-import "./files/artifacts.css";
 import "./styles/appLayout.css";
 import "./styles/debugDiagnostics.css";
 import "highlight.js/styles/github-dark.css";
@@ -67,7 +66,6 @@ import { renderWebFooters } from "./extensions/webFooter.js";
 import { createWebPanels, type WebPanelsController } from "./extensions/webPanels.js";
 import { createWorkspaceTrust, type WorkspaceTrustController } from "./extensions/workspaceTrust.js";
 import { configureArtifactPreviews, setArtifactPreviews } from "./extensions/artifactPreviews.js";
-import { initGitPanel, type GitPanelController } from "./git/panel.js";
 import { initFilesPanel, type FilesPanelController } from "./files/panel.js";
 import { configureArtifactPanelOpener, configureArtifactPreviewActions, createMarkdownRenderer, setArtifactPreviewActions } from "./markdown/render.js";
 import { configureImagePreviewOpener } from "./components/imageActions.js";
@@ -158,7 +156,6 @@ let systemInfo: SystemInfoController;
 let sessionInfo: SessionInfoController;
 let statusBar: StatusBar;
 let conversationTree: ConversationTreeController;
-let gitPanel: GitPanelController;
 let filesPanel: FilesPanelController;
 const webPanels: WebPanelsController = createWebPanels({ rightPanels, apiHeaders: api.headers, getSessionId: panelSessionReference });
 let actionLauncher: ActionLauncherController;
@@ -500,6 +497,7 @@ function renderActiveSessionRuntime(
   renderRuntimeActivity(runtime, previous, activity);
   activeWorkerDock?.refresh();
   composerSuggestions?.running(runtime.isRunning || runtime.isRetrying || runtime.isCompacting);
+  if (previous?.isRunning && !runtime.isRunning) filesPanel?.workFinished();
 }
 
 function renderActiveSessionMetadata() {
@@ -522,7 +520,7 @@ function renderActiveSessionMetadata() {
   setArtifactPreviewActions(inSlot("artifact-action").map((entry) => ({ ...entry, ...entry.match })));
   setArtifactPreviews(inSlot("artifact-preview"));
   setToolActions(inSlot("tool-action"), { headers: api.headers, getSessionId: () => state.currentSessionId, markdown });
-  gitPanel?.setExtensionTabs(inSlot("git-tab"));
+  filesPanel?.setExtensionTabs(inSlot("git-tab"));
   webPanels?.setPanels(inSlot("panel"), state.currentSessionId);
   contributedCaptures = inSlot("composer-input").filter((entry): entry is ContributedCapture =>
     entry.kind === "capture" && entry.capture?.media === "audio" && typeof entry.capture.registrationId === "string" && typeof entry.key === "string",
@@ -800,7 +798,6 @@ function initStaticIcons() {
   setIcon(elements.attachButton, "paperclip");
   setIcon(elements.primaryButton, "send-horizontal");
   setIcon(elements.expandButton, "maximize-2");
-  setIcon(elements.gitButton, "git-branch");
   setIcon(elements.currentSessionBucketButton, "flag");
   setIcon(elements.settingsButton, "settings");
   setIcon(elements.stopButton, "square");
@@ -931,7 +928,7 @@ sessionInfo = createSessionInfo({
   rightPanels,
   apiHeaders: api.headers,
   refreshSessions: () => sessions.refreshSessions(),
-  openGit: () => elements.gitButton.click(),
+  openGit: () => filesPanel.openLens("changes"),
 });
 
 composer = createComposer({
@@ -992,7 +989,7 @@ realtime = createRealtime({
   updateWebContribution: (key) => {
     composerSuggestions?.update(key);
     webPanels?.update(key);
-    gitPanel?.updateExtensionTab(key);
+    filesPanel?.updateExtensionTab(key);
   },
   addMessage: messages.addMessage,
 });
@@ -1021,6 +1018,7 @@ const keyboardActions = createKeyboardActions({
   commandPalette: () => commandPalette,
   shortcutHelp: () => shortcutHelp,
   hasCaptures: () => Boolean(extensionShortcuts?.hasCaptures()),
+  toggleChanges: () => filesPanel.toggleLens("changes"),
   onError: showSystemError,
 });
 extensionShortcuts = createExtensionShortcuts({
@@ -1069,20 +1067,14 @@ filesPanel = initFilesPanel({
   apiHeaders: api.headers,
   getSessionId: panelSessionReference,
   onError: showSystemError,
+  onShowMessage: ({ sessionId, entryId }) => void openCitation({ sessionId, entryId }),
+  onComposerContext: (context) => composer.addContextAttachment(context),
 });
 configureArtifactPanelOpener((url, opener) => filesPanel.openArtifact(url, opener));
 configureImagePreviewOpener((source, name, opener) => {
   const pathname = new URL(source, location.href).pathname;
   if (new URL(source, location.href).origin === location.origin && /^\/api\/(?:session-)?artifacts\//.test(pathname)) filesPanel.openArtifact(source, opener);
   else filesPanel.openImage(source, name, opener);
-});
-gitPanel = initGitPanel({
-  button: elements.gitButton,
-  panel: elements.gitPanel,
-  rightPanels,
-  apiHeaders: api.headers,
-  getSessionId: panelSessionReference,
-  onComposerContext: (context) => composer.addContextAttachment(context),
 });
 window.addEventListener("popstate", (event) => {
   citationSerial++;

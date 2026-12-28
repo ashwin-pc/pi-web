@@ -1,4 +1,3 @@
-import { ArrowLeft, createElement } from "lucide";
 import { renderUnifiedDiff } from "./diffView.js";
 import type { GitCommit, GitCommitFile } from "./types.js";
 
@@ -8,27 +7,9 @@ export function renderCommitView(options: {
   files?: GitCommitFile[];
   diff?: string;
   loading?: boolean;
-  onBack?: () => void;
 }) {
-  const { container, commit, files = [], diff = "", loading, onBack } = options;
+  const { container, commit, files = [], diff = "", loading } = options;
   container.textContent = "";
-  const header = document.createElement("div");
-  header.className = "gitDetailHeader";
-  if (onBack) {
-    const back = document.createElement("button");
-    back.type = "button";
-    back.className = "gitBackButton";
-    back.replaceChildren(createElement(ArrowLeft, { "aria-hidden": "true" }));
-    back.setAttribute("aria-label", "Back to commit graph");
-    back.title = "Back to commit graph";
-    back.addEventListener("click", onBack);
-    header.append(back);
-  }
-  const title = document.createElement("h3");
-  title.textContent = "Commit";
-  header.append(title);
-  container.append(header);
-
   if (!commit) {
     const empty = document.createElement("div");
     empty.className = "gitEmpty";
@@ -90,5 +71,5 @@ export function renderCommitView(options: {
   const diffTitle = document.createElement("h3");
   diffTitle.className = "gitSectionTitle";
   diffTitle.textContent = "Diff";
-  container.append(diffTitle, renderUnifiedDiff(diff));
+  container.append(diffTitle, renderUnifiedDiff(diff, container.clientWidth));
 }

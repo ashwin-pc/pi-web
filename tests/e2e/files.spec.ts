@@ -1,335 +1,514 @@
-import { expect, test } from "@playwright/test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test, type Page } from "@playwright/test";
 import { openLauncherAction } from "./helpers/actionLauncher.js";
+import { artifactRoot, isStacked, openFiles, routeFiles, workspaceRoot } from "./helpers/filesPanel.js";
 
-const artifactRoot = ".pi/web/artifacts";
-const files = {
-  "README.md": { content: "# Test workspace\n", language: "markdown", revision: "readme-1" },
-  "src/app.ts": { content: "export const answer = 42;\n", language: "typescript", revision: "app-1" },
-  ".pi/web/artifacts/report.md": { content: "# Artifact report\n\nA **rendered** project artifact.\n", language: "markdown", revision: "report-1" },
-};
+const session = (page: Page, name: string) => page.locator(`#filesSession [data-artifact-path="${artifactRoot}/${name}"]`);
+const row = (page: Page, path: string) => page.locator(`#filesTree [data-path="${path}"]`);
+const title = (page: Page) => page.locator("#artifactBrowserPreviewTitle");
+const body = (page: Page) => page.locator("#artifactBrowserPreviewBody");
+async function toList(page: Page) { if (await isStacked(page) && await page.locator("#artifactBrowserPreviewBack").isVisible()) await page.locator("#artifactBrowserPreviewBack").click(); }
 
-test.beforeEach(async ({ page }) => {
-  await page.request.post("/api/mock/reset");
-  await page.route("**/api/files/tree**", async (route) => {
-    const path = new URL(route.request().url()).searchParams.get("path") || "";
-    const entries = path === "src"
-      ? [{ name: "app.ts", path: "src/app.ts", kind: "file", size: 26 }]
-      : path === artifactRoot
-        ? [
-            { name: ".DS_Store", path: `${artifactRoot}/.DS_Store`, kind: "file", size: 12 },
-            { name: "runs", path: `${artifactRoot}/runs`, kind: "directory" },
-            { name: "brief.pdf", path: `${artifactRoot}/brief.pdf`, kind: "file", size: 512 },
-            { name: "concept.html", path: `${artifactRoot}/concept.html`, kind: "file", size: 320 },
-            { name: "latest.png", path: `${artifactRoot}/latest.png`, kind: "file", size: 68 },
-            { name: "report.md", path: `${artifactRoot}/report.md`, kind: "file", size: 49 },
-            { name: "walkthrough.webm", path: `${artifactRoot}/walkthrough.webm`, kind: "file", size: 640 },
-          ]
-        : path === `${artifactRoot}/runs`
-          ? [{ name: "output.png", path: `${artifactRoot}/runs/output.png`, kind: "file", size: 68 }]
-          : [
-              { name: "src", path: "src", kind: "directory" },
-              { name: "preview.png", path: "preview.png", kind: "file", size: 68 },
-              { name: "README.md", path: "README.md", kind: "file", size: 17 },
-            ];
-    await route.fulfill({ json: { ok: true, path, entries } });
+/** Drags one finger sideways over an element. */
+async function swipe(page: Page, selector: string, distance: number) {
+  const box = (await page.locator(selector).first().boundingBox())!;
+  await swipeAt(page, distance < 0 ? box.x + box.width - 60 : box.x + 60, box.y + box.height / 2, distance);
+}
+async function swipeAt(page: Page, x: number, y: number, distance: number) {
+  const client = await page.context().newCDPSession(page);
+  await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+  for (let step = 1; step <= 8; step += 1) await client.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + distance * step / 8, y }] });
+  await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+
+test.beforeEach(async ({ page }) => { await page.request.post("/api/mock/reset"); });
+
+test.describe("Session", () => {
+  test("lists what the session linked under the request that led to it, newest first", async ({ page }) => {
+    await routeFiles(page);
+    await page.goto("/");
+    await openLauncherAction(page, "Files");
+    await expect(page.locator("#filesPanel")).toHaveAttribute("data-files-lens", "session");
+    await expect(page.locator("#filesSessionLens")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("#filesSessionLens .filesLensCount")).toHaveText("5");
+    await expect(page.locator(".filesGroupTitle")).toHaveText(["Fix what the critic found", "Show me the first version"]);
+    await expect(page.locator("#filesSession .filesName")).toHaveText(["latest.png", "report.md", "concept.html", "walkthrough.webm", "brief.pdf"]);
+
+    // Files that no reply links are one tap away, not mixed in.
+    const working = page.getByRole("button", { name: "1 working file" });
+    await expect(working).toHaveAttribute("aria-expanded", "false");
+    await working.click();
+    await expect(session(page, "raw.json")).toBeVisible();
+    await expect(working).toBeFocused();
   });
-  await page.route("**/api/files/image**", (route) => route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="gold"/></svg>' }));
-  await page.route(/\/api\/(?:session-)?artifacts\//, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path.endsWith(".html")) {
-      await route.fulfill({ contentType: "text/html", body: '<!doctype html><button id="interactive">Ready</button><script>interactive.onclick=()=>interactive.textContent="Clicked"</script>' });
-    } else if (path.endsWith(".webm")) {
-      await route.fulfill({ contentType: "video/webm", body: Buffer.from([]) });
-    } else if (path.endsWith(".pdf")) {
-      await route.fulfill({ contentType: "application/pdf", body: Buffer.from("%PDF-1.4\n%%EOF") });
-    } else {
-      await route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#171923"/><circle cx="160" cy="90" r="48" fill="#e2b15f"/></svg>' });
+
+  test("next to the list, the newest file is already on screen; on a small screen the list comes first", async ({ page }) => {
+    await routeFiles(page);
+    await page.goto("/");
+    await openFiles(page);
+    await expect(session(page, "latest.png")).toBeVisible();
+    if (await isStacked(page)) await expect(page.locator("#artifactBrowserPreview")).toBeHidden();
+    else await expect(title(page)).toHaveText("latest.png");
+  });
+
+  test("a file leads back to the message it came from, and Back returns to the file", async ({ page }) => {
+    await routeFiles(page);
+    await page.route(/\/api\/messages(?:\?|$)/, (route) => route.fulfill({ json: { messages: [
+      { role: "user", entryId: "u1", text: "Show me the first version" },
+      ...Array.from({ length: 30 }, (_, index) => ({ role: "assistant", entryId: `f${index}`, text: `Filler ${index}\n\nwith a second line` })),
+      { role: "assistant", entryId: "a2", text: "The findings are fixed." },
+    ] } }));
+    await page.goto("/?sessionId=mock-current");
+    await openFiles(page);
+    await session(page, "latest.png").click();
+    const origin = page.locator(".filesOrigin");
+    await expect(origin).toContainText("Fix what the critic found");
+    await origin.click();
+    const message = page.locator('.message[data-entry-id="a2"]');
+    await expect(message).toBeInViewport();
+    await expect(message).toBeFocused();
+    if (page.viewportSize()!.width > 1024) { await expect(page.locator("#filesPanel")).toBeVisible(); return; }
+    await expect(page.locator("#filesPanel")).toBeHidden();
+    await page.goBack();
+    await expect(page.locator("#filesPanel")).toBeVisible();
+    await expect(title(page)).toHaveText("latest.png");
+  });
+
+  test("All sessions here groups by session and shows what none of them links", async ({ page }) => {
+    await routeFiles(page);
+    await page.goto("/");
+    await openFiles(page);
+    await page.getByRole("button", { name: "All sessions here" }).click();
+    await expect(page.locator(".filesGroupTitle")).toHaveText(["Current mock session", "Older mock session", "Not linked from any session"]);
+    await session(page, "older.png").click();
+    await expect(page.locator("#artifactBrowserPreviewOpen")).toHaveAttribute("href", "/api/session-artifacts/mock-older/older.png");
+  });
+
+  test("thumbnails show the images themselves, and the choice is kept", async ({ page }) => {
+    await routeFiles(page);
+    await page.goto("/");
+    await openFiles(page);
+    await page.getByRole("button", { name: "Thumbnails" }).click();
+    await expect(page.locator(".filesCard").filter({ hasText: "latest.png" }).locator("img")).toHaveAttribute("src", /latest\.png$/);
+    await expect(page.locator(".filesCard").filter({ hasText: "report.md" }).locator("strong")).toHaveText("Artifact report");
+    const thumbnail = page.locator(".filesCard").filter({ hasText: "concept.html" }).locator("iframe");
+    await expect(thumbnail).toHaveAttribute("sandbox", "allow-scripts");
+    await expect(thumbnail).toHaveAttribute("inert", "");
+    await page.reload();
+    await openFiles(page);
+    await expect(page.locator(".filesCard").first()).toBeVisible();
+  });
+
+  test("a session without artifacts opens on Browse, and a chosen view is remembered for its session", async ({ page }) => {
+    await routeFiles(page, { turns: [] });
+    await page.goto("/");
+    await openFiles(page);
+    await expect(page.locator("#filesPanel")).toHaveAttribute("data-files-lens", "browse");
+    await expect(row(page, `${workspaceRoot}/README.md`)).toBeVisible();
+    await page.locator("#filesSessionLens").click();
+    await expect(page.locator("#filesSession")).toContainText("No artifacts yet");
+    await page.reload();
+    await openFiles(page);
+    await expect(page.locator("#filesSession")).toContainText("No artifacts yet");
+    await expect(page.locator("#filesPanel")).toHaveAttribute("data-files-lens", "session");
+  });
+
+  test("shows pages, Markdown, video and PDF, and the source of what is text", async ({ page }) => {
+    await routeFiles(page);
+    await page.goto("/");
+    await openFiles(page);
+    await session(page, "concept.html").click();
+    const frame = body(page).locator("iframe");
+    await expect(frame).toHaveAttribute("sandbox", "allow-scripts");
+    await frame.contentFrame().locator("#interactive").click();
+    await expect(frame.contentFrame().locator("#interactive")).toHaveText("Clicked");
+
+    await toList(page);
+    await session(page, "report.md").click();
+    await expect(body(page).locator("h1")).toHaveText("Artifact report");
+    await page.getByRole("button", { name: "Source" }).click();
+    await expect(page.locator(".cm-content")).toContainText("A **rendered** project artifact.");
+
+    await toList(page);
+    await session(page, "walkthrough.webm").click();
+    await expect(body(page).locator("source")).toHaveAttribute("type", "video/webm");
+    await expect(page.locator("#filesViewerModes")).toBeHidden();
+    await toList(page);
+    await session(page, "brief.pdf").click();
+    await expect(body(page).locator("iframe")).toHaveAttribute("title", "Preview of brief.pdf");
+    await page.locator("#filesViewerPrevious").click();
+    await expect(title(page)).toHaveText("walkthrough.webm");
+  });
+
+  test("search narrows the session, and working files are included", async ({ page }) => {
+    await routeFiles(page);
+    await page.goto("/");
+    await openFiles(page);
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    const search = page.locator(".filesSearch");
+    await expect(search).toBeFocused();
+    await search.fill("RAW");
+    await expect(page.locator("#filesSession .filesName")).toHaveText(["raw.json"]);
+    await search.fill("nothing");
+    await expect(page.locator("#filesSession")).toContainText("No file with this name");
+    await search.press("Escape");
+    await expect(page.locator("#filesPanel")).toBeVisible();
+    await expect(session(page, "latest.png")).toBeVisible();
+  });
+
+  test("fingers can go to the next file and to the message", async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== "mobile", "Touch gestures");
+    await routeFiles(page);
+    await page.goto("/");
+    await openFiles(page);
+    await session(page, "report.md").click();
+    await expect(body(page).locator("h1")).toBeVisible();
+    await swipe(page, "#artifactBrowserPreviewBody", -160);
+    await expect(title(page)).toHaveText("concept.html");
+    await page.goBack();
+    await expect(session(page, "latest.png")).toBeVisible();
+    // Too short a swipe does nothing, and the row returns to its place.
+    await swipe(page, "#filesSession .filesRowGroup", -30);
+    await expect(page.locator("#filesPanel")).toBeVisible();
+    await expect(page.locator("#filesSession .filesRowGroup").first()).toHaveCSS("transform", "none");
+    await expect(page.locator(".filesHint")).toHaveCount(0); // The gesture was used in the viewer.
+    await swipe(page, "#filesSession .filesRowGroup", -160);
+    await expect(page.locator("#filesPanel")).toBeHidden();
+  });
+
+  test("the swipe is explained until it is used, and works on every kind of file", async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== "mobile", "Touch gestures");
+    await routeFiles(page);
+    await page.goto("/");
+    await openFiles(page);
+    await expect(page.locator(".filesHint")).toContainText("Swipe a file to the left");
+    await session(page, "latest.png").click();
+    await expect(body(page).locator("img")).toBeVisible();
+    // The empty area around a picture belongs to it.
+    const image = (await body(page).locator("img").boundingBox())!;
+    const area = (await body(page).boundingBox())!;
+    expect(image.y - area.y).toBeGreaterThan(80);
+    await swipeAt(page, area.x + area.width - 60, area.y + 40, -160);
+    await expect(title(page)).toHaveText("report.md");
+    await swipe(page, "#artifactBrowserPreviewBody", -160);
+    await expect(title(page)).toHaveText("concept.html");
+    // A page keeps the touches it gets, so the bar below it leads on.
+    await swipe(page, "#filesViewerFoot", -120);
+    await expect(title(page)).toHaveText("walkthrough.webm");
+    await expect(page.locator("#filesPanel")).toBeVisible();
+
+    // A zoomed picture moves; it does not leave.
+    await swipe(page, "#filesViewerFoot", 120);
+    await swipe(page, "#filesViewerFoot", 120);
+    await swipe(page, "#artifactBrowserPreviewBody", 160);
+    await expect(title(page)).toHaveText("latest.png");
+    await page.getByRole("button", { name: "Zoom in" }).click();
+    await swipe(page, "#artifactBrowserPreviewBody", -160);
+    await expect(title(page)).toHaveText("latest.png");
+  });
+
+  test("the keyboard keeps its place: back at the row after a file, and at the launcher after the panel", async ({ page }) => {
+    await routeFiles(page);
+    await page.goto("/");
+    await openLauncherAction(page, "Files");
+    await session(page, "report.md").focus();
+    await page.keyboard.press("Enter");
+    await expect(title(page)).toHaveText("report.md");
+    if (await isStacked(page)) {
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#artifactBrowserPreview")).toBeHidden();
     }
+    await expect(session(page, "report.md")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#filesPanel")).toBeHidden();
+    await expect(page.locator(".actionLauncherToggle")).toBeFocused();
   });
-  await page.route("**/api/files/read**", async (route) => {
-    const path = new URL(route.request().url()).searchParams.get("path") as keyof typeof files;
-    const file = files[path];
-    await route.fulfill({ status: file ? 200 : 404, json: file ? { ok: true, path, size: file.content.length, readOnly: false, ...file } : { ok: false, error: "Not found" } });
+
+  test("another session brings its own files, and drops those of the last one", async ({ page }) => {
+    await routeFiles(page);
+    await page.goto("/?sessionId=mock-current");
+    await openFiles(page);
+    await expect(session(page, "latest.png")).toBeVisible();
+    await page.route("**/api/files/artifacts?**", (route) => new URL(route.request().url()).searchParams.get("sessionId") === "mock-older"
+      ? route.fulfill({ json: { ok: true, scope: "session", sessionId: "mock-older", cwd: workspaceRoot, turns: [{ ask: "An older request", askEntryId: "o1", at: "2026-01-01T00:00:00Z", working: [], linked: [{ name: "older.png", path: `${artifactRoot}/older.png`, url: "/api/session-artifacts/mock-older/older.png", size: 1, modified: "2026-01-01T00:00:00Z", entryId: "o2", at: "2026-01-01T00:00:00Z" }] }] } })
+      : route.fallback());
+    await page.getByRole("button", { name: "All sessions here" }).click();
+    await session(page, "older.png").locator("..").locator(".filesRowJump").evaluate((button: HTMLButtonElement) => button.click());
+    await expect(page.locator("#statusTitle")).toHaveText("Older mock session");
+    await page.keyboard.press("Escape"); // The older message is not in this transcript, so it is shown in a dialog.
+    if (!await page.locator("#filesPanel").isVisible()) await openFiles(page);
+    await expect(page.locator(".filesGroupTitle")).toHaveText(["An older request"]);
+    await expect(page.locator("#filesSessionLens .filesLensCount")).toHaveText("1");
+    await expect(session(page, "latest.png")).toHaveCount(0);
   });
 });
 
-test("browser back closes an open panel", async ({ page }) => {
-  await page.goto("/");
-  await page.locator("#filesButton").evaluate((button: HTMLButtonElement) => button.click());
-  await expect(page.locator("#filesPanel")).toBeVisible();
-  await page.locator(".fileTreeDirectory summary", { hasText: "src" }).click();
-  await expect(page.locator('.fileTreeFile[title="src/app.ts"]')).toBeVisible();
+test.describe("Browse", () => {
+  test.beforeEach(async ({ page }) => {
+    await routeFiles(page, { turns: [] });
+    await page.goto("/");
+    await openFiles(page);
+    await expect(row(page, `${workspaceRoot}/README.md`)).toBeVisible();
+  });
 
-  await page.goBack();
-  await expect(page.locator("#filesPanel")).toBeHidden();
-  await openLauncherAction(page, "File explorer");
-  await expect(page.locator('.fileTreeFile[title="src/app.ts"]')).toBeVisible();
+  test("marks what git sees as changed or ignored", async ({ page }) => {
+    await expect(row(page, `${workspaceRoot}/src`).locator(".filesChanged")).toBeVisible();
+    await expect(row(page, `${workspaceRoot}/dist`)).toHaveClass(/ignored/);
+    await expect(page.locator("#filesChangesLens .filesLensCount")).toHaveText("•");
+    await row(page, `${workspaceRoot}/src`).click();
+    const file = row(page, `${workspaceRoot}/src/app.ts`);
+    await expect(file.locator(".gitLetter")).toHaveText("M");
+    await page.route("**/api/git/diff?**", (route) => {
+      expect(new URL(route.request().url()).searchParams.get("root")).toBe(workspaceRoot);
+      return route.fulfill({ json: { ok: true, path: "src/app.ts", staged: false, diff: "diff --git a/src/app.ts b/src/app.ts\n--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1 +1 @@\n-old\n+new" } });
+    });
+    await file.click();
+    await expect(page.locator(".cm-content")).toContainText("answer = 42");
+    await page.getByRole("button", { name: "Diff" }).click();
+    await expect(page.locator(".gitPatchFile")).toBeVisible();
+  });
+
+  test("leaves the session's folder, and only shows what is outside it", async ({ page }) => {
+    await page.getByRole("button", { name: "Up one folder" }).click();
+    await expect(row(page, "/workspace").locator(".filesBranch")).toHaveText("main");
+    await expect(page.getByRole("button", { name: "Up one folder" })).toBeDisabled();
+    await row(page, "/etc").click();
+    await row(page, "/etc/hosts").click();
+    await expect(page.locator(".cm-content")).toContainText("localhost");
+    await expect(page.locator(".filesViewerNote")).toHaveText("View only");
+    await expect(page.locator("#fileSaveButton")).toBeHidden();
+    await expect(page.locator(".cm-content")).toHaveAttribute("contenteditable", "false");
+    await toList(page);
+    await page.getByRole("button", { name: "Session’s folder" }).click();
+    await expect(row(page, `${workspaceRoot}/README.md`)).toBeVisible();
+  });
+
+  test("columns show the way to a folder; a small screen shows one at a time", async ({ page }) => {
+    await page.getByRole("button", { name: "Columns" }).click();
+    const columns = page.locator(".filesColumn");
+    await expect(columns).toHaveCount(2);
+    await row(page, `${workspaceRoot}/src`).click();
+    await expect(columns).toHaveCount(3);
+    await expect(row(page, `${workspaceRoot}/src/app.ts`)).toBeVisible();
+    await expect(page.locator(".filesCrumbs [aria-current]")).toHaveText("src");
+    if (await isStacked(page)) await expect(columns.first()).toBeHidden();
+    else await expect(row(page, `${workspaceRoot}/src`)).toHaveClass(/selected/);
+    await page.locator(".filesCrumbs").getByRole("button", { name: "workspace" }).click();
+    await expect(columns).toHaveCount(2);
+  });
+
+  test("the column of the open folder stays in view while folders and git answer late", async ({ page }) => {
+    const deep = `${workspaceRoot}/a/b/c/d/e/f`;
+    await page.route("**/api/files/tree?**", async (route) => {
+      const path = new URL(route.request().url()).searchParams.get("path") || workspaceRoot;
+      if (!path.startsWith(`${workspaceRoot}/a`)) return route.fallback();
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      await route.fulfill({ json: { ok: true, path, entries: path === deep ? [{ name: "end.txt", path: `${path}/end.txt`, kind: "file" }] : [{ name: deep.slice(path.length + 1).split("/")[0], path: deep.slice(0, deep.indexOf("/", path.length + 1) < 0 ? undefined : deep.indexOf("/", path.length + 1)), kind: "directory" }] } });
+    });
+    let answered = 0;
+    await page.route("**/api/files/git?**", async (route) => { await new Promise((resolve) => setTimeout(resolve, 150)); await route.fallback(); answered += 1; });
+    await page.getByRole("button", { name: "Columns" }).click();
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await page.locator(".filesSearch").fill(deep);
+    await page.locator(".filesSearch").press("Enter");
+    await expect(row(page, `${deep}/end.txt`)).toBeVisible();
+    await expect.poll(() => answered).toBe(7);
+    await expect(row(page, `${deep}/end.txt`)).toBeInViewport();
+    await expect(page.locator(".filesCrumbs [aria-current]")).toHaveText("f");
+
+    // It also is there again after another view was open.
+    await page.locator("#filesSessionLens").click();
+    await page.locator("#filesBrowseLens").click();
+    await expect(row(page, `${deep}/end.txt`)).toBeInViewport();
+  });
+
+  test("arrow keys move through the tree", async ({ page }) => {
+    await row(page, `${workspaceRoot}/src`).focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(row(page, `${workspaceRoot}/src/app.ts`)).toBeVisible();
+    await page.keyboard.press("ArrowDown");
+    await expect(row(page, `${workspaceRoot}/src/app.ts`)).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(row(page, `${workspaceRoot}/src`)).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(row(page, `${workspaceRoot}/src/app.ts`)).toHaveCount(0);
+  });
+
+  test("search finds a file below the folder, and a path goes there", async ({ page }) => {
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    const search = page.locator(".filesSearch");
+    await search.fill("app");
+    await expect(page.locator("#filesTree .filesName")).toHaveText(["app.ts"]);
+    await expect(page.locator(".filesWhere")).toHaveText("src");
+    await search.fill("/etc");
+    await search.press("Enter");
+    await expect(row(page, "/etc/hosts")).toBeVisible();
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await search.fill("/no/such/place");
+    await search.press("Enter");
+    await expect(body(page)).toContainText("File not found");
+  });
+
+  test("edits and saves a file, and keeps unsaved text when another file opens", async ({ page }) => {
+    let saved: Record<string, unknown> | undefined;
+    await page.route("**/api/files/write", async (route) => { saved = route.request().postDataJSON(); await route.fulfill({ json: { ok: true, path: saved?.path, size: 1, revision: "r2" } }); });
+    await row(page, `${workspaceRoot}/README.md`).click();
+    await expect(body(page).locator("h1")).toHaveText("Test workspace");
+    await page.getByRole("button", { name: "Source" }).click();
+    const save = page.locator("#fileSaveButton");
+    await expect(save).toBeDisabled();
+    await page.locator(".cm-content").selectText();
+    await page.keyboard.insertText("# Updated workspace\n");
+    await expect(save).toBeEnabled();
+    // The preview shows the text as it is now, saved or not.
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    await expect(body(page).locator("h1")).toHaveText("Updated workspace");
+
+    await toList(page);
+    await row(page, `${workspaceRoot}/src`).click();
+    await row(page, `${workspaceRoot}/src/app.ts`).click();
+    await expect(page.locator(".fileTab")).toHaveText([/README\.md •/, /app\.ts/]);
+    await page.locator(".fileTabLabel", { hasText: "README.md" }).click();
+    await expect(page.locator(".cm-content:visible")).toContainText("# Updated workspace");
+    await save.click();
+    await expect.poll(() => saved).toMatchObject({ path: `${workspaceRoot}/README.md`, sessionId: "mock-current", expectedRevision: "r1", content: "# Updated workspace\n" });
+    await expect(page.locator(".filesViewerStatus")).toHaveText("Saved");
+    await expect(page.locator("#fileTabs")).toBeHidden();
+  });
+
+  test("text size and line wrapping can be changed", async ({ page }) => {
+    await row(page, `${workspaceRoot}/README.md`).click();
+    await page.getByRole("button", { name: "Source" }).click();
+    const editor = page.locator(".cm-editor");
+    const before = await editor.evaluate((element) => parseFloat(getComputedStyle(element).fontSize));
+    await page.getByRole("button", { name: "Larger text" }).click();
+    await expect(editor).toHaveCSS("font-size", `${before + 1}px`);
+    const wrap = page.getByRole("button", { name: "Wrap long lines" });
+    await wrap.click();
+    await expect(wrap).toHaveAttribute("aria-pressed", "false");
+  });
+
+  test("opening a file does not bring up the keyboard of a touch screen", async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== "mobile", "Mobile keyboard behavior");
+    await row(page, `${workspaceRoot}/src`).click();
+    await row(page, `${workspaceRoot}/src/app.ts`).click();
+    await expect(page.locator(".cm-content")).toBeVisible();
+    await expect(page.locator(".cm-content")).not.toBeFocused();
+  });
+
+  test("a file that cannot be shown says why, in its place", async ({ page }) => {
+    await page.unroute("**/api/files/raw?**");
+    await page.route("**/api/files/raw?**", (route) => route.fulfill({ status: 403, json: { ok: false } }));
+    await row(page, `${workspaceRoot}/preview.png`).click();
+    await expect(body(page)).toContainText("The image could not be loaded.");
+    await expect(page.locator("#messages")).not.toContainText("could not be loaded");
+  });
+
+  test("a finger goes up a column", async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== "mobile", "Touch gestures");
+    await page.getByRole("button", { name: "Columns" }).click();
+    await row(page, `${workspaceRoot}/src`).click();
+    await expect(page.locator(".filesCrumbs [aria-current]")).toHaveText("src");
+    await expect(row(page, `${workspaceRoot}/src/app.ts`)).toBeVisible();
+    await swipe(page, ".filesColumn:last-child", 160);
+    await expect(page.locator(".filesCrumbs [aria-current]")).toHaveText("workspace");
+  });
 });
 
-test("browser back returns an open file to the retained tree before closing the panel", async ({ page }) => {
+test("Back leaves a file, then the panel, and Forward returns", async ({ page }) => {
+  await routeFiles(page);
   await page.goto("/");
-  await openLauncherAction(page, "File explorer");
-  await page.locator(".fileTreeDirectory summary", { hasText: "src" }).click();
-  await expect(page.locator('.fileTreeFile[title="src/app.ts"]')).toBeVisible();
-  await page.locator('.fileTreeFile[title="README.md"]').click();
-  await expect(page.locator("#filesPanel")).toHaveAttribute("data-mobile-view", "editor");
-
-  await page.goBack();
-  await expect(page.locator("#filesPanel")).toBeVisible();
-  await expect(page.locator("#filesPanel")).toHaveAttribute("data-mobile-view", "tree");
-  await expect(page.locator('.fileTreeFile[title="src/app.ts"]')).toBeVisible();
-  await page.goBack();
-  await expect(page.locator("#filesPanel")).toBeHidden();
-});
-
-test("artifacts scope browses a visual gallery, folders, and a large preview", async ({ page }) => {
-  await page.goto("/");
-  await openLauncherAction(page, "File explorer");
-
+  await openFiles(page);
   const panel = page.locator("#filesPanel");
-  const workspace = page.locator("#filesWorkspaceScope");
-  const artifacts = page.locator("#filesArtifactsScope");
-  await expect(workspace).toHaveAttribute("aria-pressed", "true");
-  await page.locator(".fileTreeDirectory summary", { hasText: "src" }).click();
-  await expect(page.locator('.fileTreeFile[title="src/app.ts"]')).toBeVisible();
-
-  await artifacts.click();
-  await expect(panel).toHaveAttribute("data-files-scope", "artifacts");
-  await expect(panel).toHaveAttribute("data-artifact-view", "gallery");
-  await expect(panel).toHaveAttribute("aria-label", "Artifacts");
-  await expect(page.locator("#filesPanelHeadingLabel")).toHaveText("Artifacts");
-  await expect(artifacts).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator(`.artifactGalleryCard[data-artifact-path="${artifactRoot}/latest.png"] img`)).toBeVisible();
-  await expect(page.locator(`.artifactGalleryCard[data-artifact-path="${artifactRoot}/.DS_Store"]`)).toHaveCount(0);
-  await expect(page.locator('.fileTreeFile[title="README.md"]')).not.toBeVisible();
-
-  await page.getByRole("button", { name: "Open folder runs" }).click();
-  await expect(page.locator(`.artifactGalleryCard[data-artifact-path="${artifactRoot}/runs/output.png"]`)).toBeVisible();
-  await expect(page.locator("#artifactsGalleryBreadcrumb")).toContainText("runs");
-
-  await workspace.click();
-  await expect(page.locator('.fileTreeFile[title="src/app.ts"]')).toBeVisible();
-  await artifacts.click();
-  await expect(page.locator(`.artifactGalleryCard[data-artifact-path="${artifactRoot}/runs/output.png"]`)).toBeVisible();
-  await expect(page.locator("#artifactsGalleryBreadcrumb")).toContainText("runs");
-  await page.locator("#artifactsGalleryBreadcrumb").getByRole("button", { name: "Artifacts" }).click();
-
-  await page.getByRole("button", { name: "Preview latest.png" }).click();
-  await expect(panel).toHaveAttribute("data-artifact-view", "preview");
-  await expect(page.locator("#artifactBrowserPreviewBody > img")).toBeVisible();
-  await expect(page.locator("#artifactBrowserPreviewOpen")).toHaveAttribute("href", "/api/session-artifacts/mock-current/latest.png");
-  await page.locator("#filesCloseButton").click();
-  await openLauncherAction(page, "File explorer");
-  await expect(panel).toHaveAttribute("data-files-scope", "artifacts");
-  await expect(panel).toHaveAttribute("data-artifact-view", "preview");
-  await expect(page.locator("#artifactBrowserPreviewBody > img")).toBeVisible();
-  await page.locator("#artifactBrowserPreviewBack").click();
-  await expect(panel).toHaveAttribute("data-artifact-view", "gallery");
-
-  await workspace.click();
-  await expect(panel).toHaveAttribute("data-files-scope", "workspace");
-  await expect(panel).toHaveAttribute("aria-label", "Workspace files");
-  await expect(page.locator("#filesPanelHeadingLabel")).toHaveText("Explorer");
-  await expect(page.locator('.fileTreeFile[title="README.md"]')).toBeVisible();
-});
-
-test("artifact preview history returns to its owning gallery directory", async ({ page }) => {
-  await page.goto("/");
-  await openLauncherAction(page, "File explorer");
-  await page.locator("#filesArtifactsScope").click();
-  await page.getByRole("button", { name: "Open folder runs" }).click();
-
-  const panel = page.locator("#filesPanel");
-  const output = page.getByRole("button", { name: "Preview output.png" });
-  await output.click();
-  await expect(panel).toHaveAttribute("data-artifact-view", "preview");
-
-  await page.goBack();
-  await expect(panel).toBeVisible();
-  await expect(panel).toHaveAttribute("data-artifact-view", "gallery");
-  await expect(page.locator("#artifactsGalleryBreadcrumb")).toContainText("runs");
-  await expect(output).toBeVisible();
-
-  await page.goForward();
-  await expect(panel).toHaveAttribute("data-artifact-view", "preview");
-  await expect(page.locator("#artifactBrowserPreviewTitle")).toHaveText("output.png");
-  await page.keyboard.press("Escape");
-  await expect(panel).toBeVisible();
-  await expect(panel).toHaveAttribute("data-artifact-view", "gallery");
-  await expect(page.locator("#artifactsGalleryBreadcrumb")).toContainText("runs");
-
-  await output.click();
-  await page.locator("#artifactBrowserPreviewBack").click();
-  await expect(panel).toBeVisible();
-  await expect(panel).toHaveAttribute("data-artifact-view", "gallery");
-  await expect(page.locator("#artifactsGalleryBreadcrumb")).toContainText("runs");
-
-  // A same-directory history restore must recover if the retained gallery DOM
-  // was cleared while its preview was active.
-  await output.click();
-  await page.locator("#artifactsTree").evaluate((tree) => tree.replaceChildren());
-  await page.goBack();
-  await expect(output).toBeVisible();
-  await expect(page.locator("#artifactsGalleryBreadcrumb")).toContainText("runs");
-
+  await session(page, "concept.html").click();
+  await expect(title(page)).toHaveText("concept.html");
+  if (await isStacked(page)) {
+    await page.goBack();
+    await expect(panel).toHaveAttribute("data-files-view", "list");
+    await page.goForward();
+    await expect(title(page)).toHaveText("concept.html");
+    await expect(page.locator("#artifactBrowserPreview")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveAttribute("data-files-view", "list");
+  } else {
+    // The list never left, so there is nothing to go back to but the conversation.
+    await session(page, "report.md").click();
+    await expect(title(page)).toHaveText("report.md");
+  }
   await page.goBack();
   await expect(panel).toBeHidden();
 });
 
-test("large artifact preview renders interactive HTML, Markdown, and video", async ({ page }) => {
+test("the bottom switch leaves a file on a small screen", async ({ page }) => {
+  await routeFiles(page);
   await page.goto("/");
-  await openLauncherAction(page, "File explorer");
-  await page.locator("#filesArtifactsScope").click();
-
-  const thumbnail = page.locator(`.artifactGalleryCard[data-artifact-path="${artifactRoot}/concept.html"] iframe`);
-  await expect(thumbnail).toHaveAttribute("inert", "");
-  await expect(thumbnail).toHaveAttribute("aria-hidden", "true");
-  await page.getByRole("button", { name: "Preview concept.html" }).click();
-  const htmlFrame = page.locator("#artifactBrowserPreviewBody iframe");
-  await expect(htmlFrame).toHaveAttribute("sandbox", "allow-scripts");
-  await expect(htmlFrame.contentFrame().locator("#interactive")).toHaveText("Ready");
-  await htmlFrame.contentFrame().locator("#interactive").click();
-  await expect(htmlFrame.contentFrame().locator("#interactive")).toHaveText("Clicked");
-  await page.goBack();
-  await expect(page.locator("#filesPanel")).toBeVisible();
-  await expect(page.locator("#filesPanel")).toHaveAttribute("data-artifact-view", "gallery");
-  await expect(page.getByRole("button", { name: "Preview concept.html" })).toBeVisible();
-  await expect(htmlFrame).toHaveCount(0);
-
-  await page.goForward();
-  await expect(page.locator("#filesPanel")).toHaveAttribute("data-artifact-view", "preview");
-  await expect(htmlFrame.contentFrame().locator("#interactive")).toHaveText("Ready");
-  await page.goBack();
-  await expect(page.locator("#filesPanel")).toHaveAttribute("data-artifact-view", "gallery");
-  await page.goBack();
-  await expect(page.locator("#filesPanel")).toBeHidden();
-  await openLauncherAction(page, "File explorer");
-  await expect(page.locator("#filesPanel")).toHaveAttribute("data-artifact-view", "gallery");
-  await page.getByRole("button", { name: "Preview report.md" }).click();
-  await expect(page.locator("#artifactBrowserPreviewBody h1")).toHaveText("Artifact report");
-  await expect(page.locator("#artifactBrowserPreviewBody strong")).toContainText("rendered");
-
-  await page.locator("#artifactBrowserPreviewBack").click();
-  await page.getByRole("button", { name: "Preview walkthrough.webm" }).click();
-  await expect(page.locator("#artifactBrowserPreviewBody video")).toHaveAttribute("controls", "");
-  await expect(page.locator("#artifactBrowserPreviewBody source")).toHaveAttribute("type", "video/webm");
-
-  await page.locator("#artifactBrowserPreviewBack").click();
-  await page.getByRole("button", { name: "Preview brief.pdf" }).click();
-  await expect(page.locator("#artifactBrowserPreviewBody")).toHaveClass(/artifactBrowserPreviewBody--pdf/);
-  await expect(page.locator("#artifactBrowserPreviewBody iframe")).toHaveAttribute("title", "Preview of brief.pdf");
-  await page.keyboard.press("Escape");
-  await expect(page.locator("#filesPanel")).toHaveAttribute("data-artifact-view", "gallery");
+  await openFiles(page);
+  await session(page, "report.md").click();
+  await page.locator("#filesBrowseLens").click();
+  await expect(row(page, `${workspaceRoot}/README.md`)).toBeVisible();
+  await page.locator("#filesSessionLens").click();
+  await expect(session(page, "report.md")).toBeVisible();
 });
 
-test("artifacts scope treats a missing artifact directory as an empty collection", async ({ page }) => {
-  await page.unroute("**/api/files/tree**");
-  await page.route("**/api/files/tree**", async (route) => {
-    const path = new URL(route.request().url()).searchParams.get("path") || "";
-    if (path === artifactRoot) {
-      await route.fulfill({ status: 404, json: { ok: false, error: "File not found" } });
-      return;
-    }
-    await route.fulfill({ json: { ok: true, path, entries: [{ name: "README.md", path: "README.md", kind: "file", size: 17 }] } });
-  });
-
-  await page.goto("/");
-  await openLauncherAction(page, "File explorer");
-  await page.locator("#filesArtifactsScope").click();
-  const empty = page.locator(".artifactGalleryState--empty");
-  await expect(empty).toContainText("No artifacts yet");
-  await expect(empty).toContainText("Generated images, pages, reports, and videos will appear here.");
-  await expect(page.locator("#artifactsTree")).not.toHaveAttribute("aria-busy", "true");
-});
-
-test("explorer opens, edits, saves, wraps, resizes text, and closes tabs", async ({ page }, testInfo) => {
-  let savedBody: Record<string, unknown> | undefined;
-  await page.route("**/api/files/write", async (route) => {
-    savedBody = route.request().postDataJSON();
-    await route.fulfill({ json: { ok: true, path: savedBody?.path, size: String(savedBody?.content || "").length, revision: "readme-2" } });
-  });
-  await page.goto("/");
-  await openLauncherAction(page, "File explorer");
-  await expect(page.locator("#filesPanel")).toBeVisible();
-  await expect(page.locator(".filesPanelHeading h2")).toHaveText("Explorer");
-  if (testInfo.project.name === "desktop") await expect(page.locator(".fileEditorEmpty img")).toBeVisible();
-
-  await page.locator('.fileTreeFile[title="README.md"]').click();
-  await expect(page.locator(".fileTab.active")).toContainText("README.md");
-  await expect(page.locator(".fileEditorStatusBar")).toBeVisible();
-  const editorContent = page.locator(".cm-content");
-  await editorContent.selectText();
-  await page.keyboard.insertText("# Updated workspace\n");
-  await expect(page.locator("#fileSaveButton")).toBeEnabled();
-  await page.locator("#fileSaveButton").click();
-  await expect.poll(() => savedBody).toMatchObject({ path: "README.md", expectedRevision: "readme-1", content: "# Updated workspace\n" });
-
-  const wrap = page.locator("#fileWrapToggle");
-  const initialWrap = await wrap.getAttribute("aria-pressed");
-  await wrap.click();
-  await expect(wrap).toHaveAttribute("aria-pressed", initialWrap === "true" ? "false" : "true");
-  await page.locator("#fileFontSlider").fill("12.5");
-  await expect(page.locator("#fileFontValue")).toHaveText("12.5px");
-  await expect(page.locator(".cm-editor")).toHaveCSS("font-size", "12.5px");
-
-  await page.locator(".fileTabClose").click();
-  await expect(page.locator(".fileTab")).toHaveCount(0);
-  const emptyEditorImage = page.locator(".fileEditorEmpty img");
-  if (testInfo.project.name === "mobile") await expect(emptyEditorImage).toHaveCount(1);
-  else await expect(emptyEditorImage).toBeVisible();
-  await expect(page.locator(".fileEditorStatusBar")).toBeHidden();
-
-  if (testInfo.project.name === "desktop") {
-    await page.locator('.fileTreeFile[title="preview.png"]').click();
-    await expect(page.locator(".fileImagePreview img")).toBeVisible();
-    await expect(page.locator(".fileTab.active")).toContainText("preview.png");
-    await expect(page.locator(".fileEditorStatusBar")).toBeHidden();
-  }
-});
-
-test("image preview failures render inside the file pane", async ({ page }) => {
-  await page.unroute("**/api/files/image**");
-  await page.route("**/api/files/image**", (route) => route.fulfill({ status: 415, json: { ok: false, error: "File does not contain valid image data" } }));
-  await page.goto("/");
-  await openLauncherAction(page, "File explorer");
-  await page.locator('.fileTreeFile[title="preview.png"]').click();
-  await expect(page.locator(".fileEditorError")).toBeVisible();
-  await expect(page.locator(".fileEditorError")).toContainText("valid image data");
-  await expect(page.locator("#fileStatus")).toBeEmpty();
-  await expect(page.locator("#messages")).not.toContainText("valid image data");
-});
-
-test("desktop tree can be resized and collapsed", async ({ page }, testInfo) => {
+test("the list can be resized and hidden", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "Desktop split-pane behavior");
+  await routeFiles(page);
   await page.goto("/");
-  await openLauncherAction(page, "File explorer");
+  await openFiles(page);
   const explorer = page.locator(".filesExplorer");
   const before = (await explorer.boundingBox())!.width;
-  const handle = page.locator("#filesTreeResize");
-  const box = (await handle.boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + 80);
+  const box = (await page.locator("#filesTreeResize").boundingBox())!;
+  await page.mouse.move(box.x + 2, box.y + 80);
   await page.mouse.down(); await page.mouse.move(box.x + 80, box.y + 80); await page.mouse.up();
   expect((await explorer.boundingBox())!.width).toBeGreaterThan(before + 40);
   await page.locator("#filesTreeCollapse").click();
-  await expect(page.locator("#filesPanel")).toHaveClass(/filesPanel--treeCollapsed/);
-  // Collapsed, the tree is hidden; a 5px sliver keeps its divider clear of the panel's resize handle.
   await expect(explorer).toBeHidden();
-  expect((await explorer.boundingBox())!.width).toBeLessThanOrEqual(5);
   await page.locator("#filesTreeCollapse").click();
-  await expect(page.locator("#filesPanel")).not.toHaveClass(/filesPanel--treeCollapsed/);
+  await expect(explorer).toBeVisible();
 });
 
-test("touch-first mobile file opening does not focus the editor", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== "mobile", "Mobile keyboard behavior");
-  await page.goto("/");
-  await openLauncherAction(page, "File explorer");
-  await page.locator(".fileTreeDirectory summary", { hasText: "src" }).click();
-  await expect(page.locator('.fileTreeFile[title="src/app.ts"]')).toBeVisible();
-  await page.locator('.fileTreeFile[title="README.md"]').click();
-  await expect(page.locator("#filesPanel")).toHaveAttribute("data-mobile-view", "editor");
-  await expect(page.locator(".cm-content")).not.toBeFocused();
-  await expect(page.locator("#fileBackButton")).toBeVisible();
-  await page.locator("#fileBackButton").click();
-  await expect(page.locator("#filesPanel")).toHaveAttribute("data-mobile-view", "tree");
-  await expect(page.locator('.fileTreeFile[title="src/app.ts"]')).toBeVisible();
+test("nothing is wider than the panel on the screens of a foldable", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "Sets its own sizes");
+  await routeFiles(page);
+  for (const [width, height, layout] of [[393, 916, "stacked"], [916, 393, "split"], [840, 757, "split"], [757, 840, "split"]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    await openFiles(page);
+    await expect(page.locator("#filesPanel")).toHaveAttribute("data-files-layout", layout);
+    for (const lens of ["#filesSessionLens", "#filesBrowseLens", "#filesChangesLens"]) {
+      await page.locator(lens).click();
+      const outside = await page.locator("#filesPanel").evaluate((panel) => [...panel.querySelectorAll<HTMLElement>("button, a")].filter((item) => {
+        const box = item.getBoundingClientRect();
+        return box.width > 0 && !item.closest(".filesCrumbs, .filesList--columns") && (box.right > innerWidth + 1 || box.left < -1 || box.bottom > innerHeight + 1 && !item.closest(".filesExplorer"));
+      }).map((item) => item.id || item.textContent));
+      expect(outside, `${width}x${height} ${lens}`).toEqual([]);
+    }
+  }
+});
+
+test("the server shows any file, runs none of them as pi-web, and writes only in the session's folder", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "The server does not depend on the screen");
+  const outside = await mkdtemp(join(tmpdir(), "pi-web-outside-"));
+  try {
+    const file = join(outside, "page.html");
+    await writeFile(file, "<script>parent.location = '/'</script>");
+    const query = (path: string) => `sessionId=mock-current&path=${encodeURIComponent(path)}`;
+    const raw = await page.request.get(`/api/files/raw?${query(file)}`);
+    expect(raw.status()).toBe(200);
+    expect(raw.headers()["content-security-policy"]).toBe("sandbox allow-scripts");
+    expect(raw.headers()["x-content-type-options"]).toBe("nosniff");
+    expect(raw.headers()["cross-origin-resource-policy"]).toBe("same-origin");
+    const part = await page.request.get(`/api/files/raw?${query(file)}`, { headers: { range: "bytes=0-7" } });
+    expect([part.status(), await part.text()]).toEqual([206, "<script>"]);
+    expect((await page.request.get(`/api/files/raw?${query(outside)}`)).status()).toBe(400);
+    expect((await page.request.get(`/api/files/raw?${query(join(outside, "missing"))}`)).status()).toBe(404);
+    const read = await (await page.request.get(`/api/files/read?${query(file)}`)).json();
+    expect(read.readOnly).toBe(true);
+    const write = await page.request.put("/api/files/write", { data: { sessionId: "mock-current", path: file, content: "changed", expectedRevision: read.revision } });
+    expect(write.status()).toBe(403);
+    expect(await (await page.request.get("/api/files/artifacts?sessionId=mock-current")).json()).toMatchObject({ ok: true, scope: "session" });
+    expect((await page.request.get("/api/files/artifacts?sessionId=unknown")).status()).toBe(404);
+  } finally { await rm(outside, { recursive: true, force: true }); }
 });

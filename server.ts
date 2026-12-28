@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { accessSync, constants, createReadStream, existsSync, statSync } from "node:fs";
 import { mkdir, writeFile, unlink, rm } from "node:fs/promises";
 import { avatarDirectory, commitAvatarGeneration, exportAvatarPackage, exportAvatarZip, identityManifest, publicIdentityAssets, readAvatar, readAvatarBody, readAvatarPackageBody, storeAvatar, storeAvatarPackage } from "./server/appIdentity.js";
 import { extname, isAbsolute, join, relative, resolve } from "node:path";
@@ -27,8 +27,9 @@ import { defaultSettingsValues, validateSettingsValues } from "./server/extensio
 import { findArtifactFile, isValidArtifactPath } from "./server/shared/artifacts.js";
 import { normalizeSubmittedAttachments, resolveAttachmentFile, storeAttachment } from "./server/shared/attachments.js";
 import { assertDirectory, createDirectory, listDirectories } from "./server/shared/fsList.js";
-import { gitCommitDetails, gitCwdFromRepoParam, gitDiff, gitLog, gitStatus, gitSync, isGitRepo, listGitRepos, readGitImage } from "./server/shared/git.js";
-import { listWorkspaceDirectory, readWorkspaceFile, readWorkspaceImage, WorkspaceFileError, writeWorkspaceFile } from "./server/shared/workspaceFiles.js";
+import { gitCommitDetails, gitCwdForReading, gitCwdFromRepoParam, gitDiff, gitLog, gitStatus, gitSync, isGitRepo, listGitRepos, readGitImage } from "./server/shared/git.js";
+import { gitAnnotations } from "./server/shared/gitAnnotations.js";
+import { fileError, findFiles, listWorkspaceDirectory, readablePath, readWorkspaceFile, readWorkspaceImage, WorkspaceFileError, writeWorkspaceFile } from "./server/shared/workspaceFiles.js";
 import type { PiWebSession } from "./server/types.js";
 import type { BaseSessionStateDto, InteractionResponseDto, SessionInfoDto } from "./server/session/dto.js";
 import { SessionActivity } from "./server/session/activity.js";
@@ -208,23 +209,29 @@ async function serveArtifact(req: IncomingMessage, res: ServerResponse, sessionS
   const selection = req.headers["x-pi-artifact-selection"];
   const checkSource = typeof selection === "string" && sessionScoped
     ? artifactDerivations.bind(selection, pathSessionId, url.pathname, resolvedFile) : undefined;
-  const size = statSync(resolvedFile).size;
+  serveFile(req, res, resolvedFile, {}, checkSource);
+}
+
+/** Sends a file, or the byte range of it that a media player asks for. `checkSource` runs after a whole file was read. */
+function serveFile(req: IncomingMessage, res: ServerResponse, file: string, extraHeaders: Record<string, string> = {}, checkSource?: () => void) {
+  const size = statSync(file).size;
   const headers: Record<string, string | number> = {
-    "content-type": contentTypes[extname(resolvedFile).toLowerCase()] || "application/octet-stream",
+    "content-type": contentTypes[extname(file).toLowerCase()] || "application/octet-stream",
     "content-length": size,
     "accept-ranges": "bytes",
     "cache-control": "no-store",
+    ...extraHeaders,
   };
   const rangeHeader = req.headers.range?.trim();
   if (!rangeHeader) {
     res.writeHead(200, headers);
     if (checkSource) {
-      const stream = createReadStream(resolvedFile);
+      const stream = createReadStream(file);
       stream.on("error", error => res.destroy(error));
       res.once("close", () => stream.destroy());
       stream.on("end", () => { try { checkSource(); res.end(); } catch (error) { res.destroy(error as Error); } });
       stream.pipe(res, { end: false });
-    } else pipeReadStream(res, resolvedFile);
+    } else pipeReadStream(res, file);
     return;
   }
 
@@ -247,7 +254,7 @@ async function serveArtifact(req: IncomingMessage, res: ServerResponse, sessionS
     "content-length": end - start + 1,
     "content-range": `bytes ${start}-${end}/${size}`,
   });
-  pipeReadStream(res, resolvedFile, { start, end });
+  pipeReadStream(res, file, { start, end });
 }
 
 function staticCacheControl(relative: string): string {
@@ -842,6 +849,58 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         }
       }
 
+      if (method === "GET" && url.pathname === "/api/files/git") {
+        try {
+          const cwd = await requestCwdFromSessionId(url.searchParams.get("sessionId"));
+          const path = url.searchParams.get("path") || "";
+          const { target } = await readablePath(cwd, path);
+          return sendJson(res, 200, await gitAnnotations(target, await listWorkspaceDirectory(cwd, path, true)));
+        } catch (error) {
+          return sendJson(res, error instanceof WorkspaceFileError ? error.status : 500, { ok: false, error: error instanceof Error ? error.message : String(error) });
+        }
+      }
+
+      if (method === "GET" && url.pathname === "/api/files/find") {
+        try {
+          const cwd = await requestCwdFromSessionId(url.searchParams.get("sessionId"));
+          return sendJson(res, 200, await findFiles(cwd, url.searchParams.get("path") || "", url.searchParams.get("q")));
+        } catch (error) {
+          return sendJson(res, error instanceof WorkspaceFileError ? error.status : 500, { ok: false, error: error instanceof Error ? error.message : String(error) });
+        }
+      }
+
+      if (method === "GET" && url.pathname === "/api/files/artifacts") {
+        try {
+          const sessionId = url.searchParams.get("sessionId") || "";
+          return sendJson(res, 200, url.searchParams.get("scope") === "folder"
+            ? await sessionService.folderArtifacts(sessionId, url.searchParams.get("q") || "")
+            : await sessionService.artifacts(sessionId));
+        } catch (error) {
+          const status = Number((error as { status?: unknown })?.status);
+          return sendJson(res, status >= 400 && status < 600 ? status : 500, { ok: false, error: error instanceof Error ? error.message : String(error) });
+        }
+      }
+
+      if (method === "GET" && url.pathname === "/api/files/raw") {
+        try {
+          const cwd = await requestCwdFromSessionId(url.searchParams.get("sessionId"));
+          const { path, target } = await readablePath(cwd, url.searchParams.get("path") || "");
+          if (!statSync(target).isFile()) throw new WorkspaceFileError("Path is not a file");
+          accessSync(target, constants.R_OK);
+          // Any file on the machine can be shown, so none of them may run as part of pi-web.
+          // The browser's own PDF viewer does not start inside a sandbox; a PDF runs no page script.
+          return serveFile(req, res, target, {
+            "x-content-type-options": "nosniff",
+            // Another site must not be able to embed what is on this machine.
+            "cross-origin-resource-policy": "same-origin",
+            ...(extname(path).toLowerCase() === ".pdf" ? {} : { "content-security-policy": "sandbox allow-scripts" }),
+          });
+        } catch (error) {
+          const cause = fileError(error);
+          return sendJson(res, cause instanceof WorkspaceFileError ? cause.status : 500, { ok: false, error: cause instanceof Error ? cause.message : String(cause) });
+        }
+      }
+
       if (method === "GET" && url.pathname === "/api/files/read") {
         try {
           const cwd = await requestCwdFromSessionId(url.searchParams.get("sessionId"));
@@ -889,7 +948,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
       if (method === "GET" && url.pathname === "/api/git/log") {
         try {
           const baseCwd = await requestCwdFromSessionId(url.searchParams.get("sessionId"));
-          return sendJson(res, 200, await gitLog(await gitCwdFromRepoParam(url.searchParams.get("repo"), baseCwd)));
+          return sendJson(res, 200, await gitLog(await gitCwdForReading(url.searchParams, baseCwd)));
         } catch (error) {
           return sendJson(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) });
         }
@@ -898,7 +957,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
       if (method === "GET" && url.pathname === "/api/git/commit") {
         try {
           const baseCwd = await requestCwdFromSessionId(url.searchParams.get("sessionId"));
-          return sendJson(res, 200, await gitCommitDetails(url.searchParams.get("hash") || "", await gitCwdFromRepoParam(url.searchParams.get("repo"), baseCwd)));
+          return sendJson(res, 200, await gitCommitDetails(url.searchParams.get("hash") || "", await gitCwdForReading(url.searchParams, baseCwd)));
         } catch (error) {
           return sendJson(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) });
         }
@@ -907,7 +966,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
       if (method === "GET" && url.pathname === "/api/git/diff") {
         try {
           const baseCwd = await requestCwdFromSessionId(url.searchParams.get("sessionId"));
-          const cwd = await gitCwdFromRepoParam(url.searchParams.get("repo"), baseCwd);
+          const cwd = await gitCwdForReading(url.searchParams, baseCwd);
           if (!await isGitRepo(cwd)) return sendJson(res, 404, { ok: false, error: "Not a Git repository" });
           return sendJson(res, 200, await gitDiff({
             cwd,
@@ -922,7 +981,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
       if (method === "GET" && url.pathname === "/api/git/image") {
         try {
           const baseCwd = await requestCwdFromSessionId(url.searchParams.get("sessionId"));
-          const cwd = await gitCwdFromRepoParam(url.searchParams.get("repo"), baseCwd);
+          const cwd = await gitCwdForReading(url.searchParams, baseCwd);
           if (!await isGitRepo(cwd)) return sendJson(res, 404, { ok: false, error: "Not a Git repository" });
           const image = await readGitImage({
             cwd,

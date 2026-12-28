@@ -48,12 +48,11 @@ for (const fail of [false, true]) test(`citation with a newer artifact/workspace
   try {
     await page.getByRole("link", { name: "Older citation" }).click(); await held;
     await page.locator("#filesButton").evaluate((button: HTMLButtonElement) => button.click());
-    await page.locator('.fileTreeFile[title="README.md"]').click();
-    await expect(page.locator(".fileTab.active")).toContainText("README.md");
-    if (await page.locator("#fileBackButton").isVisible()) await page.locator("#fileBackButton").click();
-    await page.locator("#filesArtifactsScope").click(); await page.getByRole("button", { name: "Preview report.md", exact: true }).click();
+    await page.locator("#filesBrowseLens").click();
+    await page.locator('#filesTree [data-path="README.md"]').click();
+    await expect(page.locator("#artifactBrowserPreviewBody h1")).toHaveText("Workspace");
     const before = await page.evaluate(() => ({ panels: history.state.piWebPanels, artifact: history.state.piWebArtifactView, workspace: history.state.piWebWorkspaceView }));
-    expect(before.artifact).toBeDefined(); expect(before.workspace).toBeDefined();
+    expect(before.artifact).toMatchObject({ lens: "browse", view: "viewer", file: { path: "README.md" } });
     const read = fail ? undefined : page.waitForResponse(response => response.url().endsWith("/api/session-ui-state/read") && response.request().postDataJSON().sessionId === "mock-older");
     release();
     if (fail) {

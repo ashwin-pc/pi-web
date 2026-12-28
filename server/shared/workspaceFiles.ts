@@ -1,8 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, readFile, readdir, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, readFile, readdir, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { mapConcurrent } from "./concurrency.js";
 
 const editableLimit = 5 * 1024 * 1024;
+const listingLimit = 5_000;
 const hiddenDirectories = new Set([".git", "node_modules", "dist", "build", "coverage", ".cache", ".next", "target", "vendor"]);
 
 export class WorkspaceFileError extends Error {
@@ -35,6 +39,58 @@ export async function existingWorkspacePath(cwd: string, pathValue: unknown) {
   return { root, path, target };
 }
 
+export type ReadablePath = { path: string; target: string; editable: boolean };
+
+/**
+ * A path that may be read. A relative path stays inside the workspace, as before.
+ * An absolute path, or one from the home folder (`~`), may be anywhere on the
+ * machine: whoever is signed in can already ask the agent to read it. Only files
+ * whose real location is inside the workspace are `editable`.
+ */
+export async function readablePath(cwd: string, pathValue: unknown): Promise<ReadablePath> {
+  const value = String(pathValue ?? "");
+  if (value.includes("\0")) throw new WorkspaceFileError("Invalid path");
+  const expanded = value === "~" || value.startsWith("~/") ? join(homedir(), value.slice(1)) : value;
+  if (!isAbsolute(expanded)) return { ...await existingWorkspacePath(cwd, value), editable: true };
+  const path = resolve(expanded);
+  const root = await workspaceRoot(cwd);
+  try {
+    const target = await realpath(path);
+    return { path, target, editable: isContained(root, target) };
+  } catch (error) { throw fileError(error); }
+}
+
+/** Reports what the file system refused in words a user can act on. */
+export function fileError(error: unknown): unknown {
+  const code = (error as NodeJS.ErrnoException)?.code;
+  if (code === "ENOENT" || code === "ENOTDIR") return new WorkspaceFileError("File not found", 404);
+  if (code === "EACCES" || code === "EPERM") return new WorkspaceFileError("You don’t have permission to open this", 403);
+  return error;
+}
+
+/**
+ * Up to one byte more than `limit`, so that the caller can tell when there is more.
+ * Bounded, because the size of a file in /proc says nothing about what a read returns.
+ * Only regular files, opened without waiting: a named pipe would hold one of the few
+ * threads that all file access shares until somebody writes to it.
+ */
+export async function readAtMost(target: string, limit: number) {
+  const handle = await open(target, constants.O_RDONLY | constants.O_NONBLOCK).catch((error) => { throw fileError(error); });
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw new WorkspaceFileError("Path is not a file");
+    const { size } = info;
+    const buffer = Buffer.allocUnsafe(Math.min(limit, Math.max(size, 64 * 1024)) + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
+      if (!bytesRead) break;
+      length += bytesRead;
+    }
+    return buffer.subarray(0, length);
+  } finally { await handle.close(); }
+}
+
 function revision(data: Buffer) {
   return createHash("sha256").update(data).digest("hex");
 }
@@ -56,28 +112,57 @@ function languageFor(path: string) {
 }
 
 export async function listWorkspaceDirectory(cwd: string, pathValue: unknown, showHidden = false) {
-  const { path, target } = await existingWorkspacePath(cwd, pathValue);
+  const { path, target } = await readablePath(cwd, pathValue);
   const info = await stat(target);
   if (!info.isDirectory()) throw new WorkspaceFileError("Path is not a directory");
-  const entries = await readdir(target, { withFileTypes: true });
-  const items = await Promise.all(entries
-    .filter((entry) => showHidden || !hiddenDirectories.has(entry.name))
-    .map(async (entry) => {
-      const itemPath = path ? `${path}/${entry.name}` : entry.name;
-      const fullPath = join(target, entry.name);
-      const link = entry.isSymbolicLink();
-      let kind: "file" | "directory" | "symlink" = link ? "symlink" : entry.isDirectory() ? "directory" : "file";
-      let size: number | undefined;
-      try {
-        const resolved = await realpath(fullPath);
-        const itemInfo = await stat(resolved);
-        if (link && isContained(await workspaceRoot(cwd), resolved)) kind = itemInfo.isDirectory() ? "directory" : "symlink";
-        size = itemInfo.isFile() ? itemInfo.size : undefined;
-      } catch { /* Broken or inaccessible link remains visible. */ }
-      return { name: entry.name, path: itemPath, kind, ...(size === undefined ? {} : { size }) };
-    }));
+  const entries = (await readdir(target, { withFileTypes: true }).catch((error) => { throw fileError(error); }))
+    .filter((entry) => showHidden || !hiddenDirectories.has(entry.name));
+  const root = isAbsolute(path) ? undefined : await workspaceRoot(cwd);
+  const items = await mapConcurrent(entries.slice(0, listingLimit), 64, async (entry) => {
+    const fullPath = join(target, entry.name);
+    const link = entry.isSymbolicLink();
+    let kind: "file" | "directory" | "symlink" = link ? "symlink" : entry.isDirectory() ? "directory" : "file";
+    let size: number | undefined;
+    let modified: string | undefined;
+    try {
+      const resolved = link ? await realpath(fullPath) : fullPath;
+      const itemInfo = await stat(resolved);
+      if (link && (!root || isContained(root, resolved))) kind = itemInfo.isDirectory() ? "directory" : "symlink";
+      size = itemInfo.isFile() ? itemInfo.size : undefined;
+      modified = itemInfo.mtime.toISOString();
+    } catch { /* Broken or inaccessible link remains visible. */ }
+    return { name: entry.name, path: path ? join(path, entry.name) : entry.name, kind, ...(size === undefined ? {} : { size }), ...(modified ? { modified } : {}) };
+  });
   items.sort((a, b) => (a.kind === "directory" ? 0 : 1) - (b.kind === "directory" ? 0 : 1) || a.name.localeCompare(b.name));
-  return { ok: true as const, path, entries: items };
+  return { ok: true as const, path, ...(root ? { root } : {}), entries: items, ...(entries.length > items.length ? { omitted: entries.length - items.length } : {}) };
+}
+
+const findSkipped = new Set([".git", "node_modules"]);
+const findLimits = { matches: 200, directories: 20_000, milliseconds: 3_000 };
+
+/** Files below a folder whose name contains the text, nearest folders first. Bounded, because the folder can be `/`. */
+export async function findFiles(cwd: string, pathValue: unknown, queryValue: unknown, limits = findLimits) {
+  const { path, target } = await readablePath(cwd, pathValue);
+  const query = String(queryValue ?? "").trim().toLowerCase();
+  const entries: Array<{ name: string; path: string; kind: "file" }> = [];
+  const deadline = Date.now() + limits.milliseconds;
+  let level = query ? [""] : [];
+  let visited = 0;
+  let complete = true;
+  while (level.length && complete) {
+    const next: string[] = [];
+    await mapConcurrent(level, 32, async (directory) => {
+      if (entries.length >= limits.matches || visited >= limits.directories || Date.now() > deadline) { complete = false; return; }
+      visited += 1;
+      for (const entry of await readdir(join(target, directory), { withFileTypes: true }).catch(() => [])) {
+        const child = directory ? `${directory}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) { if (!findSkipped.has(entry.name)) next.push(child); }
+        else if (entry.name.toLowerCase().includes(query)) entries.push({ name: entry.name, path: path ? join(path, child) : child, kind: "file" });
+      }
+    });
+    level = next.sort();
+  }
+  return { ok: true as const, path, entries: entries.slice(0, limits.matches), complete: complete && entries.length <= limits.matches };
 }
 
 const imageTypes: Record<string, string> = {
@@ -85,7 +170,7 @@ const imageTypes: Record<string, string> = {
 };
 
 export async function readWorkspaceImage(cwd: string, pathValue: unknown) {
-  const { path, target } = await existingWorkspacePath(cwd, pathValue);
+  const { path, target } = await readablePath(cwd, pathValue);
   const extension = extname(path).toLowerCase();
   const mimeType = imageTypes[extension];
   if (!mimeType) throw new WorkspaceFileError("Path is not a supported image", 415);
@@ -105,17 +190,18 @@ export async function readWorkspaceImage(cwd: string, pathValue: unknown) {
 }
 
 export async function readWorkspaceFile(cwd: string, pathValue: unknown) {
-  const { path, target } = await existingWorkspacePath(cwd, pathValue);
+  const { path, target, editable } = await readablePath(cwd, pathValue);
   const info = await stat(target);
   if (!info.isFile()) throw new WorkspaceFileError("Path is not a file");
-  if (info.size > editableLimit) throw new WorkspaceFileError(`File is too large to edit (maximum ${editableLimit / 1024 / 1024} MB)`, 413);
-  const data = await readFile(target);
-  if (looksBinary(data)) throw new WorkspaceFileError("Binary files cannot be edited", 415);
-  return { ok: true as const, path, content: data.toString("utf8"), size: data.length, revision: revision(data), language: languageFor(path), readOnly: false };
+  const data = info.size > editableLimit ? undefined : await readAtMost(target, editableLimit);
+  if (!data || data.length > editableLimit) throw new WorkspaceFileError(`File is too large to ${editable ? "edit" : "show"} (maximum ${editableLimit / 1024 / 1024} MB)`, 413);
+  if (looksBinary(data)) throw new WorkspaceFileError(editable ? "Binary files cannot be edited" : "This is a binary file", 415);
+  return { ok: true as const, path, content: data.toString("utf8"), size: data.length, revision: revision(data), language: languageFor(path), readOnly: !editable };
 }
 
 export async function writeWorkspaceFile(cwd: string, pathValue: unknown, contentValue: unknown, expectedRevision: unknown) {
-  const { path, target } = await existingWorkspacePath(cwd, pathValue);
+  const { path, target, editable } = await readablePath(cwd, pathValue);
+  if (!editable) throw new WorkspaceFileError("Only files in the session’s folder can be edited", 403);
   const info = await lstat(target);
   if (!info.isFile()) throw new WorkspaceFileError("Path is not a regular file");
   const current = await readFile(target);

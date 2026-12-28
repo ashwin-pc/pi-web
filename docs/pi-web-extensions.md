@@ -835,9 +835,9 @@ Omit `kinds` and `extensions` to show the action on every artifact preview. Clea
 ctx.ui.web.setArtifactAction("publish", undefined);
 ```
 
-## Git panel tab API
+## Git tab API
 
-`ctx.ui.web.setGitTab(key, tab)` contributes a provider-specific tab to pi-web's built-in Git side panel. Core pi-web owns the Git drawer; extensions own provider detection, data fetching, and trusted HTML rendering.
+`ctx.ui.web.setGitTab(key, tab)` contributes a provider-specific tab to the Changes view of pi-web's Files panel, beside Files and History. Core pi-web owns the panel; extensions own provider detection, data fetching, and trusted HTML rendering.
 
 Elements inside the HTML can call back into the extension by using `data-web-action` and optional JSON in `data-web-payload` (the legacy Git-tab names remain accepted). An action can also return `composerContext` without `html`; pi-web keeps the current tab visible and adds the plain-text context as a removable composer pill. The context content is included with the next prompt.
 
@@ -863,7 +863,7 @@ ctx.ui.web.setGitTab("github", {
 });
 ```
 
-Clear a Git panel tab by passing `undefined`:
+Clear a Git tab by passing `undefined`:
 
 ```ts
 ctx.ui.web.setGitTab("github", undefined);

@@ -124,7 +124,6 @@ describe("mobile focus wiring", () => {
       "../src/settings/settings.ts",
       "../src/models/modelSettings.ts",
       "../src/composer/contextMeter.ts",
-      "../src/git/panel.ts",
       "../src/tree/conversationTree.ts",
     ];
 

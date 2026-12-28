@@ -1,6 +1,5 @@
 export type GitExtensionPrimaryView = `extension:${string}`;
 export type GitPrimaryView = "status" | "graph" | GitExtensionPrimaryView;
-export type GitView = GitPrimaryView | "diff" | "commit";
 
 export type GitFileLabel = "modified" | "added" | "deleted" | "renamed" | "untracked" | "staged" | "conflicted";
 
@@ -11,6 +10,9 @@ export type GitFileStatus = {
   worktreeStatus: string;
   label: GitFileLabel;
   staged: boolean;
+  /** Changed lines, when git counts them: not for a binary or an untracked file. */
+  additions?: number;
+  deletions?: number;
 };
 
 export type GitCommit = {
@@ -57,28 +59,3 @@ export type GitDiffResponse = { ok: true; path: string; staged: boolean; diff: s
 export type GitCommitFile = { path: string; status: string; additions?: number; deletions?: number };
 export type GitCommitDetailsResponse = { ok: true; commit: GitCommit; files: GitCommitFile[]; diff: string };
 export type GitSyncResponse = { ok: true; output: string; status: GitStatusResponse };
-
-export type GitState = {
-  isOpen: boolean;
-  loading: boolean;
-  syncing: boolean;
-  syncingRepo?: string;
-  error?: string;
-  status?: GitStatusResponse;
-  statusesByRepo: Record<string, GitStatusResponse | undefined>;
-  commits: GitCommit[];
-  repos: GitRepo[];
-  repoCwd?: string;
-  selectedRepo?: GitRepo;
-  repoPickerOpen: boolean;
-  primaryView: GitPrimaryView;
-  mobileView: GitView;
-  selectedFile?: GitFileStatus;
-  selectedFileRepo?: string;
-  selectedCommit?: GitCommit;
-  commitFiles?: GitCommitFile[];
-  commitDiff?: string;
-  commitLoading: boolean;
-  diff?: string;
-  diffLoading: boolean;
-};

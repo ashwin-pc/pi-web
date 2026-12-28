@@ -1,504 +1,685 @@
-import { EditorState, Compartment } from "@codemirror/state";
-import { EditorView, keymap, lineNumbers, highlightActiveLine, drawSelection } from "@codemirror/view";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { bracketMatching } from "@codemirror/language";
-import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
-import { vscodeDark } from "@uiw/codemirror-theme-vscode/esm/dark.js";
-import type { RightPanelManager } from "../layout/rightPanel.js";
-import { attachResizeHandle } from "../layout/resizeHandle.js";
-import { iconElement } from "../app/icons.js";
-import { initArtifactBrowser } from "./artifactBrowser.js";
+import type { ComposerContextAttachment } from "../app/types.js";
 import { revealImageOpener } from "../components/imageActions.js";
+import { initChangesView } from "../git/changesView.js";
+import { attachResizeHandle } from "../layout/resizeHandle.js";
+import { panelOverlayModeQuery } from "../layout/responsive.js";
+import type { RightPanelManager } from "../layout/rightPanel.js";
+import { createFilesApi } from "./api.js";
+import { createBrowseView } from "./browseView.js";
+import { el, iconButton, shape } from "./dom.js";
+import type { GitCommit } from "../git/types.js";
+import { artifactRootPath, baseName, isWithin, joinPath, parentPath, relativePath } from "./fileKinds.js";
+import { createSessionView, type SessionScope } from "./sessionView.js";
+import { fileFromPath, initFileViewer, type FileOrigin, type StandaloneImage, type ViewerFile, type ViewerMode } from "./viewer.js";
 
-type FileEntry = { name: string; path: string; kind: "file" | "directory" | "symlink"; size?: number };
-type TextDocumentState = { kind: "text"; path: string; revision: string; saved: string; view: EditorView; language: string; wrap: Compartment; host: HTMLElement };
-type ImageDocumentState = { kind: "image"; path: string; host: HTMLElement; objectUrl: string };
-type DocumentState = TextDocumentState | ImageDocumentState;
-type ExplorerScope = "workspace" | "artifacts";
-type DirectoryLoadContext = { generation: number; root: boolean };
-type WorkspaceHistoryState = { view: "tree" | "editor" };
-const workspaceHistoryStateKey = "piWebWorkspaceView";
+/** What the list shows: what this session made, everything on the machine, or what git sees as changed. */
+export type FilesLens = "session" | "browse" | "changes";
+const lenses: readonly FilesLens[] = ["session", "browse", "changes"];
+type FilesView = "list" | "viewer";
+type FilesHistory = { lens: FilesLens; view: FilesView; from: "list" | "conversation"; file?: ViewerFile; mode?: ViewerMode; id?: string; commit?: GitCommit; repo?: string };
 
-async function languageExtension(language: string) {
-  switch (language) {
-    case "javascript": case "typescript": return (await import("@codemirror/lang-javascript")).javascript({ typescript: language === "typescript", jsx: true });
-    case "json": return (await import("@codemirror/lang-json")).json();
-    case "html": return (await import("@codemirror/lang-html")).html();
-    case "css": return (await import("@codemirror/lang-css")).css();
-    case "markdown": return (await import("@codemirror/lang-markdown")).markdown();
-    case "python": return (await import("@codemirror/lang-python")).python();
-    case "rust": return (await import("@codemirror/lang-rust")).rust();
-    case "java": return (await import("@codemirror/lang-java")).java();
-    case "sql": return (await import("@codemirror/lang-sql")).sql();
-    default: return [];
-  }
+const historyKey = "piWebArtifactView";
+const lensKey = "pi-web.files.lens";
+const thumbnailsKey = "pi-web.files.thumbnails";
+const swipedKey = "pi-web.files.swiped";
+const columnsKey = "pi-web.files.columns";
+const listWidthKey = "pi-web.files.tree-width";
+const columnsWidthKey = "pi-web.files.columns-width";
+const rememberedSessions = 100;
+/** Below this width the list and the viewer take turns. */
+const splitWidth = 640;
+
+function stored(key: string) { try { return localStorage.getItem(key); } catch { return null; } }
+function store(key: string, value: string) { try { localStorage.setItem(key, value); } catch { /* Storage is optional. */ } }
+function storedLenses(): Array<[string, FilesLens]> {
+  try {
+    const value = JSON.parse(stored(lensKey) || "[]");
+    return Array.isArray(value) ? value.filter((item) => Array.isArray(item) && typeof item[0] === "string" && lenses.includes(item[1])) : [];
+  } catch { return []; }
+}
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
 export type FilesPanelController = {
   isOpen(): boolean;
   sessionChanged(): void;
-  openFile(path: string): Promise<void>;
+  /** The agent stopped working, so files and changes may be different now. */
+  workFinished(): void;
   openArtifact(url: string, opener?: HTMLElement): void;
   openImage(source: string, name: string, opener?: HTMLElement): void;
+  openLens(lens: FilesLens): void;
+  /** Open the panel on this view, or close it when it is already there. */
+  toggleLens(lens: FilesLens): void;
+  setExtensionTabs(tabs: unknown): void;
+  updateExtensionTab(key: string): void;
 };
 
 export function initFilesPanel(options: {
   button: HTMLButtonElement; panel: HTMLElement; rightPanels: RightPanelManager;
   apiHeaders: () => HeadersInit; getSessionId: () => string; onError: (error: unknown) => void;
+  onShowMessage: (origin: FileOrigin) => void;
+  onComposerContext: (context: ComposerContextAttachment) => void;
 }): FilesPanelController {
-  const { button, panel, rightPanels, apiHeaders, getSessionId, onError } = options;
-  const tree = panel.querySelector<HTMLElement>("#filesTree")!;
-  const artifactsTree = panel.querySelector<HTMLElement>("#artifactsTree")!;
-  const editor = panel.querySelector<HTMLElement>("#fileEditor")!;
-  const tabs = panel.querySelector<HTMLElement>("#fileTabs")!;
-  const saveButton = panel.querySelector<HTMLButtonElement>("#fileSaveButton")!;
-  const backButton = panel.querySelector<HTMLButtonElement>("#fileBackButton")!;
-  const refreshButton = panel.querySelector<HTMLButtonElement>("#filesRefreshButton")!;
-  const closeButton = panel.querySelector<HTMLButtonElement>("#filesCloseButton")!;
-  const panelHeading = panel.querySelector<HTMLElement>("#filesPanelHeadingLabel")!;
+  const { button, panel, rightPanels, apiHeaders, getSessionId, onError, onShowMessage } = options;
+  const find = <T extends HTMLElement>(id: string) => panel.querySelector<T>(`#${id}`)!;
   const explorer = panel.querySelector<HTMLElement>(".filesExplorer")!;
-  const workspaceScopeButton = panel.querySelector<HTMLButtonElement>("#filesWorkspaceScope")!;
-  const artifactsScopeButton = panel.querySelector<HTMLButtonElement>("#filesArtifactsScope")!;
-  backButton.textContent = "";
-  backButton.append(iconElement("arrow-left"));
-  const status = panel.querySelector<HTMLElement>("#fileStatus")!;
-  const treeResize = panel.querySelector<HTMLElement>("#filesTreeResize")!;
-  const treeCollapse = panel.querySelector<HTMLButtonElement>("#filesTreeCollapse")!;
-  const fontSlider = panel.querySelector<HTMLInputElement>("#fileFontSlider")!;
-  const fontValue = panel.querySelector<HTMLOutputElement>("#fileFontValue")!;
-  const wrapToggle = panel.querySelector<HTMLButtonElement>("#fileWrapToggle")!;
-  const artifactBrowser = initArtifactBrowser({ panel, tree: artifactsTree, apiHeaders, getSessionId });
-  const documents = new Map<string, DocumentState>();
-  const editorFontStorageKey = "pi-web.files.editor-font-size";
-  const editorWrapStorageKey = "pi-web.files.editor-line-wrap";
-  const treeWidthStorageKey = "pi-web.files.tree-width";
-  const activeTouchPointers = new Map<number, { x: number; y: number }>();
-  let activePath = "";
-  let loadedSession = "";
-  let treeScope: ExplorerScope = "workspace";
-  let treeLoadGeneration = 0;
-  let workspaceMobileView: "tree" | "editor" = "tree";
-  let scopeLoaded: Record<ExplorerScope, boolean> = { workspace: false, artifacts: false };
-  const scopeScrollPositions: Record<ExplorerScope, number> = { workspace: 0, artifacts: 0 };
-  let errorHost: HTMLElement | undefined;
-  let pinchStartDistance = 0;
-  let pinchStartFontSize = 0;
-  let editorFontSize = (() => {
-    try {
-      const stored = Number(localStorage.getItem(editorFontStorageKey));
-      if (stored >= 11 && stored <= 22) return stored;
-    } catch { /* Ignore unavailable storage. */ }
-    return window.matchMedia("(max-width: 640px)").matches ? 14 : 13;
-  })();
-  let editorLineWrap = (() => {
-    try { return localStorage.getItem(editorWrapStorageKey) !== "off"; } catch { return true; }
-  })();
-  panel.style.setProperty("--file-editor-font-size", `${editorFontSize}px`);
-  try {
-    const storedTreeWidth = Number(localStorage.getItem(treeWidthStorageKey));
-    if (storedTreeWidth >= 150 && storedTreeWidth <= 900) panel.style.setProperty("--files-tree-width", `${storedTreeWidth}px`);
-  } catch { /* Ignore unavailable storage. */ }
-  fontSlider.value = String(editorFontSize);
-  fontValue.value = `${editorFontSize}px`;
-  wrapToggle.setAttribute("aria-pressed", String(editorLineWrap));
+  const body = panel.querySelector<HTMLElement>(".filesPanelBody")!;
+  const subBar = find("filesSubBar");
+  const layoutToggle = find<HTMLButtonElement>("filesLayoutToggle");
+  const findButton = find<HTMLButtonElement>("filesFindButton");
+  const lists: Record<FilesLens, HTMLElement> = { session: find("filesSession"), browse: find("filesTree"), changes: find("gitPrimaryPane") };
+  const lensButtons: Record<FilesLens, HTMLButtonElement> = { session: find("filesSessionLens"), browse: find("filesBrowseLens"), changes: find("filesChangesLens") };
+  const subBars: Record<FilesLens, HTMLElement> = { session: find("filesScopes"), browse: find("filesPlaces"), changes: find("gitTabs") };
+  const listNames: Record<FilesLens, string> = { session: "Files from this session", browse: "Files on this machine", changes: "Changed files" };
+  const scroll: Record<FilesLens, number> = { session: 0, browse: 0, changes: 0 };
+  const loaded: Record<FilesLens, boolean> = { session: false, browse: false, changes: false };
 
-  function query(path = "") {
-    const sessionId = getSessionId();
-    if (!sessionId) throw new Error("Session context is unavailable. Open a conversation to browse its files.");
-    const params = new URLSearchParams({ sessionId });
-    if (path) params.set("path", path);
-    return params;
-  }
-  async function responseJson(res: Response) {
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || data.ok === false) throw new Error(data.error || res.statusText);
-    return data;
-  }
-  function dirty(doc: DocumentState) { return doc.kind === "text" && doc.view.state.doc.toString() !== doc.saved; }
-  function isImagePath(path: string) { return /\.(?:png|jpe?g|gif|webp|svg|bmp)$/i.test(path); }
-  function renderTabs() {
-    tabs.textContent = "";
-    panel.classList.toggle("filesPanel--hasDocuments", documents.size > 0);
-    for (const doc of documents.values()) {
-      const tab = document.createElement("div"); tab.className = `fileTab${doc.path === activePath ? " active" : ""}`;
-      const label = document.createElement("button"); label.type = "button"; label.className = "fileTabLabel";
-      label.textContent = `${doc.path.split("/").pop()}${dirty(doc) ? " •" : ""}`; label.title = doc.path;
-      label.addEventListener("click", () => activate(doc.path));
-      const close = document.createElement("button"); close.type = "button"; close.className = "fileTabClose"; close.textContent = "×"; close.title = `Close ${doc.path}`; close.setAttribute("aria-label", `Close ${doc.path}`);
-      close.addEventListener("click", () => closeDocument(doc.path));
-      tab.append(label, close); tabs.append(tab);
-    }
-  }
-  function closeDocument(path: string) {
-    const doc = documents.get(path); if (!doc) return;
-    if (dirty(doc) && !confirm(`Discard unsaved changes to ${path}?`)) return;
-    const paths = [...documents.keys()]; const index = paths.indexOf(path);
-    if (doc.kind === "text") doc.view.destroy();
-    else URL.revokeObjectURL(doc.objectUrl);
-    doc.host.remove(); documents.delete(path);
-    if (activePath === path) {
-      const next = paths[index + 1] || paths[index - 1]; activePath = "";
-      if (next && documents.has(next)) activate(next);
-      else { editor.textContent = ""; renderEditorEmpty(); panel.classList.remove("filesPanel--imageActive"); saveButton.disabled = true; status.textContent = ""; }
-    }
-    renderTabs();
-  }
-  function activate(path: string) {
-    const doc = documents.get(path); if (!doc) return;
-    errorHost?.remove(); errorHost = undefined;
-    for (const item of documents.values()) item.host.hidden = item !== doc;
-    activePath = path; showWorkspaceEditor(); panel.classList.toggle("filesPanel--imageActive", doc.kind === "image"); saveButton.disabled = !dirty(doc); status.textContent = "";
-    renderTabs();
-    // Touch-first tablets (including unfolded foldables) should not summon the
-    // software keyboard merely because a file was opened.
-    if (doc.kind === "text" && window.matchMedia("(hover: hover) and (pointer: fine)").matches) doc.view.focus();
-  }
-  function editorExtensions(docRef: { current?: DocumentState }, language: Compartment, wrap: Compartment) {
-    return [lineNumbers(), history(), drawSelection(), highlightActiveLine(), bracketMatching(), highlightSelectionMatches(),
-      vscodeDark, keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab, { key: "Mod-s", preventDefault: true, run: () => { void save(); return true; } }]),
-      language.of([]), wrap.of(editorLineWrap ? EditorView.lineWrapping : []), EditorView.updateListener.of((update) => { if (!update.docChanged || !docRef.current) return; saveButton.disabled = !dirty(docRef.current); renderTabs(); })];
-  }
-  async function openFile(path: string) {
-    if (documents.has(path)) { activate(path); return; }
-    status.textContent = "Opening…";
-    try {
-      const host = document.createElement("div"); host.className = "fileEditorHost"; editor.append(host);
-      if (isImagePath(path)) {
-        host.classList.add("fileImagePreview");
-        const response = await fetch(`/api/files/image?${query(path)}`, { headers: apiHeaders() });
-        if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || response.statusText);
-        const objectUrl = URL.createObjectURL(await response.blob());
-        const image = document.createElement("img"); image.alt = path.split("/").pop() || path; image.src = objectUrl;
-        try { await image.decode(); } catch { URL.revokeObjectURL(objectUrl); throw new Error("Browser could not decode this image"); }
-        host.append(image); documents.set(path, { kind: "image", path, host, objectUrl }); activate(path); return;
-      }
-      const data = await responseJson(await fetch(`/api/files/read?${query(path)}`, { headers: apiHeaders() }));
-      const language = new Compartment(); const wrap = new Compartment(); const ref: { current?: DocumentState } = {};
-      const view = new EditorView({ state: EditorState.create({ doc: data.content, extensions: editorExtensions(ref, language, wrap) }), parent: host });
-      const doc: TextDocumentState = { kind: "text", path, revision: data.revision, saved: data.content, view, language: data.language, wrap, host };
-      ref.current = doc; documents.set(path, doc); activate(path);
-      const extension = await languageExtension(data.language); view.dispatch({ effects: language.reconfigure(extension) });
-    } catch (error) {
-      editor.querySelector<HTMLElement>(".fileEditorHost:empty")?.remove();
-      for (const doc of documents.values()) doc.host.hidden = true;
-      errorHost?.remove();
-      errorHost = document.createElement("div"); errorHost.className = "fileEditorError";
-      const image = document.createElement("img"); image.src = "/file-editor-error.png"; image.alt = "";
-      const message = document.createElement("p"); message.textContent = error instanceof Error ? error.message : String(error);
-      errorHost.append(image, message); editor.append(errorHost);
-      activePath = ""; showWorkspaceEditor(); panel.classList.remove("filesPanel--imageActive"); status.textContent = ""; saveButton.disabled = true; renderTabs();
-    }
-  }
-  async function save() {
-    const doc = documents.get(activePath); if (!doc || doc.kind !== "text" || !dirty(doc)) return;
-    saveButton.disabled = true; status.textContent = "Saving…";
-    try {
-      const content = doc.view.state.doc.toString();
-      const sessionId = getSessionId();
-      if (!sessionId) throw new Error("Session context is unavailable. Open a conversation before saving.");
-      const data = await responseJson(await fetch("/api/files/write", { method: "PUT", headers: apiHeaders(), body: JSON.stringify({ sessionId, path: doc.path, content, expectedRevision: doc.revision }) }));
-      doc.saved = content; doc.revision = data.revision; status.textContent = "Saved"; renderTabs();
-    } catch (error) { status.textContent = error instanceof Error ? error.message : String(error); onError(error); }
-    finally { saveButton.disabled = !dirty(doc); }
-  }
-  function fileTypeClass(path: string) {
-    const extension = path.split(".").pop()?.toLowerCase();
-    if (["ts", "tsx", "js", "jsx", "mjs", "cjs"].includes(extension || "")) return "code";
-    if (["json", "yaml", "yml", "toml"].includes(extension || "")) return "data";
-    if (["md", "markdown", "txt"].includes(extension || "")) return "text";
-    if (["css", "scss", "less", "html", "htm"].includes(extension || "")) return "web";
-    if (["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(extension || "")) return "image";
-    return "file";
-  }
-  function treeIcon(kind: "folder" | "file", type = "file") {
-    const icon = document.createElement("span");
-    icon.className = `fileTreeIcon fileTreeIcon--${kind} fileTreeIcon--${type}`;
-    icon.setAttribute("aria-hidden", "true");
-    icon.innerHTML = kind === "folder"
-      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 6h6l2 2h10v10H3z"/></svg>'
-      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M6 2h8l4 4v16H6z"/><path d="M14 2v5h5"/></svg>';
-    return icon;
-  }
-  function renderTreeState(container: HTMLElement, kind: "loading" | "empty" | "error", title: string, description = "") {
-    container.textContent = "";
-    container.classList.add("fileTreeContainer--state");
-    const state = document.createElement("div");
-    state.className = `fileTreeState fileTreeState--${kind}${container === tree ? "" : " fileTreeState--nested"}`;
-    state.setAttribute("role", kind === "error" ? "alert" : "status");
-    const icon = document.createElement("span");
-    icon.className = "fileTreeStateIcon";
-    icon.setAttribute("aria-hidden", "true");
-    if (kind === "loading") {
-      icon.classList.add("fileTreeStateSpinner");
-    } else {
-      icon.innerHTML = kind === "error"
-        ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3 2.8 20h18.4L12 3Z"/><path d="M12 9v5m0 3h.01"/></svg>'
-        : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 6h6l2 2h10v10H3z"/></svg>';
-    }
-    const copy = document.createElement("span"); copy.className = "fileTreeStateCopy";
-    const heading = document.createElement("strong"); heading.textContent = title; copy.append(heading);
-    if (description) { const detail = document.createElement("span"); detail.textContent = description; copy.append(detail); }
-    state.append(icon, copy); container.append(state);
-  }
-  async function loadDirectory(path: string, container: HTMLElement, context: DirectoryLoadContext) {
-    renderTreeState(container, "loading", "Loading files…");
-    container.setAttribute("aria-busy", "true");
-    try {
-      const data = await responseJson(await fetch(`/api/files/tree?${query(path)}`, { headers: apiHeaders() }));
-      if (context.generation !== treeLoadGeneration) return;
-      container.textContent = "";
-      container.classList.remove("fileTreeContainer--state");
-      const entries = data.entries as FileEntry[];
-      for (const entry of entries) {
-        if (entry.kind === "directory") {
-          const details = document.createElement("details"); details.className = "fileTreeDirectory";
-          const summary = document.createElement("summary");
-          summary.append(treeIcon("folder"), document.createTextNode(entry.name)); details.append(summary);
-          const children = document.createElement("div"); children.className = "fileTreeChildren"; details.append(children);
-          details.addEventListener("toggle", () => {
-            if (details.open && !children.dataset.loaded) {
-              children.dataset.loaded = "1";
-              void loadDirectory(entry.path, children, { ...context, root: false });
-            }
-          });
-          container.append(details);
-        } else {
-          const item = document.createElement("button"); item.type = "button"; item.className = "fileTreeFile"; item.append(treeIcon("file", fileTypeClass(entry.path)), document.createTextNode(entry.name)); item.title = entry.path;
-          item.addEventListener("click", () => void openFile(entry.path)); container.append(item);
-        }
-      }
-      if (!entries.length) renderTreeState(container, "empty", context.root ? "Empty workspace" : "Empty folder");
-    } catch (error) {
-      if (context.generation !== treeLoadGeneration) return;
-      renderTreeState(container, "error", "Couldn’t load files", error instanceof Error ? error.message : String(error));
-    } finally {
-      if (context.generation === treeLoadGeneration) container.removeAttribute("aria-busy");
-    }
-  }
-  function renderEditorEmpty() {
-    errorHost = undefined;
-    editor.innerHTML = '<div class="fileEditorEmpty"><img src="/file-editor-waiting-v3.png" alt="" /></div>';
-  }
-  function historyRecord(value: unknown): Record<string, unknown> {
-    return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
-  }
-  function workspaceHistoryState(value: unknown = window.history.state): WorkspaceHistoryState | undefined {
-    const candidate = historyRecord(value)[workspaceHistoryStateKey];
-    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return undefined;
-    const view = (candidate as Record<string, unknown>).view;
-    return view === "tree" || view === "editor" ? { view } : undefined;
-  }
-  function replaceWorkspaceHistory(view: WorkspaceHistoryState["view"]) {
-    window.history.replaceState({ ...historyRecord(window.history.state), [workspaceHistoryStateKey]: { view } satisfies WorkspaceHistoryState }, "");
-  }
-  function setWorkspaceMobileView(view: WorkspaceHistoryState["view"]) {
-    workspaceMobileView = view;
-    if (treeScope === "workspace") panel.dataset.mobileView = view;
-  }
-  function showWorkspaceEditor() {
-    if (treeScope === "workspace" && workspaceMobileView !== "editor" && !panel.hidden) {
-      replaceWorkspaceHistory("tree");
-      window.history.pushState({ ...historyRecord(window.history.state), [workspaceHistoryStateKey]: { view: "editor" } satisfies WorkspaceHistoryState }, "");
-    }
-    setWorkspaceMobileView("editor");
-  }
-  function showWorkspaceTree() {
-    setWorkspaceMobileView("tree");
-    replaceWorkspaceHistory("tree");
-  }
-  function updateTreeScope() {
-    const showingArtifacts = treeScope === "artifacts";
-    panel.dataset.filesScope = treeScope;
-    panel.setAttribute("aria-label", showingArtifacts ? "Artifacts" : "Workspace files");
-    panelHeading.textContent = showingArtifacts ? "Artifacts" : "Explorer";
-    explorer.setAttribute("aria-label", showingArtifacts ? "Artifact gallery" : "File tree");
-    refreshButton.setAttribute("aria-label", showingArtifacts ? "Refresh artifacts" : "Refresh files");
-    refreshButton.title = showingArtifacts ? "Refresh artifacts" : "Refresh files";
-    workspaceScopeButton.setAttribute("aria-pressed", String(!showingArtifacts));
-    artifactsScopeButton.setAttribute("aria-pressed", String(showingArtifacts));
-  }
-  function loadActiveScope(force = false) {
-    if (!force && scopeLoaded[treeScope]) return;
-    scopeLoaded[treeScope] = true;
-    if (treeScope === "artifacts") {
-      artifactBrowser.refresh();
-      return;
-    }
-    const generation = ++treeLoadGeneration;
-    void loadDirectory("", tree, { generation, root: true });
-  }
-  function refresh() { loadActiveScope(true); }
-  function restoreScopeScroll(scope: ExplorerScope) {
-    const scrollTop = scopeScrollPositions[scope];
-    explorer.scrollTop = scrollTop;
-    requestAnimationFrame(() => { if (treeScope === scope) explorer.scrollTop = scrollTop; });
-  }
-  function setTreeScope(next: ExplorerScope) {
-    if (treeScope === next) return;
-    scopeScrollPositions[treeScope] = explorer.scrollTop;
-    if (treeScope === "workspace") workspaceMobileView = panel.dataset.mobileView === "editor" ? "editor" : "tree";
-    treeScope = next;
-    panel.dataset.mobileView = next === "workspace" ? workspaceMobileView : "tree";
-    updateTreeScope();
-    restoreScopeScroll(next);
-    loadActiveScope();
-  }
-  function sessionChanged() {
-    const next = getSessionId(); if (next === loadedSession) return "unchanged" as const;
-    if ([...documents.values()].some(dirty) && !confirm("Discard unsaved file changes from the previous session?")) return "cancelled" as const;
-    loadedSession = next;
-    scopeLoaded = { workspace: false, artifacts: false };
-    scopeScrollPositions.workspace = 0; scopeScrollPositions.artifacts = 0;
-    ++treeLoadGeneration;
-    tree.className = "filesTree"; tree.textContent = ""; tree.removeAttribute("aria-busy");
-    artifactBrowser.reset();
-    for (const doc of documents.values()) { if (doc.kind === "text") doc.view.destroy(); else URL.revokeObjectURL(doc.objectUrl); doc.host.remove(); } documents.clear(); renderEditorEmpty(); activePath = ""; renderTabs(); panel.classList.remove("filesPanel--imageActive"); setWorkspaceMobileView("tree");
-    if (!panel.hidden) loadActiveScope();
-    return "changed" as const;
-  }
-  updateTreeScope();
+  let lens: FilesLens = "session";
+  let lensChosen = false;
+  let view: FilesView = "list";
+  let session: string | undefined;
+  let searching = false;
+  /** Whether going back in the browser's history closes the viewer. */
+  let ownsHistory = false;
+  /** Next and previous follow the list the file was chosen from, or the conversation it was opened from. */
+  let stepsThrough: "list" | "conversation" = "list";
+  let thumbnails = stored(thumbnailsKey) === "on";
+  let columns = stored(columnsKey) === "on";
   let previewOpener: HTMLElement | undefined;
-  let replacingPreview = false;
+  let opening = false;
+
+  const api = createFilesApi(apiHeaders, getSessionId);
+  const stacked = () => panel.dataset.filesLayout === "stacked";
+
+  const viewer = initFileViewer({
+    panel, apiHeaders, getSessionId, urlFor, displayPath,
+    onBack: leaveViewer,
+    onStep: step,
+    stepName: (direction) => { const { items, index } = neighbours(); return index < 0 ? "" : items[(index + direction + items.length) % items.length]!.name; },
+    onSwiped,
+    onMode: () => writeHistory(),
+    onLink: followLink,
+    onOrigin: showOrigin,
+    onOpenPath: (path) => presentFile(fileFromPath(path), "source"),
+    onSaved: () => void refreshMarks(),
+    onError,
+  });
+  const sessionView = createSessionView({
+    container: lists.session, scroller: explorer, api, getSessionId,
+    onOpen: (file) => openFromList(file),
+    onOrigin: showOrigin,
+    onSwiped,
+    swipeHint: () => stored(swipedKey) || !window.matchMedia("(pointer: coarse)").matches ? "" : "Swipe a file to the left to see its message. In a file, swipe for the next one.",
+    onLoad: () => { describeShown(); renderBars(); suggestNewest(); },
+  });
+  const browseView = createBrowseView({
+    container: lists.browse, api,
+    onOpen: (file) => openFromList(file),
+    onUpdate: () => { describeShown(); renderBars(); },
+  });
+  const changesView = initChangesView({
+    panel, apiHeaders, getSessionId,
+    onOpenFile: ({ file, root }, automatic) => {
+      if (automatic) {
+        // Nobody asked for the first change. It may stand next to the list, but not cover the list or a diff or commit that was chosen.
+        const shown = viewer.shown();
+        if (lens !== "changes" || stacked() || shown?.kind === "commit" || shown?.kind === "file" && shown.mode === "diff") return;
+      }
+      openFromList({ ...fileFromPath(joinPath(root, file.path)), change: { root, file } }, "diff", automatic);
+    },
+    onOpenCommit: (details, isUpdate) => {
+      const shown = viewer.shown();
+      if (isUpdate && !(shown?.kind === "commit" && shown.details.commit.hash === details.commit.hash)) return;
+      if (isUpdate) { viewer.showCommit(details); return; }
+      if (stacked() && view === "list") newPlace();
+      stepsThrough = "list";
+      present(() => viewer.showCommit(details));
+      if (stacked()) viewer.focus();
+    },
+    onUpdate: renderBars,
+    onExtensionView: (open) => panel.toggleAttribute("data-files-extension", open),
+    onComposerContext: (context) => { handle.close(false); options.onComposerContext(context); },
+  });
+
+  function onSwiped() { store(swipedKey, "yes"); explorer.querySelector(".filesHint")?.remove(); }
+
+  // Files -----------------------------------------------------------------
+
+  function urlFor(file: ViewerFile) {
+    return file.url || `/api/files/raw?${new URLSearchParams({ sessionId: getSessionId(), path: file.path || "" })}`;
+  }
+  /** An artifact keeps its own address, also when it is found by browsing: extensions recognize it, and it works outside this panel. */
+  function artifactUrl(path: string) {
+    const artifacts = joinPath(sessionFolder(), artifactRootPath);
+    if (!sessionFolder() || path === artifacts || !isWithin(artifacts, path)) return undefined;
+    return `/api/session-artifacts/${encodeURIComponent(getSessionId())}/${relativePath(artifacts, path).split("/").map(encodeURIComponent).join("/")}`;
+  }
+  function displayPath(path: string) { return relativePath(sessionFolder(), path); }
+  function sessionFolder() { return browseView.sessionFolder() || sessionView.folder(); }
+  /** Add what the lists know about a file: the message it came from, and what git says. */
+  function describe(file: ViewerFile): ViewerFile {
+    const known = sessionView.find(file);
+    const path = file.path || known?.path;
+    const url = file.url || known?.url || (path ? artifactUrl(path) : undefined);
+    const origin = file.origin || known?.origin;
+    return { ...file, ...(path ? { path } : {}), ...(origin ? { origin } : {}), ...(url ? { url } : {}), change: file.change || (path ? browseView.changeOf(path) : undefined) };
+  }
+  function describeShown() {
+    const shown = viewer.shown();
+    if (shown?.kind !== "file") return;
+    const { path, origin } = describe(shown.file);
+    // While a diff is on screen its change stays, even when the list no longer has it.
+    viewer.describe({ path, origin, change: shown.mode === "diff" || !browseView.sessionFolder() || !path ? shown.file.change : browseView.changeOf(path) });
+    select();
+  }
+  /** The newest file is what a reader most likely came for. It fills an empty viewer next to the list, and covers nothing. */
+  function suggestNewest() {
+    if (panel.hidden || lens !== "session" || stacked() || viewer.shown() || sessionView.scope() !== "session" || !sessionView.count()) return;
+    const newest = sessionView.sequence()[0];
+    if (newest) openFromList(newest, undefined, true);
+  }
+  function select() {
+    const shown = viewer.shown();
+    const file = shown?.kind === "file" ? shown.file : undefined;
+    sessionView.select(file);
+    browseView.select(file?.path);
+    if (file?.change) changesView.select(file.change);
+  }
+
+  // Browser history -------------------------------------------------------
+
+  // Pasted images are looked up by id: the browser limits the size of a history entry.
+  const images = new Map<string, StandaloneImage>();
+  const imagePrefix = `img-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  function imageId(image: StandaloneImage) {
+    for (const [id, known] of images) if (known.src === image.src && known.name === image.name) return id;
+    const id = `${imagePrefix}-${images.size.toString(36)}${Date.now().toString(36)}`;
+    images.set(id, image);
+    if (images.size > 32) images.delete(images.keys().next().value!);
+    return id;
+  }
+  function historyState(): FilesHistory {
+    const shown = viewer.shown();
+    return {
+      lens, view, from: stepsThrough,
+      ...(shown?.kind === "file" ? { file: { name: shown.file.name, path: shown.file.path, url: shown.file.url, change: shown.file.change }, mode: shown.mode } : {}),
+      ...(shown?.kind === "image" ? { id: imageId(shown.image) } : {}),
+      ...(shown?.kind === "commit" ? { commit: shown.details.commit, repo: shown.details.repo } : {}),
+    };
+  }
+  function readHistory(value: unknown): FilesHistory | undefined {
+    const state = record(record(value)[historyKey]);
+    if (!lenses.includes(state.lens as FilesLens) || state.view !== "list" && state.view !== "viewer") return undefined;
+    const file = record(state.file);
+    const url = typeof file.url === "string" && /^\/api\/(?:artifacts|session-artifacts)\//.test(file.url) ? file.url : undefined;
+    const path = typeof file.path === "string" ? file.path : undefined;
+    return {
+      lens: state.lens as FilesLens, view: state.view, from: state.from === "conversation" ? "conversation" : "list",
+      ...(typeof file.name === "string" && (url || path) ? { file: { name: file.name, path, url, change: file.change as ViewerFile["change"] }, mode: state.mode as ViewerMode } : {}),
+      ...(typeof state.id === "string" ? { id: state.id } : {}),
+      ...(typeof record(state.commit).hash === "string" ? { commit: state.commit as GitCommit, repo: typeof state.repo === "string" ? state.repo : undefined } : {}),
+    };
+  }
+  function writeHistory() {
+    if (!panel.hidden) history.replaceState({ ...record(history.state), [historyKey]: historyState() }, "");
+  }
+  function restore(state: FilesHistory) {
+    showLens(state.lens, false);
+    stepsThrough = state.from;
+    if (state.file) {
+      const shown = viewer.shown();
+      const same = shown?.kind === "file" && shown.file.name === state.file.name && shown.file.path === state.file.path && shown.file.url === state.file.url && shown.mode === state.mode;
+      if (!same || state.view === "viewer") viewer.showFile(describe(state.file), state.mode);
+    } else if (state.id) {
+      const image = images.get(state.id);
+      if (image) viewer.showImage(image); else viewer.showError("Image", "This image is no longer available after the page was reloaded.");
+    }
+    if (state.commit && state.view === "viewer") {
+      viewer.showCommit({ commit: state.commit, repo: state.repo, loading: true });
+      changesView.reopenCommit(state.commit, state.repo);
+    }
+    const leaving = stacked() && view === "viewer";
+    setView(state.view === "viewer" && (state.file || state.id || state.commit) ? "viewer" : "list");
+    ownsHistory = state.view === "viewer";
+    select(); updateSteps();
+    if (view === "viewer" && stacked()) viewer.focus(); else if (leaving) focusList();
+  }
+
+  // Viewer ----------------------------------------------------------------
+
+  function setView(next: FilesView) {
+    // A small screen hides the list behind a file, and the browser forgets how far it was scrolled.
+    if (stacked() && view === "list" && next === "viewer") scroll[lens] = explorer.scrollTop;
+    const returns = stacked() && view === "viewer" && next === "list";
+    view = next;
+    panel.dataset.filesView = next;
+    if (returns) explorer.scrollTop = scroll[lens];
+  }
+  /** After a file, the reader is back at its row. */
+  function focusList() {
+    const row = lists[lens].querySelector<HTMLElement>("button.selected, .selected button") || lists[lens].querySelector<HTMLElement>("button");
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "nearest" });
+  }
+  /** Whatever opens next is a new place in the browser's history. Back returns to what is on screen now. */
+  function newPlace() {
+    writeHistory();
+    history.pushState(history.state, "");
+    ownsHistory = true;
+  }
+  function present(show: () => void) {
+    show();
+    setView("viewer");
+    writeHistory();
+    select(); updateSteps();
+  }
+  function presentFile(file: ViewerFile, mode?: ViewerMode) { present(() => viewer.showFile(describe(file), mode)); }
+  function openFromList(file: ViewerFile, mode?: ViewerMode, automatic = false) {
+    // Next to the list, choosing a file does not go anywhere new.
+    if (stacked() && view === "list") newPlace();
+    stepsThrough = "list";
+    presentFile(file, mode);
+    if (automatic) { setView("list"); writeHistory(); }
+    else if (stacked()) viewer.focus();
+  }
+  function artifactFile(value: string): ViewerFile | undefined {
+    let url: URL;
+    try { url = new URL(value, location.href); } catch { return undefined; }
+    const path = url.origin === location.origin ? /^\/api\/(?:artifacts|session-artifacts\/[^/]+)\/(.+)$/.exec(url.pathname)?.[1] : undefined;
+    if (!path) return undefined;
+    try {
+      const parts = path.split("/").map(decodeURIComponent);
+      return parts.some((part) => !part || part === "." || part === ".." || /[/\\\0]/.test(part)) ? undefined : { name: parts.at(-1)!, url: url.pathname };
+    } catch { return undefined; }
+  }
+  function followLink(url: string) {
+    const file = artifactFile(url);
+    if (!file) return false;
+    newPlace();
+    stepsThrough = "conversation";
+    presentFile(file);
+    return true;
+  }
+  function leaveViewer() {
+    if (ownsHistory) { ownsHistory = false; history.back(); return; }
+    setView("list");
+    writeHistory();
+    focusList();
+  }
+
+  /** What the conversation shows, in its order: cards, images, and links to artifacts. */
+  function conversationPreviews() {
+    const items = [...document.querySelectorAll<HTMLElement>("#messages :is(.artifactPreview[data-artifact-path], img[data-image-preview], .imageFrame > img, a[href^='/api/artifacts/'], a[href^='/api/session-artifacts/'])")]
+      // A card stands for its link. Links inside the card belong to what it shows.
+      .filter((element) => !(element instanceof HTMLAnchorElement && element.closest(".artifactPreview")))
+      .map((element) => element instanceof HTMLImageElement ? { url: element.currentSrc || element.src, name: element.alt || "Image" }
+        : element instanceof HTMLAnchorElement ? { url: element.getAttribute("href") || "", name: element.textContent?.trim() || "Artifact" }
+          : { url: element.dataset.artifactPath || "", name: element.dataset.artifactName || "Artifact" })
+      .filter((item) => item.url);
+    return [...new Map(items.map((item) => [addressOf(item.url), item])).values()];
+  }
+  function addressOf(value: string) {
+    const url = new URL(value, location.href);
+    return url.origin === location.origin && url.pathname.startsWith("/api/") ? url.pathname : value;
+  }
+  function neighbours(): { items: Array<{ open: () => void; key: string; name: string }>; index: number } {
+    const shown = viewer.shown();
+    if (stepsThrough === "conversation") {
+      const key = shown?.kind === "image" ? addressOf(shown.image.src) : shown?.kind === "file" && shown.file.url ? addressOf(shown.file.url) : "";
+      const items = conversationPreviews().map((item) => ({ name: artifactFile(item.url)?.name || item.name, key: addressOf(item.url), open: () => {
+        const file = artifactFile(item.url);
+        if (file) viewer.showFile(describe(file)); else viewer.showImage({ src: item.url, name: item.name });
+      } }));
+      return { items, index: items.findIndex((item) => item.key === key) };
+    }
+    const mode = shown?.kind === "file" ? shown.mode : undefined;
+    const files = lens === "changes"
+      ? changesView.sequence().map(({ file, root }): ViewerFile => ({ ...fileFromPath(joinPath(root, file.path)), change: { root, file } }))
+      : lens === "session" ? sessionView.sequence() : browseView.sequence();
+    const items = files.map((file) => ({ name: file.name, key: file.path || "", open: () => viewer.showFile(describe(file), lens === "changes" ? mode : undefined) }));
+    return { items, index: shown?.kind === "file" ? items.findIndex((item) => item.key === shown.file.path) : -1 };
+  }
+  function step(direction: -1 | 1) {
+    const { items, index } = neighbours();
+    if (items.length < 2 || index < 0) return;
+    items[(index + direction + items.length) % items.length]!.open();
+    writeHistory();
+    select(); updateSteps();
+    explorer.querySelector(".selected")?.scrollIntoView({ block: "nearest" });
+  }
+  function updateSteps() {
+    const { items, index } = neighbours();
+    viewer.updateSteps(items.length > 1 && index >= 0);
+  }
+
+  function showOrigin(origin: FileOrigin) {
+    // The conversation is under the panel here. Its message becomes a new entry in the
+    // browser's history first, so that Back returns to the file.
+    onShowMessage(origin);
+    if (window.matchMedia(panelOverlayModeQuery).matches) handle.close(false);
+  }
+
+  // Lists -----------------------------------------------------------------
+
+  function showLens(next: FilesLens, remember = true) {
+    if (remember) {
+      lensChosen = true;
+      const id = getSessionId();
+      if (id) store(lensKey, JSON.stringify([[id, next], ...storedLenses().filter(([known]) => known !== id)].slice(0, rememberedSessions)));
+    }
+    if (next !== lens) { if (explorer.clientHeight) scroll[lens] = explorer.scrollTop; closeSearch(); }
+    lens = next;
+    panel.dataset.filesLens = next;
+    for (const name of lenses) {
+      lists[name].hidden = name !== next;
+      lensButtons[name].setAttribute("aria-pressed", String(name === next));
+    }
+    explorer.setAttribute("aria-label", listNames[next]);
+    panel.toggleAttribute("data-files-columns", next === "browse" && columns);
+    explorer.scrollTop = scroll[next];
+    if (next === "browse") browseView.reveal();
+    renderBars();
+    if (!panel.hidden) loadLens();
+    changesView.setActive(!panel.hidden && next === "changes" && Boolean(getSessionId()));
+    updateSteps();
+  }
+  function loadLens(force = false) {
+    if (!getSessionId()) { lists[lens].replaceChildren(el("div", "filesNote", "Session context is unavailable. Open a conversation to browse its files.")); return; }
+    if (loaded[lens] && !force) return;
+    const first = !loaded[lens];
+    loaded[lens] = true;
+    if (lens === "session") void sessionView.load();
+    else if (lens === "browse") void (first ? browseView.open("") : browseView.refresh());
+    else if (force) void changesView.refresh();
+  }
+  /** Session when it has something to show, otherwise Browse; and after that what was chosen last. */
+  async function chooseLens() {
+    const id = getSessionId();
+    const first = id ? sessionView.load() : undefined;
+    loaded.session = Boolean(id);
+    const remembered = storedLenses().find(([known]) => known === id)?.[1];
+    if (remembered) { showLens(remembered, false); lensChosen = true; }
+    else showLens("session", false);
+    if (!first) return;
+    await first;
+    if (id !== getSessionId() || panel.hidden) return;
+    if (!lensChosen && lens === "session" && view === "list" && sessionView.count() === 0) showLens("browse", false);
+  }
+  async function refreshMarks() { if (loaded.browse) await browseView.refresh(); }
+
+  function setLensCount(name: FilesLens, text: string, title: string) {
+    const count = lensButtons[name].querySelector<HTMLElement>(".filesLensCount")!;
+    count.textContent = text;
+    lensButtons[name].title = title;
+  }
+  function renderBars() {
+    const artifacts = sessionView.count();
+    const changes = changesView.count();
+    setLensCount("session", artifacts ? String(artifacts) : "", artifacts === undefined ? "Files from this session" : `${artifacts} file${artifacts === 1 ? "" : "s"} linked in this session`);
+    setLensCount("changes", changes ? String(changes) : changes === undefined && browseView.hasChanges() ? "•" : "", changes === undefined ? "Uncommitted changes and history" : `${changes} changed file${changes === 1 ? "" : "s"}`);
+    layoutToggle.hidden = lens === "changes";
+    const pressed = lens === "session" ? thumbnails : columns;
+    layoutToggle.setAttribute("aria-pressed", String(pressed));
+    layoutToggle.title = lens === "session" ? "Thumbnails" : "Columns";
+    layoutToggle.setAttribute("aria-label", layoutToggle.title);
+    layoutToggle.replaceChildren(shape(lens === "session" ? "grid" : "columns"));
+    for (const name of lenses) subBars[name].hidden = searching || name !== lens;
+    for (const item of subBars.session.querySelectorAll<HTMLButtonElement>("button")) item.setAttribute("aria-pressed", String(item.dataset.scope === sessionView.scope()));
+    renderPlaces();
+  }
+
+  const crumbs = el("nav", "filesCrumbs");
+  crumbs.setAttribute("aria-label", "Folder");
+  const upButton = iconButton("up", "Up one folder", () => void browseView.open(parentPath(browseView.folder())));
+  subBars.browse.append(upButton, iconButton("home", "Home folder", () => void browseView.open("~")), iconButton("place", "Session’s folder", () => void browseView.open(browseView.sessionFolder())), crumbs);
+  let crumbsFor: string | undefined;
+  function renderPlaces() {
+    const folder = browseView.folder();
+    if (crumbsFor === folder) return;
+    crumbsFor = folder;
+    upButton.disabled = !folder.startsWith("/") || folder === "/";
+    const parts = folder.split("/").filter(Boolean);
+    const crumb = (label: string, path: string) => {
+      const item = el("button", "", label);
+      item.title = path;
+      if (path === folder) item.setAttribute("aria-current", "true");
+      item.addEventListener("click", () => void browseView.open(path));
+      return item;
+    };
+    crumbs.replaceChildren(...(folder.startsWith("/") ? [crumb("/", "/")] : []), ...parts.flatMap((part, index) => [
+      ...(index ? [el("span", "", "/")] : []), crumb(part, `${folder.startsWith("/") ? "/" : ""}${parts.slice(0, index + 1).join("/")}`)]));
+    crumbs.scrollLeft = crumbs.scrollWidth;
+  }
+
+  const search = el("input", "filesSearch");
+  search.type = "search";
+  search.autocomplete = "off";
+  search.spellcheck = false;
+  const searchRow = el("div", "filesSearchRow", shape("search"), search, iconButton("close", "Close search", () => { closeSearch(); findButton.focus(); }));
+  searchRow.hidden = true;
+  subBar.append(searchRow);
+  function applySearch(value: string) {
+    sessionView.setQuery(lens === "session" ? value : "");
+    // A path is a place to go to, not a name to look for.
+    browseView.setQuery(lens === "browse" && !/^[/~]/.test(value) ? value : "");
+    changesView.setQuery(lens === "changes" ? value : "");
+    updateSteps();
+  }
+  function openSearch() {
+    searching = true;
+    searchRow.hidden = false;
+    search.placeholder = lens === "session" ? "Find a file by name" : lens === "browse" ? `Find below ${baseName(browseView.folder())}, or go to a /path` : "Find a changed file or a commit";
+    search.setAttribute("aria-label", search.placeholder);
+    findButton.setAttribute("aria-pressed", "true");
+    renderBars();
+    search.focus();
+  }
+  function closeSearch() {
+    if (!searching) return;
+    searching = false;
+    searchRow.hidden = true;
+    search.value = "";
+    findButton.setAttribute("aria-pressed", "false");
+    applySearch("");
+    renderBars();
+  }
+  async function goTo(path: string) {
+    try { const listing = await api.list(path); closeSearch(); await browseView.open(listing.path); return; }
+    catch { /* Not a folder that can be listed, so it may be a file in one. */ }
+    const folder = await api.list(parentPath(path)).catch(() => undefined);
+    closeSearch();
+    if (folder) await browseView.open(folder.path);
+    // The viewer opens it, or says why it cannot.
+    openFromList(fileFromPath(folder ? joinPath(folder.path, baseName(path)) : path));
+  }
+  search.addEventListener("input", () => applySearch(search.value.trim()));
+  search.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeSearch(); findButton.focus(); }
+    else if (event.key === "Enter" && lens === "browse" && /^[/~]/.test(search.value.trim())) { event.preventDefault(); void goTo(search.value.trim()); }
+    else if (event.key === "ArrowDown") { event.preventDefault(); explorer.querySelector<HTMLElement>("button.filesRow, button.filesCard")?.focus(); }
+  });
+
+  // Panel -----------------------------------------------------------------
+
+  function refresh() {
+    loaded.session = true;
+    void sessionView.load();
+    if (loaded.browse && lens !== "browse") void browseView.refresh();
+    if (lens !== "session") loadLens(true);
+    if (!viewer.shown() || viewer.shown()?.kind === "file" && !panelHasUnsavedText()) viewer.reload();
+  }
+  function panelHasUnsavedText() { return !find<HTMLButtonElement>("fileSaveButton").hidden && !find<HTMLButtonElement>("fileSaveButton").disabled; }
+
+  function sessionChanged() {
+    const next = getSessionId();
+    if (next === session) return false;
+    session = next;
+    for (const name of lenses) { loaded[name] = false; scroll[name] = 0; }
+    lensChosen = false; ownsHistory = false;
+    closeSearch();
+    sessionView.setScope("session");
+    sessionView.reset(); browseView.reset(); changesView.reset();
+    viewer.sessionChanged(); viewer.clear();
+    crumbsFor = undefined;
+    setView("list");
+    if (!panel.hidden && !opening) void chooseLens();
+    return true;
+  }
+
   const handle = rightPanels.register({
-    id: "files", side: "right", panel, trigger: button, closeButton, width: "760px", minWidth: 360, maxWidth: 10_000,
-    onEscape: () => artifactBrowser.leavePreview(),
-    onClose: () => { artifactBrowser.panelClosed(); queueMicrotask(() => { previewOpener = undefined; }); },
+    id: "files", side: "right", panel, trigger: button, closeButton: find("filesCloseButton"), width: "860px", minWidth: 360, maxWidth: 10_000,
+    onEscape: () => {
+      if (searching) { closeSearch(); return true; }
+      if (!stacked() || view !== "viewer") return false;
+      leaveViewer();
+      return true;
+    },
+    onClose: () => { viewer.suspend(); changesView.setActive(false); queueMicrotask(() => { previewOpener = undefined; }); },
     focusOnClose: () => {
-      const target = previewOpener?.isConnected && !previewOpener.closest("[hidden]") ? previewOpener : button;
+      const opener = previewOpener;
       previewOpener = undefined;
-      return target === button ? button : revealImageOpener(target);
+      if (opener?.isConnected && !opener.closest("[hidden]")) return revealImageOpener(opener);
+      // The Files button is not shown on every screen. The launcher that has the same action is.
+      return button.getClientRects().length ? button : document.querySelector<HTMLElement>(".actionLauncherToggle") || button;
     },
     onBeforeOpen: () => { if (!previewOpener?.isConnected) previewOpener = undefined; },
     onOpen: () => {
-      artifactBrowser.panelOpened(replacingPreview);
-      const sessionResult = sessionChanged();
-      if (sessionResult === "cancelled") return;
-      loadActiveScope();
+      measure();
+      const changed = sessionChanged();
+      ownsHistory = false;
+      if (opening) return;
+      viewer.resume();
+      if (changed) { /* The new session has chosen its view already. */ }
+      else if (!lensChosen) void chooseLens();
+      else {
+        showLens(lens, false);
+        if (getSessionId()) { loaded.session = true; void sessionView.load(); }
+      }
     },
   });
-  function applyEditorFontSize(value: number, persist = false) {
-    editorFontSize = Math.round(Math.min(22, Math.max(11, value)) * 10) / 10;
-    panel.style.setProperty("--file-editor-font-size", `${editorFontSize}px`);
-    fontSlider.value = String(editorFontSize);
-    fontValue.value = `${editorFontSize.toFixed(editorFontSize % 1 ? 1 : 0)}px`;
-    for (const doc of documents.values()) if (doc.kind === "text") doc.view.requestMeasure();
-    if (persist) {
-      try { localStorage.setItem(editorFontStorageKey, String(editorFontSize)); } catch { /* Ignore unavailable storage. */ }
-    }
+
+  function measure() {
+    const width = panel.clientWidth;
+    if (!width) return;
+    const next = width < splitWidth ? "stacked" : "split";
+    if (panel.dataset.filesLayout === next) return;
+    panel.dataset.filesLayout = next;
+    updateSteps();
   }
-  function pointerDistance() {
-    const [first, second] = [...activeTouchPointers.values()];
-    return first && second ? Math.hypot(second.x - first.x, second.y - first.y) : 0;
+  panel.dataset.filesLayout = "split";
+  new ResizeObserver(measure).observe(panel);
+
+  // The divider between the list and the viewer. Columns need more room, so they have their own width.
+  const divider = find("filesTreeResize");
+  const collapse = find<HTMLButtonElement>("filesTreeCollapse");
+  const widthOf = () => panel.hasAttribute("data-files-columns") ? { property: "--files-columns-width", key: columnsWidthKey } : { property: "--files-tree-width", key: listWidthKey };
+  for (const [property, key] of [["--files-tree-width", listWidthKey], ["--files-columns-width", columnsWidthKey]] as const) {
+    const width = Number(stored(key));
+    if (width >= 150 && width <= 1_600) panel.style.setProperty(property, `${width}px`);
   }
-  function finishEditorPinch(event: PointerEvent) {
-    if (event.pointerType !== "touch") return;
-    activeTouchPointers.delete(event.pointerId);
-    if (activeTouchPointers.size < 2) {
-      pinchStartDistance = 0;
-      applyEditorFontSize(editorFontSize, true);
-    }
-  }
-  editor.addEventListener("pointerdown", (event) => {
-    if (event.pointerType !== "touch") return;
-    activeTouchPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    if (activeTouchPointers.size === 2) {
-      pinchStartDistance = pointerDistance();
-      pinchStartFontSize = editorFontSize;
-    }
-  });
-  editor.addEventListener("pointermove", (event) => {
-    if (event.pointerType !== "touch" || !activeTouchPointers.has(event.pointerId)) return;
-    activeTouchPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    if (activeTouchPointers.size < 2 || !pinchStartDistance) return;
-    event.preventDefault();
-    const next = Math.min(22, Math.max(11, pinchStartFontSize * pointerDistance() / pinchStartDistance));
-    applyEditorFontSize(next);
-  }, { passive: false });
-  editor.addEventListener("pointerup", finishEditorPinch);
-  editor.addEventListener("pointercancel", finishEditorPinch);
-  function setTreeCollapsed(collapsed: boolean) {
+  function setCollapsed(collapsed: boolean) {
     panel.classList.toggle("filesPanel--treeCollapsed", collapsed);
-    treeCollapse.textContent = collapsed ? "›" : "‹";
-    treeCollapse.setAttribute("aria-label", collapsed ? "Expand file tree" : "Collapse file tree");
-    treeCollapse.title = collapsed ? "Expand file tree" : "Collapse file tree";
+    collapse.replaceChildren(shape(collapsed ? "chevron" : "back"));
+    collapse.title = collapsed ? "Show the list" : "Hide the list";
+    collapse.setAttribute("aria-label", collapse.title);
   }
-  treeCollapse.addEventListener("click", (event) => { event.stopPropagation(); setTreeCollapsed(!panel.classList.contains("filesPanel--treeCollapsed")); });
-  const treeBody = treeResize.parentElement!;
-  const maxTreeWidth = () => Math.max(150, treeBody.getBoundingClientRect().width - 180);
-  function storeTreeWidth() {
-    const width = parseFloat(getComputedStyle(panel).getPropertyValue("--files-tree-width"));
-    if (!panel.classList.contains("filesPanel--treeCollapsed") && width) try { localStorage.setItem(treeWidthStorageKey, String(width)); } catch { /* Ignore unavailable storage. */ }
-  }
-  attachResizeHandle(treeResize, {
-    isOwnControl: (target) => treeCollapse.contains(target),
+  setCollapsed(false);
+  collapse.addEventListener("click", (event) => { event.stopPropagation(); setCollapsed(!panel.classList.contains("filesPanel--treeCollapsed")); });
+  const maxWidth = () => Math.max(150, body.getBoundingClientRect().width - 180);
+  const setWidth = (value: number) => { const width = Math.round(Math.max(150, Math.min(maxWidth(), value))); panel.style.setProperty(widthOf().property, `${width}px`); return width; };
+  attachResizeHandle(divider, {
+    isOwnControl: (target) => collapse.contains(target),
     start: () => {
-      if (window.matchMedia("(max-width: 640px)").matches) return undefined;
-      setTreeCollapsed(false);
+      if (stacked()) return undefined;
+      let width: number | undefined;
       return {
-        move(move) {
-          const width = Math.max(0, Math.min(maxTreeWidth(), move.clientX - treeBody.getBoundingClientRect().left));
-          if (width < 80) { setTreeCollapsed(true); return "Collapse"; }
-          const next = Math.round(Math.max(150, width));
-          setTreeCollapsed(false); panel.style.setProperty("--files-tree-width", `${next}px`);
-          return `${next}px`;
+        move(event) {
+          const wanted = event.clientX - body.getBoundingClientRect().left;
+          setCollapsed(wanted < 80);
+          if (wanted < 80) return "Hide list";
+          width = setWidth(wanted);
+          return `${width}px`;
         },
-        end: storeTreeWidth,
+        end() { if (width && !panel.classList.contains("filesPanel--treeCollapsed")) store(widthOf().key, String(width)); },
       };
     },
     nudge: (direction, large) => {
-      if (panel.classList.contains("filesPanel--treeCollapsed")) { if (direction > 0) setTreeCollapsed(false); return; }
-      const width = treeResize.getBoundingClientRect().left - treeBody.getBoundingClientRect().left;
-      const next = Math.round(Math.max(150, Math.min(maxTreeWidth(), width + direction * (large ? 64 : 16))));
-      panel.style.setProperty("--files-tree-width", `${next}px`);
-      storeTreeWidth();
+      if (panel.classList.contains("filesPanel--treeCollapsed")) { if (direction > 0) setCollapsed(false); return; }
+      store(widthOf().key, String(setWidth(explorer.getBoundingClientRect().width + direction * (large ? 64 : 16))));
     },
   });
-  fontSlider.addEventListener("input", () => applyEditorFontSize(Number(fontSlider.value)));
-  fontSlider.addEventListener("change", () => applyEditorFontSize(Number(fontSlider.value), true));
-  wrapToggle.addEventListener("click", () => {
-    editorLineWrap = !editorLineWrap;
-    wrapToggle.setAttribute("aria-pressed", String(editorLineWrap));
-    try { localStorage.setItem(editorWrapStorageKey, editorLineWrap ? "on" : "off"); } catch { /* Ignore unavailable storage. */ }
-    for (const doc of documents.values()) if (doc.kind === "text") doc.view.dispatch({ effects: doc.wrap.reconfigure(editorLineWrap ? EditorView.lineWrapping : []) });
+
+  for (const name of lenses) lensButtons[name].addEventListener("click", () => {
+    const wasViewing = stacked() && view === "viewer";
+    showLens(name);
+    if (wasViewing) { setView("list"); ownsHistory = false; }
+    writeHistory();
   });
-  workspaceScopeButton.addEventListener("click", () => setTreeScope("workspace"));
-  artifactsScopeButton.addEventListener("click", () => setTreeScope("artifacts"));
-  refreshButton.addEventListener("click", refresh); saveButton.addEventListener("click", () => void save()); backButton.addEventListener("click", showWorkspaceTree);
+  for (const item of subBars.session.querySelectorAll<HTMLButtonElement>("button")) item.addEventListener("click", () => { sessionView.setScope(item.dataset.scope as SessionScope); renderBars(); updateSteps(); });
+  layoutToggle.addEventListener("click", () => {
+    if (lens === "session") { thumbnails = !thumbnails; store(thumbnailsKey, thumbnails ? "on" : "off"); sessionView.setThumbnails(thumbnails); }
+    else { columns = !columns; store(columnsKey, columns ? "on" : "off"); browseView.setColumns(columns); panel.toggleAttribute("data-files-columns", columns); }
+    renderBars();
+  });
+  findButton.append(shape("search"));
+  findButton.addEventListener("click", () => { if (searching) { closeSearch(); findButton.focus(); } else openSearch(); });
+  find("filesRefreshButton").append(shape("refresh"));
+  find("filesRefreshButton").addEventListener("click", refresh);
+  find("filesCloseButton").replaceChildren(shape("close"));
+  sessionView.setThumbnails(thumbnails);
+  browseView.setColumns(columns);
+  setView("list");
+  showLens("session", false);
+
   window.addEventListener("popstate", (event) => {
     if (panel.hidden) return;
-    const artifactView = artifactBrowser.historyView(event.state);
-    if (artifactView === "inactive") {
-      setTreeScope("workspace");
-      return;
-    }
-    if (artifactView === "gallery" || artifactView === "preview" || artifactView === "image") {
-      scopeLoaded.artifacts = true;
-      setTreeScope("artifacts");
-      artifactBrowser.restoreHistory(event.state);
-      return;
-    }
-    if (treeScope !== "workspace") return;
-    const view = workspaceHistoryState(event.state)?.view;
-    if (view === "editor" && (activePath || errorHost)) setWorkspaceMobileView("editor");
-    else if (workspaceMobileView === "editor") setWorkspaceMobileView("tree");
+    const state = readHistory(event.state);
+    if (!state) { if (stacked() && view === "viewer") setView("list"); return; }
+    lensChosen = true;
+    restore(state);
   });
-  window.addEventListener("beforeunload", (event) => { if ([...documents.values()].some(dirty)) event.preventDefault(); });
-  function openPreview(opener: HTMLElement | undefined, show: (navigation: { history: "push" | "replace"; origin: "current" | "inactive" }) => void) {
-    const panelWasOpen = handle.isOpen();
-    if (!panelWasOpen) previewOpener = opener || (document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
-    const origin = panelWasOpen && treeScope === "artifacts" ? "current" : "inactive";
-    replacingPreview = true;
+
+  function openPreview(opener: HTMLElement | undefined, show: () => void) {
+    const wasOpen = handle.isOpen();
+    if (!wasOpen) previewOpener = opener || (document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
+    opening = true;
     try {
-      handle.open();
-      setTreeScope("artifacts");
-      show({ history: panelWasOpen ? "push" : "replace", origin });
-    } finally { replacingPreview = false; }
+      if (wasOpen) newPlace(); else handle.open();
+      if (!wasOpen && !lensChosen || lens !== "session") showLens("session", false);
+      if (!loaded.session) loadLens();
+      stepsThrough = "conversation";
+      show();
+      // The panel's own entry in the history leads back to the conversation.
+      if (!wasOpen) ownsHistory = true;
+    } finally { opening = false; }
+    requestAnimationFrame(() => { if (!panel.hidden && view === "viewer") viewer.focus(); });
   }
-  function openArtifact(url: string, opener?: HTMLElement) {
-    openPreview(opener, (navigation) => { artifactBrowser.openArtifact(url, navigation); });
+
+  function openLens(next: FilesLens) {
+    handle.open();
+    showLens(next);
+    if (stacked()) setView("list");
+    writeHistory();
   }
-  function openImage(source: string, name: string, opener?: HTMLElement) {
-    openPreview(opener, (navigation) => artifactBrowser.openImage(source, name, navigation));
-  }
-  return { isOpen: handle.isOpen, sessionChanged, openFile, openArtifact, openImage };
+
+  return {
+    isOpen: handle.isOpen,
+    sessionChanged() { sessionChanged(); },
+    workFinished() {
+      if (panel.hidden || !getSessionId()) { loaded.session = false; return; }
+      void sessionView.load();
+      if (loaded.browse) void browseView.refresh();
+      if (lens === "changes") void changesView.refresh();
+    },
+    openArtifact(url, opener) { openPreview(opener, () => { const file = artifactFile(url); if (file) presentFile(file); }); },
+    openImage(src, name, opener) {
+      openPreview(opener, () => present(() => viewer.showImage({ src, name })));
+    },
+    openLens,
+    toggleLens(next) { if (handle.isOpen() && lens === next) handle.close(); else openLens(next); },
+    setExtensionTabs: (tabs) => changesView.setExtensionTabs(tabs),
+    updateExtensionTab: (key) => changesView.updateExtensionTab(key),
+  };
 }
+

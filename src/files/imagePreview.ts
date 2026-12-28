@@ -1,6 +1,6 @@
 // The image renderer is shared by file-backed and transient image previews.
 // All listeners belong to the rendered node and are released when it is replaced.
-export function mountImagePreview(host: HTMLElement, source: string, alt: string, onSwipe: (direction: number) => void, onError: () => void): () => void {
+export function mountImagePreview(host: HTMLElement, source: string, alt: string, onError: () => void): () => void {
   const controller = new AbortController();
   const { signal } = controller;
   host.className = "artifactBrowserPreviewBody artifactBrowserPreviewBody--image";
@@ -64,17 +64,14 @@ export function mountImagePreview(host: HTMLElement, source: string, alt: string
   image.addEventListener("pointerup", finishMouse, { signal });
   image.addEventListener("pointercancel", finishMouse, { signal });
   image.addEventListener("click", (event) => { if (suppressClick) { event.preventDefault(); suppressClick = false; } }, { signal });
-  let touchStart: { x: number; y: number } | undefined;
-  let pinchDistance = 0, pinchScale = 1, pinched = false;
+  let pinchDistance = 0, pinchScale = 1;
   let lastTouch: { x: number; y: number } | undefined;
   image.addEventListener("touchstart", (event) => {
     if (event.touches.length === 2) {
-      pinched = true;
       pinchDistance = Math.hypot(event.touches[0].clientX - event.touches[1].clientX, event.touches[0].clientY - event.touches[1].clientY);
       pinchScale = scale;
     } else if (event.touches.length === 1) {
-      if (!pinchDistance) pinched = false;
-      touchStart = lastTouch = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+      lastTouch = { x: event.touches[0].clientX, y: event.touches[0].clientY };
     }
   }, { passive: true, signal });
   image.addEventListener("touchmove", (event) => {
@@ -91,13 +88,8 @@ export function mountImagePreview(host: HTMLElement, source: string, alt: string
     }
   }, { passive: false, signal });
   image.addEventListener("touchend", (event) => {
-    if (!event.touches.length && !pinched && !pinchDistance && scale === 1 && touchStart && event.changedTouches.length === 1) {
-      const dx = event.changedTouches[0].clientX - touchStart.x;
-      const dy = event.changedTouches[0].clientY - touchStart.y;
-      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) { event.preventDefault(); onSwipe(dx < 0 ? 1 : -1); }
-    }
     if (event.touches.length < 2) pinchDistance = 0;
-    if (!event.touches.length) { touchStart = lastTouch = undefined; }
+    if (!event.touches.length) { lastTouch = undefined; }
     else lastTouch = { x: event.touches[0].clientX, y: event.touches[0].clientY };
   }, { signal });
   return () => controller.abort();

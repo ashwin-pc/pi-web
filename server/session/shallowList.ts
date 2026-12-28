@@ -1,5 +1,6 @@
 import { open, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { mapConcurrent } from "../shared/concurrency.js";
 import type { SessionInfoDto } from "./dto.js";
 import { userMessageText } from "./title.js";
 
@@ -49,20 +50,6 @@ function filenameMetadata(name: string) {
 export interface ShallowListMetrics { files: number; bytesRead: number }
 
 const SCAN_CONCURRENCY = 16;
-
-/** Run `fn` over `items` with at most `limit` in-flight at once. */
-async function mapConcurrent<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const results: R[] = new Array(items.length);
-  let index = 0;
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
-    for (;;) {
-      const i = index++;
-      if (i >= items.length) break;
-      results[i] = await fn(items[i]);
-    }
-  }));
-  return results;
-}
 
 /**
  * The entries in the head and in the tail of a session file. With `untilFirstMessage`
