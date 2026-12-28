@@ -327,7 +327,7 @@ The browser receives metadata only (`version`, `key`, `slot`, `kind`, `title`, o
 
 #### Opt-in Explain example
 
-The [Explain example](../examples/pi-web-extensions/explain-command.ts) adds an icon-only **Explain** button to `bash` cards. It makes one model call per command, only when asked, and caches the answer for the session. The model is given the working directory, what the agent wrote and thought just before the call, and the command; it answers with a one-sentence summary, why the agent ran it, a breakdown of the command, and what the command changes. The breakdown quotes each piece of the command as written (each command, each stage of a pipeline, the body of a loop) and says what that piece does. Install it like the other examples:
+The [Explain example](../examples/pi-web-extensions/explain-command.ts) adds an icon-only **Explain** button to `bash` cards. It makes one model call per command, only when asked, and caches the answer for the session. The model is given the working directory, what the agent wrote and thought just before the call, and the command; it answers with a one-sentence summary, what the command changes, why the agent ran it, and a breakdown of the command. The breakdown quotes each piece of the command as written (each command, each stage of a pipeline, the body of a loop) and says what that piece does. Install it like the other examples:
 
 ```sh
 mkdir -p ~/.pi/web/extensions

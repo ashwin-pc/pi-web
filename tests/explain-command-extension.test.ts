@@ -85,6 +85,9 @@ describe("Explain command example", () => {
     // The answer breaks down the command as written, so the model is told to quote it, not to retell it.
     expect(request.system).toContain("Copy each piece character for character");
     expect(request.system).toContain("`2>/dev/null` or `-F'\\t'`");
+    // What the command changes is asked for before the breakdown, so a long list cannot push it out.
+    expect(request.system.indexOf('"*Changes:*"')).toBeGreaterThan(0);
+    expect(request.system.indexOf('"*Changes:*"')).toBeLessThan(request.system.indexOf("A breakdown of the command itself"));
   });
 
   it("answers a repeated request from its cache, per tool call", async () => {
