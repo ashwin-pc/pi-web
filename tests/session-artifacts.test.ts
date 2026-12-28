@@ -109,6 +109,22 @@ describe("artifacts of a session", () => {
     expect(process.memoryUsage.rss() - before).toBeLessThan(60_000_000);
   });
 
+  it("keeps the place of a request that is too long to keep", async () => {
+    const cwd = await folder(["one.png"]);
+    const file = join(cwd, "s1.jsonl");
+    const long = (id: string, text: string, size = 34_000_000) => line({ type: "message", id, timestamp: "2026-01-01T00:00:00Z", message: { role: "user", content: [...(text ? [{ type: "text", text }] : []), { type: "image", data: "x".repeat(size) }] } });
+    await writeFile(file, user("Old request") + long("u-long", 'Match this "photo" \u00e9') + reply("r1", "![](/api/artifacts/one.png)"));
+    const { turns } = await sessionArtifacts(await new ArtifactIndex().read(file, cwd), "s1", cwd, noOtherSession);
+    expect(turns).toMatchObject([{ askEntryId: "u-long", ask: 'Match this "photo" é', linked: [{ name: "one.png" }] }]);
+    await writeFile(file, user("Old request") + long("u-long", "") + reply("r1", "![](/api/artifacts/one.png)"));
+    expect((await read(new ArtifactIndex(), file, cwd)).map((turn) => turn.ask)).toEqual(["A request with attachments"]);
+    await writeFile(file, user("Old request") + long("u-short", "", 10) + reply("r1", "![](/api/artifacts/one.png)"));
+    expect((await read(new ArtifactIndex(), file, cwd)).map((turn) => turn.ask)).toEqual(["A request with attachments"]);
+    // The same text, longer than what is read of it.
+    await writeFile(file, long("u-long", 'a "b" '.repeat(5_000)) + reply("r1", "![](/api/artifacts/one.png)"));
+    expect((await read(new ArtifactIndex(), file, cwd))[0]!.ask).toMatch(/^a "b" a "b".*…$/);
+  });
+
   it("lists a folder by session, and the files that no session links", async () => {
     const cwd = await folder(["one.png", "two.png", "loose.txt"]);
     for (const name of ["one", "two"]) await writeFile(join(cwd, `${name}.jsonl`), user(name) + reply(`r-${name}`, `![](/api/artifacts/${name}.png)`));

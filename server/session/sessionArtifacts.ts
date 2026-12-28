@@ -105,7 +105,7 @@ export class ArtifactMentions {
     const { message } = entry;
     const at = typeof entry.timestamp === "string" ? entry.timestamp : "";
     if (message?.role === "user") {
-      const text = askText(message);
+      const text = askText(message) || "A request with attachments";
       this.turns.push({ entryId: entry.id, ask: text.length > ASK_LENGTH ? `${text.slice(0, ASK_LENGTH - 1)}…` : text, at });
       return;
     }
@@ -121,6 +121,20 @@ export class ArtifactMentions {
         for (const { folder, path } of filePaths(text)) if (this.ownFolder(folder)) this.mention(path, false, entry.id, at);
       }
     }
+  }
+
+  /**
+   * A request too long to keep, usually because of its images. What follows it
+   * still belongs to it, so its id and the start of its text are read from the
+   * start of the line. Pi writes the text before the images.
+   */
+  addLongRequest(start: string) {
+    const field = (name: string) => new RegExp(`"${name}":("(?:[^"\\\\]|\\\\.)*)("?)`).exec(start);
+    const value = (match: RegExpExecArray | null) => {
+      try { return match ? String(JSON.parse(`${match[1]!.replace(/\\(?:u[0-9a-fA-F]{0,3})?$/, "")}"`)) : ""; } catch { return ""; }
+    };
+    const id = value(field("id"));
+    this.add({ type: "message", ...(id ? { id } : {}), timestamp: value(field("timestamp")), message: { role: "user", content: value(field("text")) } });
   }
 
   /** An absolute path in another folder names that folder's artifacts, not this one's. */
@@ -200,7 +214,10 @@ export class ArtifactIndex {
           const piece = data.subarray(start);
           partialBytes += piece.length;
           // The output of a tool can be a line of many megabytes. It is read past, not kept.
-          skipping = partialBytes > LINE_LIMIT_BYTES || !partial.length && piece.length >= LINE_START_BYTES && !mayMatter(piece.subarray(0, LINE_START_BYTES));
+          const tooLong = partialBytes > LINE_LIMIT_BYTES;
+          const lineStart = (partial[0] ?? piece).subarray(0, LINE_START_BYTES);
+          if (tooLong && lineStart.includes('"role":"user"')) scan.found.addLongRequest(lineStart.toString("utf8"));
+          skipping = tooLong || !partial.length && piece.length >= LINE_START_BYTES && !mayMatter(piece.subarray(0, LINE_START_BYTES));
           if (skipping) partial = []; else partial.push(Buffer.from(piece));
         }
         position += bytesRead;
