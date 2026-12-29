@@ -1,4 +1,4 @@
-import { AppWindow, Archive, ArrowLeft, Bell, Bookmark, BookOpen, Brain, Bug, Check, CheckCircle, ChevronRight, ChevronsUpDown, Clock, Code, Columns3, Copy, CornerDownRight, createElement, Ellipsis, Expand, Flag, FlaskConical, FolderTree, Funnel, GitBranch, GitFork, Heart, Hourglass, Inbox, Info, Keyboard, KeyRound, Laptop, Layers, LayoutGrid, Lightbulb, List, LoaderCircle, LogOut, Maximize2, Menu, MessageCircle, Mic, Minimize2, MoreVertical, NotebookPen, Paperclip, Pause, Pencil, Pin, Plus, Rocket, RotateCcw, Route, ScrollText, Search, SendHorizontal, Server, Settings, Shrink, Smartphone, Sparkles, Square, SquarePen, Star, StickyNote, Tablet, Terminal, Trash2, TriangleAlert, WifiOff, Wrench, X, Zap } from "lucide";
+import { AppWindow, Archive, ArrowLeft, Bell, Bookmark, BookOpen, Brain, Bug, Check, CheckCircle, ChevronRight, ChevronsUpDown, Clock, Code, Columns3, Copy, CornerDownRight, createElement, Ellipsis, Expand, Flag, FlaskConical, Folder, FolderOpen, FolderTree, Funnel, GitBranch, GitFork, Heart, Hourglass, Inbox, Info, Keyboard, KeyRound, Laptop, Layers, LayoutGrid, Lightbulb, List, LoaderCircle, LogOut, Maximize2, Menu, MessageCircle, Mic, Minimize2, MoreVertical, NotebookPen, Paperclip, Pause, Pencil, Pin, Plus, Rocket, RotateCcw, Route, ScrollText, Search, SendHorizontal, Server, Settings, Shrink, Smartphone, Sparkles, Square, SquarePen, Star, StickyNote, Tablet, Terminal, Trash2, TriangleAlert, WifiOff, Wrench, X, Zap } from "lucide";
 import { isIconName, type IconName } from "../../server/shared/iconNames.js";
 
 const iconNodes = {
@@ -32,6 +32,8 @@ const iconNodes = {
   expand: Expand,
   ellipsis: Ellipsis,
   flag: Flag,
+  folder: Folder,
+  "folder-open": FolderOpen,
   "folder-tree": FolderTree,
   funnel: Funnel,
   "git-branch": GitBranch,

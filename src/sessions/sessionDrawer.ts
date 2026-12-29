@@ -93,7 +93,8 @@ function formatRelativeTime(value: string) {
   if (weeks < 5) return `${weeks}w ago`;
   const months = Math.floor(days / 30);
   if (months < 12) return `${months}mo ago`;
-  return `${Math.floor(days / 365)}y ago`;
+  // Twelve 30-day months is 360 days, so the last days of the first year still read "1y", never "0y".
+  return `${Math.max(1, Math.floor(days / 365))}y ago`;
 }
 
 function folderPathParts(path: string) {
@@ -103,6 +104,30 @@ function folderPathParts(path: string) {
 function folderName(path: string) {
   const parts = folderPathParts(path);
   return parts.at(-1) || path || "Folder";
+}
+
+// A folder header leads with a folder that is drawn open or closed, in the same column as session chevrons.
+function folderGlyph(open: boolean) {
+  const glyph = document.createElement("span");
+  glyph.className = `sessionFolderChevron${open ? " expanded" : ""}`;
+  glyph.append(iconElement(open ? "folder-open" : "folder"));
+  return glyph;
+}
+
+// The folder's own name is bright; any parent path in front of it ("oss/") stays quiet.
+function folderNameLabel(label: string) {
+  const name = document.createElement("span");
+  name.className = "sessionFolderName";
+  const cut = label.lastIndexOf("/") + 1;
+  if (cut > 0 && cut < label.length) {
+    const parent = document.createElement("span");
+    parent.className = "sessionFolderParent";
+    parent.textContent = label.slice(0, cut);
+    name.append(parent, label.slice(cut));
+  } else {
+    name.textContent = label;
+  }
+  return name;
 }
 
 function folderPathSuffix(path: string, count: number) {
@@ -2488,7 +2513,6 @@ export function createSessions(options: {
 
   // ── Session list ───────────────────────────────────────────────────────────
 
-  const unattachedWorkersExpansionId = "__unattached-workers__";
 
   function branchContainsSession(branch: WorkerBranchView<SessionInfo>, sessionId: string) {
     if (!sessionId) return false;
@@ -2639,7 +2663,6 @@ export function createSessions(options: {
       if (branch.children.length > 0) validExpansionIds.add(branch.id);
       expansionStack.push(...branch.children);
     }
-    if (workerForest.unattachedWorkers.length > 0) validExpansionIds.add(unattachedWorkersExpansionId);
     let prunedExpansion = false;
     // Opening/restoring the drawer renders before its index and UI-state
     // bootstrap complete. An empty/incomplete forest is not evidence that a
@@ -2657,8 +2680,13 @@ export function createSessions(options: {
       sessionWorkerCollapseAllButton.title = `Collapse ${state.expandedWorkerBranches.size} open worker ${state.expandedWorkerBranches.size === 1 ? "branch" : "branches"}`;
     }
 
+    // A worker whose parent is not in this list has no row to nest under, so it is an ordinary
+    // row in its own folder, like any session without a parent. Keep the list's recency order.
+    const listOrder = new Map(sessions.map((session, index) => [session.id, index]));
+    const topLevelBranches = [...workerView.roots, ...workerView.unattachedWorkers]
+      .sort((a, b) => (listOrder.get(a.node.id) ?? 0) - (listOrder.get(b.node.id) ?? 0));
     const groups = new Map<string, WorkerBranchView<SessionInfo>[]>();
-    for (const branch of workerView.roots) {
+    for (const branch of topLevelBranches) {
       const cwd = branch.node.item.cwd || state.currentCwd || "";
       groups.set(cwd, [...(groups.get(cwd) || []), branch]);
     }
@@ -2677,7 +2705,7 @@ export function createSessions(options: {
       const containsCurrentWorker = currentIsWorker && branches.some((branch) => branchContainsSession(branch, state.currentSessionId));
       const folderOpen = !folderCollapsed || filterActive || containsCurrentWorker;
       const group = document.createElement("section");
-      group.className = `sessionFolderGroup${folderPinned ? " pinned" : ""}`;
+      group.className = `sessionFolderGroup${folderPinned ? " pinned" : ""}${folderOpen ? " open" : ""}`;
       group.dataset.focusScope = `folder:${cwd}`;
 
       const header = document.createElement("div");
@@ -2687,14 +2715,10 @@ export function createSessions(options: {
       toggle.className = "sessionFolderToggle";
       toggle.setAttribute("aria-expanded", String(folderOpen));
       toggle.title = folderOpen ? "Collapse folder" : "Expand folder";
-      const chevron = document.createElement("span");
-      chevron.className = "sessionFolderChevron";
-      chevron.textContent = folderOpen ? "▾" : "▸";
+      const chevron = folderGlyph(folderOpen);
       const labels = document.createElement("span");
       labels.className = "sessionFolderLabels";
-      const name = document.createElement("span");
-      name.className = "sessionFolderName";
-      name.textContent = folderLabels.get(cwd) || folderName(cwd);
+      const name = folderNameLabel(folderLabels.get(cwd) || folderName(cwd));
       name.title = cwd;
       const count = document.createElement("span");
       count.className = "sessionFolderMatchCount";
@@ -2762,48 +2786,7 @@ export function createSessions(options: {
       elements.sessionListEl.append(group);
     }
 
-    if (workerView.unattachedWorkers.length > 0) {
-      const forcedOpen = filterActive || workerView.unattachedWorkers.some((branch) => branchContainsSession(branch, state.currentSessionId));
-      const open = forcedOpen || state.expandedWorkerBranches.has(unattachedWorkersExpansionId);
-      const group = document.createElement("section");
-      group.className = "sessionFolderGroup sessionUnattachedWorkerGroup";
-      group.dataset.focusScope = "unattached-workers";
-      const header = document.createElement("div");
-      header.className = "sessionFolderHeader";
-      const toggle = document.createElement("button");
-      toggle.type = "button";
-      toggle.className = "sessionFolderToggle";
-      toggle.setAttribute("aria-expanded", String(open));
-      toggle.disabled = forcedOpen;
-      toggle.title = forcedOpen ? "Expanded by the current filter or active worker" : open ? "Collapse unattached workers" : "Expand unattached workers";
-      const chevron = document.createElement("span");
-      chevron.className = "sessionFolderChevron";
-      chevron.textContent = open ? "▾" : "▸";
-      const labels = document.createElement("span");
-      labels.className = "sessionFolderLabels";
-      const name = document.createElement("span");
-      name.className = "sessionFolderName";
-      name.textContent = "Unattached workers";
-      const count = document.createElement("span");
-      count.className = "sessionFolderMatchCount";
-      count.textContent = String(workerView.unattachedWorkers.reduce((total, branch) => total + 1 + branch.node.descendantWorkerCount, 0));
-      labels.append(name, count);
-      toggle.append(chevron, labels);
-      toggle.addEventListener("click", () => {
-        if (state.expandedWorkerBranches.has(unattachedWorkersExpansionId)) state.expandedWorkerBranches.delete(unattachedWorkersExpansionId);
-        else state.expandedWorkerBranches.add(unattachedWorkersExpansionId);
-        persistExpandedWorkerBranches(state.expandedWorkerBranches);
-        renderSessionList(cachedSessions);
-      });
-      header.append(toggle);
-      group.append(header);
-      if (open) {
-        for (const branch of workerView.unattachedWorkers) appendWorkerBranch(group, branch, branch.node.item.cwd || state.currentCwd || "");
-      }
-      elements.sessionListEl.append(group);
-    }
-
-    if (filterActive && orderedEntries.length === 0 && workerView.unattachedWorkers.length === 0) {
+    if (filterActive && orderedEntries.length === 0) {
       elements.sessionListEl.replaceChildren(laneFilters);
       const empty = document.createElement("p");
       empty.className = "sessionEmpty";
@@ -2837,39 +2820,28 @@ export function createSessions(options: {
     row.className = `sessionItem${item.id === state.currentSessionId ? " current" : ""}${unread ? " unread" : ""}${inWindow ? " inWindow" : ""}${markerColor ? ` marked marker-${markerColor.id}` : ""}${workerDepth > 0 ? " sessionItemWorker" : ""}${options.branch?.contextOnly ? " sessionItemContext" : ""}`;
     row.dataset.sessionId = item.id;
     row.dataset.workerDepth = String(workerDepth);
-    if (workerDepth > 0) row.style.setProperty("--session-worker-indent", `${workerDepth * 16}px`);
+    if (workerDepth > 0) row.style.setProperty("--session-worker-depth", String(workerDepth));
     if (item.id === state.currentSessionId) row.setAttribute("aria-current", "page");
 
-    // The leading slot marks the session's bucket while a quick bucket is chosen. Otherwise it
-    // only shows which window keeps the session; moving it is done from the actions menu.
+    // There is no leading slot by default: the window icon and bucket colour ride on the time.
+    // While a quick bucket is chosen, a leading flag button marks or unmarks the session.
     const quickBucket = quickBucketColor ? colorForMarker(quickBucketColor) : undefined;
     const quickBucketSelected = Boolean(quickBucket && markerColor?.id === quickBucket.id);
-    const markerButton = document.createElement(quickBucket ? "button" : "span");
-    if (markerButton instanceof HTMLButtonElement) markerButton.type = "button";
-    markerButton.className = quickBucket
-      ? `sessionItemMarkerBtn toolMarker marker-${quickBucket.id}${quickBucketSelected ? " selected" : ""}`
-      : "sessionItemMarkerBtn toolWindow";
+    let markerButton: HTMLButtonElement | undefined;
     if (quickBucket) {
-      markerButton.title = quickBucketSelected ? `Remove ${quickBucket.label} bucket` : `Mark session ${quickBucket.label}`;
-      markerButton.setAttribute("aria-label", markerButton.title);
-      markerButton.setAttribute("aria-pressed", String(quickBucketSelected));
-      markerButton.append(iconElement("flag"));
-    } else if (inWindow) {
-      markerButton.title = `In ${inWindow.name}`;
-      markerButton.setAttribute("role", "img"); markerButton.setAttribute("aria-label", markerButton.title);
-      markerButton.append(sessionLaneIcon(inWindow));
+      const button = document.createElement("button");
+      markerButton = button;
+      button.type = "button";
+      button.className = `sessionItemMarkerBtn toolMarker marker-${quickBucket.id}${quickBucketSelected ? " selected" : ""}`;
+      button.title = quickBucketSelected ? `Remove ${quickBucket.label} bucket` : `Mark session ${quickBucket.label}`;
+      button.setAttribute("aria-label", button.title);
+      button.setAttribute("aria-pressed", String(quickBucketSelected));
+      button.append(iconElement("flag"));
+      button.addEventListener("click", () => {
+        if (quickBucketSelected) clearSessionMarker(item.id);
+        else setSessionMarker(item.id, quickBucket.id);
+      });
     }
-    if (markerColor) {
-      const markerDot = document.createElement("span");
-      markerDot.className = "sessionItemMarkerDot";
-      markerDot.title = `${markerColor.label} bucket`;
-      markerDot.setAttribute("aria-hidden", "true");
-      markerButton.append(markerDot);
-    }
-    if (quickBucket) markerButton.addEventListener("click", () => {
-      if (quickBucketSelected) clearSessionMarker(item.id);
-      else setSessionMarker(item.id, quickBucket.id);
-    });
 
     let workerToggle: HTMLButtonElement | undefined;
     if (options.branch && options.branch.children.length > 0) {
@@ -2933,24 +2905,36 @@ export function createSessions(options: {
       titleRow.append(pill);
     }
 
+    // The meta shows the window icon in front of the time, and the bucket colours the time.
+    // A parent row shows its worker summary where the time would be.
     const meta = document.createElement("span");
     meta.className = "sessionItemMeta";
-    meta.textContent = item.messageCount === undefined
-      ? formatRelativeTime(item.modified)
-      : `${formatRelativeTime(item.modified)} · ${item.messageCount}`;
-
-    navBtn.append(titleRow);
+    if (inWindow) {
+      const windowIcon = document.createElement("span");
+      windowIcon.className = "sessionItemWindowIcon";
+      windowIcon.title = `In ${inWindow.name}`;
+      windowIcon.setAttribute("role", "img"); windowIcon.setAttribute("aria-label", windowIcon.title);
+      windowIcon.append(sessionLaneIcon(inWindow));
+      meta.append(windowIcon);
+    }
     if (workerCount > 0) {
       const summary = document.createElement("span");
       summary.className = `sessionWorkerSummary${runningWorkerCount > 0 ? " running" : ""}`;
       summary.textContent = runningWorkerCount > 0
         ? `${workerCount} worker${workerCount === 1 ? "" : "s"} · ${runningWorkerCount} running`
         : `${workerCount} worker${workerCount === 1 ? "" : "s"}`;
-      summary.title = summary.textContent;
-      navBtn.append(summary);
+      summary.title = markerColor ? `${summary.textContent} · ${markerColor.label} bucket` : summary.textContent;
+      meta.append(summary);
     } else {
-      navBtn.append(meta);
+      const time = document.createElement("span");
+      time.className = "sessionItemTime";
+      time.textContent = formatRelativeTime(item.modified);
+      if (markerColor) time.title = `${markerColor.label} bucket`;
+      meta.append(time);
+      if (item.messageCount !== undefined) meta.append(` · ${item.messageCount}`);
     }
+
+    navBtn.append(titleRow, meta);
     navBtn.addEventListener("click", async () => {
       const result = await openSessionTab(item.id, item.cwd || cwd);
       if (result === "failed" && !elements.sessionDrawer.hidden) void refreshSessions().catch(() => undefined);
@@ -2971,10 +2955,11 @@ export function createSessions(options: {
     const laneEntry = state.lanes.find((entry) => entry.sessionId === item.id);
     const sessionNote = noteForSession(item.id);
     if (sessionNote) { const note = document.createElement("span"); note.className = "sessionLaneNote"; note.textContent = sessionNote; note.title = sessionNote; navBtn.append(note); }
-    row.append(markerButton);
+    if (markerButton) row.append(markerButton);
     if (workerToggle) {
       row.append(workerToggle);
-    } else if (workerDepth === 0) {
+    } else {
+      // Every row keeps the chevron column, so a worker's title sits right of its parent's.
       const workerToggleSpacer = document.createElement("span");
       workerToggleSpacer.className = "sessionWorkerBranchSpacer";
       workerToggleSpacer.setAttribute("aria-hidden", "true");

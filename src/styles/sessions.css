@@ -213,62 +213,91 @@
   overflow: auto;
   padding: 0 0 6px;
 }
+/* One gutter column runs down the list: every chevron is centred in it, and folder names,
+   session titles and "Show all" all start right after it. Each worker level indents by one gutter. */
+#sessionList {
+  --session-gutter: 22px;
+}
 .sessionFolderGroup {
   display: flex;
   flex-direction: column;
   gap: 0;
 }
-.sessionFolderGroup + .sessionFolderGroup {
-  margin-top: 4px;
-  padding-top: 4px;
-  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+/* Collapsed folders stack band on band; an open folder gets a little air before the next one. */
+.sessionFolderGroup.open + .sessionFolderGroup {
+  margin-top: 6px;
 }
 .sessionFolderGroup.pinned .sessionFolderHeader {
   box-shadow: inset 2px 0 0 var(--accent);
 }
+/* A folder header is a quiet lit band, so folders read as sections rather than as dim session rows. */
 .sessionFolderHeader {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 2px 6px 2px 0;
+  padding: 0 2px 0 0;
+  border-top: 1px solid color-mix(in srgb, var(--text) 7%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, #000 60%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--text) 4.5%, transparent), color-mix(in srgb, var(--text) 2.5%, transparent));
 }
 .sessionFolderToggle {
   display: flex;
   min-width: 0;
   flex: 1 1 auto;
   align-items: center;
-  gap: 5px;
+  gap: 0;
   height: auto;
   min-height: 28px;
   border: none;
   border-radius: 0;
   background: transparent;
-  padding: 3px 8px;
+  padding: 3px 8px 3px 0;
   text-align: left;
 }
 .sessionFolderToggle:hover {
   border: none;
-  background: color-mix(in srgb, var(--text) 6%, transparent);
+  background: color-mix(in srgb, var(--text) 3%, transparent);
 }
+/* The folder glyph is drawn open or closed, so it does the chevron's job in the same column. */
 .sessionFolderChevron {
-  flex: 0 0 auto;
+  flex: 0 0 var(--session-gutter);
+  display: grid;
+  place-items: center;
+  width: var(--session-gutter);
+  color: color-mix(in srgb, var(--accent) 72%, var(--muted));
+}
+.sessionFolderChevron svg {
+  display: block;
+  width: 13px;
+  height: 13px;
+}
+.sessionWorkerBranchChevron {
+  display: block;
   width: 12px;
-  color: var(--muted);
-  font-size: 10px;
+  height: 12px;
+  transition: transform 0.12s ease;
+}
+.sessionWorkerBranchToggle.expanded .sessionWorkerBranchChevron {
+  transform: rotate(90deg);
 }
 .sessionFolderLabels {
   display: flex;
   min-width: 0;
-  align-items: center;
+  align-items: baseline;
 }
 .sessionFolderName {
   overflow: hidden;
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: .005em;
+  color: var(--text);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.sessionFolderParent {
+  color: color-mix(in srgb, var(--muted) 75%, transparent);
+  font-weight: 500;
 }
 .sessionFolderPath {
   overflow: hidden;
@@ -319,7 +348,7 @@
   background: transparent;
   color: color-mix(in srgb, var(--muted) 70%, transparent);
   font-size: 11px;
-  padding: 0 16px 0 28px;
+  padding: 0 16px 0 var(--session-gutter);
   text-align: left;
   width: 100%;
 }
@@ -346,6 +375,9 @@
 }
 .sessionItemMeta {
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  white-space: pre;
   font-size: 11px;
   color: color-mix(in srgb, var(--muted) 70%, transparent);
 }
@@ -378,8 +410,21 @@
 .sessionItem.unread:not(.current) .sessionItemMeta {
   color: color-mix(in srgb, var(--accent) 72%, var(--muted));
 }
-.sessionItem.unread.marked:not(.current) .sessionItemMeta {
-  color: color-mix(in srgb, var(--session-marker-color) 76%, var(--muted));
+/* The window that keeps the session shows as an icon in front of the time. */
+.sessionItemWindowIcon {
+  display: inline-flex;
+  margin-right: 4px;
+  color: color-mix(in srgb, var(--muted) 80%, transparent);
+}
+.sessionItemWindowIcon svg {
+  width: 12px;
+  height: 12px;
+}
+/* A bucket colours the time (or a parent's worker summary), never the row's unread dot. */
+.sessionItem.marked .sessionItemTime,
+.sessionItem.marked .sessionWorkerSummary {
+  color: var(--session-marker-color);
+  font-weight: 600;
 }
 @keyframes sessionSpin {
   to { transform: rotate(360deg); }
@@ -441,47 +486,12 @@
   width: 14px;
   height: 14px;
 }
-.sessionItem.marked .sessionItemMarkerBtn.toolMarker {
+/* A quick-bucket flag is solid only when the row is already in that bucket; otherwise it stays a muted outline. */
+.sessionItemMarkerBtn.toolMarker.selected {
   color: var(--session-marker-color);
   opacity: 1;
 }
-.sessionItem.marked .sessionItemMarkerBtn.toolMarker > svg {
-  fill: currentColor;
-  stroke: currentColor;
-}
-/* Outside quick-bucket mode the slot is not a control: it shows the icon of the window that keeps the session. */
-.sessionItemMarkerBtn.toolWindow {
-  color: color-mix(in srgb, var(--muted) 70%, transparent);
-  cursor: default;
-}
-.sessionItemMarkerDot,
-.sessionItemPinBadge {
-  position: absolute;
-  right: 3px;
-  bottom: 5px;
-  box-sizing: border-box;
-  width: 9px;
-  height: 9px;
-  border: 1px solid color-mix(in srgb, var(--panel) 85%, black);
-  border-radius: 999px;
-  background: var(--panel);
-  pointer-events: none;
-}
-.sessionItemMarkerDot {
-  background: var(--session-marker-color);
-}
-.sessionItemPinBadge {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 12px;
-  height: 12px;
-  color: var(--accent);
-}
-.sessionItemPinBadge svg,
-.sessionItemMarkerBtn .sessionItemPinBadge svg {
-  width: 8px;
-  height: 8px;
+.sessionItemMarkerBtn.toolMarker.selected > svg {
   fill: currentColor;
   stroke: currentColor;
 }
@@ -1148,9 +1158,9 @@ body.hasPinnedSessions .app {
 }
 .sessionWorkerBranchToggle,
 .sessionWorkerBranchSpacer {
-  flex: 0 0 20px;
-  width: 20px;
-  min-width: 20px;
+  flex: 0 0 var(--session-gutter);
+  width: var(--session-gutter);
+  min-width: var(--session-gutter);
   height: 32px;
   min-height: 32px;
 }
@@ -1165,17 +1175,9 @@ body.hasPinnedSessions .app {
   font-size: 15px;
   line-height: 1;
 }
-.sessionWorkerBranchChevron {
-  display: block;
-  width: 12px;
-  height: 12px;
-  transform: translateX(-3px) rotate(0deg);
-  transform-origin: center;
-  transition: transform 0.12s ease;
-}
-.sessionWorkerBranchToggle.expanded .sessionWorkerBranchChevron { transform: translateX(-3px) rotate(90deg); }
 .sessionWorkerBranchToggle:hover,
-.sessionWorkerBranchToggle:focus-visible { border: 0; background: var(--panel-2); color: var(--text); outline: none; }
+.sessionWorkerBranchToggle:focus-visible { border: 0; background: transparent; color: var(--text); outline: none; }
+.sessionWorkerBranchToggle:focus-visible .sessionWorkerBranchChevron { outline: 1px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 3px; border-radius: 2px; }
 .sessionWorkerBranchToggle:disabled { background: transparent; color: color-mix(in srgb, var(--muted) 62%, transparent); opacity: 1; }
 .sessionWorkerSummary {
   flex: 0 0 auto;
@@ -1195,27 +1197,24 @@ body.hasPinnedSessions .app {
   color: color-mix(in srgb, var(--accent) 82%, var(--text));
 }
 .sessionItemWorker {
+  --session-worker-indent: calc(var(--session-worker-depth, 1) * var(--session-gutter));
   position: relative;
   margin-left: var(--session-worker-indent);
   width: calc(100% - var(--session-worker-indent));
 }
+/* The elbow drops from the centre of the parent's chevron and stops at this row's gutter. */
 .sessionItemWorker::before {
   content: "";
   position: absolute;
-  left: -9px;
+  left: calc(var(--session-gutter) / -2);
   top: 0;
   bottom: 50%;
-  width: 7px;
+  width: calc(var(--session-gutter) / 2 + 4px);
   border-left: 1px solid color-mix(in srgb, var(--muted) 35%, transparent);
   border-bottom: 1px solid color-mix(in srgb, var(--muted) 35%, transparent);
   border-bottom-left-radius: 5px;
 }
 .sessionItemContext:not(.current) .sessionItemTitle { color: var(--muted); }
-.sessionUnattachedWorkerGroup {
-  margin-top: 6px;
-  border-top: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
-}
-.sessionUnattachedWorkerGroup .sessionFolderToggle:disabled { opacity: 1; cursor: default; }
 /* Session lanes */
 .sessionOverviewButton { flex:0 0 38px; align-self:flex-start; width:38px; height:28px; min-width:38px; min-height:28px; max-height:28px; padding:0; border:0; border-right:1px solid var(--border); border-radius:0; background:var(--bg); color:var(--muted); display:grid; place-items:center; cursor:pointer; position:sticky; left:0; z-index:4 }
 .sessionOverviewButton svg,.sessionLaneFilter svg,.sessionLaneBadge svg { width:16px;height:16px;display:block }
@@ -1227,7 +1226,7 @@ body.hasPinnedSessions .app {
 .sessionLaneFilter.selected { color:var(--text);border-color:color-mix(in srgb,var(--text) 42%,transparent);background:var(--bg-hover) }
 .sessionLaneBadge { flex:0 0 20px;color:var(--muted);display:grid;place-items:center }
 .sessionLaneNote { display:block;width:fit-content;max-width:100%;margin-top:4px;padding:2px 6px;border-left:2px solid var(--accent,#d8a657);border-radius:3px;background:color-mix(in srgb,var(--accent,#d8a657) 10%,transparent);color:color-mix(in srgb,var(--text) 88%,var(--accent,#d8a657));font-size:11px;font-weight:550;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis }
-.sessionFolderMatchCount { color:var(--muted);font-size:10px;margin-left:6px }
+.sessionFolderMatchCount { color:var(--muted);font-size:10.5px;margin-left:7px;font-variant-numeric:tabular-nums }
 @media(max-width:640px){.sessionLaneFilters{overflow:visible}}
 .sessionDrawerFilters .sessionDrawerSearch { flex:1 1 auto; width:auto; min-width:0 }
 .sessionWorkerCollapseAllButton {

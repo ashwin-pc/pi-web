@@ -34,6 +34,8 @@ export const ICON_NAMES = [
   "expand",
   "ellipsis",
   "flag",
+  "folder",
+  "folder-open",
   "folder-tree",
   "funnel",
   "git-branch",
