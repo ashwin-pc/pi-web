@@ -3,6 +3,7 @@ import { chromium, expect as browserExpect, type Page } from '@playwright/test';
 import { dirname, join, resolve } from 'node:path';
 import { mkdir, appendFile } from 'node:fs/promises';
 import { startAntigravityHostApp } from './fixtures/antigravityHostApp.js';
+import { holdDraftCatalog } from './fixtures/composerReady.js';
 import { antigravityPeerPath, commandAntigravityPeer, readAntigravityPeerJournal, waitAntigravityPeerReady } from './fixtures/antigravityPeerControl.js';
 import { physicalTarget } from './fixtures/approvalGeometry.js';
 import { findPeer, readObserved, controlPeer, waitObserved } from './fixtures/codex-peer-control.js';
@@ -77,14 +78,24 @@ for (const mobile of [false, true]) for (const harness of ['codex', 'antigravity
     const browser = await chromium.launch({ headless: true }); cleanup.push(() => browser.close());
     const page = await browser.newPage({ extraHTTPHeaders: { 'x-ag-fixture-user': 'synthetic-owner' }, serviceWorkers: 'block', viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 800 }, isMobile: mobile, hasTouch: mobile });
     const state = async () => (await app.request(`/api/state?sessionId=${sessionId}`)).body;
-    await page.goto(`${app.origin}/?sessionId=${sessionId}`);
+    // The first background catalog read can advertise next-turn profiles even
+    // before the picker opens. Exercise both sides of discovery.
+    const releaseCatalog = await holdDraftCatalog(page, sessionId);
     const discover = page.locator('#modelSettingsButton');
-    await browserExpect(discover).toBeVisible();
-    await browserExpect(page.locator('#approvalProfilesButton')).toHaveCount(0);
-    await browserExpect(discover.locator('button')).toHaveCount(0);
-    await browserExpect(discover).toContainText('Approvals');
-    // Merely arriving at a draft must not start its native agent.
-    expect((await state()).approvalMode).toBeNull();
+    const profile = discover.locator('.modelSettingsApproval');
+    try {
+      await page.goto(`${app.origin}/?sessionId=${sessionId}`);
+      await browserExpect(discover).toBeVisible();
+      await browserExpect(page.locator('#approvalProfilesButton')).toHaveCount(0);
+      await browserExpect(discover.locator('button')).toHaveCount(0);
+      await browserExpect(profile).toHaveText('Approvals');
+      expect((await state()).approvalMode).toBeNull();
+    } finally { releaseCatalog(); }
+    if (harness === 'codex') {
+      await browserExpect(profile).toHaveText('Inherited');
+      await browserExpect(discover).toHaveAccessibleName(/Approval profile: Inherited default/);
+      expect(await state()).toMatchObject({ isCreationDraft: true, approvalMode: { timing: 'next-turn' } });
+    }
     await evidence(page, `${harness}-${mobile ? 'mobile' : 'desktop'}-new`);
     if (mobile) await geometry(page, harness, 'new');
     const discoverBox = await discover.boundingBox();
