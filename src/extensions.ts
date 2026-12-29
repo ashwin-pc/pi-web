@@ -173,6 +173,29 @@ export type PiWebToolActionEvent = {
 export type PiWebToolActionView = {
   /** Markdown shown inside the tool card, under its arguments. */
   markdown?: string;
+  /** Notes on exact quotes from text the card already shows. Give `markdown`, `annotations`, or both. */
+  annotations?: PiWebToolAnnotations;
+};
+
+/**
+ * Notes attached to exact quotes from one text of a tool call. pi-web finds
+ * each quote in that text, marks it there, and shows one note at a time: the
+ * reader taps a marked quote, or steps through the notes in order.
+ */
+export type PiWebToolAnnotations = {
+  /**
+   * The text the quotes come from. Today that is one argument whose value is
+   * a string, named by its key in `context.args`. A target pi-web cannot mark
+   * is ignored, and the rest of the answer still shows.
+   */
+  target: { arg: string };
+  /**
+   * In the order the quotes appear in the text, and without overlap. `quote`
+   * is copied from the text exactly; a quote pi-web does not find after the
+   * one before it is left out. `note` is one line of plain text, at most 300
+   * characters. At most 200 items are kept.
+   */
+  items: Array<{ quote: string; note: string }>;
 };
 
 /**

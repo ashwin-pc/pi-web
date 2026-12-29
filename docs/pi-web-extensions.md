@@ -277,7 +277,7 @@ The separate [Suggested reply example](../examples/pi-web-extensions/suggested-r
 
 ### Tool actions
 
-A `tool-action` / `rendered` contribution puts a button on tool cards in the transcript. Choosing it calls the extension with that tool call, and the Markdown it returns is shown inside the card, under the arguments. Check `ctx.ui.web.capabilities.slots` before registering on older hosts.
+A `tool-action` / `rendered` contribution puts a button on tool cards in the transcript. Choosing it calls the extension with that tool call, and the Markdown it returns is shown inside the card, under the arguments. The answer may also carry [notes on an argument](#notes-on-an-argument), which pi-web marks in the argument where the card already shows it. Check `ctx.ui.web.capabilities.slots` before registering on older hosts.
 
 ```ts
 ctx.ui.web.contribute("acme.explain", {
@@ -304,7 +304,7 @@ The handler receives `{ context, signal }`:
 - `context` is `{ toolCallId, toolName, args, state }`. pi-web reads it from the session's current branch: the browser names the call by id only, so a handler is never given a call the agent did not make, or arguments the agent did not send. `state` is `"running"` until the branch holds a result for the call, then `"success"` or `"error"`. Read the result itself through `ctx.sessionManager` when the handler needs it.
 - `signal` is aborted when the browser stops waiting, for example because the user hid the answer while it was loading. Pass it to slow work.
 
-The handler returns `{ markdown }`, at most 50,000 characters. Anything else in the result is ignored. Returning no Markdown, or throwing, shows the error in the card with a **Try again** button, so do not cache a failure.
+The handler returns `{ markdown }`, at most 50,000 characters, `{ annotations }` (see [Notes on an argument](#notes-on-an-argument)), or both. Anything else in the result is ignored. Returning neither, or throwing, shows the error in the card with a **Try again** button, so do not cache a failure.
 
 Where the button appears:
 
@@ -323,11 +323,56 @@ How the answer behaves:
 - Opening or closing an answer does not move the card on screen. The transcript scrolls only when the top of the answer would otherwise be out of view, and then only far enough to show it.
 - A wide table or code block scrolls sideways inside the answer.
 
-The browser receives metadata only (`version`, `key`, `slot`, `kind`, `title`, optional `label`, `icon` and `match`) and calls `POST /api/web-contributions/invoke` with body `{ sessionId, slot: "tool-action", key, event: { context: { toolCallId } } }`. The response is `{ ok: true, label, markdown }`. An unknown key, or a tool call that is not on the session's current branch, returns 404; a missing call id, or a tool the action does not match, returns 400.
+The browser receives metadata only (`version`, `key`, `slot`, `kind`, `title`, optional `label`, `icon` and `match`) and calls `POST /api/web-contributions/invoke` with body `{ sessionId, slot: "tool-action", key, event: { context: { toolCallId } } }`. The response is `{ ok: true, label, markdown }`, plus `annotations: { arg, items: [{ start, end, note }] }` when the answer has notes pi-web could place; `start` and `end` are positions in that argument's text. An unknown key, or a tool call that is not on the session's current branch, returns 404; a missing call id, or a tool the action does not match, returns 400.
+
+#### Notes on an argument
+
+An answer can attach notes to exact quotes from one argument of the tool call. pi-web marks each quote in the argument where the card already shows it, and the answer shows one note at a time. An answer with fifty notes is therefore no taller than an answer with one, and nothing is quoted twice.
+
+```ts
+render: async ({ context }) => ({
+  markdown: "Counts the checks of a PR by status.",   // optional overview, shown under the note
+  annotations: {
+    target: { arg: "command" },                        // a key of context.args whose value is a string
+    items: [
+      { quote: "gh pr checks 7 2>&1", note: "Lists the checks, with error output." },
+      { quote: "sort", note: "Groups identical statuses together." },
+      { quote: "uniq -c", note: "Counts each status." },
+    ],
+  },
+}),
+```
+
+| Field | Meaning |
+| --- | --- |
+| `target.arg` | The argument the quotes come from: a key of `context.args`. Its value must be a string. |
+| `items[].quote` | Text copied from that argument exactly. Leading and trailing spaces are ignored. |
+| `items[].note` | One line of plain text, at most 300 characters. It is not Markdown. |
+
+How pi-web places the notes:
+
+- Give the items in the order their quotes appear in the argument. pi-web looks for each quote after the end of the one before it, so a repeated quote means its next occurrence, and quotes cannot overlap.
+- A quote that is not found is left out, and the other notes still show. This is the check that a note is never shown against text the agent did not send: a handler whose quotes come from a model needs no check of its own.
+- At most 200 notes are kept.
+- pi-web looks in the argument as the session holds it, not in anything the browser sends.
+
+What the reader gets:
+
+- Every quote is underlined in the argument, and the current one is highlighted. The argument's text, and the colours of highlighted code, are unchanged.
+- The answer's header gains a stepper: previous, a counter such as `3/17`, next. Under it, one line shows the current note. The line is as tall as the answer's tallest note, so stepping moves nothing below it. Keep notes about the same length.
+- Pressing a marked quote goes to its note. Pressing the note line goes to the next note, and after the last to the first. The Left and Right arrow keys step while focus is in the answer. On a touch screen a swipe on the note line steps too: left for the next note, right for the one before. The answer's header names that swipe until it has been used once in that browser.
+- Where the argument is not on screen (the Arguments row is folded, or comfortable density, which has no Arguments row), each note leads with its quote. A quote longer than 48 characters is cut short there; pressing it shows it whole.
+- The answer remembers its note. Hiding it takes the marks off; showing it again returns to the same note.
+
+Limits of this version:
+
+- **Text arguments only.** The target is one argument whose value is a string, such as `bash`'s `command` or `write`'s `content`. A list or an object, such as `edit`'s `edits`, is shown as formatted JSON, where a quote may not stand as it was written, so it is not marked.
+- **Not the output.** `target` is an object so that other texts of the card, such as the tool's output, can be named later without changing this shape. Today `{ arg }` is the only target.
+- **A target pi-web cannot mark is ignored**, and the rest of the answer still shows: an argument that is missing or is not a string, a card that shows no arguments at all (the script tool's card), or a pi-web from before this field. The stepper is left out with it. Keep `markdown` useful on its own for that reason. `capabilities` does not report this field.
 
 #### Opt-in Explain example
 
-The [Explain example](../examples/pi-web-extensions/explain-command.ts) adds an icon-only **Explain** button to `bash` cards. It makes one model call per command, only when asked, and caches the answer for the session. The model is given the working directory, what the agent wrote and thought just before the call, and the command; it answers with a one-sentence summary, what the command changes, why the agent ran it, and a breakdown of the command. The breakdown quotes each piece of the command as written (each command, each stage of a pipeline, the body of a loop) and says what that piece does. Install it like the other examples:
+The [Explain example](../examples/pi-web-extensions/explain-command.ts) adds an icon-only **Explain** button to `bash` cards. It makes one model call per command, only when asked, and caches the answer for the session. The model is given the working directory, what the agent wrote and thought just before the call, and the command; it answers with a short overview (one sentence, what the command changes, and why the agent ran it) and a note on each piece of the command: each command, each stage of a pipeline, the opening of a loop. The pieces are [notes on the `command` argument](#notes-on-an-argument), so they are marked in the command itself and read one at a time. Install it like the other examples:
 
 ```sh
 mkdir -p ~/.pi/web/extensions

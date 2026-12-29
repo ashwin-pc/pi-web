@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import explainCommandExtension, { notesBefore } from "../examples/pi-web-extensions/explain-command.js";
+import explainCommandExtension, { notesBefore, parseAnswer } from "../examples/pi-web-extensions/explain-command.js";
 
 // Keep these tests focused on the example, not the SDK's branch projection.
 vi.mock("@earendil-works/pi-coding-agent", () => ({
@@ -82,12 +82,12 @@ describe("Explain command example", () => {
     expect(request.prompt).toContain(`Command:\n${command}`);
     // One helper call: no model, no credentials and no timer of its own.
     expect(request).toEqual({ system: request.system, prompt: request.prompt, maxTokens: 1_500, signal: expect.any(AbortSignal) });
-    // The answer breaks down the command as written, so the model is told to quote it, not to retell it.
+    // The pieces are quoted from the command as written, so the model is told to copy, not to retell.
     expect(request.system).toContain("Copy each piece character for character");
     expect(request.system).toContain("`2>/dev/null` or `-F'\\t'`");
-    // What the command changes is asked for before the breakdown, so a long list cannot push it out.
+    // What the command changes is asked for before the pieces, so a long command cannot push it out.
     expect(request.system.indexOf('"*Changes:*"')).toBeGreaterThan(0);
-    expect(request.system.indexOf('"*Changes:*"')).toBeLessThan(request.system.indexOf("A breakdown of the command itself"));
+    expect(request.system.indexOf('"*Changes:*"')).toBeLessThan(request.system.indexOf("The pieces of the command"));
   });
 
   it("answers a repeated request from its cache, per tool call", async () => {
@@ -167,6 +167,41 @@ describe("Explain command example", () => {
     const prompt = h.complete.mock.calls[0][0].prompt;
     expect(prompt).toContain("… (cut short)");
     expect(prompt.length).toBeLessThan(8_300);
+  });
+});
+
+describe("the model's answer", () => {
+  it("is an overview, then a quote and a note for each piece of the command", async () => {
+    const text = [
+      "Counts the checks of a PR by status.", "", "*Changes:* nothing, it only reads.", "",
+      "---",
+      "@@ gh pr checks $n 2>&1", "Lists the checks, with `error` output.",
+      "@@ awk -F'\\t' '{print $2}'  ", "", "  Keeps the second tab-separated column.",
+      "@@ sort", "@@ uniq -c", "Counts each status.",
+      "A line that belongs to no piece.",
+      "@@ never explained",
+    ].join("\n");
+    expect(parseAnswer(text)).toEqual({
+      markdown: "Counts the checks of a PR by status.\n\n*Changes:* nothing, it only reads.",
+      items: [
+        { quote: "gh pr checks $n 2>&1", note: "Lists the checks, with error output." },
+        { quote: "awk -F'\\t' '{print $2}'", note: "Keeps the second tab-separated column." },
+        // A piece with no note is dropped; the next one takes the note that follows it.
+        { quote: "uniq -c", note: "Counts each status." },
+      ],
+    });
+    // The extension hands the pieces to pi-web as notes on the `command` argument.
+    const h = harness(); await h.start();
+    h.setAnswer(text);
+    expect(await h.explain()).toEqual({
+      markdown: "Counts the checks of a PR by status.\n\n*Changes:* nothing, it only reads.",
+      annotations: { target: { arg: "command" }, items: parseAnswer(text).items },
+    });
+  });
+
+  it("is the overview alone when the model gives no pieces", () => {
+    expect(parseAnswer(" Not a shell command. \n")).toEqual({ markdown: "Not a shell command.", items: [] });
+    expect(parseAnswer("Runs the type check.\n---\n")).toEqual({ markdown: "Runs the type check.", items: [] });
   });
 });
 

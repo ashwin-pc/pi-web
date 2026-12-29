@@ -144,6 +144,83 @@
 .toolCardActionResultPending:nth-child(3) { width: 52%; }
 @keyframes toolCardActionPending { to { background-position: -200% 0; } }
 
+/* Notes on quotes from an argument (toolAnnotations.ts). The quotes are
+   marked where the card already shows them; the answer adds a stepper to its
+   header and one line for the current note. */
+.toolCardMark {
+  border-radius: 2px;
+  cursor: pointer;
+  text-decoration: underline dotted color-mix(in srgb, var(--accent) 60%, transparent);
+  text-underline-offset: 3px;
+  -webkit-tap-highlight-color: transparent;
+}
+.toolCardMark[aria-current="true"] {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: var(--text);
+  text-decoration: none;
+}
+.toolCardWalkStepper {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  /* Clear of the Hide button, so a step is not mistaken for it. */
+  margin-right: 6px;
+}
+.toolCardWalkStepper > .toolCardAction:first-child svg { transform: scaleX(-1); }
+.toolCardWalkStepper > .toolCardAction[aria-disabled="true"] { opacity: .35; cursor: default; background: transparent; }
+.toolCardWalkCount {
+  min-width: 4ch;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+/* Every note shares one grid cell, so the line is as tall as the tallest
+   note and stepping moves nothing below it. It is drawn as a box, so the
+   room a short note leaves reads as part of it. */
+.toolCardWalk {
+  display: grid;
+  align-items: center;
+  margin: 0 8px 6px;
+  padding: 3px 7px 4px;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--bg) 45%, transparent);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: break-word;
+  cursor: pointer;
+  touch-action: pan-y;
+  transition: transform .14s ease, opacity .14s ease;
+}
+.toolCardWalk:last-child { margin-bottom: 8px; }
+.toolCardWalkNote {
+  grid-area: 1 / 1;
+  min-width: 0;
+  visibility: hidden;
+}
+.toolCardWalkNote[aria-current="true"] { visibility: visible; }
+/* A cut quote is a button that opens it in place; it looks like the quote it holds. */
+.toolCardWalkQuote {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+.toolCardWalkQuote:focus-visible { outline: 1px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; border-radius: 3px; }
+.toolCardWalkNote code {
+  padding: 0 3px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  font: 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
 /* A card wide enough for two readable columns puts the answer beside the
    arguments: one track below 640px of card width, never more than two above.
    Only where the Arguments row is shown; comfortable density has none. The
@@ -157,6 +234,7 @@
 
 
 @media (prefers-reduced-motion: reduce) {
+  .toolCardWalk { transition: none; }
   .toolCardActionResult,
   .toolCardAction[aria-busy="true"] svg,
   .toolCardActionResultPending { animation: none; }

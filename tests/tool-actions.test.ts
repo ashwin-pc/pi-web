@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { maxToolActionsPerCard, parseToolActions, toolActionsFor } from "../src/tools/toolActions.js";
+import { parseToolAnnotations } from "../src/tools/toolAnnotations.js";
 
 const entry = (key: string, extra: Record<string, unknown> = {}) => ({ version: 1, key, slot: "tool-action", kind: "rendered", title: `Title ${key}`, ...extra });
 
@@ -38,5 +39,19 @@ describe("tool actions", () => {
     const many = parseToolActions(Array.from({ length: 7 }, (_, index) => entry(`a${index}`)));
     expect(toolActionsFor(many, "bash").map((action) => action.key)).toEqual(["a0", "a1", "a2", "a3"]);
     expect(maxToolActionsPerCard).toBe(4);
+  });
+
+  it("keeps the positions of notes that are in order and do not overlap", () => {
+    expect(parseToolAnnotations({ arg: "command", items: [
+      { start: 0, end: 4, note: "one" },
+      { start: 2, end: 6, note: "overlaps the one before" },
+      { start: 4, end: 4, note: "empty" }, { start: 5, end: 9 }, { start: "5", end: 9, note: "not a number" }, { start: 5.5, end: 9, note: "not whole" }, null,
+      { start: 4, end: 9, note: "two" },
+    ] })).toEqual({ arg: "command", items: [{ start: 0, end: 4, note: "one" }, { start: 4, end: 9, note: "two" }] });
+    for (const value of [undefined, null, "notes", {}, { arg: "command" }, { arg: "", items: [{ start: 0, end: 1, note: "x" }] }, { arg: "command", items: [] }, { arg: 7, items: [{ start: 0, end: 1, note: "x" }] }]) {
+      expect(parseToolAnnotations(value)).toBeUndefined();
+    }
+    const many = { arg: "command", items: Array.from({ length: 250 }, (_, index) => ({ start: index * 2, end: index * 2 + 1, note: "n" })) };
+    expect(parseToolAnnotations(many)!.items).toHaveLength(200);
   });
 });
