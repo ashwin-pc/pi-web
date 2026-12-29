@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { mkdir, appendFile } from 'node:fs/promises';
 import { startAntigravityHostApp } from './fixtures/antigravityHostApp.js';
 import { antigravityPeerPath, commandAntigravityPeer, readAntigravityPeerJournal, waitAntigravityPeerReady } from './fixtures/antigravityPeerControl.js';
+import { physicalTarget } from './fixtures/approvalGeometry.js';
 import { findPeer, readObserved, controlPeer, waitObserved } from './fixtures/codex-peer-control.js';
 import { object } from '../../examples/pi-web-harnesses/antigravity/protocol.js';
 
@@ -33,8 +34,12 @@ async function geometry(page: Page, harness: string, stage: string) {
         await browserExpect(page.locator('.app')).toHaveCSS('height', `${viewport.height}px`);
         await browserExpect(page.locator('#modelSettingsButton')).toBeInViewport({ ratio: 1 });
         if (stage === 'live') {
-          await browserExpect(page.locator('#stopButton')).toBeInViewport({ ratio: 1 });
+          const stop = page.locator('#stopButton');
+          await browserExpect(stop).toBeInViewport({ ratio: 1 });
           await browserExpect(page.locator('#expandButton')).toBeHidden();
+          const target = await stop.boundingBox();
+          expect(Math.min(target!.width, target!.height)).toBeGreaterThanOrEqual(44);
+          await physicalTarget(page, stop);
         }
         const pill = await page.locator('#modelSettingsButton').boundingBox();
         const input = await page.locator('#prompt').boundingBox();
@@ -222,6 +227,7 @@ it('approval discovery explains preparation failure and late readiness without i
     const observer = new MutationObserver(() => {
       if (panel.hidden) return;
       panel.dataset.firstProfileStatus = panel.querySelector('#approvalModeDescription')?.textContent ?? '';
+      panel.dataset.firstCatalogStatus = panel.querySelector('.modelPicker [role="status"]')?.textContent ?? '';
       observer.disconnect();
     });
     observer.observe(panel, { attributes: true, attributeFilter: ['hidden'] });
@@ -231,6 +237,8 @@ it('approval discovery explains preparation failure and late readiness without i
   await browserExpect(page.locator('#approvalModeDescription')).toBeVisible();
   expect(await page.locator('#modelSettingsPopover').getAttribute('data-first-profile-status')).toBe('Loading approval profiles…');
   await browserExpect(page.locator('#approvalModeSelect')).toBeHidden();
+  expect(await page.locator('#modelSettingsPopover').getAttribute('data-first-catalog-status')).toBe('Loading models…');
+  await browserExpect(page.locator('.modelPicker [role="status"]')).toHaveText('Unable to load models.');
   await evidence(page, 'discovery-failure-mobile');
   await page.locator('#modelSettingsButton').click();
   await browserExpect(page.locator('.modelSettingsContent')).toBeHidden();
@@ -240,12 +248,19 @@ it('approval discovery explains preparation failure and late readiness without i
   await page.route('**/api/session/prepare-models', async route => { await readiness; await route.continue(); });
   await openSettings(page);
   await browserExpect(page.locator('#approvalModeDescription')).toHaveText('Loading approval profiles…');
+  await browserExpect(page.locator('.modelPicker [role="status"]')).toHaveText('Loading models…');
+  await browserExpect(page.locator('.modelPicker input')).toHaveAttribute('aria-busy', 'true');
   await browserExpect(page.locator('#approvalModeDescription')).toBeVisible();
   await browserExpect(page.locator('#approvalModeSelect')).toBeHidden();
   release();
   await browserExpect(page.getByRole('combobox', { name: 'Approval profile', exact: true })).toBeVisible();
   await browserExpect(page.locator('#approvalModeSelect')).toBeEnabled();
   await browserExpect(page.locator('#modelSettingsButton')).toContainText('Default');
+  const search = page.locator('.modelPicker input');
+  await browserExpect(search).toHaveAttribute('aria-busy', 'false');
+  await search.fill('does not match any model');
+  await browserExpect(page.locator('.modelPicker [role="status"]')).toHaveText('No matching models.');
+  await browserExpect(page.locator('.modelPicker [role="status"]')).toBeVisible();
 }, 30000);
 
 it('Pi does not expose native approval policy controls or advertise native policy state', async () => {

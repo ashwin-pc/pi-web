@@ -24,6 +24,7 @@
 .modelSettingsButton[data-approvals="true"] .modelSettingsLabel { gap: 3px; }
 .composer.compactInactive:not(:has(#prompt:focus)):not(.expanded):has([data-approvals="true"]) {
   --pill-width: clamp(112px, 31vw, 120px);
+  --composer-control-size: 44px;
   min-height: 52px; height: 52px;
 }
 .composer.compactInactive:not(:has(#prompt:focus)):not(.expanded) .modelControl:has([data-approvals="true"]) {
@@ -38,6 +39,13 @@
 }
 .composer.compactInactive:not(.expanded) [data-approvals="true"]:has(.modelSettingsThinking:not([hidden])) .modelSettingsApproval { padding-right: 14px; }
 .composer.compactInactive:not(:has(#prompt:focus)):not(.expanded):has([data-approvals="true"]) #prompt { height: 44px; padding: 11px 2px 11px 12px; }
+
+/* Borrow six pixels from the gap to the launcher for a full-sized Stop
+   target without narrowing the editor or moving the launcher itself. */
+@media (max-width: 640px) {
+  .composer.compactInactive:not(.expanded):has([data-approvals="true"]) { margin-right: 56px; }
+  .composer.compactInactive:not(.expanded):has([data-approvals="true"]) .actionLauncher { right: -48px; }
+}
 
 /* Preserve the regular model-only dialog. With a profile, the phone sheet
    puts the list first and pairs the two session controls underneath it. */
@@ -76,6 +84,7 @@
     max-height: clamp(120px, calc(var(--app-height) - 376px), 24rem); overflow: auto;
     border-radius: 12px; background: var(--panel); padding: 3px;
   }
+  .modelSettingsContent:has(.modelApproval) .modelPickerList:empty { display: none; }
   .modelSettingsContent:has(.modelApproval) .modelPickerRow { border-radius: 9px; border: 0; }
   .modelSettingsContent:has(.modelApproval) .modelPickerRow:has([aria-pressed="true"].modelPickerChoice) { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
   .modelSettingsContent:has(.modelApproval) .modelPickerChoice { min-height: 48px; font-size: 13px; }

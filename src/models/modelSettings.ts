@@ -538,7 +538,7 @@ export function createModelSettings(options: {
       try {
         await refreshModels(true, force);
         if (operationKey() === key && !activeSessionState(state)?.approvalMode) {
-          approvalDiscoveryError = 'This session did not offer any approval profiles. Reopen Approvals to check again.';
+          approvalDiscoveryError = 'No approval profiles available. Reopen model settings to check again.';
         }
       } catch (error) {
         if (operationKey() === key) approvalDiscoveryError = error instanceof Error ? error.message : String(error);
