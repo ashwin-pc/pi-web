@@ -549,6 +549,11 @@ test("everything about a file can be seen and clicked, however narrow the viewer
     return [...["Preview", "Source", "Diff", "Save", "Show in conversation", "Open in a new tab", "Download", "Close files"].filter((name) => !names.includes(name)).map((name) => `no ${name}`),
       ...covered.map((name) => `covered: ${name}`), ...(title.width < 24 ? ["no room for the name"] : [])];
   });
+  // The browser reports a new width before it paints the next frame, and the rows follow then. Nobody sees the moment before.
+  const settled = async (where: string) => {
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    expect(await problems(), where).toEqual([]);
+  };
   for (const [width, height] of [[772, 702], [702, 772], [640, 700], [393, 852], [360, 740], [852, 393], [1100, 800], [1440, 860]] as const) {
     await page.setViewportSize({ width, height });
     await page.goto("/");
@@ -561,19 +566,19 @@ test("everything about a file can be seen and clicked, however narrow the viewer
     await page.locator(".cm-content").click();
     await page.keyboard.type("x");
     await expect(page.locator("#fileSaveButton")).toBeVisible();
-    expect(await problems(), `${width}x${height}, tree`).toEqual([]);
+    await settled(`${width}x${height}, tree`);
     if (await isStacked(page)) continue;
 
     await page.getByRole("button", { name: "Columns" }).click();
-    expect(await problems(), `${width}x${height}, columns`).toEqual([]);
+    await settled(`${width}x${height}, columns`);
     const divider = (await page.locator("#filesTreeResize").boundingBox())!;
     await page.mouse.move(divider.x + 2, height - 40);
     await page.mouse.down();
     await page.mouse.move(width - 20, height - 40, { steps: 4 });
     await page.mouse.up();
-    expect(await problems(), `${width}x${height}, list as wide as it goes`).toEqual([]);
+    await settled(`${width}x${height}, list as wide as it goes`);
     await page.getByRole("button", { name: "Hide the list" }).click();
-    expect(await problems(), `${width}x${height}, no list`).toEqual([]);
+    await settled(`${width}x${height}, no list`);
   }
 });
 
