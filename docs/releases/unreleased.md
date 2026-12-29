@@ -17,6 +17,7 @@
   - Prompts, skills and notes that name the old tools need the new form, for example `sessions { action: "read", id, tail }`. Old transcripts keep showing the old tool names.
 
 - **Suggested reply example:** it no longer has a model setting of its own; it asks pi-web's new helper model. If you installed `suggested-reply.ts` by copying it, copy it again, then choose the model under **Preferences → Helper model**. The on/off toggle is kept; until you choose, suggestions use each session's own model.
+- **If you reach pi-web through a sign-in proxy or an authenticated tunnel and installed it as an app, reinstall the app once.** The browser used to fetch the app manifest without cookies, the proxy refused it, and the app was installed without a manifest. Such an install has a generic window and never picks the manifest up later. Uninstall it, reload pi-web in a browser tab, and install again from the address bar.
 
 ## Changed behavior
 
