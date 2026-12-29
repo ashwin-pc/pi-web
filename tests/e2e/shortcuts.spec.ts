@@ -137,7 +137,7 @@ test.describe("keyboard shortcuts", () => {
     await page.keyboard.press(".");
     await page.keyboard.press("g");
     await expect(prompt).not.toBeFocused();
-    await expect(page.locator("#gitPanel")).toBeHidden();
+    await expect(page.locator("#filesPanel")).toBeHidden();
     // Shortcuts with a modifier are unaffected.
     await page.keyboard.press("Control+B");
     await expect(page.locator("#sessionDrawer")).toBeVisible();
@@ -416,15 +416,15 @@ test.describe("keyboard shortcuts", () => {
     await prompt.focus();
     await page.keyboard.type("gfti");
     await expect(prompt).toHaveValue("gfti");
-    await expect(page.locator("#gitPanel")).toBeHidden();
+    await expect(page.locator("#filesPanel")).toBeHidden();
     await prompt.fill("");
 
     const idle = async () => { await prompt.blur(); await page.locator("#statusTitle").focus(); };
     await idle();
     await page.keyboard.press("g");
-    await expect(page.locator("#gitPanel")).toBeVisible();
+    await expect(page.locator('#filesPanel[data-files-lens="changes"]')).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(page.locator("#gitPanel")).toBeHidden();
+    await expect(page.locator("#filesPanel")).toBeHidden();
 
     await idle();
     await page.keyboard.press("f");
@@ -470,7 +470,7 @@ test.describe("keyboard shortcuts", () => {
     await page.keyboard.press("g");
     await page.keyboard.press(".");
     await expect(page.locator("#statusTitle")).toHaveText("Current mock session");
-    await expect(page.locator("#gitPanel")).toBeHidden();
+    await expect(page.locator("#filesPanel")).toBeHidden();
     await expect(prompt).not.toBeFocused();
     await expect(menu).toBeVisible();
 

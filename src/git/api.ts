@@ -12,6 +12,9 @@ async function postJson<T>(url: string, headers: HeadersInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+/** A repository inside the session's folder, or any repository on the machine by its absolute root. */
+export type GitRepository = { repo?: string } | { root: string };
+
 function queryWithRepo(values: Record<string, string> = {}, repo?: string, sessionId?: string) {
   const query = new URLSearchParams(values);
   if (repo) query.set("repo", repo);
@@ -34,8 +37,8 @@ export function fetchGitLog(headers: HeadersInit, repo?: string, sessionId?: str
   return getJson<GitLogResponse>(`/api/git/log?${query}`, headers);
 }
 
-export function fetchGitDiff(headers: HeadersInit, path: string, staged: boolean, repo?: string, sessionId?: string) {
-  const query = queryWithRepo({ path, staged: staged ? "1" : "0" }, repo, sessionId);
+export function fetchGitDiff(headers: HeadersInit, path: string, staged: boolean, repository: GitRepository, sessionId?: string) {
+  const query = queryWithRepo({ path, staged: staged ? "1" : "0", ...("root" in repository ? { root: repository.root } : {}) }, "repo" in repository ? repository.repo : undefined, sessionId);
   return getJson<GitDiffResponse>(`/api/git/diff?${query}`, headers);
 }
 

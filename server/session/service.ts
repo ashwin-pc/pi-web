@@ -44,6 +44,7 @@ import type {
 import { PiSessionFactory, piSessionDirectory, type LocalSessionFactory, type LocalSessionInfo } from "./piFactory.js";
 export type { LocalSessionFactory, LocalSessionFactoryInput } from "./piFactory.js";
 import { sessionTitle } from "./title.js";
+import { ArtifactIndex, ArtifactMentions, folderArtifacts, sessionArtifacts } from "./sessionArtifacts.js";
 import { branchMessages, clampReadTail, truncateSessionText, type SessionReadResult, type SessionReadText } from "./sessionRead.js";
 import { agentMessage, type AgentMessageInput } from "./agentMessages.js";
 import {
@@ -344,6 +345,8 @@ export class LocalSessionService implements SessionService {
     locate: id => this.findSessionLocationById(id),
   });
 
+  private readonly artifactIndex = new ArtifactIndex();
+
   constructor(private readonly deps: LocalSessionServiceDependencies) {
     this.knownSessionCwds.add(resolve(deps.globalCwd()));
     this.productionFactory = new PiSessionFactory({
@@ -631,6 +634,31 @@ export class LocalSessionService implements SessionService {
     });
     if (reference.entryId && !entries.length) throw new SessionServiceError("Referenced entry has no readable text", 404);
     return { reference, source, ...boundReferenceText(entries, reference.entryId ? 1 : tail) };
+  }
+
+  /** The artifacts a session made, each with the message it came from. */
+  async artifacts(sessionId: string) {
+    const cwd = await this.cwdForSessionId(sessionId);
+    const cwdFor = (id: string) => this.cwdForSessionId(id);
+    return sessionArtifacts(await this.artifactMentions(sessionId, cwd), sessionId, cwd, cwdFor);
+  }
+
+  /** The artifacts of every session that works in the same folder. */
+  async folderArtifacts(sessionId: string, query?: string) {
+    const cwd = await this.cwdForSessionId(sessionId);
+    const sessions = (await this.list([cwd])).filter((session) => resolve(session.cwd) === resolve(cwd));
+    return folderArtifacts({ index: this.artifactIndex, sessionId, cwd, sessions, query, cwdFor: (id) => this.cwdForSessionId(id) });
+  }
+
+  private async artifactMentions(sessionId: string, cwd: string) {
+    const live = this.liveById.get(sessionId);
+    const file = live?.sessionFile || (await this.findSessionLocationById(sessionId))?.path;
+    try { if (file) return await this.artifactIndex.read(file, cwd); }
+    catch (error) { if (!isMissingPath(error)) throw error; }
+    // Pi writes the file with the first reply. Until then the open session has everything.
+    const mentions = new ArtifactMentions(cwd);
+    for (const entry of live?.sessionManager.getBranch?.() || []) mentions.add(entry);
+    return mentions;
   }
 
   async commands(sessionId: string) {

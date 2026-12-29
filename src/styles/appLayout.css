@@ -45,7 +45,6 @@
 .appSidePanel--right,
 .settingsPanel,
 .conversationTreePanel,
-.gitPanel,
 .sessionDrawer {
   inset: var(--app-top) 0 0;
   width: 100vw;
@@ -60,9 +59,6 @@
   display: none;
 }
 
-.gitPanel.appSidePanel {
-  grid-template-rows: auto minmax(0, 1fr);
-}
 
 @media (min-width: 1025px) {
   body.appLeftPanelOpen {
@@ -118,8 +114,7 @@
 
   .appSidePanel--right,
   .settingsPanel.appSidePanel--right,
-  .conversationTreePanel.appSidePanel--right,
-  .gitPanel.appSidePanel--right {
+  .conversationTreePanel.appSidePanel--right {
     inset: var(--app-top) 0 0 auto;
     width: min(var(--app-side-right-active-width), 100vw);
     border-left: 1px solid var(--border);
@@ -134,11 +129,6 @@
     overscroll-behavior: contain;
   }
 
-  .gitPanel.appSidePanel--right {
-    border-top: 0;
-    border-right: 0;
-    border-bottom: 0;
-  }
 
   /* The grab zone is the panel's 1px border plus 5px on its right, which stops
      short of the first character or control there. It never reaches left of
@@ -255,15 +245,24 @@
 }
 
 @media (max-width: 1024px) {
+  /* Only an installed app can reach under the system's own bars. A browser keeps the page
+     clear of them, and some still report their size: the panel would then leave that much
+     room a second time. */
   .appSidePanel {
-    padding-top: max(0px, env(safe-area-inset-top));
-    padding-bottom: max(0px, env(safe-area-inset-bottom));
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+
+  @media (display-mode: standalone), (display-mode: fullscreen) {
+    .appSidePanel {
+      padding-top: max(0px, env(safe-area-inset-top));
+      padding-bottom: max(0px, env(safe-area-inset-bottom));
+    }
   }
 
   .sessionDrawer.appSidePanel,
   .settingsPanel.appSidePanel,
-  .conversationTreePanel.appSidePanel,
-  .gitPanel.appSidePanel {
+  .conversationTreePanel.appSidePanel {
     width: 100vw;
     max-width: 100vw;
   }

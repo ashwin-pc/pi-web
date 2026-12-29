@@ -61,9 +61,9 @@ test.describe("command palette", () => {
     await expect(options.first()).toHaveAttribute("aria-selected", "true");
     await page.keyboard.press("Enter");
     await expect(palette).toBeHidden();
-    await expect(page.locator("#gitPanel")).toBeVisible();
+    await expect(page.locator('#filesPanel[data-files-lens="changes"]')).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(page.locator("#gitPanel")).toBeHidden();
+    await expect(page.locator("#filesPanel")).toBeHidden();
 
     await page.keyboard.press("Control+K");
     await page.keyboard.type("session");

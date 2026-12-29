@@ -245,7 +245,7 @@ test.describe("window controls overlay", () => {
     ["a maximized panel", ".conversationTreePanel.appSidePanel--maximized", [click("conversationTreeButton"), async (page) => { await page.evaluate(() => document.querySelector(".conversationTreePanel")!.classList.add("appSidePanel--maximized")); }]],
     ["preferences", "#settingsPanel", [click("settingsButton")]],
     ["files", "#filesPanel", [click("filesButton")]],
-    ["git", "#gitPanel", [click("gitButton")]],
+    ["changes", '#filesPanel[data-files-lens="changes"]', [press("g")]],
     ["session details", "#sessionInfoPanel", [press("i")]],
     ["the expanded composer", ".composer.expanded", [async (page) => { await page.locator("#prompt").focus(); await page.keyboard.press("Control+Shift+E"); }]],
     ["the model picker", "#modelSettingsPopover", [async (page) => { await page.locator("#prompt").focus(); await page.keyboard.press("Control+Shift+M"); }]],

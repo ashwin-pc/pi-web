@@ -48,7 +48,6 @@ export type AppElements = {
   conversationTreeButton: HTMLButtonElement;
   filesButton: HTMLButtonElement;
   filesPanel: HTMLElement;
-  gitButton: HTMLButtonElement;
   currentSessionBucketButton: HTMLButtonElement;
   settingsButton: HTMLButtonElement;
   zenButton: HTMLButtonElement;
@@ -87,7 +86,6 @@ export type AppElements = {
   settingsStatusEl: HTMLSpanElement;
   extensionSettingsContainer: HTMLElement;
   securitySettings: HTMLElement;
-  gitPanel: HTMLElement;
   emptyCwdChooserEl: HTMLDivElement;
   emptyCwdPathEl: HTMLSpanElement;
   emptyCwdButton: HTMLButtonElement;
@@ -150,7 +148,6 @@ export function getAppElements(): AppElements {
     conversationTreeButton: requiredElement<HTMLButtonElement>("#conversationTreeButton"),
     filesButton: requiredElement<HTMLButtonElement>("#filesButton"),
     filesPanel: requiredElement<HTMLElement>("#filesPanel"),
-    gitButton: requiredElement<HTMLButtonElement>("#gitButton"),
     currentSessionBucketButton: requiredElement<HTMLButtonElement>("#currentSessionBucketButton"),
     settingsButton: requiredElement<HTMLButtonElement>("#settingsButton"),
     zenButton: requiredElement<HTMLButtonElement>("#zenButton"),
@@ -189,7 +186,6 @@ export function getAppElements(): AppElements {
     settingsStatusEl: requiredElement<HTMLSpanElement>("#settingsStatus"),
     extensionSettingsContainer: requiredElement<HTMLElement>("#extensionSettingsContainer"),
     securitySettings: requiredElement<HTMLElement>("#securitySettings"),
-    gitPanel: requiredElement<HTMLElement>("#gitPanel"),
     emptyCwdChooserEl: requiredElement<HTMLDivElement>("#emptyCwdChooser"),
     emptyCwdPathEl: requiredElement<HTMLSpanElement>("#emptyCwdChooser .emptyCwdPath"),
     emptyCwdButton: requiredElement<HTMLButtonElement>("#emptyCwdChooser .emptyCwdButton"),

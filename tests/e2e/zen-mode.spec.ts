@@ -141,9 +141,9 @@ test.describe("zen mode", () => {
     await enterZen(page);
 
     await page.keyboard.press("g");
-    await expect(page.locator("#gitPanel")).toBeVisible();
+    await expect(page.locator('#filesPanel[data-files-lens="changes"]')).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(page.locator("#gitPanel")).toBeHidden();
+    await expect(page.locator("#filesPanel")).toBeHidden();
     await expectZen(page, true);
 
     // Preferences and the conversation tree close themselves before the shortcut handler sees the key.
