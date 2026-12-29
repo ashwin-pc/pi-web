@@ -40,7 +40,7 @@ Use normal pi-web authentication. Fresh agent homes need their own configuration
 
 ## Start and continue a conversation
 
-**New session** opens the ordinary composer. With multiple available agents, one picker beside the folder button lets you choose either setting before sending, without losing the draft. The browser remembers the last usable choice for new drafts, not the last conversation you visited. Once a conversation starts, its owner is fixed. There is no cross-agent history import.
+**New session** gives the ordinary composer extra room for the first prompt. With multiple available agents, choose one above the folder and Background controls without losing the draft. Two or three agents appear as buttons; larger catalogs use a dropdown. The browser remembers the last usable choice for new drafts, not the last conversation you visited. Once a conversation starts, its owner is fixed. There is no cross-agent history import.
 
 - Use the existing [model and thinking controls](native-model-selection.md). Opening the Antigravity model picker can start the eventual session without a prompt. Saved selection intent survives expiry of that prepared process.
 - Stop targets the active execution. An interrupt request isn't proof of termination. Only the owning session can answer an approval. The host offers only request-local native grants. Losing a browser alone does not cancel managed work or its pending decision.

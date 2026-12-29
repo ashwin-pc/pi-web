@@ -20,7 +20,10 @@ async function mount(page: Page) {
     formEl.className = 'composer';
     document.body.append(formEl);
     const footer = document.createElement('div'); footer.className = 'composerFooter'; formEl.append(footer);
-    const elements: any = { formEl };
+    // A staged edit always belongs to an existing conversation, never the first-prompt view.
+    const emptyCwdChooserEl = document.createElement('div');
+    emptyCwdChooserEl.hidden = true;
+    const elements: any = { formEl, emptyCwdChooserEl };
     for (const key of ['primaryButton', 'stopButton', 'attachButton', 'queueToggle', 'expandButton']) {
       const el = document.createElement('button'); el.type = key === 'primaryButton' ? 'submit' : 'button';
       el.id = key;
