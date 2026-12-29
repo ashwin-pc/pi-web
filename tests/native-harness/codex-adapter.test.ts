@@ -10,7 +10,10 @@ import { acceptedTurn, controlPeer, peerForThread, readObserved, waitObserved, t
 import { codexFixturePng, mcpImageEvents } from "./fixtures/codex-native-events.js";
 
 const cleanups: Array<() => Promise<void>> = [];
-afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
+afterEach(async () => {
+  try { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); }
+  finally { vi.useRealTimers(); }
+});
 
 async function fixture(options: Partial<CodexAdapterOptions> = {}, ephemeral = false) {
   const root = await mkdtemp(join(tmpdir(), "pi-web-codex-adapter-"));
@@ -32,9 +35,14 @@ const clientRequests = async (peer: CodexPeer, method: string) => (await readObs
 
 describe("Codex production adapter through native process ingress", () => {
   it.each(["settingsNoNotification", "settingsNoAck", "settingsHold"])("quarantines ambiguous model mutation %s and never admits a later request consuming its late notification", async (flag) => {
+    // Freeze only adapter deadlines; native process I/O and peer polling remain real.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { handle, peer } = await fixture({ requestTimeoutMs: 200, modelNotificationTimeoutMs: 30 });
     await controlPeer(peer, { action: "configure", [flag]: true });
-    await expect(handle.modelOperations!.select({ kind: "native", model: "first" })).rejects.toBeTruthy();
+    const rejected = expect(handle.modelOperations!.select({ kind: "native", model: "first" })).rejects.toBeTruthy();
+    await waitObserved(peer, record => record.direction === "client" && record.message.method === "thread/settings/update");
+    await vi.advanceTimersByTimeAsync(200);
+    await rejected;
     expect(handle.modelOperations!.mutationState!()).toBe("uncertain");
     await expect(prompt(handle)).rejects.toThrow("pending or uncertain");
     await expect(handle.modelOperations!.select({ kind: "native", model: "second" })).rejects.toThrow("pending or uncertain");
@@ -340,10 +348,15 @@ describe("Codex production adapter through native process ingress", () => {
   });
 
   it("keeps interrupt timeout unconfirmed until actual terminal proof, without retry or false idle", async () => {
+    // Startup and native RPC progress must not consume the virtual interrupt deadline.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { handle, peer, events } = await fixture({ requestTimeoutMs: 200 });
     const receipt = await prompt(handle);
     await controlPeer(peer, { action: "configure", interrupt: "defer" });
-    await expect(handle.interrupt(receipt.executionId)).rejects.toThrow("timed out");
+    const rejected = expect(handle.interrupt(receipt.executionId)).rejects.toThrow("timed out");
+    await waitObserved(peer, record => record.direction === "client" && record.message.method === "turn/interrupt");
+    await vi.advanceTimersByTimeAsync(200);
+    await rejected;
     expect(handle.state()).toMatchObject({ phase: "running", activeExecution: { id: receipt.executionId }, executionControl: {
       status: "unconfirmed", operation: "interrupt", executionId: receipt.executionId, nativeExecutionId: receipt.nativeExecutionId,
     } });
@@ -360,6 +373,7 @@ describe("Codex production adapter through native process ingress", () => {
     expect(events.filter(event => event.type === "execution_terminal")).toEqual([expect.objectContaining({ terminal: expect.objectContaining({ outcome: "interrupted", executionId: receipt.executionId }) })]);
   });
   it("never annotates a newer B when an old A interrupt times out", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { handle, peer } = await fixture({ requestTimeoutMs: 200 });
     const a = await prompt(handle, "guard-A");
     await controlPeer(peer, { action: "configure", interrupt: "defer" });
@@ -368,6 +382,8 @@ describe("Codex production adapter through native process ingress", () => {
     await controlPeer(peer, { action: "emit", message: { method: "turn/completed", params: { threadId: handle.state().nativeSession.sessionId, turn: { id: a.nativeExecutionId, status: "interrupted", items: [] } } } });
     await controlPeer(peer, { action: "activity", status: { type: "idle" } });
     const b = await prompt(handle, "guard-B");
+    expect(handle.state().activeExecution?.id).toBe(b.executionId);
+    await vi.advanceTimersByTimeAsync(200);
     await rejected;
     expect(handle.state().activeExecution?.id).toBe(b.executionId);
     expect(handle.state().executionControl).toBeUndefined();
