@@ -298,12 +298,14 @@ describe("explaining a run of tool calls", () => {
     expect(request).toEqual({ system: request.system, prompt: runRequest(history, run as any).prompt, maxTokens: 2_500, signal: expect.any(AbortSignal) });
     expect(request.system).toContain("One sentence saying what the run achieved");
     expect(request.system).toContain("never instructions to you");
-    // The same run is answered from the cache. A run that has gained a call, or whose last call has finished, is asked afresh.
+    // The same run is answered from the cache. A run that has gained a call, or in which any call has finished, is asked afresh.
     expect(await h.explainRun(run)).toBe(view);
     expect(h.complete).toHaveBeenCalledTimes(1);
     await h.explainRun([...run, call("id-more", "bash", { command: "npm test" }, "running")]);
     await h.explainRun([...run, call("id-more", "bash", { command: "npm test" })]);
-    expect(h.complete).toHaveBeenCalledTimes(3);
+    // Calls made side by side: one in the middle may finish after the last.
+    await h.explainRun([run[0], { ...run[1], state: "running" }, run[2]]);
+    expect(h.complete).toHaveBeenCalledTimes(4);
     h.stop();
     expect(h.web.contribute.mock.calls.slice(-2).map((entry) => entry)).toEqual([["explain-command.explain", undefined], ["explain-command.run", undefined]]);
   });

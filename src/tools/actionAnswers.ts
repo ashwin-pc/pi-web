@@ -373,9 +373,6 @@ function drawAnswer(subject: ActionSubject) {
   // The same control if the new answer has it. An answer rebuilt in place that no longer has it
   // gives focus to the one every answer has, Hide. A redrawn answer may get its notes a moment
   // later, when its card has drawn its arguments, so it waits for the control to come back.
-  // The same control if the new answer has it. An answer rebuilt in place that no longer has it
-  // gives focus to the one every answer has, Hide. A redrawn answer may get its notes a moment
-  // later, when its card has drawn its arguments, so it waits for the control to come back.
   const target = refocus ? [...result.querySelectorAll<HTMLElement>("button")].find((button) => button.getAttribute("aria-label") === refocus)
     ?? (inPlace ? header.querySelector<HTMLElement>(":scope > .toolCardAction:last-child") : null) : null;
   // A redraw builds its cards before it puts them on the page, and only an element on the page takes focus.

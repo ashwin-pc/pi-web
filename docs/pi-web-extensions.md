@@ -394,7 +394,7 @@ ctx.ui.web.contribute("acme.explain-run", {
 
 The handler receives `{ context, signal }`:
 
-- `context.calls` is the run's tool calls in order, 1 to 200 of them, each as a tool action receives it: `{ toolCallId, toolName, args, state }`. The browser names the calls by id only and pi-web reads each one from the session's current branch, so a handler is never given a call the agent did not make. A thinking step in the run is not a call and is not listed; read it, and the calls' results, through `ctx.sessionManager`.
+- `context.calls` is the run's tool calls in order, 1 to 200 of them, each as a tool action receives it: `{ toolCallId, toolName, args, state }`. The browser names the calls by id only and pi-web reads each one from the session's current branch, so a handler is never given a call the agent did not make. pi-web does not check that the calls stand next to each other in the session, so do not rely on it. A thinking step in the run is not a call and is not listed; read it, and the calls' results, through `ctx.sessionManager`.
 - `signal` is aborted when the browser stops waiting.
 
 The handler returns `{ markdown }`, at most 50,000 characters, `{ annotations }`, or both. Returning neither, or throwing, shows the error under the row with a **Try again** button.
@@ -440,7 +440,7 @@ cp examples/pi-web-extensions/explain-command.ts ~/.pi/web/extensions/explain-co
 On a run it answers with three sentences (what the run achieved, what it changed, and how it ended, including anything that failed) and one [note per call](#actions-on-a-run-of-tool-calls) saying what that call did and what came of it. It makes one model call per run, only when asked. Two things differ from the card:
 
 - **The model is given more.** For each call it gets the tool, what the call was given, whether it worked and the start of its result, along with the user's request that started the work and what the agent wrote between the calls. The card's Explain sends no tool output.
-- **A long run is cut down to fit one call.** The request has room for about 12,000 characters, shared between the calls, so each call of a long run is shown to the model more briefly. A run of more than 40 calls gets notes for the 40 that matter most.
+- **A long run is cut down to fit one call.** The request has room for about 12,000 characters, shared between the calls, so each call of a long run is shown to the model more briefly. Each call keeps at least 160 characters, so a run of more than 75 calls sends more than that: about 32,000 characters for the largest run, 200 calls. A run of more than 40 calls gets notes for the 40 that matter most.
 
 Explain has no settings of its own. Its answer comes from pi-web's [helper model](#helper-model), the same one Suggested reply uses, so one choice in Preferences covers both. It needs the helper model, and registers each button only on a pi-web that has its slot: `tool-action` for cards, `activity-action` for runs.
 
