@@ -16,6 +16,12 @@
  *   --wco-inset-left    width the window buttons cover at the top-left
  *   --wco-inset-right   width they cover at the top-right
  *
+ * The browser paints the corners under the window buttons itself, in the
+ * page's theme colour, and the page cannot draw there. So that the strip
+ * reads as one surface, the script also sets the theme colour to the title
+ * bar's colour while the overlay is on, and the title bar has no border: a
+ * line along its bottom edge would stop short at each corner.
+ *
  * Every rule below applies only under that class. Browser tabs, standalone
  * windows, phones and the fold screens have no title bar row.
  */
@@ -24,6 +30,14 @@
   --wco-height: 0px;
   --wco-inset-left: 0px;
   --wco-inset-right: 0px;
+  /* The title bar's colour: --panel (#0a0a0a in base.css) one step darker.
+     Change this when --panel changes. It is a plain colour, not a
+     color-mix() of --panel: the script hands it to the browser as the theme
+     colour, which is whole sRGB steps, and a mixed colour between two steps
+     came out one step away from the corners the browser paints. The script
+     reads it when the overlay turns on, when the window is resized and on
+     pageshow; nothing is meant to restyle the title bar while the app runs. */
+  --title-bar-colour: #090909;
 }
 
 .titleBar {
@@ -55,8 +69,7 @@ html.windowControlsOverlay .titleBar {
   column-gap: 24px;
   height: var(--wco-height);
   padding: 0 calc(var(--wco-inset-right) + 8px) 0 calc(var(--wco-inset-left) + 8px);
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  background: color-mix(in srgb, var(--panel) 88%, black);
+  background: var(--title-bar-colour);
   -webkit-app-region: drag;
   app-region: drag;
   container: titlebar / inline-size;

@@ -38,11 +38,18 @@ function overlayOf(win: Window): TitlebarOverlay | undefined {
  * and marks it with `windowControlsOverlay` while the overlay is on. The user
  * can switch the overlay off and on from the window, so this follows
  * `geometrychange` rather than reading the state once.
+ *
+ * The browser paints the corners under the window buttons in the page's theme
+ * colour. While the overlay is on, the theme colour is the title bar's own
+ * colour, so the strip is one surface; otherwise it is what the page declares,
+ * which a browser tab, a phone and a window with a normal title bar still use.
  */
 export function initWindowControlsOverlay(win: Window = window, onChange?: () => void): () => void {
   const overlay = overlayOf(win);
   if (!overlay) return () => {};
   const root = win.document.documentElement;
+  const themeColour = win.document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  const declaredThemeColour = themeColour?.content;
   const sync = () => {
     const insets = overlay.visible ? titlebarInsets(overlay.getTitlebarAreaRect(), win.innerWidth) : undefined;
     root.classList.toggle(CLASS_NAME, Boolean(insets));
@@ -52,9 +59,17 @@ export function initWindowControlsOverlay(win: Window = window, onChange?: () =>
       root.style.setProperty("--wco-inset-right", `${insets.right}px`);
       root.style.setProperty("--wco-height", `${insets.height}px`);
     }
+    if (themeColour && declaredThemeColour !== undefined) {
+      // The colour the title bar is painted with; there is none until the stylesheet has loaded.
+      const colour = insets ? win.getComputedStyle(root).getPropertyValue("--title-bar-colour").trim() : "";
+      themeColour.content = colour || declaredThemeColour;
+    }
     onChange?.();
   };
   sync();
+  // There is no colour to read until the stylesheet has loaded, and a page brought
+  // back from the back-forward cache may have missed a switch of the overlay.
+  win.addEventListener("pageshow", sync);
   overlay.addEventListener("geometrychange", sync);
   // geometrychange is debounced by the browser; resize keeps the right inset
   // exact while the window is being dragged wider or narrower.
@@ -62,6 +77,7 @@ export function initWindowControlsOverlay(win: Window = window, onChange?: () =>
   return () => {
     overlay.removeEventListener("geometrychange", sync);
     win.removeEventListener("resize", sync);
+    win.removeEventListener("pageshow", sync);
   };
 }
 
