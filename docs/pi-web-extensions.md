@@ -372,7 +372,7 @@ Limits of this version:
 
 #### Opt-in Explain example
 
-The [Explain example](../examples/pi-web-extensions/explain-command.ts) adds an icon-only **Explain** button to `bash` cards. It makes one model call per command, only when asked, and caches the answer for the session. The model is given the working directory, what the agent wrote and thought just before the call, and the command; it answers with a short overview (one sentence, what the command changes, and why the agent ran it) and a note on each piece of the command: each command, each stage of a pipeline, the opening of a loop. The pieces are [notes on the `command` argument](#notes-on-an-argument), so they are marked in the command itself and read one at a time. Install it like the other examples:
+The [Explain example](../examples/pi-web-extensions/explain-command.ts) adds an icon-only **Explain** button to `bash` cards. It makes one model call per command, only when asked, and caches the answer for the session. The model is given the working directory, what the agent wrote and thought just before the call, and the command; it answers with a short overview (one sentence, what the command changes, and why the agent ran it) and a note on each piece of the command: each command, each stage of a pipeline, the opening of a loop. The pieces are [notes on the `command` argument](#notes-on-an-argument), so they are marked in the command itself and read one at a time. The answer is written for a reader who has not followed the agent's work: everyday words, no shell jargon, and each note understandable on its own. Install it like the other examples:
 
 ```sh
 mkdir -p ~/.pi/web/extensions
