@@ -344,7 +344,8 @@ export class HarnessRegistry {
    // This is display content, not a fabricated Pi SDK message/event.
    const content = parts.map(p => p.type === 'toolCall'
     ? { type: p.type, id: p.toolCallId, toolName: p.toolName, args: p.args,
-        ...(p.status === 'completed' && !p.result ? { status: p.status } : {}) }
+        ...(p.presentation?.kind === 'inline-question' && !p.result ? { status: p.status, presentation: p.presentation.kind }
+         : p.status === 'completed' && !p.result ? { status: p.status } : {}) }
     : JSON.parse(JSON.stringify(p))) as JsonValue;
    const common = { entryId: row.id, text, content, ...(row.errorMessage ? { errorMessage: row.errorMessage } : {}) };
    if (row.role === 'user') result.push({ role: 'user', ...common, ...(targets.has(row) ? { editTarget: targets.get(row) } : {}) });

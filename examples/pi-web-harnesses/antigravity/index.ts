@@ -205,10 +205,12 @@ class AntigravityHandle implements SessionHandle {
     if(this.restoring){this.restoring.update(update);return;}
     if(!replayableUpdate(update)||update.status==='failed')this.invalidateWitness(true);
     const execution=this.snapshot.activeExecution?.id;if(!execution)throw new AcpError('ACP content outside active prompt');
-    const message=this.projection.update(update,execution);if(message)this.emit({type:'message_replace',sessionId:this.sessionId,message,final:false});
+    const message=this.projection.update(update,execution);if(message)this.emit({type:'message_replace',sessionId:this.sessionId,message,final:message.executionId!==execution});
   }
   private terminal(executionId:string,reason:string):void{
     if(this.snapshot.activeExecution?.id!==executionId||this.retiring)throw new AcpError('Stale ACP terminal');
+    // An inline question is a complete assistant message but unfinished work.
+    // Never let a pre-existing queued follow-up become its answer.
     const incomplete=this.projection.hasUnfinishedTools();const message=this.projection.finish(reason);if(message)this.emit({type:'message_replace',sessionId:this.sessionId,message,final:true});
     this.cancelInteractions('disconnect');this.snapshot.activeExecution=undefined;this.snapshot.phase='idle';this.snapshot.activity='idle';this.snapshot.isStreaming=false;this.snapshot.outputStreaming=false;
     if(reason==='end_turn'&&!incomplete)this.refreshWitness();else this.invalidateWitness(true);

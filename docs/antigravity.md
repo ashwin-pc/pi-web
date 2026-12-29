@@ -62,6 +62,12 @@ Open the model control → **Approval mode** while idle. The adapter verifies th
 
 The default `session/prompt` no longer ends at two minutes. Only an explicit adapter `promptTimeoutMs` sets a wall-clock deadline. Startup and control calls remain bounded. Individual permission requests still expire without granting after 30 seconds by default; Stop, process loss and protocol failure still settle independently.
 
+### Answering a question
+
+When Antigravity 1.5.14 asks a multiple-choice question, type your answer in the normal composer and send it. This is not an approval. The CLI ends the prompt with a pending `ask_question`, displays the choices as text, and resumes that same call when you answer. pi-web checks the call, choices and printed question together. It never selects an option or submits a queued follow-up as your answer. A browser reload while the agent remains connected is supported.
+
+These conversations remain **live-only**. Restarting the agent can cancel an unanswered question. Even after you answer, native `session/load` can omit the printed question and answer; pi-web does not reconstruct them. The opt-in `PI_WEB_TEST_REAL_ANTIGRAVITY_QUESTION=1` test exercises the installed CLI and a scripted loopback provider through the normal host.
+
 ### Verified restart recovery
 
 [ACP v1 session setup](https://agentclientprotocol.com/protocol/v1/session-setup) distinguishes `session/load`, which must replay the conversation via `session/update` before replying, from `session/resume`, which does not replay. pi-web requires advertised `loadSession: true` and the **same** native ID, workspace and profile. It does not trust an acknowledgement alone.

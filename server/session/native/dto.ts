@@ -259,7 +259,8 @@ export interface ToolCallPartDto extends MessagePartBaseDto {
   startedAt?: string;
   /** Explicit display policy; never an SDK/native execution event or permission. */
   presentation?: {
-    kind?: "edit-diff" | "unified-diff" | "bash-execution";
+    /** An inline question is already shown in the adjacent native assistant text. */
+    kind?: "edit-diff" | "unified-diff" | "bash-execution" | "inline-question";
     textLimit?: number;
     result?: { path: string; oldText: string | null; newText: string };
     heartbeat?: number;

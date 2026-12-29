@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { JsonValue, TranscriptMessageDto, MessagePartDto, ToolCallPartDto, TextPartDto, ThinkingPartDto } from '@ashwin-pc/pi-web/harnesses';
 import { AcpError, bounded, object, text, type Row } from './protocol.js';
 
@@ -9,7 +10,8 @@ const messageBytes = 1024 * 1024;
 // Exact metadata delta AND the final candidate are checked before commit.
 const terminalReserve = 2048;
 const terminalReasons = new Set(['end_turn', 'max_tokens', 'max_turn_requests', 'refusal', 'cancelled', 'transport_failure']);
-type ToolChange = { id: string; value: ToolCallPartDto };
+type ToolChange = { id: string; value: ToolCallPartDto; offered?: boolean };
+type Question = { message: TranscriptMessageDto; call: ToolCallPartDto };
 type Commit = { previous?: TranscriptMessageDto; active: boolean; terminal: boolean; resetTools?: boolean; tool?: ToolChange };
 
 /** Own native JSON fields without retaining mutable peer/caller objects. Only
@@ -29,6 +31,22 @@ function ownedJson(value: unknown): JsonValue {
   return copy(value);
 }
 
+/** agy 1.5.14 prints this prompt itself. Match the *entire* native text, never
+ * infer an interaction, answer, or tool completion from prose alone. */
+function questionText(args: JsonValue): string | undefined {
+  const questions = object(args)?.questions;
+  if (!Array.isArray(questions) || !questions.length) return;
+  let result = '';
+  for (const item of questions) {
+    const q = object(item);
+    if (!q || typeof q.question !== 'string' || !q.question.trim() ||
+        (q.is_multi_select !== undefined && typeof q.is_multi_select !== 'boolean') ||
+        !Array.isArray(q.options) || q.options.length < 2 || q.options.some(v => typeof v !== 'string' || !v.trim())) return;
+    result += `\n${q.question}\n` + q.options.map((option, i) => `- [${i + 1}] ${option}\n`).join('');
+  }
+  return result;
+}
+
 /** Local rendering keys are NOT native anchors. ACP1 attribution assumes all
  * updates precede the correlated prompt terminal (untagged late A during B is
  * indistinguishable from B). No paths or remote resources are read here. */
@@ -36,6 +54,8 @@ export class Projection {
   readonly messages: TranscriptMessageDto[] = [];
   private tools = new Map<string, ToolCallPartDto>();
   private current?: TranscriptMessageDto;
+  private offered?: ToolCallPartDto;
+  private question?: Question;
   private scope = randomUUID();
   private sequence = 0;
 
@@ -72,8 +92,11 @@ export class Projection {
 
     // Everything below is synchronous assignment of already-owned validated data.
     if (index < 0) this.messages.push(staged); else this.messages[index] = staged;
-    if (change.resetTools) this.tools.clear();
-    if (change.tool) this.tools.set(change.tool.id, change.tool.value);
+    if (change.resetTools) { this.tools.clear(); this.offered = undefined; }
+    if (change.tool) {
+      this.tools.set(change.tool.id, change.tool.value);
+      this.offered = change.tool.offered ? change.tool.value : undefined;
+    }
     this.current = change.active ? staged : undefined;
     this.sequence = sequence;
     return staged;
@@ -92,6 +115,7 @@ export class Projection {
   update(update: Row, executionId: string): TranscriptMessageDto | undefined {
     const kind = text(update.sessionUpdate, 'update kind', 128);
     if (['available_commands_update', 'usage_update', 'session_info_update', 'current_mode_update', 'config_option_update'].includes(kind)) return;
+    if (this.question) return this.resumeQuestion(this.question, update, executionId);
     const previous = this.current;
     const candidate: TranscriptMessageDto = previous ? { ...previous, parts: [...previous.parts] } : {
       role: 'assistant', isError: false, id: `local:${this.scope}:${this.sequence + 1}`,
@@ -118,9 +142,27 @@ export class Projection {
     return this.commit(candidate, { previous, active: true, terminal: false, tool });
   }
 
-  private stageTool(update: Row, kind: string, candidate: TranscriptMessageDto): ToolChange {
+  /** Only the immediately following explicit prompt can advance this one call.
+   * It revises the original assistant row, not the answer's assistant message. */
+  private resumeQuestion({ message, call }: Question, update: Row, executionId: string): TranscriptMessageDto {
+    const answer = this.messages.at(-1);
+    if (answer?.role !== 'user' || answer.executionId !== executionId || this.messages.at(-2) !== message ||
+        update.sessionUpdate !== 'tool_call_update' || update.toolCallId !== call.toolCallId ||
+        update.name !== call.toolName || update.kind !== 'other' || !isDeepStrictEqual(update.rawInput, call.args) ||
+        !isDeepStrictEqual(update.args, call.args) ||
+        (call.status === 'pending' ? update.status !== 'in_progress' : update.status !== 'completed' && update.status !== 'failed')) {
+      throw new AcpError('Unexpected ACP question continuation');
+    }
+    const next = { ...message, parts: [...message.parts] };
+    const { value } = this.stageTool(update, 'tool_call_update', next, call);
+    const revised = this.commit(next, { previous: message, active: false, terminal: true });
+    this.question = value.status === 'running' ? { message: revised, call: value } : undefined;
+    return revised;
+  }
+
+  private stageTool(update: Row, kind: string, candidate: TranscriptMessageDto, carried?: ToolCallPartDto): ToolChange {
     const id = text(update.toolCallId, 'tool id', 512);
-    const previous = this.tools.get(id);
+    const previous = carried ?? this.tools.get(id);
     // Only the modified tool shell/result flag is copied. Its args, existing
     // content and presentation are immutable owned values until replaced.
     let tool: ToolCallPartDto | undefined = previous ? {
@@ -171,11 +213,24 @@ export class Projection {
       if (index < 0) throw new AcpError('Detached ACP tool');
       candidate.parts[index] = tool;
     } else candidate.parts.push(tool);
-    return { id, value: tool };
+    const offered = previous?.status === 'running' && previous.toolName === 'ask_question' &&
+      update.name === 'ask_question' && update.kind === 'other' && update.status === 'pending' &&
+      !tool.result && isDeepStrictEqual(update.rawInput, previous.args) && isDeepStrictEqual(update.args, previous.args);
+    return { id, value: tool, offered };
   }
 
   finish(reason: string): TranscriptMessageDto | undefined {
     if (typeof reason !== 'string' || Buffer.byteLength(reason) > 256 || !terminalReasons.has(reason)) throw new AcpError('Invalid ACP terminal metadata');
+    if (this.question) {
+      // A second terminal without the matching native updates is not success.
+      if (reason !== 'cancelled' && reason !== 'transport_failure') throw new AcpError('Missing ACP question continuation');
+      const { message, call } = this.question;
+      if (reason === 'cancelled') {
+        const parts = message.parts.map(p => p === call ? { ...call, status: 'cancelled' as const } : p);
+        this.commit({ ...message, parts }, { previous: message, active: false, terminal: true });
+      }
+      this.question = undefined;
+    }
     return this.finalize(reason);
   }
 
@@ -188,18 +243,26 @@ export class Projection {
   private finalize(reason?: string): TranscriptMessageDto | undefined {
     const previous = this.current;
     if (!previous && reason !== 'cancelled') return;
-    const truncated = this.hasUnfinishedTools();
+    const tail = previous?.parts.at(-1);
+    const question = reason === 'end_turn' && this.offered && previous?.parts.at(-2) === this.offered &&
+      tail?.type === 'text' && tail.text === questionText(this.offered.args) &&
+      ![...this.tools.values()].some(t => t !== this.offered && (t.status === 'running' || t.status === 'pending'))
+      ? { ...this.offered, presentation: { kind: 'inline-question' as const } } : undefined;
+    const truncated = !question && this.hasUnfinishedTools();
     const candidate: TranscriptMessageDto = {
       ...(previous ?? { role: 'assistant' as const, isError: false, id: `local:${this.scope}:${this.sequence + 1}`, parts: [], text: '', executionId: this.messages.at(-1)?.executionId }), stopReason: reason,
       ...(reason === 'cancelled' ? { stopped: true } : {}),
       status: reason === undefined ? undefined : reason === 'cancelled' ? 'interrupted' : reason === 'end_turn' && !truncated ? 'completed' : 'error',
       ...(truncated && reason !== 'cancelled' ? { errorMessage: 'Native turn ended with unfinished tools' } : {}),
-      parts: (previous?.parts ?? []).map(part => part.type === 'text' || part.type === 'thinking'
+      parts: (previous?.parts ?? []).map(part => question && part === this.offered ? question
+        : part.type === 'text' || part.type === 'thinking'
         ? { ...part, status: 'completed' as const }
         : part.type === 'toolCall' && reason === 'cancelled' && (part.status === 'pending' || part.status === 'running')
           ? { ...part, status: 'cancelled' as const } : part),
     };
-    return this.commit(candidate, { previous, active: false, terminal: true });
+    const message = this.commit(candidate, { previous, active: false, terminal: true });
+    if (question) this.question = { message, call: question };
+    return message;
   }
 
   hasUnfinishedTools(): boolean {
