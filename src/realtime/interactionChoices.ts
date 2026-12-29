@@ -33,17 +33,27 @@ function renderApproval(row: HTMLElement, request: InteractionRequestDto, submit
 
 /** Snapshot only the currently selected owner. Unchanged requests keep their
  * controls, focus and unsent values, even when another viewer settles a sibling. */
-export function createInteractionChoices(api: ApiClient, activeSession: () => string, onError: (error: string) => void) {
+export function createInteractionChoices(
+  api: ApiClient,
+  activeSession: () => string,
+  onError: (error: string) => void,
+  onPending: (sessionId: string, kind?: 'approval' | 'clarify') => void,
+) {
   const panel = typeof document === 'undefined' ? null : document.getElementById('harnessInteractions');
   const rows = new Map<string, { signature: string; row: HTMLElement }>();
   let generation = 0;
   let owner = '';
+  function updatePanel() {
+    if (!panel) return;
+    panel.hidden = !rows.size;
+    onPending(owner, !rows.size ? undefined : panel.querySelector('.questionRequest') ? 'clarify' : 'approval');
+  }
   function clear() {
     generation++;
     rows.clear();
     owner = '';
     panel?.replaceChildren();
-    if (panel) panel.hidden = true;
+    updatePanel();
   }
   function report(error: unknown) {
     onError(error instanceof Error ? error.message : String(error));
@@ -68,7 +78,7 @@ export function createInteractionChoices(api: ApiClient, activeSession: () => st
         if (!current()) return;
         rows.delete(id);
         row.remove();
-        if (panel) panel.hidden = !rows.size;
+        updatePanel();
       } catch (error) {
         if (!current()) return;
         report(error);
@@ -119,7 +129,7 @@ export function createInteractionChoices(api: ApiClient, activeSession: () => st
         row.remove();
         rows.delete(id);
       }
-      panel.hidden = !rows.size;
+      updatePanel();
     } catch (error) {
       if (own === generation && activeSession() === sessionId) report(error);
     }

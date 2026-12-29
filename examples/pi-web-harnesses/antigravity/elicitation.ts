@@ -95,14 +95,19 @@ export function elicitation(
     };
     if (prop.description !== undefined) question.description = text(prop.description, 'question description', 8192);
     const field: Field = { key, question, values: new Map(), type: String(prop.type) };
-    let options: unknown = prop.oneOf ?? prop.enum;
+    const minLength = bound(prop.minLength, 65536),
+      maxLength = bound(prop.maxLength, 65536);
+    if ((minLength ?? 0) > (maxLength ?? 65536)) fail();
+    let simpleEnum = prop.enum !== undefined;
+    let options: unknown = prop.oneOf !== undefined ? prop.oneOf : prop.enum;
     if (prop.type === 'array') {
       const items = object(prop.items);
       if (!items) fail();
       keys(items, ['type', 'enum', 'anyOf']);
       if ((items.type !== undefined && items.type !== 'string') || (items.enum !== undefined && items.anyOf !== undefined))
         fail();
-      options = items.enum ?? items.anyOf;
+      simpleEnum = items.enum !== undefined;
+      options = simpleEnum ? items.enum : items.anyOf;
       question.multiple = true;
       question.minSelections = bound(prop.minItems, 64) ?? 0;
       question.maxSelections = bound(prop.maxItems, 64);
@@ -119,9 +124,14 @@ export function elicitation(
       const seen = new Set<string>();
       for (const option of options) {
         const entry = object(option);
+        if (simpleEnum ? typeof option !== 'string' : !entry) fail();
         if (entry) keys(entry, ['const', 'title', 'description']);
         const native = typeof option === 'string' ? option : entry?.const;
         if (typeof native !== 'string' || native.length > 8192 || seen.has(native)) fail();
+        // Constraints apply to the native string, not the opaque browser ID
+        // or the display label. Don't advertise an invalid alternative.
+        const length = Array.from(native).length;
+        if (length < (minLength ?? 0) || length > (maxLength ?? 65536)) fail();
         seen.add(native);
         const id = randomUUID();
         field.values.set(id, native);
@@ -133,9 +143,10 @@ export function elicitation(
       }
       if ((question.minSelections ?? 0) > question.options.length) fail();
     } else if (prop.type === 'array') fail();
-    question.minLength = bound(prop.minLength, 65536);
-    question.maxLength = bound(prop.maxLength, 65536);
-    if ((question.minLength ?? 0) > (question.maxLength ?? 65536)) fail();
+    if (!question.options) {
+      question.minLength = minLength;
+      question.maxLength = maxLength;
+    }
     if (folded.has(`${key}_other`)) {
       const other = object(props[`${key}_other`])!;
       keys(other, ['type', 'title', 'description', 'minLength', 'maxLength']);
@@ -145,6 +156,7 @@ export function elicitation(
       question.allowFreeText = true;
       question.minLength = bound(other.minLength, 65536);
       question.maxLength = bound(other.maxLength, 65536);
+      if ((question.minLength ?? 0) > (question.maxLength ?? 65536)) fail();
     }
     fields.push(field);
   }
@@ -158,7 +170,11 @@ export function elicitation(
       sessionId,
       source: 'clarify',
       kind: 'question',
-      title: text(p.message ?? 'The agent has a question.', 'elicitation message', 8192),
+      // The panel already supplies a heading; retain actual agent context only.
+      title:
+        p.message === undefined || p.message === 'The agent has a question.'
+          ? undefined
+          : text(p.message, 'elicitation message', 8192),
       payload: {},
       questions: fields.map((f) => f.question),
       timeout,

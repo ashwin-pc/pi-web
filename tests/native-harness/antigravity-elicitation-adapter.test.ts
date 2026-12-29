@@ -41,7 +41,7 @@ async function setup(questionTimeoutMs?: number) {
   });
   handle = await createAntigravityAdapter({
     command: process.execPath,
-    args: [antigravityPeerPath, `--control-dir=${root}`, '--mode=controlHold'],
+    args: [antigravityPeerPath, `--control-dir=${root}`, '--mode=controlHold', '--replay'],
     geminiDir: join(root, 'profile'),
     requestTimeoutMs: 3000,
     interactionTimeoutMs: 20,
@@ -62,6 +62,20 @@ async function ask(s: Awaited<ReturnType<typeof setup>>, id: string | number = '
 function response(q: InteractionRequestDto) {
   return { id: q.id, sessionId: q.sessionId, answers: { [q.questions![0]!.id]: q.questions![0]!.options![1]!.id } };
 }
+it('does not witness a text-only replay when the native question has no transcript item', async () => {
+  const s = await setup();
+  const q = await ask(s);
+  expect(s.handle.respondInteraction(response(q))).toBe(true);
+  await waitAntigravityPeerJournal(s.peer.directory, (e) => e.event === 'form_response');
+  await commandAntigravityPeer(s.peer.directory, {
+    action: 'emitUpdate',
+    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Choice noted.' } },
+  });
+  await commandAntigravityPeer(s.peer.directory, { action: 'respondPrompt', stopReason: 'end_turn' });
+  await expect.poll(() => s.handle.state().phase).toBe('idle');
+  expect(s.handle.state().nativeSession.status).toBe('live-only');
+  expect(s.handle.state().nativeSession.replayWitness).toBeUndefined();
+});
 it('advertises ACP forms and sends the full answer on the same RPC, never a new prompt or approval', async () => {
   const s = await setup();
   const init = (await readAntigravityPeerJournal(s.peer.directory)).find(

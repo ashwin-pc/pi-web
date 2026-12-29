@@ -86,7 +86,10 @@ textarea.questionText { display: block; min-height: 7em; resize: vertical; }
 .questionText[hidden] { display: none; }
 .questionRequest .nativeInteractionActions { justify-content: flex-end; }
 .questionClear { min-height: 44px; padding: 6px 10px; color: var(--muted); border: 0; background: transparent; font-size: 13px; }
-.questionSubmit { color: var(--bg); background: var(--accent); font-weight: 650; }
+.nativeInteractionActions .questionClear { min-width: 44px; margin-right: auto; padding-inline: 6px; }
+.questionClear[hidden] { display: none; }
+.questionSubmit:not(.questionSkip) { color: var(--bg); background: var(--accent); font-weight: 650; }
+.questionRequest .nativeInteractionActions button { border-radius: 9px; }
 .questionSubmit:disabled { opacity: .5; }
 @media (max-width: 560px) {
   #harnessInteractions:has(.questionRequest) { margin-inline: 10px; }

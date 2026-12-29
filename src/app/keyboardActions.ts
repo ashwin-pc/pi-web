@@ -73,6 +73,9 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
   /** True unless the user is typing somewhere other than the composer or a comment. */
   const focusAllowsComposerAction = (event?: KeyboardEvent) => {
     const target = focusTarget(event);
+    // Radio buttons, checkboxes and review buttons are not text editors,
+    // but a shortcut in their panel must never send a separate chat draft.
+    if (target instanceof Element && target.closest('#harnessInteractions')) return false;
     return !isEditableTarget(target) || target === elements.promptEl || inCommentEditor(target);
   };
   const captureIdle = () => !activeCapturePhase();

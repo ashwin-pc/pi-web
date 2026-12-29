@@ -136,6 +136,14 @@ it.each([
   { type: 'object', properties: { x: { type: 'string' } }, additionalProperties: true },
   { type: 'object', properties: Object.fromEntries(Array.from({ length: 65 }, (_, i) => [i, { type: 'string' }])) },
 ])('fails closed for unsupported or unbounded schema %#', (s) => expect(() => form(s)).toThrow());
+it.each([
+  { type: 'string', enum: ['a', 'long'], minLength: 2 },
+  { type: 'string', oneOf: [{ const: 'long', title: 'L' }], maxLength: 2 },
+  { type: 'string', oneOf: ['a', 'b'] },
+  { type: 'array', items: { enum: [{ const: 'a', title: 'A' }] } },
+])('refuses options that cannot satisfy native schema constraints %#', (x) => {
+  expect(() => form({ type: 'object', properties: { x } })).toThrow();
+});
 it('supports bounded plain text and boolean without exposing native keys', () => {
   const c = form({
     type: 'object',

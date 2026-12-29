@@ -8,7 +8,7 @@ type ModelInputItem = { type?: string; call_id?: string; [key: string]: unknown 
 export type ModelRequest = { input?: ModelInputItem[]; [key: string]: unknown };
 
 /** Only the model is synthetic: Codex owns JSON-RPC, tools, persistence and turns. */
-export async function realCodexFixture(command: string, options: { holdFinal?: boolean; finalText?: string; livePrefix?: string; approvalPolicy?: 'never' | 'on-request' } = {}) {
+export async function realCodexFixture(command: string, options: { holdFinal?: boolean; finalText?: string; livePrefix?: string; approvalPolicy?: 'never' | 'on-request'; scriptedQuestion?: boolean } = {}) {
   if (options.livePrefix && !(options.finalText ?? 'REAL_CODEX_TOOL_COMPLETE').startsWith(options.livePrefix)) throw new Error('finalText must start with livePrefix');
   const pendingFinals = new Set<() => void>();
   let holdFinal = options.holdFinal === true;
@@ -23,6 +23,8 @@ export async function realCodexFixture(command: string, options: { holdFinal?: b
     const toolResult = body.input?.some(item => item.type === 'function_call_output');
     const item = toolResult
       ? { id: 'msg_fixture', type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: options.finalText ?? 'REAL_CODEX_TOOL_COMPLETE', annotations: [] }] }
+      : options.scriptedQuestion
+      ? { id: 'fc_fixture', type: 'function_call', call_id: 'call_fixture', name: 'request_user_input', arguments: JSON.stringify({ questions: [{ id: 'map', header: 'Map style', question: 'Which style should I use?', options: [{ label: 'Minimal', description: 'Simple lines.' }, { label: 'Topographic', description: 'Show contours.' }] }] }), status: 'completed' }
       : { id: 'fc_fixture', type: 'function_call', call_id: 'call_fixture', name: 'exec_command', arguments: JSON.stringify({ cmd: 'printf REAL_CODEX_TOOL_OUTPUT', max_output_tokens: 100 }) , status: 'completed' };
     const response = { id: `resp_${requests.length}`, object: 'response', created_at: 1, status: 'completed', output: [item], usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } };
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
@@ -55,7 +57,7 @@ export async function realCodexFixture(command: string, options: { holdFinal?: b
   if (!address || typeof address === 'string') throw new Error('No fixture address');
   const home = join(root, 'home'); const codexHome = join(root, 'codex'); const work = join(root, 'work');
   await Promise.all([home, codexHome, work].map(path => mkdir(path)));
-  await writeFile(join(codexHome, 'config.toml'), `model = "gpt-5.1-codex-mini"\nmodel_provider = "local_fixture"\napproval_policy = "${options.approvalPolicy ?? 'never'}"\nsandbox_mode = "read-only"\n[model_providers.local_fixture]\nname = "Deterministic loopback fixture"\nbase_url = "http://127.0.0.1:${address.port}/v1"\nwire_api = "responses"\nrequires_openai_auth = false\nrequest_max_retries = 0\nstream_max_retries = 0\n[analytics]\nenabled = false\n[feedback]\nenabled = false\n`);
+  await writeFile(join(codexHome, 'config.toml'), `model = "gpt-5.1-codex-mini"\nmodel_provider = "local_fixture"\napproval_policy = "${options.approvalPolicy ?? 'never'}"\nsandbox_mode = "read-only"\n[model_providers.local_fixture]\nname = "Deterministic loopback fixture"\nbase_url = "http://127.0.0.1:${address.port}/v1"\nwire_api = "responses"\nrequires_openai_auth = false\nrequest_max_retries = 0\nstream_max_retries = 0\n[analytics]\nenabled = false\n[feedback]\nenabled = false\n${options.scriptedQuestion ? '[features]\ndefault_mode_request_user_input = true\n' : ''}`);
   const env = { HOME: home, CODEX_HOME: codexHome, PATH: '/usr/bin:/bin', TMPDIR: root };
   const adapter = createCodexAdapter({ command, env, requestTimeoutMs: 15000 });
   return { root, work, command, env, adapter, requests,

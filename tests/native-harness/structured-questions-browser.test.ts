@@ -105,6 +105,7 @@ for (const width of [390, 1280])
     await shot('pending');
     await page.reload();
     await web(question).toHaveAttribute('data-interaction-id', request.id);
+    await web(page.locator('#runtimeStatus')).toHaveText('Waiting for your answer');
     await web(question.locator('input:checked')).toHaveCount(0);
     const second = await context.newPage();
     await second.goto(url);
@@ -156,6 +157,16 @@ for (const width of [390, 1280])
     await question.getByLabel('Shelters').uncheck();
     await web(submit).toBeEnabled();
     await page.locator('#prompt').fill('Keep this separate unsent draft');
+    const accidentalPrompts: string[] = [];
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname === '/api/prompt') accidentalPrompts.push(request.url());
+    });
+    if (!mobile) {
+      // Non-text controls aren't ordinary editable elements. A composer
+      // shortcut on a checkbox must not enqueue the unrelated draft.
+      await question.getByLabel('Trails').press('Control+Enter');
+      await question.getByLabel('Trails').press('Meta+Enter');
+    }
     if (mobile) {
       for (const viewport of [
         { width: 344, height: 590 },
@@ -190,6 +201,35 @@ for (const width of [390, 1280])
     expect((await state()).activeExecution).toEqual(execution);
     expect(await pending()).toEqual([]);
     await web(page.locator('#prompt')).toHaveValue('Keep this separate unsent draft');
+    // Required presence can mean an empty array. Untouched optional fields
+    // with a positive minimum length must be omitted, not sent as invalid ''.
+    const optional = { note: { type: 'string', title: 'Label', minLength: 2 } };
+    for (const [id, requestedSchema, expected] of [
+      [
+        72,
+        {
+          type: 'object',
+          properties: {
+            ...optional,
+            layers: { type: 'array', title: 'Extra layers', items: { enum: ['Rivers'] }, minItems: 0 },
+          },
+          required: ['layers'],
+        },
+        { layers: [] },
+      ],
+      [73, { type: 'object', properties: { flag: { type: 'boolean', title: 'Include a key?' } } }, {}],
+    ] as const) {
+      await commandAntigravityPeer(peer.directory, { action: 'requestForm', id, requestedSchema });
+      const send = panel.getByRole('button', { name: id === 72 ? 'Submit answers' : 'Skip question', exact: true });
+      await web(send).toBeEnabled();
+      await send.click();
+      const receipt = await waitAntigravityPeerJournal(
+        peer.directory,
+        (r) => r.event === 'form_response' && r.requestId === id,
+      );
+      expect(receipt.frame).toEqual({ jsonrpc: '2.0', id, result: { action: 'accept', content: expected } });
+      await web(panel).toBeHidden();
+    }
     await commandAntigravityPeer(peer.directory, {
       action: 'emitUpdate',
       update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'I’ll draw the trails and water.' } },
@@ -197,7 +237,8 @@ for (const width of [390, 1280])
     await commandAntigravityPeer(peer.directory, { action: 'respondPrompt', stopReason: 'end_turn' });
     await expect.poll(async () => (await state()).isStreaming).toBe(false);
     await web(page.locator('#messages')).toContainText('I’ll draw the trails and water.');
+    expect(accidentalPrompts).toEqual([]);
     expect((await journal()).filter((row) => row.event === 'prompt_received')).toHaveLength(1);
-    expect((await journal()).filter((row) => row.event === 'form_response')).toHaveLength(2);
+    expect((await journal()).filter((row) => row.event === 'form_response')).toHaveLength(4);
     expect((await journal()).filter((row) => row.event === 'permission_response')).toHaveLength(0);
   }, 45000);

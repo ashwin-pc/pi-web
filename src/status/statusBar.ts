@@ -14,6 +14,7 @@ export type StatusBar = {
   markActivityStart: (label?: string, startedAt?: string | number | Date, lastActivityAt?: string | number | Date) => void;
   markActivityProgress: (label?: string, lastActivityAt?: string | number | Date) => void;
   markActivityEnd: () => void;
+  showPendingInteraction: (sessionId: string, kind?: 'approval' | 'clarify') => void;
 };
 
 const activityQuietNoticeMs = 30_000;
@@ -53,6 +54,7 @@ export function createStatusBar(options: {
 }): StatusBar {
   const { state, elements, api, sessionState, addMessage, refreshSessions, refreshState, copySessionLink } = options;
   const activityBySession = new Map<string, ActivityEntry>();
+  let pendingInteraction: { sessionId: string; kind: 'approval' | 'clarify' } | undefined;
   let activityTimer: number | undefined;
 
   function setStatusTitle(title: string) {
@@ -173,11 +175,15 @@ export function createStatusBar(options: {
     if (!activity) return;
     const now = Date.now();
     const quietFor = now - activity.lastUpdateAt;
-    const quiet = quietFor >= activityQuietNoticeMs;
-    const warn = quietFor >= activityQuietWarnMs;
+    // Waiting on the user isn't a stalled model. Keep elapsed/quiet timestamps
+    // intact rather than synthesizing progress from the form.
+    const waiting = pendingInteraction?.sessionId === state.currentSessionId ? pendingInteraction.kind : undefined;
+    const quiet = !waiting && quietFor >= activityQuietNoticeMs;
+    const warn = !waiting && quietFor >= activityQuietWarnMs;
     const elapsedText = activity.startedAt ? ` ${formatActivityDuration(now - activity.startedAt)}` : "";
     const className = warn ? "stale" : quiet ? "quiet" : "running";
-    const text = `Running${elapsedText}${activity.label ? ` · ${activity.label}` : ""}${quiet ? ` · no updates ${formatActivityDuration(quietFor)}` : ""}`;
+    const text = waiting ? (waiting === 'approval' ? 'Approval requested' : 'Waiting for your answer')
+      : `Running${elapsedText}${activity.label ? ` · ${activity.label}` : ""}${quiet ? ` · no updates ${formatActivityDuration(quietFor)}` : ""}`;
     const runtime = sessionRuntime(state);
     const title = activity.startedAt
       ? `Session is still active. Last update ${formatActivityDuration(quietFor)} ago.${runtime.isStreaming || runtime.isRetrying ? " Use Stop to cancel if needed." : ""}`
@@ -355,6 +361,10 @@ export function createStatusBar(options: {
     markWebSocketOpen,
     markWebSocketClosed,
     markSyncRequired,
+    showPendingInteraction(sessionId, kind) {
+      pendingInteraction = kind ? { sessionId, kind } : undefined;
+      updateActivityStatus();
+    },
     markActivityStart,
     markActivityProgress,
     markActivityEnd,

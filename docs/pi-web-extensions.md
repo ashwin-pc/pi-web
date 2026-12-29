@@ -32,6 +32,12 @@ export default function (pi: ExtensionAPI) {
 
 Put that in `.pi/extensions/example.ts` or `~/.pi/agent/extensions/example.ts`.
 
+### Asking for input
+
+Ordinary Pi extension calls to `await ctx.ui.select(title, choices)`, `input(title, placeholder)` and `editor(title, prefill)` appear above the composer. The extension receives the selected label or entered text, or `undefined` on cancellation. `confirm(title, message)` and a permission-marked `select` use separate decision buttons. Cancellation is not confirmation. Use the SDK abort signal and timeout where supported. Reloading the last browser no longer dismisses an already pending request: the session owns it until response, abort, disposal or expiry. The original `interaction_request` event and legacy extension replies remain supported.
+
+There is no new model tool. A terminal-only `ctx.ui.custom()` widget is not a browser form. Use the standard methods for portable questions, not for secrets or credentials.
+
 ### What `ctx.ui.notify()` does in pi-web
 
 In terminal pi a notification is a line that scrolls away. In pi-web it becomes a **notice**: a row in the transcript that stays until someone dismisses it.

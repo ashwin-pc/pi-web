@@ -53,15 +53,25 @@ function field(q: InteractionQuestionDto) {
     text.hidden = !!other;
     group.append(text);
   }
+  const clear = element('button', 'questionClear', 'Clear');
   function read() {
-    if (other) text.hidden = !other.checked;
+    if (other) {
+      const revealing = text.hidden && other.checked;
+      text.hidden = !other.checked;
+      if (revealing) text.scrollIntoView({ block: 'nearest' });
+    }
     const ids = options.filter((o) => o.input.checked).map((o) => o.id);
-    const answer = !q.options ? text.value : q.multiple && ids.length ? ids : ids[0];
     const custom = other?.checked ? text.value : undefined;
+    clear.hidden = !ids.length && custom === undefined;
+    // Omission, an explicitly empty selection, and an empty editor have
+    // different meanings to the caller. Don't manufacture a default choice.
+    const includeArray = ids.length > 0 || (q.required !== false && q.minSelections === 0);
+    let answer: string | string[] | undefined;
+    if (q.options) answer = q.multiple && includeArray ? ids : ids[0];
+    else if (text.value || q.required !== false || !q.minLength) answer = text.value;
     return { id: q.id, answer, custom, valid: validQuestionAnswer(q, answer, custom) };
   }
   if (q.required === false && q.options && !q.multiple) {
-    const clear = element('button', 'questionClear', 'Clear');
     clear.type = 'button';
     clear.setAttribute('aria-label', `Clear: ${q.label}`);
     clear.onclick = () => {
@@ -70,7 +80,7 @@ function field(q: InteractionQuestionDto) {
     };
     group.append(clear);
   }
-  return { group, read };
+  return { group, read, clear: clear.parentNode ? clear : undefined };
 }
 
 /** Native controls, not a child of the composer or a submit-on-Enter form. */
@@ -94,6 +104,9 @@ export function renderQuestions(
   const cancel = element('button', 'questionCancel', 'Cancel');
   const submit = element('button', 'questionSubmit', many ? 'Submit answers' : 'Submit answer');
   cancel.type = submit.type = 'button';
+  // On a single optional question the reset belongs beside the actions,
+  // not in a new row that shifts every radio target after the first tap.
+  if (!many && fields[0]?.clear) actions.append(fields[0].clear);
   actions.append(cancel, submit);
   row.append(title, content, actions);
   function collect() {
@@ -106,7 +119,10 @@ export function renderQuestions(
       if (answer !== undefined) answers[id] = answer;
       if (custom !== undefined) textAnswers[id] = custom;
     }
-    submit.disabled = !valid || !(Object.keys(answers).length || Object.keys(textAnswers).length);
+    submit.disabled = !valid;
+    const empty = valid && !Object.keys(answers).length && !Object.keys(textAnswers).length;
+    submit.textContent = empty ? (many ? 'Skip questions' : 'Skip question') : many ? 'Submit answers' : 'Submit answer';
+    submit.classList.toggle('questionSkip', empty);
     return { answers, ...(Object.keys(textAnswers).length ? { textAnswers } : {}) };
   }
   content.addEventListener('input', collect);

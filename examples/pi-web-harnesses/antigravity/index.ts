@@ -202,7 +202,11 @@ class AntigravityHandle implements SessionHandle {
       if(!execution||this.controlPending||this.questions.size>=16){void this.rpc!.respond(frame.id,undefined,{code:-32602,message:'No active elicitation context'}).catch(()=>{});return;}
       try {
         const c=elicitation(frame.params,frame.id,this.sessionId,this.snapshot.nativeSession.sessionId!,execution,this.options.questionTimeoutMs??600000);
-        this.invalidateWitness();this.questions.set(c.request.id,c);c.timer=setTimeout(()=>this.resolveQuestion(c,{action:'cancel'},'expired'),c.request.timeout);
+        // A form and its reply need not have a matching tool row in session/load.
+        // A later text-only projection cannot corroborate that missing context.
+        this.invalidateWitness(true);
+        this.questions.set(c.request.id,c);
+        c.timer=setTimeout(()=>this.resolveQuestion(c,{action:'cancel'},'expired'),c.request.timeout);
         this.emit({type:'interaction',request:c.request});this.stateEvent();
       }catch{void this.rpc!.respond(frame.id,undefined,{code:-32602,message:'Unsupported elicitation form'}).catch(()=>{});}
       return;
@@ -246,7 +250,6 @@ class AntigravityHandle implements SessionHandle {
   private resolveControl(c:Permission,chosen:string|undefined,reason:'responded'|'expired'|'cancelled'|'disposed'):void{if(!this.controls.delete(c.request.id))return;if(!chosen||!c.request.choices?.some(choice=>c.choices.get(choice.id)===chosen&&choice.meaning==='accept'&&choice.persistence==='request'))this.invalidateWitness(true);clearTimeout(c.timer);if(this.rpc&&!this.rpc.closed)void this.rpc.respond(c.rpcId,{outcome:chosen===undefined?{outcome:'cancelled'}:{outcome:'selected',optionId:chosen}}).catch(()=>{});this.emit({type:'interaction_resolved',sessionId:this.sessionId,id:c.request.id,reason});this.stateEvent();}
   private resolveQuestion(c:Elicitation,result:{action:'cancel'}|{action:'accept';content:Record<string,string|string[]|boolean>},reason:'responded'|'expired'|'cancelled'|'disposed'):void {
     if(!this.questions.delete(c.request.id))return;clearTimeout(c.timer);
-    if(result.action==='cancel')this.invalidateWitness(true);
     if(this.rpc&&!this.rpc.closed)void this.rpc.respond(c.rpcId,result).catch(()=>{});
     this.emit({type:'interaction_resolved',sessionId:this.sessionId,id:c.request.id,reason});this.stateEvent();
   }
