@@ -4,7 +4,11 @@ import { commandBarPaletteRect, initWindowControlsOverlay, titlebarInsets } from
 function fakeWindow(overlay: (EventTarget & { visible: boolean; getTitlebarAreaRect(): { x: number; width: number; height: number } }) | undefined, innerWidth = 1200) {
   const classes = new Set<string>();
   const style = new Map<string, string>();
-  const win = new EventTarget() as EventTarget & { innerWidth: number; navigator: object; document: object };
+  const win = new EventTarget() as EventTarget & { innerWidth: number; navigator: object; document: object; getComputedStyle(): { getPropertyValue(name: string): string } };
+  // The page declares a theme colour; the stylesheet, once loaded, says what colour the title bar is.
+  const themeColour = { content: "#1a1a1a" };
+  const stylesheet = { titleBarColour: " #090909" };
+  win.getComputedStyle = () => ({ getPropertyValue: name => name === "--title-bar-colour" ? stylesheet.titleBarColour : "" });
   win.innerWidth = innerWidth;
   win.navigator = overlay ? { windowControlsOverlay: overlay } : {};
   win.document = {
@@ -12,8 +16,9 @@ function fakeWindow(overlay: (EventTarget & { visible: boolean; getTitlebarAreaR
       classList: { toggle: (name: string, on: boolean) => (on ? classes.add(name) : classes.delete(name), on) },
       style: { setProperty: (name: string, value: string) => style.set(name, value), removeProperty: (name: string) => style.delete(name) },
     },
+    querySelector: (selector: string) => selector === 'meta[name="theme-color"]' ? themeColour : null,
   };
-  return { win: win as unknown as Window, classes, style };
+  return { win: win as unknown as Window, classes, style, themeColour, stylesheet };
 }
 
 function fakeOverlay(rect: { x: number; width: number; height: number }) {
@@ -53,10 +58,32 @@ describe("window controls overlay", () => {
   });
 
   it("does nothing in browsers without the API", () => {
-    const { win, classes, style } = fakeWindow(undefined);
+    const { win, classes, style, themeColour } = fakeWindow(undefined);
     initWindowControlsOverlay(win);
     expect(classes.size).toBe(0);
     expect(style.size).toBe(0);
+    expect(themeColour.content).toBe("#1a1a1a");
+  });
+
+  it("gives the browser the title bar's colour for the corners it paints, only while the overlay is on", () => {
+    const overlay = fakeOverlay({ x: 85, width: 1015, height: 40 });
+    const { win, themeColour, stylesheet } = fakeWindow(overlay);
+    initWindowControlsOverlay(win);
+    expect(themeColour.content).toBe("#090909");
+
+    // Switched off: the window has the browser's title bar again, in the colour the page declares.
+    overlay.visible = false;
+    overlay.dispatchEvent(new Event("geometrychange"));
+    expect(themeColour.content).toBe("#1a1a1a");
+
+    // Before the stylesheet has loaded there is no colour to read; the declared one stays until there is.
+    stylesheet.titleBarColour = "";
+    overlay.visible = true;
+    overlay.dispatchEvent(new Event("geometrychange"));
+    expect(themeColour.content).toBe("#1a1a1a");
+    stylesheet.titleBarColour = " #090909";
+    win.dispatchEvent(new Event("pageshow"));
+    expect(themeColour.content).toBe("#090909");
   });
 
   it("opens the palette in the command bar's place, widened about its centre and clear of the window buttons", () => {

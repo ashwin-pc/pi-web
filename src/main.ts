@@ -81,6 +81,7 @@ import { createSystemInfo, type SystemInfoController } from "./systemInfo/system
 import { createStatusBar, type StatusBar } from "./status/statusBar.js";
 import { createSessionInfo, type SessionInfoController } from "./sessionInfo/sessionInfo.js";
 import { createToolCards } from "./tools/toolCards.js";
+import { setActivityActions } from "./messages/activityActions.js";
 import { setToolActions } from "./tools/toolActions.js";
 import { createConversationTree, type ConversationTreeController } from "./tree/conversationTree.js";
 
@@ -519,7 +520,9 @@ function renderActiveSessionMetadata() {
   webTitleBar.render(inSlot("title-bar"));
   setArtifactPreviewActions(inSlot("artifact-action").map((entry) => ({ ...entry, ...entry.match })));
   setArtifactPreviews(inSlot("artifact-preview"));
-  setToolActions(inSlot("tool-action"), { headers: api.headers, getSessionId: () => state.currentSessionId, markdown });
+  const actionHost = { headers: api.headers, getSessionId: () => state.currentSessionId, markdown };
+  setToolActions(inSlot("tool-action"), actionHost);
+  setActivityActions(inSlot("activity-action"), actionHost);
   filesPanel?.setExtensionTabs(inSlot("git-tab"));
   webPanels?.setPanels(inSlot("panel"), state.currentSessionId);
   contributedCaptures = inSlot("composer-input").filter((entry): entry is ContributedCapture =>
@@ -914,6 +917,15 @@ sessions = createSessions({
   },
   addMessage: messages.addMessage,
   hasSessionDraft: (sessionId) => composer?.hasSessionDraft(sessionId) ?? false,
+});
+
+// Typing in the open session never changes the bar: its draft is in the composer, not on its tab.
+// Rendering waits for the current task, because switching sessions saves drafts midway.
+let draftRenderQueued = false;
+sessionDrafts.onChange((sessionId) => {
+  if (draftRenderQueued || (sessionId && sessionId === state.currentSessionId)) return;
+  draftRenderQueued = true;
+  queueMicrotask(() => { draftRenderQueued = false; sessions.renderSessionBar(); });
 });
 
 activeWorkerDock = createActiveWorkerDock({

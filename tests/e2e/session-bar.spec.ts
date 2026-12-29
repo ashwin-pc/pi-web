@@ -62,6 +62,41 @@ test.describe("session quick bar", () => {
     await expect(page.locator(".sessionBarTab.laned").nth(0)).toContainText("Current mock session");
   });
 
+  test("a tab shows a pencil while its session holds an unsent draft", async ({ page, context }) => {
+    await seedServerPinned(page, { id: "mock-current" }, { id: "mock-older" });
+    await page.goto("/");
+    const current = page.locator('.sessionBarTab[data-session-id="mock-current"]');
+    const older = page.locator('.sessionBarTab[data-session-id="mock-older"]');
+    const pencils = page.locator(".sessionBarDraftIcon");
+    await expect(current).toHaveClass(/active/);
+
+    // The open session's draft is in the composer; its tab says nothing.
+    await page.locator("#prompt").fill("finish this later");
+    await expect(pencils).toHaveCount(0);
+
+    await older.locator(".sessionBarTabOpen").click();
+    await expect(older).toHaveClass(/active/);
+    await expect(current.locator(".sessionBarDraftIcon")).toBeVisible();
+    await expect(current.locator(".sessionBarTabOpen")).toHaveAttribute("title", /Unsent draft/);
+    await expect(pencils).toHaveCount(1);
+
+    await page.reload();
+    await expect(current.locator(".sessionBarDraftIcon")).toBeVisible();
+
+    // Clearing the draft in another browser tab clears the mark here too.
+    const other = await context.newPage();
+    await other.goto("/");
+    await other.locator('.sessionBarTab[data-session-id="mock-current"] .sessionBarTabOpen').click();
+    await expect(other.locator("#prompt")).toHaveValue("finish this later");
+    await other.locator("#prompt").fill("");
+    await expect(pencils).toHaveCount(0);
+    await other.close();
+
+    await current.locator(".sessionBarTabOpen").click();
+    await expect(current).toHaveClass(/active/);
+    await expect(page.locator("#prompt")).toHaveValue("");
+  });
+
   test("a stale mark-read response cannot repin an active session", async ({ page }) => {
     await seedServerPinned(page, { id: "mock-current" }, { id: "mock-older" });
     const held = await holdSessionReadSnapshot(page, "mock-older");

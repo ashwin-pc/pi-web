@@ -348,7 +348,7 @@ describe("bundled extension path discovery", () => {
 
     expect(ui.web.capabilities).toEqual({
       apiVersion: 1,
-      slots: ["footer", "title-bar", "header-action", "artifact-action", "artifact-preview", "git-tab", "panel", "system-info", "fab", "composer-suggestion", "tool-action", "composer-input"],
+      slots: ["footer", "title-bar", "header-action", "artifact-action", "artifact-preview", "git-tab", "panel", "system-info", "fab", "composer-suggestion", "tool-action", "activity-action", "composer-input"],
       kinds: ["static", "rendered", "capture"],
       effects: ["open-panel", "open-command-palette", "insert-composer-text"],
     });

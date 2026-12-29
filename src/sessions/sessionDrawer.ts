@@ -2153,6 +2153,11 @@ export function createSessions(options: {
     if (state.mainView.kind !== "overview") overviewTransition.run("overview", () => showOverview(), () => overviewAnchor());
   }
 
+  /** The open session's draft is already visible in the composer, so only the other tabs show one. */
+  function showsDraft(sessionId: string) {
+    return sessionId !== state.currentSessionId && options.hasSessionDraft(sessionId);
+  }
+
   function renderSessionBar() {
     // The window in front was deleted, here or in another tab: the first window comes forward.
     if (uiSync.ready && !laneOrder().includes(focusedLane)) { focusedLane = laneOrder()[0]; saveLaneFocus(); }
@@ -2195,6 +2200,7 @@ export function createSessions(options: {
           marker: markerForSession(sessionId)?.color,
           note: noteForSession(sessionId),
           origin: originParentOf(sessionId),
+          draft: showsDraft(sessionId),
         };
       }),
     });
@@ -2258,7 +2264,8 @@ export function createSessions(options: {
       if (isActive) open.setAttribute("aria-current", "page");
       if (isReturnTarget) open.setAttribute("aria-description", "The session you will return to");
       const sessionNote = noteForSession(sessionId);
-      open.title = [label, isReturnTarget ? "The session you will return to" : "", sessionNote ? `Note: ${sessionNote}` : "", markerColor ? `${markerColor.label} marker` : "", unread ? "Unread activity" : ""].filter(Boolean).join(" · ");
+      const draft = showsDraft(sessionId);
+      open.title = [label, isReturnTarget ? "The session you will return to" : "", sessionNote ? `Note: ${sessionNote}` : "", markerColor ? `${markerColor.label} marker` : "", draft ? "Unsent draft" : "", unread ? "Unread activity" : ""].filter(Boolean).join(" · ");
 
       const labelEl = document.createElement("span");
       labelEl.className = "sessionBarTabLabel";
@@ -2270,6 +2277,11 @@ export function createSessions(options: {
         noteIndicator.title = sessionNote;
         noteIndicator.setAttribute("aria-hidden", "true");
         open.append(noteIndicator);
+      }
+      if (draft) {
+        const draftIcon = iconElement("pencil");
+        draftIcon.classList.add("sessionBarDraftIcon");
+        open.prepend(draftIcon);
       }
       if (originParentOf(sessionId)) {
         const lineage = document.createElement("span");

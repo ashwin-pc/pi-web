@@ -5,7 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
     <title>pi web</title>
     <meta name="theme-color" content="#1a1a1a" />
-    <link rel="manifest" href="/manifest.webmanifest" />
+    <!-- A browser fetches the manifest without cookies unless told otherwise, and a
+         sign-in proxy in front of pi-web then refuses it: the app installs without
+         a manifest and never gets its name, icon or title bar. -->
+    <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="pi" />

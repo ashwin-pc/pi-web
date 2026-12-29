@@ -151,6 +151,8 @@ test.describe("window controls overlay", () => {
     await expect(page.locator("html")).not.toHaveClass(/windowControlsOverlay/);
     await expect(page.locator("#titleBar")).toBeHidden();
     await expect(page.locator(".titleBarItem").first()).toBeHidden();
+    // The colour a browser gives its own toolbar or title bar is the one the page declares.
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#1a1a1a");
     const status = (await page.locator("#statusBar").boundingBox())!;
     expect(status.y).toBe(0);
     expect(status.height).toBe(24);
@@ -161,6 +163,31 @@ test.describe("window controls overlay", () => {
     // Items that are not on screen are not offered in the action search either.
     await page.keyboard.type("git branch");
     await expect(page.locator(".commandPalette").getByRole("option", { name: /Git branch/ })).toHaveCount(0);
+  });
+
+  test("the strip is one surface: the browser paints its corners in the title bar's colour, and no line stops short of them", async ({ page }) => {
+    await installOverlay(page, MAC);
+    await openApp(page);
+    await expect(page.locator("html")).toHaveClass(/windowControlsOverlay/);
+    // The browser fills the corners under the window buttons with the theme colour; the page cannot draw there.
+    const titleBar = await page.locator("#titleBar").evaluate(element => {
+      const style = getComputedStyle(element);
+      return { colour: style.backgroundColor, borders: [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth], shadow: style.boxShadow };
+    });
+    // Whole sRGB steps, so that the page and the browser paint the very same colour.
+    expect(titleBar.colour).toMatch(/^rgb\(\d+, \d+, \d+\)$/);
+    const hex = `#${titleBar.colour.match(/\d+/g)!.map(channel => Number(channel).toString(16).padStart(2, "0")).join("")}`;
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", hex);
+    // A line along the title bar's edge would end where the browser's corners begin.
+    expect(titleBar.borders).toEqual(["0px", "0px", "0px", "0px"]);
+    expect(titleBar.shadow).toBe("none");
+
+    // Switched off, the window has the browser's own title bar again, in the colour the page declares.
+    await page.evaluate(() => (window as unknown as { setOverlayVisible(next: boolean): void }).setOverlayVisible(false));
+    await expect(page.locator("html")).not.toHaveClass(/windowControlsOverlay/);
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#1a1a1a");
+    await page.evaluate(() => (window as unknown as { setOverlayVisible(next: boolean): void }).setOverlayVisible(true));
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", hex);
   });
 
   test("the title bar gets its own row and the app keeps its layout below it", async ({ page }) => {
