@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { approvalChoices, approvalMode } from './approval-mode.js';
 import { codexProtocolProfile, incompleteHistory, validatePublicThreadEnvelope, type CodexProtocolProfile } from './profiles.js';
-import { findNativeExecutable } from '@ashwin-pc/pi-web/harnesses';
+import { codexQuestions, type CodexQuestionForm } from './questions.js';
+import { findNativeExecutable, validQuestionResponse } from '@ashwin-pc/pi-web/harnesses';
 import type { AdapterCreateInput, AdapterOpenInput, AdapterPromptInput, AdapterSessionInfo, ModelDto, ModelOperations, SessionAdapter, SessionHandle } from '@ashwin-pc/pi-web/harnesses';
 import { jsonRoundTrip, type ActiveExecutionDto, type HarnessCapabilitiesDto, type InteractionRequestDto, type InteractionResponseDto, type InterruptReceiptDto, type JsonValue, type MessageDto, type MessagePartDto, type NativeSessionRefDto, type PromptReceiptDto, type SessionServiceEvent, type SessionSnapshotDto, type TranscriptMessageDto } from '@ashwin-pc/pi-web/harnesses';
 import { codexApproval, unsupportedControlResponse, type CodexApproval } from "./approvals.js";
@@ -20,6 +21,7 @@ const capabilities: HarnessCapabilitiesDto = {
 };
 export interface CodexAdapterOptions extends Omit<CodexLaunchOptions, "cwd"> {
   interactionTimeoutMs?: number;
+  questionTimeoutMs?: number;
   /** Metadata observation deadline; expiration quarantines, never admits another mutation. */
   modelNotificationTimeoutMs?: number;
   /** Trusted host registration identity; never changes native auth/config/policy. */
@@ -27,7 +29,7 @@ export interface CodexAdapterOptions extends Omit<CodexLaunchOptions, "cwd"> {
 }
 type Turn = { executionId?: string; status: "inProgress" | "completed" | "interrupted" | "failed" };
 type Item = { native: NativeObject; timestamp?: string; completed: boolean };
-type PendingControl = { native: NativeRequest; turnId: string; approval: CodexApproval; request: InteractionRequestDto; timer: ReturnType<typeof setTimeout> };
+type PendingControl = { native: NativeRequest; turnId: string; approval?: CodexApproval; question?: CodexQuestionForm; request: InteractionRequestDto; timer: ReturnType<typeof setTimeout> };
 const requestKey = (id: RpcId): string => `${typeof id}:${id}`;
 const emptyStats = (): SessionSnapshotDto["stats"] => ({ userMessages: 0, assistantMessages: 0, toolResults: 0, totalMessages: 0 });
 const paginatedHistoryCaps = { pages: 32, turns: 256, items: 4096, bytes: 2 * 1024 * 1024, cursorBytes: 4 * 1024, deadlineMs: 10_000 } as const;
@@ -89,6 +91,7 @@ class CodexHandle implements SessionHandle {
   private nextTurnModel?: string;
   private nextTurnEffort?: string;
   private nextTurnApproval?: string;
+  private stoppedTurn?: string;
   async setApprovalMode(mode: string): Promise<void> {
     if (this.profile?.version !== '0.166.0') throw new Error('Approval policy selection is unsupported for this Codex profile');
     if (!approvalChoices.some(choice => choice.id === mode)) throw new Error('Unsupported Codex approval policy');
@@ -405,6 +408,12 @@ class CodexHandle implements SessionHandle {
     if (!execution || execution.id !== expectedExecutionId || !turnId || this.turns.get(turnId)?.status !== "inProgress") {
       throw new Error("The Codex execution is no longer active; refresh before interrupting");
     }
+    // From the moment Stop is requested, no viewer can answer an old RPC.
+    // Native still owns termination; an interrupt ACK is not a terminal event.
+    this.stoppedTurn = turnId;
+    for (const [id, control] of this.controls) {
+      if (control.turnId === turnId) this.removeControl(id, 'cancelled');
+    }
     try {
       await rpc.request("turn/interrupt", { threadId: this.nativeId(), turnId });
     } catch (error) {
@@ -420,7 +429,15 @@ class CodexHandle implements SessionHandle {
 
   respondInteraction(response: InteractionResponseDto): boolean {
     const pending = this.controls.get(response.id);
-    if (!pending || response.sessionId !== this.sessionId || typeof response.choiceID !== "string"
+    if (pending?.question) {
+      if (!validQuestionResponse(pending.request, response)) return false;
+      if (!this.rpc || this.rpc.closed || this.activeTurnId !== pending.turnId || this.turns.get(pending.turnId)?.status !== 'inProgress') return false;
+      if (response.cancelled === true) { this.cancelControl(response.id, 'cancelled'); return true; }
+      try { this.rpc.respond(pending.native.id, pending.question.encode(response)); } catch { return false; }
+      this.removeControl(response.id, 'responded');
+      return true;
+    }
+    if (!pending?.approval || response.sessionId !== this.sessionId || typeof response.choiceID !== "string"
       || Object.keys(response).some((key) => !["id", "sessionId", "choiceID", "confirmation"].includes(key))) return false;
     if (Date.parse(pending.request.expiresAt!) <= Date.now()) { this.cancelControl(response.id, "expired"); return false; }
     if (!this.rpc || this.rpc.closed || this.activeTurnId !== pending.turnId || this.turns.get(pending.turnId)?.status !== "inProgress") return false;
@@ -597,8 +614,8 @@ class CodexHandle implements SessionHandle {
       this.snapshot.phase = this.threadStatus === "active" ? "settling" : this.threadStatus === "systemError" ? "error" : "idle";
     }
     this.snapshot.isStreaming = this.snapshot.phase === "running";
-    this.snapshot.activity = this.controls.size || this.activeFlags.includes("waitingOnApproval") ? "waiting-approval"
-      : this.activeFlags.includes("waitingOnUserInput") ? "waiting-input"
+    this.snapshot.activity = [...this.controls.values()].some(control => !!control.approval) || this.activeFlags.includes("waitingOnApproval") ? "waiting-approval"
+      : [...this.controls.values()].some(control => !!control.question) || this.activeFlags.includes("waitingOnUserInput") ? "waiting-input"
       : this.snapshot.isRetrying ? "retrying"
       : this.snapshot.phase === "idle" || this.snapshot.phase === "error" ? "idle" : "working";
     this.emitState();
@@ -900,8 +917,26 @@ class CodexHandle implements SessionHandle {
       return;
     }
     const turnId = typeof params?.turnId === "string" ? params.turnId : undefined;
+    if (turnId && turnId === this.stoppedTurn) {
+      this.rpc?.reject(native.id, 'This turn is stopping; no decision was made', -32600);
+      return;
+    }
     const matches = params?.threadId === this.snapshot.nativeSession.sessionId && turnId === this.activeTurnId && !!turnId;
     const item = turnId && typeof params?.itemId === "string" ? this.items.get(itemMessageId(turnId, params.itemId)) : undefined;
+    const question = matches && this.profile.version === '0.166.0' ? codexQuestions(native) : undefined;
+    if (question && turnId) {
+      const id = randomUUID();
+      const timeout = this.options.questionTimeoutMs ?? 600_000;
+      if (!Number.isInteger(timeout) || timeout < 1 || timeout > 2147483647) { this.rejectControl(native, true); return; }
+      const request: InteractionRequestDto = { id, sessionId: this.sessionId, source: 'clarify', kind: 'question',
+        title: 'Codex needs your input', questions: question.questions, payload: { harness: this.harnessId },
+        timeout, expiresAt: new Date(Date.now() + timeout).toISOString() };
+      const timer = setTimeout(() => this.cancelControl(id, 'expired'), timeout); timer.unref?.();
+      this.controls.set(id, { native, turnId, question, request, timer });
+      this.nativeControlIds.set(requestKey(native.id), id);
+      this.emit({ type: 'interaction', request }); this.reconcile();
+      return;
+    }
     const approval = matches ? codexApproval(native, item?.native, this.profile?.version) : undefined;
     if (!matches || !approval) { this.rejectControl(native, matches); return; }
     const id = randomUUID();
@@ -939,8 +974,22 @@ class CodexHandle implements SessionHandle {
   private cancelControl(id: string, reason: "expired" | "cancelled" | "disposed"): void {
     const pending = this.controls.get(id);
     if (!pending) return;
-    try { if (!this.rpc?.closed) this.rpc?.respond(pending.native.id, pending.approval.dismiss); } catch { /* Process loss still clears UI state. */ }
-    if (pending.approval.dismiss.decision === "cancel") this.noteCancelledItem(pending);
+    try {
+      if (!this.rpc?.closed) {
+        if (pending.question) {
+          this.rpc?.reject(pending.native.id, 'User input was cancelled; no answer supplied', -32600);
+          const execution = this.snapshot.activeExecution;
+          if (execution && pending.question.blocking && reason !== 'disposed' && this.activeTurnId === pending.turnId && this.turns.get(pending.turnId)?.status === 'inProgress') {
+            this.removeControl(id, reason);
+            void this.interrupt(execution.id).catch(() => {
+              if (this.activeTurnId === pending.turnId) this.emit({ type: 'error', sessionId: this.sessionId, error: 'Could not confirm cancellation. Check this turn before continuing.' });
+            });
+            return;
+          }
+        } else if (pending.approval) this.rpc?.respond(pending.native.id, pending.approval.dismiss);
+      }
+    } catch { /* Process loss still clears UI state. */ }
+    if (pending.approval?.dismiss.decision === "cancel") this.noteCancelledItem(pending);
     this.removeControl(id, reason);
   }
   private noteCancelledItem(pending: PendingControl): void {
@@ -1018,7 +1067,7 @@ export function createCodexAdapter(inputOptions: CodexAdapterOptions = {}): Sess
   const available = executable !== undefined;
   return {
     webIdentity: "host",
-    harness: { id: registrationId, name: "Codex", enabled: true, available, capabilities: { ...capabilities, harness: registrationId },
+    harness: { id: registrationId, name: "Codex", enabled: true, available, capabilities: { ...capabilities, harness: registrationId, approvalModes: true },
       ...(!available ? { unavailableReason: "Codex executable is not available on the server. Ask the server administrator to install the Codex CLI or set PI_WEB_CODEX_COMMAND to its executable, then restart this instance." } : {}) },
     async modelCatalog(cwd) {
       let rpc: CodexTransport;

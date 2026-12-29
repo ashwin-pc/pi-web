@@ -8,7 +8,7 @@ export interface AntigravityOptions {
   profileMode?: 'managed' | 'existing';
   /** Trusted existing private external directory; mandatory for existing mode. */
   logDir?: string;
-  startupTimeoutMs?: number; requestTimeoutMs?: number; promptTimeoutMs?: number; interactionTimeoutMs?: number;
+  startupTimeoutMs?: number; requestTimeoutMs?: number; promptTimeoutMs?: number; interactionTimeoutMs?: number; questionTimeoutMs?: number;
 }
 const markerName = '.pi-web-antigravity-owner';
 const marker = 'pi-web-antigravity-profile-v1\n';

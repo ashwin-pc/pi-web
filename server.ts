@@ -370,7 +370,8 @@ realtimeHub = new RealtimeHub(
   websocketMaxMissedHeartbeats,
   (value) => unreadTracker.handle(value),
   1000,
-  (count) => { if (count === 0) sessionService?.store?.cancelInteractions(); },
+  // A viewer reload is not a decision. Outstanding forms remain with the
+  // originating session until explicit response, expiry, abort or disposal.
 );
 
 const artifactBridges = new ArtifactBridges(
@@ -1479,9 +1480,11 @@ const server = createServer(withAccessLog(async (req, res, url) => {
 
       if (method === "POST" && url.pathname === "/api/interactions/respond") {
         const body = await readBody(req) as { id?: unknown } & Record<string, unknown>;
-        const id = String(body.id || "").trim();
-        if (!id) return sendJson(res, 400, { ok: false, error: "id is required" });
-        const response = { ...body, id } as InteractionResponseDto;
+        if (typeof body?.id !== 'string' || !body.id || body.id.length > 512 ||
+            (body.sessionId !== undefined && (typeof body.sessionId !== 'string' || !body.sessionId || body.sessionId.length > 512))) {
+          return sendJson(res, 400, { ok: false, error: 'Invalid interaction identity' });
+        }
+        const response = body as InteractionResponseDto;
         if (!sessionService.respondInteraction(response)) return sendJson(res, 404, { ok: false, error: "Interaction request not found" });
         return sendJson(res, 200, { ok: true });
       }

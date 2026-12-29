@@ -15,6 +15,7 @@ export type AntigravityPeerCommand =
   | { action: 'configure'; values: { protocolVersion?: number; cancelBehavior?: 'terminal' | 'hold' | 'ignore' | 'end_turn'; text?: string; emitThought?: boolean; duplicateSessionId?: string | null } }
   | { action: 'emitUpdate'; update: Record<string, unknown>; sessionId?: string }
   | { action: 'emitFrame'; frame: Record<string, unknown> }
+  | { action: 'requestForm'; id: string | number; requestedSchema: Record<string, unknown>; sessionId?: string; toolCallId?: string; message?: string; mode?: string }
   | { action: 'raw'; data: string }
   | { action: 'requestPermission'; id?: string | number; sessionId?: string; toolCall?: Record<string, unknown>; options?: Array<{ optionId: string; name: string; kind: string }> }
   | { action: 'respondPrompt'; stopReason?: string; error?: { code: number; message: string } }

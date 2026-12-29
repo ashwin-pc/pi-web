@@ -102,9 +102,7 @@ export class HarnessSessionService {
     return owner?.respondInteraction(response) ?? false;
   }
   async interactions(id: string) {
-    if (!this.owner(id).descriptor.deferred) throw new SessionServiceError('Choice interactions are unavailable for this session', 400);
-    const identity = this.registry.identity(id);
-    return (await this.registry.interactions(id)).map(request => ({ ...request, sessionFile: identity.sessionFile }));
+    return this.owner(id).interactions?.(id) ?? [];
   }
   // Typed optional operations retain the existing SDK and extension semantics.
   async switchCwd(id: string, cwd: string) { return this.features(id).switchCwd(id, cwd); }

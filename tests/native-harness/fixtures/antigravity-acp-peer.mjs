@@ -38,6 +38,7 @@ let totalCommands = 0;
 // Startup-only fault controls avoid racing initialize against command publication.
 let config = { protocolVersion: Number(option('protocol-version') ?? 1), cancelBehavior: option('cancel-behavior') ?? 'terminal', text: option('text') ?? 'SYNTHETIC_ACP_OK', emitThought: option('emit-thought') === 'true', duplicateSessionId: option('duplicate-session-id') ?? null };
 const permissionRequests = new Map();
+const formRequests = new Set();
 const seenCommands = new Set();
 let closing = false;
 let modelValue = 'synthetic-model-a';
@@ -80,6 +81,7 @@ function receive(frame) {
   if (!frame || frame.jsonrpc !== '2.0' || Array.isArray(frame)) throw new Error('invalid JSON-RPC envelope');
   if (!frame.method) {
     // Incoming and outgoing RPC ID namespaces intentionally overlap (permission id 1).
+    if (formRequests.delete(frame.id)) { journal('form_response', { requestId: frame.id, frame }); return; }
     if (!permissionRequests.has(frame.id)) { journal('unexpected_response', { frame }); return; }
     const outcome = frame.result?.outcome;
     const offered = permissionRequests.get(frame.id);
@@ -196,9 +198,18 @@ function command(c) {
       if (typeof c.data !== 'string' || Buffer.byteLength(c.data) > MAX_FRAME) throw new Error('raw data exceeds limit');
       journal('raw_sent', { bytes: Buffer.byteLength(c.data) }); process.stdout.write(c.data); break;
     }
+    case 'requestForm': {
+      if (formRequests.has(c.id) || permissionRequests.has(c.id)) throw new Error('duplicate incoming request id');
+      formRequests.add(c.id);
+      send({ jsonrpc: '2.0', id: c.id, method: 'elicitation/create', params: {
+        sessionId: c.sessionId ?? sessionId, toolCallId: c.toolCallId, mode: c.mode ?? 'form',
+        message: c.message ?? 'A question from the agent', requestedSchema: c.requestedSchema,
+      } });
+      break;
+    }
     case 'requestPermission': {
       const id = c.id ?? 1;
-      if (permissionRequests.has(id)) throw new Error('duplicate incoming permission id');
+      if (permissionRequests.has(id) || formRequests.has(id)) throw new Error('duplicate incoming permission id');
       const options = c.options ?? [{ optionId: 'synthetic-allow-once', name: 'Allow once', kind: 'allow_once' }, { optionId: 'synthetic-reject-once', name: 'Reject once', kind: 'reject_once' }];
       permissionRequests.set(id, options);
       send({ jsonrpc: '2.0', id, method: 'session/request_permission', params: { sessionId: c.sessionId ?? sessionId, toolCall: c.toolCall ?? { toolCallId: 'synthetic-tool-1', title: 'Synthetic operation', kind: 'read', status: 'pending' }, options } });

@@ -19,6 +19,8 @@
 #harnessInteractions {
   --approval-height: min(48dvh, calc(var(--app-height) * .48), 28rem);
   grid-row: 4;
+  position: relative;
+  z-index: 3; /* Above the transcript edge fades, below popovers. */
   min-width: 0;
   max-height: var(--approval-height);
   margin: 8px 16px 0;
@@ -28,8 +30,12 @@
   border-radius: 12px;
   background: var(--panel);
 }
+/* Grid may allocate less than the nominal panel cap when a phone keyboard
+   opens. Fit the request to that actual space; only its content should scroll. */
+#harnessInteractions:has(> :only-child) { display: grid; grid-template-rows: minmax(0, 1fr); }
 .nativeInteractionRequest {
   display: grid;
+  min-height: 0;
   grid-template-rows: auto minmax(0, 1fr) auto;
   gap: 8px;
   min-width: 0;
@@ -53,3 +59,39 @@
 .nativeInteractionActions { display: flex; flex-wrap: wrap; gap: 8px; }
 .nativeInteractionActions button { min-height: 44px; min-width: 88px; max-width: 100%; padding: 8px 14px; white-space: normal; overflow-wrap: anywhere; }
 body[data-main-view="overview"] #harnessInteractions { display: none; }
+
+.questionRequest { gap: 10px; padding: 14px 16px; }
+.questionRequest :is(h3, p, fieldset, legend) { margin: 0; padding: 0; border: 0; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.questionRequest .questionTitle { color: var(--accent); font-size: 12px; font-weight: 650; }
+.questionContent { overflow: auto; min-height: 0; min-width: 0; padding: 2px; scroll-padding: 8px; }
+.questionRequest .questionContext { color: var(--muted); font-size: 13px; margin-bottom: 6px; }
+.questionRequest .questionLabel { max-width: 100%; font-size: 16px; font-weight: 600; line-height: 1.35; }
+.questionField { position: relative; }
+.questionRequest .questionField + .questionField { margin-top: 18px; }
+.questionRequest .questionHint, .questionRequest .questionDescription { display: block; margin-top: 3px; font-size: 13px; color: var(--muted); }
+.questionChoices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 6px; margin-top: 10px; }
+.questionOption {
+  display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 12px; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); font-size: 14px; line-height: 1.35;
+}
+.questionOption input { flex: none; width: 17px; height: 17px; min-height: 0; margin: 0; accent-color: var(--accent); }
+.questionOptionText { white-space: pre-wrap; overflow-wrap: anywhere; }
+.questionOption:has(:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--panel)); }
+.questionOption:has(:focus-visible), .questionText:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.questionText {
+  width: 100%; min-height: 44px; padding: 10px 12px; margin: 10px 0 0; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font: inherit; font-size: 16px;
+}
+textarea.questionText { display: block; min-height: 7em; resize: vertical; }
+.questionText[hidden] { display: none; }
+.questionRequest .nativeInteractionActions { justify-content: flex-end; }
+.questionClear { min-height: 44px; padding: 6px 10px; color: var(--muted); border: 0; background: transparent; font-size: 13px; }
+.questionSubmit { color: var(--bg); background: var(--accent); font-weight: 650; }
+.questionSubmit:disabled { opacity: .5; }
+@media (max-width: 560px) {
+  #harnessInteractions:has(.questionRequest) { margin-inline: 10px; }
+  .questionRequest { padding: 10px 12px; gap: 8px; }
+}
+@media (max-height: 500px) {
+  .questionRequest { gap: 4px; padding-block: 6px; }
+}

@@ -119,6 +119,8 @@ export interface HarnessCapabilitiesDto {
   bash: boolean;
   extensions: boolean;
   interactions: boolean;
+  /** An explicit settings request can discover the harness's approval profiles. */
+  approvalModes?: boolean;
   /** Execution phases, not inferred transcript events, are authoritative for activity. */
   executionPhases?: boolean;
   cwdChange?: boolean;
@@ -463,10 +465,17 @@ export interface InteractionQuestionDto {
   id: string;
   label: string;
   description?: string;
-  options?: Array<{ id: string; label: string }>;
+  options?: Array<{ id: string; label: string; description?: string }>;
   multiple?: boolean;
   required?: boolean;
   allowFreeText?: boolean;
+  minSelections?: number;
+  maxSelections?: number;
+  minLength?: number;
+  maxLength?: number;
+  multiline?: boolean;
+  placeholder?: string;
+  initialValue?: string;
 }
 
 export interface InteractionRequestDto {
@@ -491,7 +500,10 @@ export interface InteractionResponseDto {
   sessionId?: string;
   choiceID?: string;
   confirmation?: { choiceID: string };
+  /** Question ID → opaque selected option ID(s), or plain text for a text field. */
   answers?: Record<string, string | string[]>;
+  /** Typed alternatives are distinct from choice IDs, even for numeric text. */
+  textAnswers?: Record<string, string>;
   cancelled?: boolean;
   [key: string]: JsonValue | undefined;
 }

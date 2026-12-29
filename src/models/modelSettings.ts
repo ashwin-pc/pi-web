@@ -116,6 +116,9 @@ export function createModelSettings(options: {
   const { state, elements, api, sessionState, addMessage } = options;
   let picker: ReturnType<typeof createModelPicker> | undefined;
   let pickerContext = '';
+  let approvalButton: HTMLButtonElement | undefined;
+  let approvalDiscoveryError = '';
+  let approvalDiscoveryKey = '';
   const pendingOperations = new Map<string, number>();
   const pendingSelections = new Map<string, number>();
   const preparations = new Map<string, Promise<void>>();
@@ -168,12 +171,28 @@ export function createModelSettings(options: {
     if (!popover?.querySelector) return;
     const mode = activeSessionState(state)?.approvalMode;
     let section = popover.querySelector<HTMLElement>('.modelApproval');
-    if (!mode) { section?.remove(); return; }
+    const view = activeSessionState(state);
+    const supported = Boolean(mode || (view?.isCreationDraft && view.capabilities?.approvalModes));
+    if (approvalDiscoveryKey !== operationKey()) { approvalDiscoveryKey = operationKey(); approvalDiscoveryError = ''; }
+    if (approvalButton) {
+      approvalButton.hidden = !supported;
+      const selected = mode?.pending ?? mode?.current;
+      const label = mode ? mode.choices.find(choice => choice.id === selected)?.label || (selected ? 'Custom' : 'Inherited default') : undefined;
+      approvalButton.replaceChildren();
+      const heading = document.createElement('span'); heading.textContent = 'Approvals';
+      approvalButton.append(heading);
+      if (label) { const current = document.createElement('span'); current.className = 'approvalProfilesCurrent'; current.textContent = mode?.pending ? `Next: ${label}` : label; approvalButton.append(current); }
+      approvalButton.title = label ? `Approval profile: ${label}${mode?.pending ? ', next turn' : ''}` : 'Approval profile';
+      approvalButton.setAttribute('aria-label', label ? `Approval profile: ${label}${mode?.pending ? ', next turn' : ''}` : 'Approval profile');
+      approvalButton.setAttribute('aria-expanded', String(modelSettingsOpen));
+      approvalButton.disabled = view?.creationLocked === true;
+    }
+    if (!supported) { section?.remove(); return; }
     if (!section) {
       section = document.createElement('section');
       section.className = 'modelApproval';
       const label = document.createElement('label');
-      label.htmlFor = 'approvalModeSelect'; label.textContent = 'Approval mode';
+      label.htmlFor = 'approvalModeSelect'; label.textContent = 'Approval profile';
       const select = document.createElement('select');
       select.id = 'approvalModeSelect'; select.setAttribute('aria-describedby', 'approvalModeDescription approvalModeContext');
       const description = document.createElement('p'); description.id = 'approvalModeDescription';
@@ -181,9 +200,18 @@ export function createModelSettings(options: {
       context.setAttribute('aria-live', 'polite');
       section.append(label, select, description, context);
       const content = popover.querySelector('.modelSettingsContent') || popover;
-      content.insertBefore(section, content.querySelector('.modelPicker'));
+      content.prepend(section);
     }
     const select = section.querySelector('select')!;
+    if (!mode) {
+      select.hidden = true;
+      section.querySelector('label')!.removeAttribute('for');
+      section.querySelector('#approvalModeDescription')!.textContent = approvalDiscoveryError || ((pendingOperations.get(operationKey()) || 0) > 0 ? 'Loading approval profiles…' : 'Approval profiles are not available from this session yet. Close and reopen Approvals to try again.');
+      section.querySelector('#approvalModeContext')!.textContent = 'Only profiles advertised by this session are shown.';
+      return;
+    }
+    select.hidden = false;
+    section.querySelector('label')!.setAttribute('for', 'approvalModeSelect');
     const sessionId = state.currentSessionId, key = operationKey(), revision = mode.revision;
     const selected = mode.pending ?? mode.current;
     select.replaceChildren();
@@ -194,7 +222,7 @@ export function createModelSettings(options: {
     for (const choice of mode.choices) select.append(new Option(choice.label, choice.id));
     select.value = mode.choices.some(choice => choice.id === selected) ? selected! : '';
     select.disabled = approvalModeBlocked() || !mode.choices.length;
-    section.querySelector('#approvalModeDescription')!.textContent = mode.choices.find(choice => choice.id === selected)?.description || (selected ? 'The current mode is not an editable choice.' : 'Using the session’s inherited approval policy.');
+    section.querySelector('#approvalModeDescription')!.textContent = !mode.choices.length ? 'This session does not advertise editable approval profiles.' : mode.choices.find(choice => choice.id === selected)?.description || (selected ? 'The current approval profile is not an editable choice.' : 'Using the session’s inherited approval policy.');
     section.querySelector('#approvalModeContext')!.textContent = [mode.pending ? `Effective: ${mode.choices.find(choice => choice.id === mode.current)?.label || mode.current || 'Inherited default'}. Selected for next turn.` : mode.timing === 'next-turn' ? 'Changes apply next turn.' : 'Changes apply immediately.', mode.sandbox ? `Sandbox: ${mode.sandbox} (unchanged).` : '', mode.reviewer ? `Reviewer: ${mode.reviewer}.` : ''].filter(Boolean).join(' ');
     select.onchange = async () => {
       const choice = select.value;
@@ -202,7 +230,7 @@ export function createModelSettings(options: {
       const finish = beginMutation(sessionId), request = sessionState.captureSnapshotRequest(sessionId);
       try {
         const res = await fetch('/api/session/approval-mode', { method: 'POST', headers: api.headers(), body: JSON.stringify({ sessionId, revision, mode: choice }) });
-        if (!res.ok) throw new Error(await responseErrorMessage(res, 'Unable to change approval mode'));
+        if (!res.ok) throw new Error(await responseErrorMessage(res, 'Unable to change approval profile'));
         const data = await res.json();
         if (state.currentSessionId !== sessionId || operationKey() !== key) return;
         sessionState.applySnapshot(data, { request });
@@ -303,8 +331,8 @@ export function createModelSettings(options: {
       elements.modelSettingsButton.setAttribute('aria-label', description);
     }
     if (view?.approvalMode) {
-      elements.modelSettingsButton.title += ' · Approval mode';
-      elements.modelSettingsButton.setAttribute('aria-label', `${elements.modelSettingsButton.getAttribute('aria-label')}, approval mode`);
+      elements.modelSettingsButton.title += ' · Approval profile';
+      elements.modelSettingsButton.setAttribute('aria-label', `${elements.modelSettingsButton.getAttribute('aria-label')}, approval profile`);
     }
     renderMutationState();
   }
@@ -315,6 +343,7 @@ export function createModelSettings(options: {
   function setModelSettingsOpen(open: boolean) {
     if (open === modelSettingsOpen) return;
     modelSettingsOpen = open;
+    approvalButton?.setAttribute('aria-expanded', String(open));
     if (open) {
       blurActiveEditableOnMobile();
       renderApprovalMode();
@@ -473,11 +502,38 @@ export function createModelSettings(options: {
   }
 
   function init() {
+    approvalButton = document.createElement('button');
+    approvalButton.id = 'approvalProfilesButton';
+    approvalButton.type = 'button';
+    approvalButton.className = 'approvalProfilesButton';
+    approvalButton.hidden = true;
+    approvalButton.setAttribute('aria-haspopup', 'dialog');
+    approvalButton.setAttribute('aria-controls', 'modelSettingsPopover');
+    elements.modelSettingsButton.after(approvalButton);
+    const openApprovals = () => {
+      const open = !modelSettingsOpen;
+      setModelSettingsOpen(open);
+      if (!open) return;
+      elements.modelSettingsPopover.querySelector<HTMLElement>('.modelApproval')?.scrollIntoView?.({ block: 'nearest' });
+    };
+    const consumeApprovalClick = bindCompactInactiveAction(approvalButton, elements.formEl, openApprovals, { stopPropagation: true, minIntervalMs: 0 });
+    approvalButton.addEventListener('click', event => {
+      event.stopPropagation();
+      if (!consumeApprovalClick(event)) openApprovals();
+    });
     const content = document.createElement("div");
     content.className = "modelSettingsContent";
     content.append(...Array.from(elements.modelSettingsPopover.childNodes));
     elements.modelSettingsPopover.append(content);
-    picker = createModelPicker(elements.modelSelectEl, () => setModelSettingsOpen(false), (force) => refreshModels(true, force), () => activeSessionState(state)?.isCreationDraft === true && activeSessionState(state)?.capabilities?.modelScopedThinking === true);
+    picker = createModelPicker(elements.modelSelectEl, () => setModelSettingsOpen(false), async (force) => {
+      const key = operationKey();
+      approvalDiscoveryError = '';
+      try { await refreshModels(true, force); }
+      catch (error) {
+        if (operationKey() === key) approvalDiscoveryError = error instanceof Error ? error.message : String(error);
+        throw error;
+      } finally { renderApprovalMode(); }
+    }, () => activeSessionState(state)?.isCreationDraft === true && activeSessionState(state)?.capabilities?.modelScopedThinking === true);
     picker.render();
     const consumeCompactSettingsClick = bindCompactInactiveAction(elements.modelSettingsButton, elements.formEl, () => {
       setModelSettingsOpen(!modelSettingsOpen);
@@ -489,7 +545,7 @@ export function createModelSettings(options: {
     });
     elements.modelSettingsPopover.addEventListener("click", (event) => event.stopPropagation());
     document.addEventListener("pointerdown", (event) => {
-      if (!elements.modelSettingsPopover.hidden && !elements.modelControl.contains(event.target as Node)) setModelSettingsOpen(false);
+      if (!elements.modelSettingsPopover.hidden && !elements.modelControl.contains(event.target as Node) && !approvalButton?.contains(event.target as Node)) setModelSettingsOpen(false);
     });
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && !elements.modelSettingsPopover.hidden) {

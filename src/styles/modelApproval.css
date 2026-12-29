@@ -1,7 +1,7 @@
 .modelApproval {
-  border-top: 1px solid var(--border, #ffffff24);
-  margin-top: 12px;
-  padding-top: 12px;
+  border-bottom: 1px solid var(--border, #ffffff24);
+  margin-bottom: 12px;
+  padding-bottom: 12px;
   display: grid;
   gap: 6px;
   min-width: 0;
@@ -15,3 +15,54 @@
 }
 .modelApproval p { margin: 0; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; opacity: .75; }
 .modelApproval select:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.modelControl:has(.approvalProfilesButton:not([hidden])) {
+  display: flex;
+  align-items: stretch;
+}
+.modelControl:has(.approvalProfilesButton:not([hidden])) .modelSettingsButton { flex: 1 1 0; width: 0; }
+.approvalProfilesButton {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 2px;
+  flex: 0 1 144px;
+  min-width: 88px;
+  max-width: 44%;
+  height: auto;
+  min-height: 44px;
+  border-top: 0;
+  border-bottom: 0;
+  background: transparent;
+  text-align: left;
+  padding: 4px 10px;
+}
+.approvalProfilesButton[hidden] { display: none; }
+.approvalProfilesButton > span { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.approvalProfilesCurrent { font-size: 10px; color: var(--muted); }
+.approvalProfilesButton:hover { border-color: var(--accent); }
+.approvalProfilesButton:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.composer.compactInactive:not(:has(#prompt:focus)):not(.expanded) .modelControl:has(.approvalProfilesButton:not([hidden])) {
+  flex: 0 1 auto;
+  width: clamp(168px, 38vw, 280px);
+  max-width: none;
+}
+.composer.compactInactive:not(:has(#prompt:focus)):not(.expanded) .modelControl:has(.approvalProfilesButton:not([hidden])) .modelSettingsButton {
+  flex: 1 1 0;
+  width: 0;
+  min-height: 44px;
+}
+.composer.compactInactive:not(:has(#prompt:focus)):not(.expanded):has(.approvalProfilesButton:not([hidden])) {
+  height: 52px;
+  min-height: 52px;
+}
+.composer.compactInactive:not(:has(#prompt:focus)):not(.expanded) .approvalProfilesButton {
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255,255,255,.055);
+  margin-left: 4px;
+}
+@media (max-width: 600px) {
+  .approvalProfilesButton { padding-inline: 8px; }
+  .modelControl:has(.approvalProfilesButton:not([hidden])) .modelSettingsButton { gap: 4px; padding-inline: 8px; }
+}

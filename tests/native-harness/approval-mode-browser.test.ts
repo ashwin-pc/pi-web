@@ -19,7 +19,7 @@ async function fixture() {
 }
 async function openSettings(page: Page) {
   await browserExpect(page.locator('#modelSettingsButton')).toBeEnabled();
-  if (!(await page.locator('.modelSettingsContent').isVisible())) await page.locator('#modelSettingsButton').click();
+  if (!(await page.locator('.modelSettingsContent').isVisible())) await page.locator('#approvalProfilesButton').click();
 }
 async function evidence(page: Page, name: string) {
   if (!process.env.PI_WEB_APPROVAL_EVIDENCE) return;
@@ -38,9 +38,20 @@ for (const mobile of [false, true]) for (const harness of ['codex', 'antigravity
     const page = await browser.newPage({ extraHTTPHeaders: { 'x-ag-fixture-user': 'synthetic-owner' }, serviceWorkers: 'block', viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 800 }, isMobile: mobile, hasTouch: mobile });
     const state = async () => (await app.request(`/api/state?sessionId=${sessionId}`)).body;
     await page.goto(`${app.origin}/?sessionId=${sessionId}`);
+    const discover = page.locator('#approvalProfilesButton');
+    await browserExpect(discover).toBeVisible();
+    await browserExpect(discover).toContainText('Approvals');
+    // Merely arriving at a draft must not start its native agent.
+    expect((await state()).approvalMode).toBeNull();
+    await evidence(page, `${harness}-${mobile ? 'mobile' : 'desktop'}-new`);
+    const discoverBox = await discover.boundingBox();
+    expect(discoverBox!.height).toBeGreaterThanOrEqual(44);
+    expect(discoverBox!.x).toBeGreaterThanOrEqual(0);
+    expect(discoverBox!.x + discoverBox!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
     await openSettings(page);
     const select = page.locator('.modelSettingsContent #approvalModeSelect');
     await browserExpect(select).toBeVisible();
+    await browserExpect(page.getByRole('combobox', { name: 'Approval profile', exact: true })).toBeVisible();
     await expect.poll(async () => (await state()).approvalMode?.choices?.length ?? 0).toBeGreaterThan(0);
     const before = (await state()).approvalMode;
     expect(before.timing).toBe(harness === 'codex' ? 'next-turn' : 'immediate');
@@ -48,6 +59,9 @@ for (const mobile of [false, true]) for (const harness of ['codex', 'antigravity
     await browserExpect(page.locator('#approvalModeDescription')).not.toHaveText('');
     await browserExpect(page.locator('#approvalModeContext')).not.toHaveText('');
     const target = harness === 'codex' ? 'never' : 'accept-edits';
+    const approvalRequests: string[] = [];
+    page.on('request', request => { if (new URL(request.url()).pathname === '/api/session/approval-mode' && request.method() === 'POST') approvalRequests.push(request.postData() ?? ''); });
+    await select.evaluate(element => { (window as any).__staleApprovalChange = (element as HTMLSelectElement).onchange; });
     const changed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/session/approval-mode' && response.request().method() === 'POST');
     await select.selectOption(target);
     const response = await changed;
@@ -56,6 +70,11 @@ for (const mobile of [false, true]) for (const harness of ['codex', 'antigravity
     const selectedPolicy = (await response.json()).approvalMode;
     expect(selectedPolicy).toMatchObject(harness === 'codex' ? { pending: target } : { current: target });
     if (harness === 'codex') expect(selectedPolicy.current).toBe(before.current);
+    await browserExpect(select).toBeEnabled();
+    // An old DOM callback cannot submit a newly-stale profile revision.
+    await select.evaluate(element => { const control = element as HTMLSelectElement; control.value = Array.from(control.options).find(option => option.value && option.value !== control.value)!.value; return (window as any).__staleApprovalChange.call(element, new Event('change')); });
+    await browserExpect(select).toHaveValue(target);
+    expect(approvalRequests).toHaveLength(1);
     expect((await app.request('/api/session/approval-mode', { sessionId, revision: before.revision, mode: target })).status).toBe(409);
     for (const mode of ['danger-full-access', 'workspace-write', 'read-only', 'not-an-advertised-policy']) {
       const invalid = await app.request('/api/session/approval-mode', { sessionId, revision: selectedPolicy.revision, mode });
@@ -64,6 +83,7 @@ for (const mobile of [false, true]) for (const harness of ['codex', 'antigravity
     }
     await openSettings(page);
     await browserExpect(select).toHaveValue(target);
+    await browserExpect(discover).toContainText(selectedPolicy.choices.find((choice: { id: string }) => choice.id === target).label);
     await evidence(page, `${harness}-${mobile ? 'mobile' : 'desktop'}`);
     // The complete control, explanation and native context must fit the viewport.
     for (const selector of ['#approvalModeSelect', '#approvalModeDescription', '#approvalModeContext']) {
@@ -101,6 +121,8 @@ for (const mobile of [false, true]) for (const harness of ['codex', 'antigravity
     await page.locator('#prompt').fill('synthetic approval policy coverage only');
     await browserExpect(page.locator('#primaryButton')).toBeEnabled();
     await page.locator('#primaryButton').click();
+    await browserExpect(discover).toBeVisible();
+    await browserExpect(discover).toContainText('Approvals');
     await evidence(page, `${harness}-${mobile ? 'mobile' : 'desktop'}-after-send`);
     await expect.poll(async () => ({ streaming: (await state()).isStreaming, messages: await page.locator('#messages').innerText() })).toMatchObject({ streaming: true });
     const busy = await state();
@@ -124,6 +146,33 @@ for (const mobile of [false, true]) for (const harness of ['codex', 'antigravity
     await expect.poll(async () => (await state()).isStreaming).toBe(false);
   }, 45000);
 }
+it('approval discovery explains preparation failure and late readiness without inventing profiles', async () => {
+  const app = await fixture();
+  const initial = (await app.request('/api/state')).body;
+  const created = await app.request('/api/sessions/new', { sessionId: initial.sessionId, cwd: app.cwd, harnessId: 'antigravity', deferred: true });
+  const browser = await chromium.launch({ headless: true }); cleanup.push(() => browser.close());
+  const page = await browser.newPage({ extraHTTPHeaders: { 'x-ag-fixture-user': 'synthetic-owner' }, serviceWorkers: 'block', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await page.route('**/api/session/prepare-models', route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Synthetic profile discovery unavailable' }) }));
+  await page.goto(`${app.origin}/?sessionId=${created.body.sessionId}`);
+  await openSettings(page);
+  await browserExpect(page.locator('#approvalModeDescription')).toContainText('Synthetic profile discovery unavailable');
+  await browserExpect(page.locator('#approvalModeSelect')).toBeHidden();
+  await evidence(page, 'discovery-failure-mobile');
+  await page.locator('#modelSettingsButton').click();
+  await browserExpect(page.locator('.modelSettingsContent')).toBeHidden();
+  await page.unroute('**/api/session/prepare-models');
+  let release!: () => void;
+  const readiness = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/session/prepare-models', async route => { await readiness; await route.continue(); });
+  await openSettings(page);
+  await browserExpect(page.locator('#approvalModeDescription')).toHaveText('Loading approval profiles…');
+  await browserExpect(page.locator('#approvalModeSelect')).toBeHidden();
+  release();
+  await browserExpect(page.getByRole('combobox', { name: 'Approval profile', exact: true })).toBeVisible();
+  await browserExpect(page.locator('#approvalModeSelect')).toBeEnabled();
+  await browserExpect(page.locator('#approvalProfilesButton')).toContainText('Default');
+}, 30000);
+
 it('Pi does not expose native approval policy controls or advertise native policy state', async () => {
   const app = await fixture();
   const initial = (await app.request('/api/state')).body;
@@ -132,7 +181,8 @@ it('Pi does not expose native approval policy controls or advertise native polic
   const browser = await chromium.launch({ headless: true }); cleanup.push(() => browser.close());
   const page = await browser.newPage({ extraHTTPHeaders: { 'x-ag-fixture-user': 'synthetic-owner' }, serviceWorkers: 'block' });
   await page.goto(`${app.origin}/?sessionId=${created.body.sessionId}`);
-  await openSettings(page);
+  await browserExpect(page.locator('#approvalProfilesButton')).toBeHidden();
+  await page.locator('#modelSettingsButton').click();
   await browserExpect(page.locator('#approvalModeSelect')).toHaveCount(0);
   expect((await app.request(`/api/state?sessionId=${created.body.sessionId}`)).body.approvalMode).toBeUndefined();
 }, 30000);

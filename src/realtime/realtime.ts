@@ -182,29 +182,8 @@ export function createRealtime(options: {
     }
   }
 
-  async function respondInteraction(id: string, response: Record<string, unknown>) {
-    const res = await fetch("/api/interactions/respond", {
-      method: "POST",
-      headers: api.headers(),
-      body: JSON.stringify({ id, ...response }),
-    });
-    if (!res.ok) throw new Error(await res.text());
-  }
-
-  function promptForSelect(title: string, options: string[]) {
-    const answer = window.prompt(
-      `${title}\n\n${options.map((option, index) => `${index + 1}. ${option}`).join("\n")}\n\nEnter a number or exact value:`,
-      options[0] || "",
-    );
-    if (answer === null) return undefined;
-    const numeric = Number(answer.trim());
-    if (Number.isInteger(numeric) && numeric >= 1 && numeric <= options.length) return options[numeric - 1];
-    return options.find((option) => option === answer) || answer;
-  }
-
   function handleInteractionRequest(envelope: any) {
     if (envelope.sessionId && envelope.sessionId !== state.currentSessionId) return;
-    const id = String(envelope.id || "");
     const data = { ...(envelope.payload || {}), method: envelope.kind };
 
     switch (data.method) {
@@ -219,27 +198,14 @@ export function createRealtime(options: {
       case "setTitle":
         document.title = String(data.title || "pi web");
         return;
-      case "select": {
-        const options = Array.isArray(data.options) ? data.options.map(String) : [];
-        const value = promptForSelect(String(data.title || "Select"), options);
-        respondInteraction(id, value === undefined ? { cancelled: true } : { value }).catch((error) => addMessage("system", error instanceof Error ? error.message : String(error), "error"));
+      case "select":
+      case "confirm":
+      case "input":
+      case "editor":
+        // The legacy event can also arrive by replay. Only the current owner's
+        // pending snapshot may put an actionable request on screen.
+        void interactionChoices.refresh(state.currentSessionId);
         return;
-      }
-      case "confirm": {
-        const confirmed = window.confirm(`${String(data.title || "Confirm")}\n\n${String(data.message || "")}`);
-        respondInteraction(id, { confirmed }).catch((error) => addMessage("system", error instanceof Error ? error.message : String(error), "error"));
-        return;
-      }
-      case "input": {
-        const value = window.prompt(String(data.title || "Input"), String(data.placeholder || ""));
-        respondInteraction(id, value === null ? { cancelled: true } : { value }).catch((error) => addMessage("system", error instanceof Error ? error.message : String(error), "error"));
-        return;
-      }
-      case "editor": {
-        const value = window.prompt(String(data.title || "Edit"), String(data.prefill || ""));
-        respondInteraction(id, value === null ? { cancelled: true } : { value }).catch((error) => addMessage("system", error instanceof Error ? error.message : String(error), "error"));
-        return;
-      }
     }
   }
 
@@ -799,6 +765,7 @@ export function createRealtime(options: {
       if (data.type === "hello" || data.type === "state_changed") {
         sessionState.applySnapshot(data, { activate: state.mainView.kind === "conversation" && data.type === "hello" && !state.currentSessionId });
         if (state.mainView.kind === "overview" || !state.currentSessionId || (data.sessionId && data.sessionId !== state.currentSessionId)) return;
+        if (data.type === 'hello' && activeSessionState(state)?.capabilities?.interactionChoices) void interactionChoices.refresh(state.currentSessionId);
         if (data.thinkingLevels) models.updateThinkingOptions(data.thinkingLevels);
         // Native selections belong to the next turn until admission. Keep the
         // editable control on that pending model, not the last observed one.
@@ -953,7 +920,7 @@ export function createRealtime(options: {
   }
 
   return { connect, handlePiEvent, applyTranscriptRuntimeState, refreshInteractions() {
-    if (activeSessionState(state)?.capabilities?.interactionChoices) void interactionChoices.refresh(state.currentSessionId);
+    if (activeSessionState(state)?.capabilities?.interactionChoices) interactionChoices.activate(state.currentSessionId);
     else interactionChoices.clear();
   } };
 }

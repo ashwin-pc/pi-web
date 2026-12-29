@@ -64,9 +64,13 @@ The default `session/prompt` no longer ends at two minutes. Only an explicit ada
 
 ### Answering a question
 
-When Antigravity 1.5.14 asks a multiple-choice question, type your answer in the normal composer and send it. This is not an approval. The CLI ends the prompt with a pending `ask_question`, displays the choices as text, and resumes that same call when you answer. pi-web checks the call, choices and printed question together. It never selects an option or submits a queued follow-up as your answer. A browser reload while the agent remains connected is supported.
+The ACP v1 client advertises `clientCapabilities.elicitation: { form: {} }`. Compatible Antigravity builds send `elicitation/create` and pi-web displays a structured question form—not an approval. Select options or deliberately enter a custom answer, then submit the complete form. No option is selected or submitted automatically, and queued prompts are never answers. The response goes back on the **same RPC and execution**, preserving actual native tool status transitions.
 
-These conversations remain **live-only**. Restarting the agent can cancel an unanswered question. Even after you answer, native `session/load` can omit the printed question and answer; pi-web does not reconstruct them. The opt-in `PI_WEB_TEST_REAL_ANTIGRAVITY_QUESTION=1` test exercises the installed CLI and a scripted loopback provider through the normal host.
+Forms support bounded string fields, boolean choices, single selections and multiple selections. Native `qN`/`qN_other` fields become one question with an optional custom-text alternative; wire field names and option values are mapped to opaque local IDs. Schema order and option labels are retained. Unknown schemas, foreign sessions, stale replies, unknown fields/options and invalid bounds fail closed. Unsupported schema features are rejected rather than silently ignored. Questions expire with cancellation after **10 minutes** by default (`questionTimeoutMs`, milliseconds), independently of the 30-second permission deadline. Stop, prompt completion, disposal and disconnect invalidate pending answers. These operations never grant permissions.
+
+The legacy **c4c08cc5** build can still end its prompt with a pending `ask_question` and print choices as text instead of sending a form. Only that existing strict text fallback applies: type the answer in the normal composer. pi-web checks the call, choices and printed question together; it does not infer a structured request from ordinary assistant prose. A browser reload while the agent remains connected is supported.
+
+These conversations remain **live-only**. Restarting the agent can cancel an unanswered question. Native `session/load` can omit question details; pi-web does not reconstruct them. The opt-in `PI_WEB_TEST_REAL_ANTIGRAVITY_QUESTION=1` test exercises structured elicitation with the installed CLI and a scripted loopback provider through the normal host, using `env -i`, a fresh isolated profile, a synthetic key and a network sandbox. It is skipped by default; no personal profiles or real inference are used.
 
 ### Verified restart recovery
 

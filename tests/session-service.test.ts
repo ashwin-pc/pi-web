@@ -764,7 +764,7 @@ describe("LocalSessionService contract", () => {
     expect(service.lifecycleSnapshot().liveSessions[0]?.leases).toEqual([]);
   });
 
-  it("Stop does not fence rename/model/prompt/navigation while an unanswered confirm is alive", async () => {
+  it("Stop cancels unanswered confirm and permits rename/model/prompt/navigation", async () => {
     const { service, fixture, initial } = await fixtureService({ clientCount: 1 });
     const events: SessionServiceEvent[] = []; service.subscribe(event => events.push(event));
     const answer = fixture.extensionOptions.uiContext.confirm("Allow?", "Keep waiting", { timeout: 120_000 });
@@ -778,8 +778,9 @@ describe("LocalSessionService contract", () => {
     await service.abort(initial.sessionId, "idle");
     await service.navigate(initial.sessionId, "call", {});
     await service.prompt(initial.sessionId, { message: "new task", mode: "steer", attachments: [] });
-    expect(service.respondInteraction({ id: interaction.request.id, confirmed: true })).toBe(true);
-    await expect(answer).resolves.toBe(true);
+    expect(service.respondInteraction({ id: interaction.request.id, confirmed: true })).toBe(false);
+    await expect(answer).resolves.toBe(false);
+    expect(service.interactions(initial.sessionId)).toEqual([]);
     expect(service.lifecycleSnapshot().liveSessions[0]?.leases).toEqual([]);
   });
 

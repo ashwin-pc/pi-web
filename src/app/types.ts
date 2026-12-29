@@ -562,6 +562,7 @@ export type HarnessCapabilities = {
   attachments?: boolean;
   context?: boolean;
   interactionChoices?: boolean;
+  approvalModes?: boolean;
   queue: boolean;
   steering: boolean;
   followUp: boolean;

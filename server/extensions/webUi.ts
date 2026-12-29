@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import type { InteractionRequestDto, InteractionResponseDto } from "../session/views.js";
+import { validQuestionResponse } from "../session/native/questions.js";
 import { artifactFilterCanMatch, artifactKinds, artifactMatches, normalizeArtifactFilter } from "../shared/artifactMatching.js";
 import type { ExtensionUIDialogOptions, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import type { PiWebArtifactDeriveOptions, PiWebArtifactAction, PiWebArtifactPreview, PiWebContribution, PiWebFabAction, PiWebFooter, PiWebGitTab, PiWebHeaderAction, PiWebPanel, PiWebRegisterSettingsResult, PiWebSettingsRegistration, PiWebStoredSettings, PiWebUi } from "../../src/extensions.js";
@@ -58,6 +60,9 @@ const plainExtensionTheme = {
 };
 
 type PendingInteractionRequest = {
+  request: InteractionRequestDto;
+  method: string;
+  payload: Record<string, unknown>;
   resolve: (response: Record<string, unknown>) => void;
   cleanup: () => void;
 };
@@ -686,12 +691,33 @@ function requestInteraction<T>(
   defaultValue: T,
   parse: (response: Record<string, unknown>) => T,
 ): Promise<T> {
-  if (opts?.signal?.aborted || deps.clientCount() === 0) return Promise.resolve(defaultValue);
+  if (opts?.signal?.aborted || deps.clientCount() === 0 || (opts?.blockedKind === "permission" && method !== "select" && method !== "confirm")) return Promise.resolve(defaultValue);
 
   return deps.withWorkLease(value, `extension-interaction:${method}`, () => new Promise<T>((resolvePromise) => {
     const id = randomUUID();
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
     const timeoutMs = opts?.timeout ?? 120_000;
+    const approval = method === "confirm" || (method === "select" && opts?.blockedKind === "permission");
+    const request: InteractionRequestDto = {
+      id, sessionId: value.sessionId, sessionFile: value.sessionFile,
+      timeout: timeoutMs, expiresAt: new Date(Date.now() + timeoutMs).toISOString(),
+      source: approval ? "approval" : "clarify",
+      kind: approval ? "permission" : "question",
+      title: String(payload.title ?? ""),
+      ...(approval ? {
+        body: String(payload.message ?? ""), payload: { blockedKind: "permission" },
+        choices: (method === "select" ? payload.options as string[] : ["Confirm", "Cancel"]).map((label) => ({ id: randomUUID(), label })),
+      } : {
+        payload: {},
+        questions: [{ id: "answer", label: String(payload.title ?? ""), required: method === "select",
+          ...(method === "select" ? { options: (payload.options as string[]).map((label) => ({ id: randomUUID(), label })) } : {
+            multiline: method === "editor", placeholder: typeof payload.placeholder === "string" ? payload.placeholder : undefined,
+            initialValue: typeof payload.prefill === "string" ? payload.prefill : undefined,
+          }),
+        }],
+      }),
+    };
+    let settled = false;
 
     const cleanup = () => {
       if (timeoutId) clearTimeout(timeoutId);
@@ -699,7 +725,10 @@ function requestInteraction<T>(
       pendingInteractionRequests.delete(id);
     };
     const finish = (result: T) => {
+      if (settled) return;
+      settled = true;
       cleanup();
+      deps.emit({ type: "interactions_changed", sessionId: value.sessionId });
       resolvePromise(result);
     };
     const onAbort = () => finish(defaultValue);
@@ -709,6 +738,7 @@ function requestInteraction<T>(
     timeoutId.unref?.();
 
     pendingInteractionRequests.set(id, {
+      request, method, payload,
       cleanup,
       resolve: (response) => finish(parse(response)),
     });
@@ -1137,12 +1167,50 @@ async function bindWebExtensions(value: any) {
   function respond(id: string, response: Record<string, unknown>): boolean {
     const pending = pendingInteractionRequests.get(id);
     if (!pending) return false;
-    pending.resolve(response);
+    const modern = response.sessionId !== undefined;
+    const keys = response.cancelled === true ? ["id", "cancelled"] : modern
+      ? pending.request.source === "approval" ? ["id", "choiceID"] : ["id", "answers", "textAnswers"]
+      : pending.method === "confirm" ? ["id", "confirmed"] : ["id", "value"];
+    if (modern) keys.push("sessionId");
+    if (Object.keys(response).some((key) => !keys.includes(key))) return false;
+    if ((modern || response.id !== undefined) && response.id !== id) return false;
+    if (response.sessionId !== undefined && response.sessionId !== pending.request.sessionId) return false;
+    if (Date.parse(pending.request.expiresAt!) <= Date.now()) {
+      pending.resolve({ cancelled: true });
+      return false;
+    }
+    if (response.sessionId !== undefined) {
+      if (response.cancelled === true) pending.resolve({ cancelled: true });
+      else if (pending.request.source === "approval") {
+        const index = pending.request.choices?.findIndex((choice) => choice.id === response.choiceID) ?? -1;
+        if (index < 0) return false;
+        pending.resolve(pending.method === "confirm" ? { confirmed: index === 0 } : { value: pending.request.choices![index].label });
+      } else {
+        if (!validQuestionResponse(pending.request, response as InteractionResponseDto)) return false;
+        const answer = (response.answers as Record<string, string>).answer;
+        const question = pending.request.questions![0];
+        const value = question.options ? question.options.find((option) => option.id === answer)?.label : answer;
+        pending.resolve({ value });
+      }
+    } else {
+      // Older SDK/browser clients use the original Pi extension response shape.
+      if (response.cancelled !== true) {
+        if (pending.method === "confirm") { if (typeof response.confirmed !== "boolean") return false; }
+        else if (typeof response.value !== "string" || (pending.method === "select" && !(pending.payload.options as string[]).includes(response.value))) return false;
+      }
+      pending.resolve(response);
+    }
     return true;
   }
 
-  function cancelPendingInteractions() {
-    for (const pending of [...pendingInteractionRequests.values()]) pending.resolve({ cancelled: true });
+  function cancelPendingInteractions(sessionId?: string) {
+    for (const pending of [...pendingInteractionRequests.values()]) {
+      if (sessionId === undefined || pending.request.sessionId === sessionId) pending.resolve({ cancelled: true });
+    }
+  }
+
+  function interactions(sessionId: string): InteractionRequestDto[] {
+    return structuredClone([...pendingInteractionRequests.values()].filter((pending) => pending.request.sessionId === sessionId).map((pending) => pending.request));
   }
 
   return {
@@ -1159,6 +1227,7 @@ async function bindWebExtensions(value: any) {
     invokeComposerCapture,
     captureRegistration,
     respond,
+    interactions,
     cancelPendingInteractions,
     runtimeErrors: (value: object) => [...(extensionRuntimeErrors.get(value) || [])],
     registerSettings: (session: any, schema: PiWebSettingsRegistration) => registerSessionSettings(session, schema),

@@ -9,12 +9,13 @@ import {ReplayProjection,replayableUpdate,replayWitness} from './replay.js';
 import {interruptedEvidence,verifyInterrupted,verifyListing} from './interrupted.js';
 import {modeConfig} from './mode.js';
 import {permission,selection,type Permission} from './permissions.js';
+import {elicitation,elicitationAnswer,type Elicitation} from './elicitation.js';
 import {modelCatalog,type ModelCatalog} from './models.js';
 import {thinkingConfig} from './thinking.js';
 export type {AntigravityOptions} from './launch.js';
 const deferred={status:'deferred' as const,reason:'Native discovery and unrestricted history replay are not supported'};
 const coldOpen={status:'deferred' as const,reason:'Only verified text and supported tool history can reopen. Some interrupted sessions cannot be recovered.'};
-function capabilities(id:string):HarnessCapabilitiesDto{return {harness:id,queue:false,steering:false,followUp:false,thinkingLevel:false,tree:false,compaction:false,retry:false,bash:false,extensions:false,interactions:true,executionPhases:true,cwdChange:false,historyRemoval:'binding',models:false,context:false,attachments:false,historyFork:false,lifecycle:{discovery:{...deferred},coldOpen:{...coldOpen},completeHistory:{...deferred}}};}
+function capabilities(id:string):HarnessCapabilitiesDto{return {harness:id,queue:false,steering:false,followUp:false,thinkingLevel:false,tree:false,compaction:false,retry:false,bash:false,extensions:false,interactions:true,approvalModes:true,executionPhases:true,cwdChange:false,historyRemoval:'binding',models:false,context:false,attachments:false,historyFork:false,lifecycle:{discovery:{...deferred},coldOpen:{...coldOpen},completeHistory:{...deferred}}};}
 class AntigravityHandle implements SessionHandle {
   readonly harnessId:string; readonly sessionId:string;
   private snapshot:SessionSnapshotDto;
@@ -95,6 +96,8 @@ class AntigravityHandle implements SessionHandle {
   }
   private listeners=new Set<(e:SessionServiceEvent)=>void>();
   private projection=new Projection(); private controls=new Map<string,Permission>();
+  private questions=new Map<string,Elicitation>();
+  private cancelledQuestionExecution?:string;
   private retiring=false;private controlPending=false;private disposed?:Promise<void>;
   private hasPrompted=false;
   private loadSupported=false;
@@ -119,7 +122,7 @@ class AntigravityHandle implements SessionHandle {
     const rpc=new AcpTransport(this.launch.prepare(input.cwd),{message:f=>this.ingress(f),closed:e=>this.unavailable(e.message)},this.options.requestTimeoutMs);this.rpc=rpc;
     const abort=()=>{void this.dispose();};input.signal?.addEventListener('abort',abort,{once:true});
     try {
-      const init=rpc.request('initialize',{protocolVersion:1,clientInfo:{name:'pi-web',version:'0.7.0'},clientCapabilities:{fs:{readTextFile:false,writeTextFile:false},terminal:false,auth:{terminal:false}}},this.options.startupTimeoutMs??15000);await init.sent;const initialized=await init.result;initializeResult(initialized);
+      const init=rpc.request('initialize',{protocolVersion:1,clientInfo:{name:'pi-web',version:'0.7.0'},clientCapabilities:{fs:{readTextFile:false,writeTextFile:false},terminal:false,auth:{terminal:false},elicitation:{form:{}}}},this.options.startupTimeoutMs??15000);await init.sent;const initialized=await init.result;initializeResult(initialized);
       this.loadSupported=object(object(initialized)?.agentCapabilities)?.loadSession===true;
       let trace:string|undefined;
       if(restore){
@@ -161,13 +164,15 @@ class AntigravityHandle implements SessionHandle {
     for(const listener of [...this.listeners])try{listener(jsonRoundTrip(event));}catch{failed=true;}
     if(failed&&!this.rpc?.closed)queueMicrotask(()=>this.rpc?.fail(new AcpError('Antigravity event consumer failed')));
   }
-  private stateEvent():void{this.snapshot.stats={userMessages:this.projection.messages.filter(m=>m.role==='user').length,assistantMessages:this.projection.messages.filter(m=>m.role==='assistant').length,toolResults:0,totalMessages:this.projection.messages.length};this.snapshot.pendingInteractions=[...this.controls.values()].map(c=>c.request);this.emit({type:'state',state:this.state()});}
+  private stateEvent():void{
+    if(this.snapshot.activeExecution)this.snapshot.activity=this.controls.size?'waiting-approval':this.questions.size?'waiting-input':'working';
+    this.snapshot.stats={userMessages:this.projection.messages.filter(m=>m.role==='user').length,assistantMessages:this.projection.messages.filter(m=>m.role==='assistant').length,toolResults:0,totalMessages:this.projection.messages.length};this.snapshot.pendingInteractions=[...this.controls.values(),...this.questions.values()].map(c=>c.request);this.emit({type:'state',state:this.state()});}
   private live():AcpTransport{if(!this.rpc||!this.rpc.accepting||this.retiring||this.snapshot.phase==='unavailable')throw new AcpError('Antigravity session unavailable');return this.rpc;}
   async prompt(input:AdapterPromptInput):Promise<PromptReceiptDto>{
     const rpc=this.live();
     if(this.modelMutation!=='idle'||this.snapshot.activeExecution||this.controlPending||this.controls.size)throw new AcpError('Antigravity already has active work');
     if(input.mode!=='prompt'||input.attachments.length||input.contextGuard!==undefined||input.expectedExecutionId!==undefined||!input.executionId||typeof input.message!=='string'||!input.message||input.message.length>65536)throw new AcpError('Antigravity supports plain text prompt only');
-    this.projection.validateAdmission();this.invalidateWitness();rpc.resetBudget();this.snapshot.activeExecution={id:input.executionId,owner:'host'};this.snapshot.phase='running';this.snapshot.activity='working';this.snapshot.isStreaming=true;this.snapshot.outputStreaming=true;
+    this.projection.validateAdmission();this.invalidateWitness();this.cancelledQuestionExecution=undefined;rpc.resetBudget();this.snapshot.activeExecution={id:input.executionId,owner:'host'};this.snapshot.phase='running';this.snapshot.activity='working';this.snapshot.isStreaming=true;this.snapshot.outputStreaming=true;
     const user=this.projection.begin(input.executionId,input.message,input.clientMessageId);this.emit({type:'message_replace',sessionId:this.sessionId,message:user,final:true});this.stateEvent();
     const pending=rpc.request('session/prompt',{sessionId:this.snapshot.nativeSession.sessionId,prompt:[{type:'text',text:input.message}]},this.options.promptTimeoutMs??null);
     void pending.result.then(v=>this.terminal(input.executionId,stopReason(v))).catch(()=>rpc.fail(new AcpError('Antigravity prompt failed')));
@@ -176,19 +181,31 @@ class AntigravityHandle implements SessionHandle {
   }
   async interrupt(expectedExecutionId:string):Promise<InterruptReceiptDto>{
     const rpc=this.live();if(this.snapshot.activeExecution?.id!==expectedExecutionId||this.controlPending)throw new AcpError('Stale Antigravity execution guard');
-    this.invalidateWitness(true);this.controlPending=true;
+    this.invalidateWitness(true);this.cancelledQuestionExecution=expectedExecutionId;this.controlPending=true;
     try{this.cancelInteractions('disconnect');await rpc.notify('session/cancel',{sessionId:this.snapshot.nativeSession.sessionId});return {sessionId:this.sessionId,executionId:expectedExecutionId,acknowledged:false};}
     finally{this.controlPending=false;}
   }
   private ingress(frame:Envelope):void{
-    if(this.retiring){if(frame.id!==undefined&&frame.method==='session/request_permission')void this.rpc?.respond(frame.id,{outcome:{outcome:'cancelled'}}).catch(()=>{});return;}
+    if(this.retiring){if(frame.id!==undefined){if(frame.method==='session/request_permission')void this.rpc?.respond(frame.id,{outcome:{outcome:'cancelled'}}).catch(()=>{});else if(frame.method==='elicitation/create')void this.rpc?.respond(frame.id,{action:'cancel'}).catch(()=>{});}return;}
     if(this.restoring&&frame.id!==undefined)throw new AcpError('Unexpected ACP request during replay');
     if(frame.method==='session/request_permission'&&frame.id!==undefined){
       this.invalidateWitness();
       const execution=this.snapshot.activeExecution?.id;if(!execution)throw new AcpError('ACP permission outside active prompt');
+      if(execution===this.cancelledQuestionExecution){void this.rpc!.respond(frame.id,{outcome:{outcome:'cancelled'}}).catch(()=>{});return;}
       const c=permission(frame.params,frame.id,this.sessionId,this.snapshot.nativeSession.sessionId!,execution,this.options.interactionTimeoutMs??30000);
       if(this.controls.size>=16)throw new AcpError('Too many ACP permissions');
       c.timer=setTimeout(()=>this.resolveControl(c,undefined,'expired'),c.request.timeout);this.controls.set(c.request.id,c);this.emit({type:'interaction',request:c.request});this.stateEvent();return;
+    }
+    if(frame.method==='elicitation/create'&&frame.id!==undefined){
+      const execution=this.snapshot.activeExecution?.id;
+      if(execution&&execution===this.cancelledQuestionExecution){void this.rpc!.respond(frame.id,{action:'cancel'}).catch(()=>{});return;}
+      if(!execution||this.controlPending||this.questions.size>=16){void this.rpc!.respond(frame.id,undefined,{code:-32602,message:'No active elicitation context'}).catch(()=>{});return;}
+      try {
+        const c=elicitation(frame.params,frame.id,this.sessionId,this.snapshot.nativeSession.sessionId!,execution,this.options.questionTimeoutMs??600000);
+        this.invalidateWitness();this.questions.set(c.request.id,c);c.timer=setTimeout(()=>this.resolveQuestion(c,{action:'cancel'},'expired'),c.request.timeout);
+        this.emit({type:'interaction',request:c.request});this.stateEvent();
+      }catch{void this.rpc!.respond(frame.id,undefined,{code:-32602,message:'Unsupported elicitation form'}).catch(()=>{});}
+      return;
     }
     if(frame.id!==undefined){void this.rpc!.respond(frame.id,undefined,{code:-32601,message:'Method not supported'}).catch(()=>{});return;}
     if(frame.method!=='session/update')throw new AcpError('Unsupported ACP notification');
@@ -211,14 +228,29 @@ class AntigravityHandle implements SessionHandle {
     if(this.snapshot.activeExecution?.id!==executionId||this.retiring)throw new AcpError('Stale ACP terminal');
     // An inline question is a complete assistant message but unfinished work.
     // Never let a pre-existing queued follow-up become its answer.
-    const incomplete=this.projection.hasUnfinishedTools();const message=this.projection.finish(reason);if(message)this.emit({type:'message_replace',sessionId:this.sessionId,message,final:true});
+    const incomplete=this.questions.size>0||this.projection.hasUnfinishedTools();const message=this.projection.finish(reason);if(message)this.emit({type:'message_replace',sessionId:this.sessionId,message,final:true});
     this.cancelInteractions('disconnect');this.snapshot.activeExecution=undefined;this.snapshot.phase='idle';this.snapshot.activity='idle';this.snapshot.isStreaming=false;this.snapshot.outputStreaming=false;
     if(reason==='end_turn'&&!incomplete)this.refreshWitness();else this.invalidateWitness(true);
     this.emit({type:'execution_terminal',terminal:{sessionId:this.sessionId,executionId,outcome:reason==='cancelled'?'interrupted':reason==='end_turn'&&!incomplete?'succeeded':reason==='refusal'?'failed':'incomplete',observedAt:new Date().toISOString()}});this.stateEvent();
   }
-  respondInteraction(response:InteractionResponseDto):boolean{const c=this.controls.get(response.id);if(!c||this.retiring)return false;const chosen=selection(c,response,this.sessionId,this.snapshot.activeExecution?.id);if(chosen===false)return false;this.resolveControl(c,chosen,'responded');return true;}
+  respondInteraction(response:InteractionResponseDto):boolean{const question=this.questions.get(response.id);
+    if(question){
+      if(this.retiring||!this.rpc?.accepting)return false;
+      const result=elicitationAnswer(question,response,this.snapshot.activeExecution?.id);
+      // Leave room for the envelope. An oversized user reply must not destroy
+      // the transport (and the rest of a still-running native conversation).
+      if(result===false||Buffer.byteLength(JSON.stringify(result))>240*1024)return false;
+      this.resolveQuestion(question,result,'responded');return true;
+    }
+    const c=this.controls.get(response.id);if(!c||this.retiring)return false;const chosen=selection(c,response,this.sessionId,this.snapshot.activeExecution?.id);if(chosen===false)return false;this.resolveControl(c,chosen,'responded');return true;}
   private resolveControl(c:Permission,chosen:string|undefined,reason:'responded'|'expired'|'cancelled'|'disposed'):void{if(!this.controls.delete(c.request.id))return;if(!chosen||!c.request.choices?.some(choice=>c.choices.get(choice.id)===chosen&&choice.meaning==='accept'&&choice.persistence==='request'))this.invalidateWitness(true);clearTimeout(c.timer);if(this.rpc&&!this.rpc.closed)void this.rpc.respond(c.rpcId,{outcome:chosen===undefined?{outcome:'cancelled'}:{outcome:'selected',optionId:chosen}}).catch(()=>{});this.emit({type:'interaction_resolved',sessionId:this.sessionId,id:c.request.id,reason});this.stateEvent();}
-  cancelInteractions(reason:'timeout'|'disconnect'|'disposed'):void{for(const c of [...this.controls.values()])this.resolveControl(c,undefined,reason==='timeout'?'expired':reason==='disposed'?'disposed':'cancelled');}
+  private resolveQuestion(c:Elicitation,result:{action:'cancel'}|{action:'accept';content:Record<string,string|string[]|boolean>},reason:'responded'|'expired'|'cancelled'|'disposed'):void {
+    if(!this.questions.delete(c.request.id))return;clearTimeout(c.timer);
+    if(result.action==='cancel')this.invalidateWitness(true);
+    if(this.rpc&&!this.rpc.closed)void this.rpc.respond(c.rpcId,result).catch(()=>{});
+    this.emit({type:'interaction_resolved',sessionId:this.sessionId,id:c.request.id,reason});this.stateEvent();
+  }
+  cancelInteractions(reason:'timeout'|'disconnect'|'disposed'):void{for(const q of [...this.questions.values()])this.resolveQuestion(q,{action:'cancel'},reason==='timeout'?'expired':reason==='disposed'?'disposed':'cancelled');for(const c of [...this.controls.values()])this.resolveControl(c,undefined,reason==='timeout'?'expired':reason==='disposed'?'disposed':'cancelled');}
   private unavailable(error:string):void{
     this.invalidateWitness(true);
     const execution=this.snapshot.activeExecution?.id;this.cancelInteractions('disconnect');const message=this.projection.finish('transport_failure');if(message)this.emit({type:'message_replace',sessionId:this.sessionId,message,final:true});

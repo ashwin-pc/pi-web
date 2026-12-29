@@ -1,12 +1,13 @@
 /** Public harness authoring surface. Its entire declaration graph must work without the Pi SDK. */
 import type { SessionAdapter } from '../session/native/adapter.js';
 import type { HarnessDescriptorDto } from '../session/native/dto.js';
-import type { BaseSessionStateDto, DeleteSessionResultDto, HarnessCapabilitiesDto, InteractionResponseDto, MessageDto, ModelsResultDto, SessionInfoDto, SessionPromptInput, SlashCommandDto } from '../session/views.js';
+import type { BaseSessionStateDto, DeleteSessionResultDto, HarnessCapabilitiesDto, InteractionRequestDto, InteractionResponseDto, MessageDto, ModelsResultDto, SessionInfoDto, SessionPromptInput, SlashCommandDto } from '../session/views.js';
 import type { SessionNoticeDto } from '../session/notices.js';
 
 export { validateHandle, type ExpectedIdentity } from './identity.js';
 export type * from '../session/native/adapter.js';
 export * from '../session/native/dto.js';
+export { validQuestionResponse } from '../session/native/questions.js';
 export type * as Views from '../session/views.js';
 export { findNativeExecutable } from '../session/native/adapters/nativeExecutable.js';
 export { nativeChildEnvironment } from '../session/native/adapters/nativeEnvironment.js';
@@ -41,6 +42,8 @@ export interface Harness {
   setApprovalMode?(id: string, revision: string, mode: string): Promise<BaseSessionStateDto>;
   prompt(id: string, input: SessionPromptInput): Promise<{ sessionId: string; admission?: 'confirmed' | 'unknown' }>;
   abort(id: string, waitFor?: 'idle', expectedExecutionId?: string): Promise<{ sessionId: string; idle?: true; pendingMessageCount?: number | null }>;
+  /** Read unresolved requests from the live owner only; never start a session. */
+  interactions?(id: string): InteractionRequestDto[] | Promise<InteractionRequestDto[]>;
   respondInteraction(response: InteractionResponseDto): boolean;
   rename(id: string, name: string): Promise<BaseSessionStateDto>;
   delete(id: string, cwd?: string): Promise<DeleteSessionResultDto>;
