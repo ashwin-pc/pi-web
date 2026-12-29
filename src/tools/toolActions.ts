@@ -1,6 +1,7 @@
 import type { ApiHeaders } from "../app/api.js";
 import { iconElement, isIconName, type IconName } from "../app/icons.js";
 import type { MarkdownRenderer } from "../markdown/render.js";
+import { trackHorizontalSwipe } from "./horizontalSwipe.js";
 import { attachAnnotations, detachAnnotations, parseToolAnnotations, type ToolAnnotations } from "./toolAnnotations.js";
 
 /**
@@ -31,7 +32,6 @@ type Host = { headers: ApiHeaders; getSessionId: () => string; markdown: Markdow
 export const maxToolActionsPerCard = 4;
 const maxAnswers = 100;
 const swipeHideDistance = 96;
-const systemEdge = 24;
 const swipeLearnedKey = "pi-web.tool-action.swipe-learned";
 
 /** The swipe is named in the answer's header on touch screens until it has been used once. */
@@ -374,41 +374,23 @@ function drawAnswer(card: HTMLElement) {
  * outer edge of the screen is left to the system's back gesture.
  */
 function attachSwipeToHide(result: HTMLElement, hideAnswer: () => void) {
-  let swipe: { id: number; x: number; y: number; dx: number; active: boolean } | undefined;
   const settle = () => {
     result.style.transition = "transform .16s ease, opacity .16s ease";
     result.style.transform = "";
     result.style.opacity = "";
     window.setTimeout(() => { result.style.transition = ""; }, 180);
   };
-  result.addEventListener("pointerdown", (event) => {
-    if (event.pointerType !== "touch" || !event.isPrimary) return;
-    if (event.clientX < systemEdge || event.clientX > window.innerWidth - systemEdge) return;
-    if (event.target instanceof Element && event.target.closest("button, a, input, summary, pre, table, .toolCardWalk")) return;
-    swipe = { id: event.pointerId, x: event.clientX, y: event.clientY, dx: 0, active: false };
+  trackHorizontalSwipe(result, {
+    directions: "left",
+    // Controls, and the note line, which has a swipe of its own, are not handles for this one.
+    accept: (event) => !(event.target instanceof Element && event.target.closest("button, a, input, summary, pre, table, .toolCardWalk")),
+    move: (dx) => {
+      result.style.transform = `translateX(${dx}px)`;
+      result.style.opacity = String(Math.max(.25, 1 + dx / (swipeHideDistance * 2.5)));
+    },
+    end: (dx, released) => {
+      if (released && dx <= -swipeHideDistance) hideAnswer();
+      else settle();
+    },
   });
-  result.addEventListener("pointermove", (event) => {
-    if (!swipe || event.pointerId !== swipe.id) return;
-    const dx = event.clientX - swipe.x;
-    const dy = event.clientY - swipe.y;
-    if (!swipe.active) {
-      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { swipe = undefined; return; }
-      if (dx > -10) return;
-      swipe.active = true;
-      result.setPointerCapture?.(event.pointerId);
-    }
-    swipe.dx = Math.min(0, dx);
-    result.style.transform = `translateX(${swipe.dx}px)`;
-    result.style.opacity = String(Math.max(.25, 1 + swipe.dx / (swipeHideDistance * 2.5)));
-  });
-  const end = (event: PointerEvent) => {
-    if (!swipe || event.pointerId !== swipe.id) return;
-    const { dx, active } = swipe;
-    swipe = undefined;
-    if (!active) return;
-    if (event.type === "pointerup" && dx <= -swipeHideDistance) hideAnswer();
-    else settle();
-  };
-  result.addEventListener("pointerup", end);
-  result.addEventListener("pointercancel", end);
 }
