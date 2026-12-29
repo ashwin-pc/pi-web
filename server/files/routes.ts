@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
-import { extname } from "node:path";
+import { imageHeaders, rawFileHeaders } from "./headers.js";
 import { gitAnnotations } from "../shared/gitAnnotations.js";
 import { fileError, findFiles, listWorkspaceDirectory, readablePath, readWorkspaceFile, readWorkspaceImage, WorkspaceFileError, writeWorkspaceFile } from "../shared/workspaceFiles.js";
 
@@ -29,20 +29,6 @@ function sendError(res: ServerResponse, error: unknown) {
   send(res, status >= 400 && status < 600 ? status : 500, { ok: false, error: cause instanceof Error ? cause.message : String(cause) });
 }
 
-/**
- * For every file that is sent as it is. It can come from anywhere on the machine, and
- * pages and SVGs can hold scripts. Opened in a tab, those would run with pi-web's origin
- * and the user's session, so the browser is told to give the file no origin at all, to
- * trust the type it is sent with, and not to let another site embed it.
- */
-function fileHeaders(sandbox: "sandbox" | "sandbox allow-scripts" | undefined): Record<string, string> {
-  return {
-    "x-content-type-options": "nosniff",
-    "cross-origin-resource-policy": "same-origin",
-    ...(sandbox ? { "content-security-policy": sandbox } : {}),
-  };
-}
-
 const routes: Record<string, FilesRoute> = {
   "GET /api/files/tree": async ({ url, path, sessionId, deps }) => listWorkspaceDirectory(await deps.cwdForSession(sessionId), path, url.searchParams.get("hidden") === "1"),
 
@@ -62,16 +48,14 @@ const routes: Record<string, FilesRoute> = {
     const { path, target } = await readablePath(await deps.cwdForSession(sessionId), requested);
     if (!(await stat(target)).isFile()) throw new WorkspaceFileError("Path is not a file");
     await access(target, constants.R_OK);
-    // A page may run its own scripts, without an origin. The browser's PDF viewer does not
-    // start inside a sandbox; a PDF runs no page script.
-    deps.serveFile(req, res, target, fileHeaders(extname(path).toLowerCase() === ".pdf" ? undefined : "sandbox allow-scripts"));
+    deps.serveFile(req, res, target, rawFileHeaders(path));
   },
 
   "GET /api/files/read": async ({ path, sessionId, deps }) => readWorkspaceFile(await deps.cwdForSession(sessionId), path),
 
   "GET /api/files/image": async ({ res, path, sessionId, deps }) => {
     const image = await readWorkspaceImage(await deps.cwdForSession(sessionId), path);
-    res.writeHead(200, { "content-type": image.mimeType, "content-length": image.data.length, "cache-control": "no-store", ...fileHeaders("sandbox") });
+    res.writeHead(200, { "content-type": image.mimeType, "content-length": image.data.length, "cache-control": "no-store", ...imageHeaders(path) });
     res.end(image.data);
   },
 

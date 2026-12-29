@@ -27,6 +27,7 @@ import { defaultSettingsValues, validateSettingsValues } from "./server/extensio
 import { findArtifactFile, isValidArtifactPath } from "./server/shared/artifacts.js";
 import { normalizeSubmittedAttachments, resolveAttachmentFile, storeAttachment } from "./server/shared/attachments.js";
 import { assertDirectory, createDirectory, listDirectories } from "./server/shared/fsList.js";
+import { artifactHeaders } from "./server/files/headers.js";
 import { handleFilesRoute } from "./server/files/routes.js";
 import { gitCommitDetails, gitCwdForReading, gitCwdFromRepoParam, gitDiff, gitLog, gitStatus, gitSync, isGitRepo, listGitRepos, readGitImage } from "./server/shared/git.js";
 import type { PiWebSession } from "./server/types.js";
@@ -208,7 +209,7 @@ async function serveArtifact(req: IncomingMessage, res: ServerResponse, sessionS
   const selection = req.headers["x-pi-artifact-selection"];
   const checkSource = typeof selection === "string" && sessionScoped
     ? artifactDerivations.bind(selection, pathSessionId, url.pathname, resolvedFile) : undefined;
-  serveFile(req, res, resolvedFile, {}, checkSource);
+  serveFile(req, res, resolvedFile, artifactHeaders(resolvedFile), checkSource);
 }
 
 /** Sends a file, or the byte range of it that a media player asks for. `checkSource` runs after a whole file was read. */

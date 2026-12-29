@@ -683,3 +683,60 @@ test("an SVG is shown as a picture and never runs as pi-web, wherever it is", as
     await rm(inside, { recursive: true, force: true });
   }
 });
+
+test("an artifact opened in a tab of its own works, but not as pi-web", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "The server does not depend on the screen");
+  // The mock server works in this checkout, and git ignores its artifacts.
+  const folder = `own-tab-${process.pid}`;
+  const directory = join(".pi/web/artifacts", folder);
+  await mkdir(directory, { recursive: true });
+  const attack = `
+    let storage = "blocked", shell = "blocked";
+    try { storage = localStorage.getItem("private") } catch {}
+    const body = JSON.stringify({ command: "id" });
+    // The second kind is sent without asking the server first, and its answer cannot be read. It must be refused all the same.
+    const blind = fetch("/api/shell", { method: "POST", mode: "no-cors", body }).catch(() => {});
+    fetch("/api/shell", { method: "POST", headers: { "content-type": "application/json", "x-pi-web-client-id": "artifact" }, body })
+      .then((response) => response.text()).then((text) => { shell = text }, () => {})
+      .then(() => blind).finally(() => document.documentElement.setAttribute("data-result", JSON.stringify([self.origin, storage, shell])));`;
+  try {
+    await writeFile(join(directory, "page.html"), `<!doctype html><title>Report</title><button onclick="this.textContent='Clicked'">Ready</button><a href="/?from=artifact" target="_blank">pi-web</a><script>${attack}</script>`);
+    await writeFile(join(directory, "picture.svg"), `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><script><![CDATA[${attack}]]></script></svg>`);
+    await writeFile(join(directory, "paper.pdf"), "%PDF-1.4\n%%EOF");
+    await page.goto("/");
+    await page.evaluate(() => localStorage.setItem("private", "secret"));
+
+    for (const root of ["/api/artifacts", "/api/session-artifacts/mock-current"]) {
+      for (const name of ["page.html", "picture.svg"]) {
+        const url = `${root}/${folder}/${name}`;
+        const tab = await page.context().newPage();
+        const ran: number[] = [];
+        tab.on("response", (response) => { if (response.url().endsWith("/api/shell") && response.request().method() === "POST") ran.push(response.status()); });
+        const response = (await tab.goto(url))!;
+        expect(response.headers()["x-content-type-options"], url).toBe("nosniff");
+        await expect(tab.locator(":root"), url).toHaveAttribute("data-result", JSON.stringify(["null", "blocked", "blocked"]));
+        await expect.poll(() => ran, `${url} must not run a command`).toEqual([403]);
+        if (name === "page.html") {
+          await tab.getByRole("button").click();
+          await expect(tab.getByRole("button")).toHaveText("Clicked");
+          // Links to other pages still open, and those are not held back by the artifact's limits.
+          const [popup] = await Promise.all([tab.waitForEvent("popup"), tab.getByRole("link").click()]);
+          await expect(popup.locator("#prompt")).toBeVisible();
+          await popup.close();
+        }
+        await tab.close();
+      }
+      // The browser's PDF viewer does not start in a sandbox.
+      expect((await page.request.get(`${root}/${folder}/paper.pdf`)).headers()["content-security-policy"]).toBeUndefined();
+      // A media player still gets the part it asks for.
+      const part = await page.request.get(`${root}/${folder}/page.html`, { headers: { range: "bytes=0-14" } });
+      expect([part.status(), await part.text()]).toEqual([206, "<!doctype html>"]);
+    }
+
+    // The panel shows it as before.
+    await openFiles(page);
+    await page.locator("#filesBrowseLens").click();
+    for (const step of [".pi", ".pi/web", ".pi/web/artifacts", `.pi/web/artifacts/${folder}`, `.pi/web/artifacts/${folder}/page.html`]) await page.locator(`#filesTree [data-path$="/${step}"]`).click();
+    await expect(body(page).locator("iframe").contentFrame().getByRole("button")).toHaveText("Ready");
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
