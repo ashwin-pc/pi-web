@@ -49,9 +49,11 @@ Use normal pi-web authentication. Fresh agent homes need their own configuration
 
 ### Answer an agent question
 
-When a harness requests input, use the panel **above the composer**. Pick options, supply your own answer where offered, or edit text. Choose **Submit answer** (or **Submit answers**) when ready. If every choice is optional, **Skip question** explicitly submits without a selection. The reply goes to the waiting request, not to the chat as another prompt. Typing in the composer or queuing a follow-up does not answer the question. An answer is not permission to run a tool.
+When an agent asks a structured question, the composer switches to **Your answer**. Your chat draft stays separate and returns when the request is resolved. Fixed choices have no text box. If the agent allows a custom response, choose **Other** to type it. Text questions and editors show their own field directly.
 
-**Cancel** declines the request. For a blocking Codex question this also requests interruption of that turn. Use **Stop** to interrupt the active execution. A permission request instead shows the operation and its offered decisions.
+On phones, **Back** and **Next** move between questions without sending anything. Choose **Submit answer** or **Submit answers** to reply to the waiting request. **Skip question** explicitly submits without a selection when allowed. Answers never become a new prompt or permission to run a tool.
+
+**Cancel request** declines the request. For a blocking Codex question this also requests interruption of that turn. Use **Stop** to interrupt the active execution. A permission request instead shows the operation and its offered decisions.
 
 - **Antigravity:** ACP forms, including multiple questions, checkboxes and free-form alternatives. If a version prints a recognized numbered question instead of requesting a form, answer it explicitly in the composer. [Details and limits](antigravity.md).
 - **Codex 0.166.0:** supported non-secret `item/tool/requestUserInput` forms. The protocol is experimental. Availability depends on the agent’s existing mode and configuration; pi-web does not enable the tool. A native resolution retires the request even if a viewer still has it open.
@@ -61,7 +63,7 @@ Reloading or returning to the session retrieves **unresolved requests**, not a s
 
 ### Change approval mode
 
-Tap **Approvals** next to the model in the composer, on a new or existing supported session. **Approval profile** is the first setting. On a new draft, opening the control can start the agent to discover its actual options without sending a prompt. Simply visiting a draft does not. The profile is shared with this session’s other viewers, not a default for new sessions. Changes require an idle session. Opening the menu never selects a profile or answers a pending decision.
+Tap the **model pill** in the composer, on a new or existing supported session. Its second line shows the approval profile, or **Approvals** before discovery. On phones, search and models appear first. The filter icon reveals provider, favorites and refresh controls. Use **Approval profile** below the list; **Policy details** explains the selected mode. A pending change is marked **Next** and the picker distinguishes it from the current policy. On a new draft, opening the control can start the agent to discover its actual options without sending a prompt. Simply visiting a draft does not. The profile is shared with this session’s other viewers, not a default for new sessions. Changes require an idle session. Opening the menu never selects a profile or answers a pending decision.
 
 - **Antigravity**: [advertised modes](antigravity.md#approvals-and-execution-time) apply immediately. Accept edits does not approve every command.
 - **Codex 0.166.0**: Untrusted, On request and Never ask apply at the next `turn/start` and affect subsequent turns. Never ask can cause an action requiring approval to fail; it does not relax the sandbox or change the reviewer. Granular policies can be observed, not authored here. Codex owns the effective thread settings.

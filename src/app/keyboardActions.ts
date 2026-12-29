@@ -61,6 +61,7 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
   const canCyclePinnedSessions = () => sessions.focusedLaneSessionCount() > 1
     && !elements.formEl.classList.contains("expanded");
   const inConversation = () => state.mainView.kind === "conversation";
+  const canCompose = () => inConversation() && !elements.promptEl.disabled;
   // The palette and direct keys must honor the same session controls as taps.
   const actionable = (button: HTMLButtonElement) => !button.hidden && !button.disabled;
   const isResponding = () => {
@@ -111,7 +112,7 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       key: ".",
       description: "Focus composer",
       group: shortcutGroups.composer,
-      when: () => inConversation() && document.activeElement !== elements.promptEl && !quoteReplies.hasReplyableSelection(),
+      when: () => canCompose() && document.activeElement !== elements.promptEl && !quoteReplies.hasReplyableSelection(),
       run: () => { revealComposer(); elements.promptEl.focus(); },
     },
     {
@@ -119,7 +120,7 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       key: "/",
       description: "Start a slash command",
       group: shortcutGroups.composer,
-      when: () => inConversation(),
+      when: canCompose,
       run: startSlashCommand,
     },
     {
@@ -185,7 +186,7 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       mod: true,
       shift: true,
       allowInEditable: true,
-      when: ({ event }) => inConversation() && focusAllowsComposerAction(event),
+      when: ({ event }) => canCompose() && focusAllowsComposerAction(event),
       run: () => elements.expandButton.click(),
     },
     {
@@ -196,7 +197,7 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       mod: true,
       shift: true,
       allowInEditable: true,
-      when: () => inConversation() && !elements.modelSettingsButton.disabled,
+      when: () => canCompose() && !elements.modelSettingsButton.disabled,
       run: (event) => {
         elements.modelSettingsButton.click();
         // The popover may open inside a view transition; put the caret in its search once it shows.
@@ -220,7 +221,7 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       shift: true,
       allowInEditable: true,
       // The select is hidden for a session whose harness has no reasoning levels.
-      when: () => inConversation() && !elements.thinkingSelectEl.hidden && !elements.thinkingSelectEl.disabled && thinkingLevels().length > 1,
+      when: () => canCompose() && !elements.thinkingSelectEl.hidden && !elements.thinkingSelectEl.disabled && thinkingLevels().length > 1,
       run: cycleThinkingLevel,
     },
     {

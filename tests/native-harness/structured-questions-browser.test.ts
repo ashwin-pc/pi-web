@@ -87,6 +87,14 @@ for (const width of [390, 1280])
     const peer = await waitAntigravityPeerReady(app.peers);
     await waitAntigravityPeerJournal(peer.directory, (row) => row.event === 'prompt_received');
     const execution = (await state()).activeExecution;
+    const prompt = page.locator('#prompt');
+    await web(page.locator('#modelSettingsButton')).toHaveAccessibleName(/Approval profile: Default/);
+    const draft = 'Keep this separate unsent draft';
+    await prompt.fill(draft);
+    if (!mobile) {
+      await page.locator('#expandButton').click();
+      await web(page.locator('#promptForm')).toHaveClass(/expanded/);
+    }
     await commandAntigravityPeer(peer.directory, {
       action: 'requestForm',
       id: 71,
@@ -100,18 +108,37 @@ for (const width of [390, 1280])
     const [request] = await pending();
     expect(request).toMatchObject({ sessionId, source: 'clarify', kind: 'question' });
     const submit = question.getByRole('button', { name: 'Submit answers' });
-    await web(submit).toBeDisabled();
-    await web(page.locator('#approvalProfilesButton')).toContainText('Approvals');
+    const next = question.getByRole('button', { name: 'Next', exact: true });
+    const back = question.getByRole('button', { name: 'Back', exact: true });
+    await web(mobile ? next : submit).toBeDisabled();
+    if (mobile) {
+      await web(question.getByLabel('Trails')).toBeHidden();
+      await web(page.locator('#answerTitle')).toHaveText('Your answer · 1 of 2');
+    }
+    await web(prompt).toBeHidden();
+    await web(prompt).toBeDisabled();
+    await web(prompt).toHaveValue(draft);
+    await web(page.locator('#primaryButton')).toBeHidden();
+    await web(page.locator('#primaryButton')).toBeDisabled();
+    await web(panel.getByRole('textbox')).toHaveCount(0);
+    await physicalTarget(page, page.locator('#stopButton'));
     await shot('pending');
     await page.reload();
     await web(question).toHaveAttribute('data-interaction-id', request.id);
     await web(page.locator('#runtimeStatus')).toHaveText('Waiting for your answer');
     await web(question.locator('input:checked')).toHaveCount(0);
+    await web(prompt).toBeHidden();
+    await web(prompt).toHaveValue(draft);
+    await web(panel.getByRole('textbox')).toHaveCount(0);
     const second = await context.newPage();
     await second.goto(url);
     await web(second.locator('.questionRequest')).toHaveAttribute('data-interaction-id', request.id);
     const [one, many] = request.questions;
-    const body = { sessionId, id: request.id, answers: { [one.id]: one.options[0].id, [many.id]: [many.options[0].id] } };
+    const body = {
+      sessionId,
+      id: request.id,
+      answers: { [one.id]: one.options[0].id, [many.id]: [many.options[0].id] },
+    };
     for (const extra of [
       { sessionId: initial.sessionId },
       { answers: { [one.id]: 'Topographic' } },
@@ -129,8 +156,21 @@ for (const width of [390, 1280])
     await question.getByLabel('Other', { exact: true }).check();
     const custom = question.getByRole('textbox');
     await custom.fill('Hand-drawn contours');
+    await question.getByLabel('Minimal').check();
+    await web(custom).toHaveCount(0);
+    await question.getByLabel('Other', { exact: true }).check();
+    await web(custom).toHaveValue('Hand-drawn contours');
     await custom.press('Enter');
-    await web(submit).toBeDisabled();
+    if (mobile) {
+      await web(next).toBeEnabled();
+      await web(submit).toBeHidden();
+      await page.setViewportSize({ width: 390, height: 412 });
+      await web(page.locator('.app')).toHaveCSS('height', '412px');
+      await physicalTarget(page, custom);
+      await physicalTarget(page, next);
+      await shot('short-custom');
+      await page.setViewportSize({ width: 390, height: 844 });
+    } else await web(submit).toBeDisabled();
     // An unrelated request appears and is cancelled in another tab. Preserve
     // the first request's DOM (including focus) instead of redrawing the list.
     await commandAntigravityPeer(peer.directory, {
@@ -143,24 +183,55 @@ for (const width of [390, 1280])
     await second
       .locator('.questionRequest')
       .filter({ hasText: 'Any other notes?' })
-      .getByRole('button', { name: 'Cancel' })
+      .getByRole('button', { name: 'Cancel request', exact: true })
       .click();
     await web(panel.locator('.questionRequest')).toHaveCount(1);
     await web(custom).toHaveValue('Hand-drawn contours');
     await web(custom).toBeFocused();
     expect(
-      (await waitAntigravityPeerJournal(peer.directory, (row) => row.event === 'form_response' && row.requestId === 'extra'))
-        .frame,
+      (
+        await waitAntigravityPeerJournal(
+          peer.directory,
+          (row) => row.event === 'form_response' && row.requestId === 'extra',
+        )
+      ).frame,
     ).toMatchObject({ result: { action: 'cancel' } });
+    if (mobile) {
+      await next.click();
+      await web(submit).toBeDisabled();
+      await web(page.locator('#answerTitle')).toHaveText('Your answer · 2 of 2');
+      await question.getByLabel('Trails').check();
+      // A wider view reveals all questions without losing either answer.
+      await page.setViewportSize({ width: 1024, height: 768 });
+      await web(page.locator('#answerTitle')).toHaveText('2 questions');
+      await web(custom).toHaveValue('Hand-drawn contours');
+      await web(question.getByLabel('Trails')).toBeChecked();
+      await question.getByLabel('Trails').focus();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await web(page.locator('#answerTitle')).toHaveText('Your answer · 2 of 2');
+      await back.click();
+      await web(custom).toHaveValue('Hand-drawn contours');
+      await next.click();
+      await web(question.getByLabel('Trails')).toBeChecked();
+      await web(custom).toHaveCount(0);
+    }
     for (const choice of ['Trails', 'Water', 'Shelters']) await question.getByLabel(choice).check();
     await web(submit).toBeDisabled();
     await question.getByLabel('Shelters').uncheck();
     await web(submit).toBeEnabled();
-    await page.locator('#prompt').fill('Keep this separate unsent draft');
+    await web(prompt).toHaveValue(draft);
     const accidentalPrompts: string[] = [];
     page.on('request', (request) => {
       if (new URL(request.url()).pathname === '/api/prompt') accidentalPrompts.push(request.url());
     });
+    // The form, palette and keyboard all need to reject the parked draft,
+    // even when focus is outside the interaction itself.
+    await page.locator('#promptForm').evaluate((form: HTMLFormElement) => form.requestSubmit());
+    await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
+    await page.keyboard.press('Control+Enter');
+    await page.keyboard.press('Meta+Enter');
+    await page.keyboard.press('/');
+    await web(prompt).toHaveValue(draft);
     if (!mobile) {
       // Non-text controls aren't ordinary editable elements. A composer
       // shortcut on a checkbox must not enqueue the unrelated draft.
@@ -176,8 +247,11 @@ for (const width of [390, 1280])
         await page.setViewportSize(viewport);
         await web(page.locator('.app')).toHaveCSS('height', `${viewport.height}px`);
         await shot(`${viewport.height}-editing`);
-        await physicalTarget(page, submit);
-        await physicalTarget(page, page.locator('#stopButton'), 38);
+        const submitPoint = await physicalTarget(page, submit);
+        const cancelPoint = await physicalTarget(page, question.getByRole('button', { name: 'Cancel request' }));
+        expect((await physicalTarget(page, back)).y).toBe(submitPoint.y);
+        expect(cancelPoint.y).toBe(submitPoint.y);
+        await physicalTarget(page, page.locator('#stopButton'));
         expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
       }
     }
@@ -200,7 +274,11 @@ for (const width of [390, 1280])
     expect((await app.request('/api/interactions/respond', body)).status).toBe(404);
     expect((await state()).activeExecution).toEqual(execution);
     expect(await pending()).toEqual([]);
-    await web(page.locator('#prompt')).toHaveValue('Keep this separate unsent draft');
+    await web(prompt).toBeVisible();
+    await web(prompt).toBeEnabled();
+    await web(prompt).toHaveValue(draft);
+    if (!mobile) await web(page.locator('#promptForm')).toHaveClass(/expanded/);
+    await web(page.locator('#primaryButton')).toBeEnabled();
     // Required presence can mean an empty array. Untouched optional fields
     // with a positive minimum length must be omitted, not sent as invalid ''.
     const optional = { note: { type: 'string', title: 'Label', minLength: 2 } };
@@ -211,6 +289,7 @@ for (const width of [390, 1280])
           type: 'object',
           properties: {
             ...optional,
+            key: { type: 'boolean', title: 'Include a key?' },
             layers: { type: 'array', title: 'Extra layers', items: { enum: ['Rivers'] }, minItems: 0 },
           },
           required: ['layers'],
@@ -221,7 +300,24 @@ for (const width of [390, 1280])
     ] as const) {
       await commandAntigravityPeer(peer.directory, { action: 'requestForm', id, requestedSchema });
       const send = panel.getByRole('button', { name: id === 72 ? 'Submit answers' : 'Skip question', exact: true });
+      if (mobile && id === 72) {
+        await next.click();
+        const yes = panel.locator('.questionOption').filter({ hasText: /^Yes$/ });
+        const before = await physicalTarget(page, yes);
+        await yes.click();
+        expect(await physicalTarget(page, yes)).toEqual(before);
+        const clear = panel.getByRole('button', { name: 'Clear: Include a key?' });
+        await physicalTarget(page, clear);
+        await clear.click();
+        await web(panel.getByLabel('Yes', { exact: true })).not.toBeChecked();
+        await next.click();
+      }
       await web(send).toBeEnabled();
+      await web(prompt).toBeHidden();
+      if (id === 73) {
+        await web(panel.getByRole('textbox')).toHaveCount(0);
+        await shot('choice-only');
+      }
       await send.click();
       const receipt = await waitAntigravityPeerJournal(
         peer.directory,
@@ -232,7 +328,10 @@ for (const width of [390, 1280])
     }
     await commandAntigravityPeer(peer.directory, {
       action: 'emitUpdate',
-      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'I’ll draw the trails and water.' } },
+      update: {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'I’ll draw the trails and water.' },
+      },
     });
     await commandAntigravityPeer(peer.directory, { action: 'respondPrompt', stopReason: 'end_turn' });
     await expect.poll(async () => (await state()).isStreaming).toBe(false);

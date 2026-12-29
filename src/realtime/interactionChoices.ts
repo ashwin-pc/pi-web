@@ -40,16 +40,25 @@ export function createInteractionChoices(
   onPending: (sessionId: string, kind?: 'approval' | 'clarify') => void,
 ) {
   const panel = typeof document === 'undefined' ? null : document.getElementById('harnessInteractions');
-  const rows = new Map<string, { signature: string; row: HTMLElement }>();
+  const heading = typeof document === 'undefined' ? null : document.getElementById('answerTitle');
+  const rows = new Map<string, { signature: string; row: HTMLElement; dispose?: () => void }>();
   let generation = 0;
   let owner = '';
+  function updateHeading() {
+    if (!heading || !panel) return;
+    const question = panel.querySelector<HTMLElement>('.questionRequest');
+    heading.hidden = !question;
+    heading.textContent = !question ? '' : rows.size > 1 ? `${rows.size} requests` : question.dataset.title!;
+  }
   function updatePanel() {
     if (!panel) return;
     panel.hidden = !rows.size;
+    updateHeading();
     onPending(owner, !rows.size ? undefined : panel.querySelector('.questionRequest') ? 'clarify' : 'approval');
   }
   function clear() {
     generation++;
+    for (const item of rows.values()) item.dispose?.();
     rows.clear();
     owner = '';
     panel?.replaceChildren();
@@ -76,6 +85,7 @@ export function createInteractionChoices(
         });
         if (!result.ok) throw new Error(await responseErrorMessage(result, 'Unable to submit response'));
         if (!current()) return;
+        rows.get(id)?.dispose?.();
         rows.delete(id);
         row.remove();
         updatePanel();
@@ -88,9 +98,9 @@ export function createInteractionChoices(
       }
       if (activeSession() === sessionId) void refresh(sessionId);
     };
-    if (request.source === 'clarify') renderQuestions(row, request, submit);
-    else renderApproval(row, request, submit);
-    return row;
+    if (request.source === 'clarify') return { row, dispose: renderQuestions(row, request, submit, updateHeading) };
+    renderApproval(row, request, submit);
+    return { row };
   }
   async function refresh(sessionId: string) {
     if (!panel || !sessionId || sessionId !== activeSession()) return;
@@ -119,13 +129,15 @@ export function createInteractionChoices(
           if (!existing.row.hasAttribute('aria-busy')) existing.row.inert = false;
           continue;
         }
-        const row = createRow(request);
-        if (existing) existing.row.replaceWith(row);
-        else panel.append(row);
-        rows.set(request.id, { row, signature });
+        const item = createRow(request);
+        existing?.dispose?.();
+        if (existing) existing.row.replaceWith(item.row);
+        else panel.append(item.row);
+        rows.set(request.id, { ...item, signature });
       }
-      for (const [id, { row }] of rows) {
+      for (const [id, { row, dispose }] of rows) {
         if (retained.has(id)) continue;
+        dispose?.();
         row.remove();
         rows.delete(id);
       }

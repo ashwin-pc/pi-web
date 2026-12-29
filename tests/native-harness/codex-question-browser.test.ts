@@ -104,7 +104,9 @@ for (const viewport of [
       question('native-note', 'Notes'),
     ];
     await emit(9301, 'item/tool/requestUserInput', { isBlocking: true, questions });
-    await browserExpect(panel.getByRole('button', { name: 'Submit answers', exact: true })).toBeVisible();
+    const stepped = viewport.width < 700;
+    const nextStep = panel.getByRole('button', { name: 'Next', exact: true });
+    await browserExpect(stepped ? nextStep : panel.getByRole('button', { name: 'Submit answers', exact: true })).toBeVisible();
     await expect.poll(async () => (await pending()).length).toBe(1);
     const request = (await pending())[0];
     expect(request).toMatchObject({ source: 'clarify', kind: 'question' });
@@ -131,9 +133,16 @@ for (const viewport of [
     const custom = row.getByRole('textbox', { name: 'Other: Color', exact: true });
     await reachable(page, custom);
     await custom.fill('Synthetic custom green');
+    if (stepped) {
+      await browserExpect(custom).toBeInViewport({ ratio: 1 });
+      await nextStep.click();
+      await browserExpect(nextStep).toBeDisabled();
+      await browserExpect(panel.getByRole('textbox')).toHaveCount(0);
+    }
     const small = row.locator('label').filter({ hasText: 'Small' }).locator('input[type="radio"]');
     await reachable(page, small);
     await small.check();
+    if (stepped) await nextStep.click();
     const note = row.getByRole('textbox', { name: 'Notes', exact: true });
     await reachable(page, note);
     await note.fill('Synthetic free text note');
@@ -185,7 +194,7 @@ for (const viewport of [
     ).toBe(404);
     // Cancel is explicit, does not supply empty/default answers, and stops its turn.
     await emit(9304, 'item/tool/requestUserInput', { isBlocking: true, questions: [questions[2]] });
-    const cancel = panel.getByRole('button', { name: 'Cancel', exact: true });
+    const cancel = panel.getByRole('button', { name: 'Cancel request', exact: true });
     await browserExpect(cancel).toBeVisible();
     await reachable(page, cancel);
     await cancel.click();

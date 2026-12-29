@@ -75,6 +75,9 @@ it('pi: real SDK select/input/editor use in-page questions, preserve prefill/new
     const panel = page.locator('#harnessInteractions');
     const submit = panel.getByRole('button', { name: 'Submit answer', exact: true });
     await expect(panel).toContainText('Choose a fixture option');
+    await expect(page.locator('#prompt')).toBeDisabled();
+    await expect(page.locator('#prompt')).toBeHidden();
+    await expect(panel.getByRole('textbox')).toHaveCount(0);
     await expect(submit).toBeDisabled();
     await page.reload();
     await expect(panel).toContainText('Choose a fixture option');
@@ -82,7 +85,12 @@ it('pi: real SDK select/input/editor use in-page questions, preserve prefill/new
     await expect(submit).toBeEnabled();
     await submit.click();
     await expect(panel).toContainText('Enter fixture text');
-    await panel.locator('input:not([type=radio]):not([type=checkbox])').fill('typed answer');
+    await expect(page.locator('#prompt')).toBeHidden();
+    const answer = panel.getByRole('textbox', { name: 'Enter fixture text' });
+    await answer.fill('typed answer');
+    await answer.press('Enter');
+    await expect(answer).toHaveValue('typed answer');
+    await expect(page.locator('#prompt')).toHaveValue('');
     await submit.click();
     await expect(panel).toContainText('Edit fixture text');
     const editor = panel.locator('textarea');
@@ -97,12 +105,15 @@ it('pi: real SDK select/input/editor use in-page questions, preserve prefill/new
     await expect(submit).toBeEnabled();
     await submit.click();
     await expect(panel).toContainText('Cancel fixture input');
-    await panel.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await panel.getByRole('button', { name: 'Cancel request', exact: true }).click();
     await app.wait('ui_questions_response', id);
     expect(app.log('ui_questions_response', id)).toMatchObject([{
       selected: 'Second option', input: 'typed answer', edited: 'new first\nnew second', empty: '', cancelled: true,
     }]);
     await expect(page.locator('#messages')).toContainText('Questions completed');
+    await expect(page.locator('#prompt')).toBeVisible();
+    await expect(page.locator('#prompt')).toBeEnabled();
+    await expect(page.locator('#prompt')).toHaveValue('');
     await expect(page.locator('#stopButton')).toBeHidden();
     expect(dialogs).toEqual([]);
   } finally { await browser.close(); await app.close(); }

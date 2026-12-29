@@ -172,7 +172,10 @@ export function elicitation(
       kind: 'question',
       // The panel already supplies a heading; retain actual agent context only.
       title:
-        p.message === undefined || p.message === 'The agent has a question.'
+        p.message === undefined ||
+        p.message === 'The agent has a question.' ||
+        p.message === 'A question from the agent' ||
+        p.message === `The agent has ${fields.length} questions.`
           ? undefined
           : text(p.message, 'elicitation message', 8192),
       payload: {},

@@ -69,7 +69,11 @@ export function createRealtime(options: {
 }): RealtimeController {
   const { state, elements, api, composer, messages, models, sessions, settings, status, tools, conversationTree, sessionState, refreshMessages, refreshState, updateWebContribution, applySettlementDependencies, onSettlementDependenciesChanged, addMessage } = options;
   const interactionChoices = createInteractionChoices(api, () => state.currentSessionId,
-    error => addMessage('system', error, 'error'), status.showPendingInteraction);
+    error => addMessage('system', error, 'error'), (sessionId, kind) => {
+      if (kind === 'clarify') models.close();
+      composer.setAnswering(kind === 'clarify');
+      status.showPendingInteraction(sessionId, kind);
+    });
   let harnessTranscriptTimer: number | undefined;
   let compactionMessage: HTMLDivElement | null = null;
   let retryErrorCard: HTMLDivElement | null = null;

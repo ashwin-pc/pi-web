@@ -27,15 +27,22 @@ const schema = {
   },
   required: ['q1', 'q2'],
 };
-function form(requestedSchema: unknown = schema) {
+function form(requestedSchema: unknown = schema, message = 'Questions') {
   return elicitation(
-    { sessionId: 'native', toolCallId: 'tool', mode: 'form', message: 'Questions', requestedSchema },
+    { sessionId: 'native', toolCallId: 'tool', mode: 'form', message, requestedSchema },
     'rpc',
     'web',
     'native',
     'execution',
   );
 }
+it('omits redundant agent headings but retains the actual question context', () => {
+  for (const message of ['The agent has a question.', 'A question from the agent', 'The agent has 2 questions.']) {
+    expect(form(schema, message).request.title).toBeUndefined();
+  }
+  const context = 'The agent has 2 questions. Pick a route before setting out.';
+  expect(form(schema, context).request.title).toBe(context);
+});
 it('maps real qN/qN_other labels and order to opaque local IDs and returns native values on the same RPC', () => {
   const c = form(),
     [fruit, color] = c.request.questions!;

@@ -530,6 +530,7 @@
       <section id="waitingSessions" class="waitingSessions" aria-label="Running spawned sessions" aria-live="polite" hidden></section>
       <section id="harnessInteractions" aria-label="Agent questions and approvals" aria-live="polite" hidden></section>
       <form id="promptForm" class="composer">
+        <span id="answerTitle" aria-live="polite" hidden></span>
         <button id="contextMeter" class="contextMeter unknown" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="contextMeterPopover" title="Context usage unavailable">
           <span class="contextMeterTrack" aria-hidden="true"><span id="contextMeterFill" class="contextMeterFill"></span></span>
           <span id="runtimeStatus" class="runtimeStatus" hidden></span>
@@ -572,7 +573,7 @@
           <button id="attachButton" class="iconButton" type="button" aria-label="Attach files" title="Attach files">
             <span data-icon="paperclip"></span>
           </button>
-          <button id="stopButton" class="iconButton dangerAction" type="button" aria-label="Stop streaming" title="Stop streaming" style="display:none">
+          <button id="stopButton" class="iconButton dangerAction" type="button" aria-label="Stop streaming" title="Stop the current turn" style="display:none">
             <span data-icon="square"></span>
           </button>
           <button id="primaryButton" class="iconButton primaryAction" type="submit" aria-label="Send" title="Send">
