@@ -2,6 +2,7 @@ import { afterEach, expect, it } from 'vitest';
 import { chromium, expect as browserExpect, type Locator, type Page } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import type { InteractionRequestDto } from '../../server/session/views.js';
 import { startAntigravityHostApp } from './fixtures/antigravityHostApp.js';
 import { acceptedTurn, controlPeer, findPeer, readObserved, waitObserved } from './fixtures/codex-peer-control.js';
 
@@ -68,7 +69,20 @@ for (const viewport of [
     );
     const ownership = await acceptedTurn(peer);
     const panel = page.locator('#harnessInteractions');
-    const pending = async () => (await app.request(`/api/interactions?sessionId=${sessionId}`)).body.interactions as any[];
+    const pending = async (): Promise<InteractionRequestDto[]> =>
+      (await app.request(`/api/interactions?sessionId=${sessionId}`)).body.interactions;
+    // The browser can still display a resolved form after the next, identically
+    // labelled question reaches the server. Match controls by live request ID.
+    async function visibleQuestion() {
+      await expect.poll(async () => (await pending()).length).toBe(1);
+      const [request] = await pending();
+      expect(request).toMatchObject({ source: 'clarify', kind: 'question' });
+      const { id, questions } = request;
+      if (!questions?.length) throw new Error('Expected a non-empty question form');
+      const row = panel.locator(`[data-interaction-id="${id}"]`);
+      await browserExpect(row).toBeVisible();
+      return { id, questions, row };
+    }
     const question = (
       id: string,
       header: string,
@@ -107,12 +121,10 @@ for (const viewport of [
     const stepped = viewport.width < 700;
     const nextStep = panel.getByRole('button', { name: 'Next', exact: true });
     await browserExpect(stepped ? nextStep : panel.getByRole('button', { name: 'Submit answers', exact: true })).toBeVisible();
-    await expect.poll(async () => (await pending()).length).toBe(1);
-    const request = (await pending())[0];
-    expect(request).toMatchObject({ source: 'clarify', kind: 'question' });
+    const request = await visibleQuestion();
+    const { row } = request;
     expect(request.questions).toHaveLength(3);
-    expect(request.questions.map((q: any) => q.id)).not.toEqual(questions.map((q) => q.id));
-    const row = panel.locator(`[data-interaction-id="${request.id}"]`);
+    expect(request.questions.map((q) => q.id)).not.toEqual(questions.map((q) => q.id));
     // Permission and clarification requests must remain separate, even in one turn.
     await emit(9302, 'item/permissions/requestApproval', { cwd: app.cwd, permissions: { network: { enabled: true } } });
     await expect.poll(async () => (await pending()).length).toBe(2);
@@ -176,8 +188,7 @@ for (const viewport of [
     expect(await prompts()).toHaveLength(1);
     // Native resolution removes the form; an old browser answer cannot revive it.
     await emit(9303, 'item/tool/requestUserInput', { isBlocking: true, questions: [questions[2]] });
-    await expect.poll(async () => (await pending()).length).toBe(1);
-    const stale = (await pending())[0];
+    const stale = await visibleQuestion();
     await controlPeer(peer, {
       action: 'emit',
       message: { method: 'serverRequest/resolved', params: { threadId: ownership.threadId, requestId: 9303 } },
@@ -194,7 +205,10 @@ for (const viewport of [
     ).toBe(404);
     // Cancel is explicit, does not supply empty/default answers, and stops its turn.
     await emit(9304, 'item/tool/requestUserInput', { isBlocking: true, questions: [questions[2]] });
-    const cancel = panel.getByRole('button', { name: 'Cancel request', exact: true });
+    const replacement = await visibleQuestion();
+    expect(replacement.id).not.toBe(stale.id);
+    await browserExpect(stale.row).toHaveCount(0);
+    const cancel = replacement.row.getByRole('button', { name: 'Cancel request', exact: true });
     await browserExpect(cancel).toBeVisible();
     await reachable(page, cancel);
     await cancel.click();
@@ -209,6 +223,7 @@ for (const viewport of [
         entry.message.params.turnId === ownership.turnId,
     );
     await expect.poll(async () => (await pending()).length).toBe(0);
+    await browserExpect(panel).toBeHidden();
     expect(await prompts()).toHaveLength(1);
     // Interrupt acknowledgement is deliberately nonterminal in the controlled peer.
     await controlPeer(peer, { action: 'complete', status: 'interrupted' });
@@ -225,8 +240,8 @@ for (const viewport of [
         params: { ...next, itemId: 'synthetic-stop-item', isBlocking: true, questions: [questions[2]] },
       },
     });
-    await browserExpect(panel.getByRole('button', { name: 'Submit answer', exact: true })).toBeVisible();
-    const stopped = (await pending())[0];
+    const stopped = await visibleQuestion();
+    await browserExpect(stopped.row.getByRole('button', { name: 'Submit answer', exact: true })).toBeVisible();
     const stop = page.locator('#stopButton');
     await reachable(page, stop);
     await stop.click();
