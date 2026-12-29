@@ -362,7 +362,9 @@ test("notes are marked in the argument the card already shows, and the answer sh
   await actions(bash(page)).click();
   await expect(count(bash(page))).toHaveText("2/2");
   await expect(marks(bash(page)).nth(1)).toHaveAttribute("aria-current", "true");
-  // A redrawn transcript is new card elements; the marks and the place belong to the tool call.
+  // A redrawn transcript is new card elements; the marks and the place belong to the tool call,
+  // and keyboard focus returns to the control that had it.
+  await answer(bash(page)).getByRole("button", { name: "Previous note" }).focus();
   const first = await bash(page).elementHandle();
   const refetched = page.waitForResponse(response => response.url().includes("/api/messages?"));
   await page.request.post("/api/mock/event", { data: { type: "state_changed", sessionId: "mock-current" } });
@@ -370,6 +372,7 @@ test("notes are marked in the argument the card already shows, and the answer sh
   await expect.poll(() => first!.evaluate(node => node.isConnected)).toBe(false);
   await expect(marks(bash(page))).toHaveText(["git status --short", "npm test"]);
   await expect(count(bash(page))).toHaveText("2/2");
+  await expect(answer(bash(page)).getByRole("button", { name: "Previous note" })).toBeFocused();
   expect(calls).toHaveLength(1);
 });
 
@@ -448,6 +451,12 @@ test("comfortable density shows no arguments, so each note leads with its quote,
   await expect(count(bash(page))).toHaveText("3/3");
   const shorten = note(bash(page)).getByRole("button", { name: "Shorten long quotes" });
   await expect(shorten).toHaveAttribute("aria-expanded", "true");
+  await expect(shorten).toBeFocused();
+  // A redraw keeps the quote whole, and keeps focus on it.
+  const refetched = page.waitForResponse(response => response.url().includes("/api/messages?"));
+  await page.request.post("/api/mock/event", { data: { type: "state_changed", sessionId: "mock-current" } });
+  await refetched;
+  await expect(note(bash(page)).locator("code")).toHaveText(long);
   await expect(shorten).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(note(bash(page)).locator("code")).toHaveText(`${long.slice(0, 48)}…`);

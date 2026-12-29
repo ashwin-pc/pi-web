@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { maxToolActionsPerCard, parseToolActions, toolActionsFor } from "../src/tools/toolActions.js";
 import { parseToolAnnotations } from "../src/tools/toolAnnotations.js";
+import { maxActivityActionCalls, parseCallNotes } from "../src/messages/activityActions.js";
 
 const entry = (key: string, extra: Record<string, unknown> = {}) => ({ version: 1, key, slot: "tool-action", kind: "rendered", title: `Title ${key}`, ...extra });
 
@@ -53,5 +54,12 @@ describe("tool actions", () => {
     }
     const many = { arg: "command", items: Array.from({ length: 250 }, (_, index) => ({ start: index * 2, end: index * 2 + 1, note: "n" })) };
     expect(parseToolAnnotations(many)!.items).toHaveLength(200);
+  });
+
+  it("keeps a run's notes that name a call and say something", () => {
+    expect(parseCallNotes({ calls: [{ toolCallId: "a", note: "one" }, { toolCallId: "", note: "no call" }, { toolCallId: "b" }, { toolCallId: 7, note: "x" }, null, { toolCallId: "c", note: "two" }] }))
+      .toEqual([{ toolCallId: "a", note: "one" }, { toolCallId: "c", note: "two" }]);
+    for (const value of [undefined, null, "notes", {}, { calls: "a" }, { calls: [] }, { calls: [{ toolCallId: "a" }] }, { arg: "command", items: [{ start: 0, end: 1, note: "x" }] }]) expect(parseCallNotes(value)).toBeUndefined();
+    expect(parseCallNotes({ calls: Array.from({ length: 250 }, (_, index) => ({ toolCallId: `c${index}`, note: "n" })) })).toHaveLength(maxActivityActionCalls);
   });
 });

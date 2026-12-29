@@ -167,7 +167,7 @@ ctx.ui.web.contribute("worker-status", {
 });
 ```
 
-Rendered contributions receive the shared `{ action, payload, fields, context }` event envelope. Static contributions currently support the `footer`, `title-bar`, and `fab` slots; rendered contributions support `header-action`, `artifact-action`, `artifact-preview`, `git-tab`, `panel`, `system-info`, `composer-suggestion`, and `tool-action`.
+Rendered contributions receive the shared `{ action, payload, fields, context }` event envelope. Static contributions currently support the `footer`, `title-bar`, and `fab` slots; rendered contributions support `header-action`, `artifact-action`, `artifact-preview`, `git-tab`, `panel`, `system-info`, `composer-suggestion`, `tool-action`, and `activity-action`.
 
 Independently distributed extensions should inspect `ctx.ui.web.capabilities` before using newer facilities. It reports the additive runtime contract: `apiVersion`, `slots`, `kinds`, and `effects`.
 
@@ -362,7 +362,7 @@ What the reader gets:
 - The answer's header gains a stepper: previous, a counter such as `3/17`, next. Under it, one line shows the current note. The line is as tall as the answer's tallest note, so stepping moves nothing below it. Keep notes about the same length.
 - Pressing a marked quote goes to its note. Pressing the note line goes to the next note, and after the last to the first. The Left and Right arrow keys step while focus is in the answer. On a touch screen a swipe on the note line steps too: left for the next note, right for the one before. The answer's header names that swipe until it has been used once in that browser.
 - Where the argument is not on screen (the Arguments row is folded, or comfortable density, which has no Arguments row), each note leads with its quote. A quote longer than 48 characters is cut short there; pressing it shows it whole.
-- The answer remembers its note. Hiding it takes the marks off; showing it again returns to the same note.
+- The answer remembers its note, and whether long quotes were opened. Hiding it takes the marks off; showing it again returns to the same note. A redraw of the transcript keeps both, and keeps keyboard focus on the control that had it.
 
 Limits of this version:
 
@@ -370,16 +370,79 @@ Limits of this version:
 - **Not the output.** `target` is an object so that other texts of the card, such as the tool's output, can be named later without changing this shape. Today `{ arg }` is the only target.
 - **A target pi-web cannot mark is ignored**, and the rest of the answer still shows: an argument that is missing or is not a string, a card that shows no arguments at all (the script tool's card), or a pi-web from before this field. The stepper is left out with it. Keep `markdown` useful on its own for that reason. `capabilities` does not report this field.
 
+#### Actions on a run of tool calls
+
+Minimal density folds consecutive tool calls into one row, such as "10 tools · 2 thinking". An `activity-action` / `rendered` contribution puts a button on that row. Choosing it calls the extension with the run's tool calls, and the answer opens under the row. Check that `ctx.ui.web.capabilities.slots` includes `activity-action` before registering.
+
+```ts
+ctx.ui.web.contribute("acme.explain-run", {
+  slot: "activity-action",
+  kind: "rendered",
+  title: "Explain",            // tooltip, accessible name, and heading of the answer
+  icon: "sparkles",            // icon-only button; add `label` to show text as well
+  render: async ({ context, signal }) => ({
+    markdown: await summarise(context.calls, signal),
+    annotations: {
+      target: { calls: true },
+      items: context.calls.map((call) => ({ toolCallId: call.toolCallId, note: describe(call) })),
+    },
+  }),
+});
+```
+
+`title`, `label` and `icon` mean what they do for a tool action. There is no `match`: the action is offered on every run.
+
+The handler receives `{ context, signal }`:
+
+- `context.calls` is the run's tool calls in order, 1 to 200 of them, each as a tool action receives it: `{ toolCallId, toolName, args, state }`. The browser names the calls by id only and pi-web reads each one from the session's current branch, so a handler is never given a call the agent did not make. A thinking step in the run is not a call and is not listed; read it, and the calls' results, through `ctx.sessionManager`.
+- `signal` is aborted when the browser stops waiting.
+
+The handler returns `{ markdown }`, at most 50,000 characters, `{ annotations }`, or both. Returning neither, or throwing, shows the error under the row with a **Try again** button.
+
+`annotations` attaches notes to calls of the run:
+
+| Field | Meaning |
+| --- | --- |
+| `target` | `{ calls: true }`: the notes are attached to the run's calls. It is the only target today. |
+| `items[].toolCallId` | One of `context.calls`. A note for any other call is left out. A call takes one note; a second one for it is left out. |
+| `items[].note` | One line of plain text, at most 300 characters. It is not Markdown. |
+
+The notes are shown in the run's order, whatever order they are given in. Not every call needs a note.
+
+What the reader gets:
+
+- The button follows the run's label, and the row keeps its height. The answer opens under the row, with the same header, **Hide** button, swipe to hide and kept answers as on a tool card.
+- With notes, the answer has the same stepper and one-line note as [notes on an argument](#notes-on-an-argument): previous, a counter, next; the arrow keys; a press or a swipe on the note.
+- While the run is folded, each note leads with its call, as the call's card names it (the tool and the start of what it was given). Unfolded, the call is marked in the run's list, the answer stays at the top of the transcript while the list scrolls under it, and the transcript scrolls only as far as needed to show the marked call.
+- An answer belongs to the run, which is named by its first call, so it stays open when the transcript is redrawn, at the same note and with keyboard focus on the same control. When the run has changed since the answer was asked for, for example because the agent is still working and the run gained a call, the answer says "out of date" and has an **Ask again** button. Cache on the extension side with that in mind: the same first call does not mean the same run.
+- A card inside an unfolded run keeps its own tool actions and its own answer.
+
+Limits of this version:
+
+- **Minimal density only.** Compact and comfortable density do not fold calls into runs, so there is no row for the button.
+- **Runs of more than 200 calls get no button.**
+- **A run is what the transcript folds:** consecutive tool calls and thinking steps, ended by any text the agent writes, a user message, or a failed call. A failed call stands on its own row and is not part of a run.
+- A pi-web from before this slot ignores the contribution.
+
+The browser receives metadata only (`version`, `key`, `slot`, `kind`, `title`, optional `label` and `icon`) and calls `POST /api/web-contributions/invoke` with body `{ sessionId, slot: "activity-action", key, event: { context: { toolCallIds } } }`. The response is `{ ok: true, label, markdown }`, plus `annotations: { calls: [{ toolCallId, note }] }` when the answer has notes pi-web could place. An unknown key, or a call that is not on the session's current branch, returns 404; a list that is empty, has more than 200 ids or names a call twice returns 400.
+
 #### Opt-in Explain example
 
-The [Explain example](../examples/pi-web-extensions/explain-command.ts) adds an icon-only **Explain** button to `bash` cards. It makes one model call per command, only when asked, and caches the answer for the session. The model is given the working directory, what the agent wrote and thought just before the call, and the command; it answers with a short overview (one sentence, what the command changes, and why the agent ran it) and a note on each piece of the command: each command, each stage of a pipeline, the opening of a loop. The pieces are [notes on the `command` argument](#notes-on-an-argument), so they are marked in the command itself and read one at a time. The answer is written for a reader who has not followed the agent's work: everyday words, no shell jargon, and each note understandable on its own. Install it like the other examples:
+The [Explain example](../examples/pi-web-extensions/explain-command.ts) adds an icon-only **Explain** button in two places: on `bash` cards, and on a run of tool calls in minimal density.
+
+On a `bash` card it makes one model call per command, only when asked, and caches the answer for the session. The model is given the working directory, what the agent wrote and thought just before the call, and the command; it answers with a short overview (one sentence, what the command changes, and why the agent ran it) and a note on each piece of the command: each command, each stage of a pipeline, the opening of a loop. The pieces are [notes on the `command` argument](#notes-on-an-argument), so they are marked in the command itself and read one at a time. The answer is written for a reader who has not followed the agent's work: everyday words, no shell jargon, and each note understandable on its own. Install it like the other examples:
 
 ```sh
 mkdir -p ~/.pi/web/extensions
 cp examples/pi-web-extensions/explain-command.ts ~/.pi/web/extensions/explain-command.ts
 ```
 
-Explain has no settings of its own. Its answer comes from pi-web's [helper model](#helper-model), the same one Suggested reply uses, so one choice in Preferences covers both. It registers only on a pi-web that has both the `tool-action` slot and the helper model.
+On a run it answers with three sentences (what the run achieved, what it changed, and how it ended, including anything that failed) and one [note per call](#actions-on-a-run-of-tool-calls) saying what that call did and what came of it. It makes one model call per run, only when asked. Two things differ from the card:
+
+- **The model is given more.** For each call it gets the tool, what the call was given, whether it worked and the start of its result, along with the user's request that started the work and what the agent wrote between the calls. The card's Explain sends no tool output.
+- **A long run is cut down to fit one call.** The request has room for about 12,000 characters, shared between the calls, so each call of a long run is shown to the model more briefly. A run of more than 40 calls gets notes for the 40 that matter most.
+
+Explain has no settings of its own. Its answer comes from pi-web's [helper model](#helper-model), the same one Suggested reply uses, so one choice in Preferences covers both. It needs the helper model, and registers each button only on a pi-web that has its slot: `tool-action` for cards, `activity-action` for runs.
 
 Suggested reply used to have its own model field. Its settings moved to schema version 2, which keeps the on/off toggle and drops that field, so choose the model once under **Preferences → Helper model** after upgrading.
 

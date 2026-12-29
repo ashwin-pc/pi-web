@@ -85,8 +85,8 @@
   touch-action: pan-y;
   /* Revealing the answer must clear the composer, which overlaps the transcript's end. */
   scroll-margin-bottom: 96px;
-  animation: toolCardActionResultIn .2s ease-out both;
 }
+.toolCardActionResult[data-entering] { animation: toolCardActionResultIn .2s ease-out both; }
 @keyframes toolCardActionResultIn { from { opacity: 0; transform: translateY(-3px); } }
 .toolCardActionResultHeader {
   display: flex;
@@ -221,6 +221,25 @@
   font: 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
+/* Actions on a run of calls (activityActions.ts). The buttons follow the
+   run's label, and the answer opens under the row. Unfolded, the answer
+   stays at the top of the transcript while the run's calls scroll under it,
+   so the stepper and the call it points at can be seen together. */
+.activitySummaryHeader > .toolCardActions { flex: 0 0 auto; margin-left: -4px; }
+.activitySummary:not(.activitySummary--collapsed) > .toolCardActionResult {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+.activitySummary .toolCard {
+  scroll-margin-top: var(--activity-answer-height, 0px);
+  scroll-margin-bottom: 96px;
+}
+.activitySummary .toolCard--noted {
+  box-shadow: inset 3px 0 0 var(--accent);
+  background-image: linear-gradient(color-mix(in srgb, var(--accent) 14%, transparent), color-mix(in srgb, var(--accent) 14%, transparent));
+}
+
 /* A card wide enough for two readable columns puts the answer beside the
    arguments: one track below 640px of card width, never more than two above.
    Only where the Arguments row is shown; comfortable density has none. The
@@ -235,7 +254,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .toolCardWalk { transition: none; }
-  .toolCardActionResult,
+  .toolCardActionResult[data-entering],
   .toolCardAction[aria-busy="true"] svg,
   .toolCardActionResultPending { animation: none; }
 }
