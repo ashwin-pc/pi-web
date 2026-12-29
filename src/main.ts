@@ -922,6 +922,15 @@ sessions = createSessions({
   hasSessionDraft: (sessionId) => composer?.hasSessionDraft(sessionId) ?? false,
 });
 
+// Typing in the open session never changes the bar: its draft is in the composer, not on its tab.
+// Rendering waits for the current task, because switching sessions saves drafts midway.
+let draftRenderQueued = false;
+sessionDrafts.onChange((sessionId) => {
+  if (draftRenderQueued || (sessionId && sessionId === state.currentSessionId)) return;
+  draftRenderQueued = true;
+  queueMicrotask(() => { draftRenderQueued = false; sessions.renderSessionBar(); });
+});
+
 activeWorkerDock = createActiveWorkerDock({
   container: elements.waitingSessionsEl,
   getWorkers: () => sessions.activeWorkersFor(state.currentSessionId),
