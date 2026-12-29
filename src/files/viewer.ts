@@ -238,6 +238,7 @@ export function initFileViewer(options: {
     modes.hidden = available.length < 2;
     modes.replaceChildren(...(available.length < 2 ? [] : available.map((item) => {
       const button = el("button", "", modeLabels[item]);
+      button.dataset.mode = item;
       button.setAttribute("aria-pressed", String(item === mode));
       button.addEventListener("click", () => {
         if (current?.kind !== "file" || current.mode === item) return;
@@ -261,8 +262,7 @@ export function initFileViewer(options: {
     const editing = current?.kind === "file" && current.mode === "source" && !editorHost.hidden;
     const key = current?.kind === "file" ? keyOf(current.file) : "";
     editorControls.hidden = !editing;
-    saveButton.hidden = !editing || editor.isReadOnly(key);
-    saveButton.disabled = !editor.isDirty(key);
+    saveButton.hidden = !editing || !editor.isDirty(key);
     if (editor.isDirty(key)) status = "";
     renderFoot();
   }

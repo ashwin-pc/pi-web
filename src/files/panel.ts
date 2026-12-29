@@ -79,7 +79,7 @@ export function initFilesPanel(options: {
 
   const images = createImageRegistry();
   const layout = createFilesLayout({
-    panel, explorer, divider: find("filesTreeResize"), toggle: find("filesTreeCollapse"),
+    panel, explorer, divider: find("filesTreeResize"), viewer: find("artifactBrowserPreview"), toggle: find("filesTreeCollapse"),
     onShowList: () => { setView("list"); ownsHistory = false; writeHistory(); focusList(); },
     onChange: () => updateSteps(),
   });
@@ -427,7 +427,7 @@ export function initFilesPanel(options: {
     if (lens !== "session") loadLens(true);
     if (!viewer.shown() || viewer.shown()?.kind === "file" && !panelHasUnsavedText()) viewer.reload();
   }
-  function panelHasUnsavedText() { return !find<HTMLButtonElement>("fileSaveButton").hidden && !find<HTMLButtonElement>("fileSaveButton").disabled; }
+  function panelHasUnsavedText() { return !find<HTMLButtonElement>("fileSaveButton").hidden; }
 
   function sessionChanged() {
     const next = getSessionId();
@@ -546,7 +546,7 @@ export function initFilesPanel(options: {
       openPreview(opener, () => present(() => viewer.showImage({ src, name })));
     },
     openLens,
-    toggleLens(next) { if (handle.isOpen() && lens === next) handle.close(); else openLens(next); },
+    toggleLens(next) { if (handle.isOpen() && lens === next && (stacked() || !layout.listHidden())) handle.close(); else openLens(next); },
     setExtensionTabs: (tabs) => changesView.setExtensionTabs(tabs),
     updateExtensionTab: (key) => changesView.updateExtensionTab(key),
   };

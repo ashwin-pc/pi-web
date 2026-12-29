@@ -8,7 +8,10 @@ const listHiddenKey = "pi-web.files.list-hidden";
 const splitWidth = 640;
 /** The switch between the views has to fit. */
 const minListWidth = 200;
-const minViewerWidth = 180;
+/** Room for the way a file is shown, in three modes and with unsaved changes. The style sheet has the same number. */
+const minViewerWidth = 340;
+/** Everything about a file fits in one row from `roomy` on. Below `narrow` it needs two. */
+const viewerWidths = { roomy: 520, narrow: 455 };
 
 export type FilesLayout = {
   /** The list and the viewer take turns, as on a phone. */
@@ -23,12 +26,13 @@ export function createFilesLayout(options: {
   panel: HTMLElement;
   explorer: HTMLElement;
   divider: HTMLElement;
+  viewer: HTMLElement;
   /** In a wide panel it hides and shows the list. On a small screen it goes to the list. */
   toggle: HTMLButtonElement;
   onShowList: () => void;
   onChange: () => void;
 }): FilesLayout {
-  const { panel, explorer, divider, toggle, onShowList, onChange } = options;
+  const { panel, explorer, divider, viewer, toggle, onShowList, onChange } = options;
   const stacked = () => panel.dataset.filesLayout === "stacked";
   const listHidden = () => panel.classList.contains("filesPanel--listHidden");
 
@@ -48,10 +52,16 @@ export function createFilesLayout(options: {
     const width = panel.clientWidth;
     if (!width) return;
     const next = width < splitWidth ? "stacked" : "split";
-    if (panel.dataset.filesLayout === next) return;
-    panel.dataset.filesLayout = next;
-    describeToggle();
-    onChange();
+    if (panel.dataset.filesLayout !== next) {
+      panel.dataset.filesLayout = next;
+      describeToggle();
+      onChange();
+    }
+    measureViewer();
+  }
+  function measureViewer() {
+    const width = viewer.clientWidth;
+    panel.dataset.filesViewer = stacked() || width && width < viewerWidths.narrow ? "narrow" : width && width < viewerWidths.roomy ? "medium" : "roomy";
   }
 
   // Columns need more room than a tree, so they have their own width.
@@ -90,5 +100,6 @@ export function createFilesLayout(options: {
   panel.classList.toggle("filesPanel--listHidden", stored(listHiddenKey) === "yes");
   describeToggle();
   new ResizeObserver(measure).observe(panel);
+  new ResizeObserver(measureViewer).observe(viewer);
   return { stacked, measure, listHidden, setListHidden };
 }

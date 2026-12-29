@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { ensureMarkdownPreviewArtifact, ensurePreviewArtifact } from "./helpers/artifacts.js";
-import { leaveViewer } from "./helpers/filesPanel.js";
+import { isStacked, leaveViewer } from "./helpers/filesPanel.js";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
 import { openSessionDrawerFooterAction, shouldCloseSessionDrawerAfterSwitch } from "./helpers/sessionDrawer.js";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -2203,6 +2203,7 @@ test.describe("image rendering", () => {
     // entry and Back restores that prior panel location instead of closing it.
     await page.locator("#filesButton").evaluate((button: HTMLButtonElement) => button.click());
     await expect(panel).toBeVisible();
+    if (await isStacked(page)) await page.getByRole("button", { name: "Show the list" }).click();
     await page.locator("#filesBrowseLens").click();
     await expect(panel).toHaveAttribute("data-files-lens", "browse");
     await open.evaluate((button: HTMLButtonElement) => button.click());
@@ -2405,7 +2406,7 @@ test.describe("image rendering", () => {
     const previous = page.getByRole("button", { name: "Previous preview" });
     await next.click();
     await expect(page.locator("#artifactBrowserPreviewBody h1")).toHaveText("Artifact report");
-    await page.locator("#filesSessionLens").focus();
+    await page.locator("#filesCloseButton").focus();
     await page.keyboard.press("ArrowRight");
     await expect(page.locator("#artifactBrowserPreviewTitle")).toHaveText("report.md"); // outside preview focus
     expect(await page.locator("#prompt").evaluate((input) => {

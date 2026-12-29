@@ -358,10 +358,10 @@ test.describe("Browse", () => {
     await expect(body(page).locator("h1")).toHaveText("Test workspace");
     await page.getByRole("button", { name: "Source" }).click();
     const save = page.locator("#fileSaveButton");
-    await expect(save).toBeDisabled();
+    await expect(save).toBeHidden();
     await page.locator(".cm-content").selectText();
     await page.keyboard.insertText("# Updated workspace\n");
-    await expect(save).toBeEnabled();
+    await expect(save).toBeVisible();
     // The preview shows the text as it is now, saved or not.
     await page.getByRole("button", { name: "Preview", exact: true }).click();
     await expect(body(page).locator("h1")).toHaveText("Updated workspace");
@@ -486,6 +486,13 @@ test("the list can be resized and hidden", async ({ page }, testInfo) => {
   await page.keyboard.press("g");
   await expect(page.locator("#filesPanel")).toHaveAttribute("data-files-lens", "changes");
   await expect(explorer).toBeVisible();
+  // Also when that view is the one behind the file.
+  await page.getByRole("button", { name: "Hide the list" }).click();
+  await page.locator("#artifactBrowserPreview").focus();
+  await page.keyboard.press("g");
+  await expect(explorer).toBeVisible();
+  await page.keyboard.press("g");
+  await expect(page.locator("#filesPanel")).toBeHidden();
 });
 
 test("a page from an extension does not stay in the way of other views", async ({ page }) => {
@@ -519,28 +526,54 @@ test("a file from the conversation leads back to it, and also to the list", asyn
   await expect(page.locator("#artifactBrowserPreview")).toBeHidden();
 });
 
-test("the row of a file never hides how it is shown or what can be done with it", async ({ page }, testInfo) => {
+test("everything about a file can be seen and clicked, however narrow the viewer and long the name", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "Sets its own sizes");
-  const { contents, folders } = await routeFiles(page);
-  folders[workspaceRoot]!.push(["a-very-long-name-that-says-everything-about-this-document.md", "file"]);
-  contents[`${workspaceRoot}/a-very-long-name-that-says-everything-about-this-document.md`] = "# Long";
-  await page.route("**/api/files/git?**", (route) => route.fulfill({ json: { ok: true, path: workspaceRoot, repo: { root: workspaceRoot, branch: "main", ahead: 0, behind: 0 }, files: [{ path: "a-very-long-name-that-says-everything-about-this-document.md", indexStatus: " ", worktreeStatus: "M", label: "modified", staged: false }], ignored: [], repositories: {} } }));
-  for (const [width, height] of [[772, 702], [393, 852], [852, 393], [1440, 860]] as const) {
+  const name = "a-very-long-name-that-says-everything-about-this-document.md";
+  const change = { path: `.pi/web/artifacts/${name}`, indexStatus: " ", worktreeStatus: "M", label: "modified", staged: false };
+  const { contents, folders } = await routeFiles(page, { turns: [{ ask: "Write it all down, and leave nothing out", askEntryId: "u1", linked: [{ name, entryId: "a1" }] }] });
+  folders[workspaceRoot]!.unshift([".pi", "directory"]);
+  Object.assign(folders, { [`${workspaceRoot}/.pi`]: [["web", "directory"]], [`${workspaceRoot}/.pi/web`]: [["artifacts", "directory"]], [artifactRoot]: [[name, "file"]] });
+  contents[`${artifactRoot}/${name}`] = "# Long";
+  await page.route("**/api/files/git?**", (route) => route.fulfill({ json: { ok: true, path: workspaceRoot, repo: { root: workspaceRoot, branch: "main", ahead: 0, behind: 0 }, files: [change], ignored: [], repositories: {} } }));
+
+  /** Names what is missing, cut off, or under something else. */
+  const problems = () => page.locator("#filesPanel").evaluate((panel) => {
+    const items = [...panel.querySelectorAll<HTMLElement>(".filesViewerHeader button, .filesViewerTools button, .filesViewerActions > *, .filesOrigin, .filesClose")].filter((item) => item.getClientRects().length);
+    const names = items.map((item) => item.title.split("\n")[0] || item.textContent!);
+    const covered = items.filter((item) => {
+      const box = item.getBoundingClientRect();
+      const inset = 3;
+      return [[box.left + inset, box.top + box.height / 2], [box.right - inset, box.top + box.height / 2]].some(([x, y]) => !item.contains(document.elementFromPoint(x!, y!)));
+    }).map((item) => item.title || item.textContent!);
+    const title = panel.querySelector("#artifactBrowserPreviewTitle")!.getBoundingClientRect();
+    return [...["Preview", "Source", "Diff", "Save", "Show in conversation", "Open in a new tab", "Download", "Close files"].filter((name) => !names.includes(name)).map((name) => `no ${name}`),
+      ...covered.map((name) => `covered: ${name}`), ...(title.width < 24 ? ["no room for the name"] : [])];
+  });
+  for (const [width, height] of [[772, 702], [702, 772], [640, 700], [393, 852], [360, 740], [852, 393], [1100, 800], [1440, 860]] as const) {
     await page.setViewportSize({ width, height });
     await page.goto("/");
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
     await openFiles(page);
     await page.locator("#filesBrowseLens").click();
-    await row(page, `${workspaceRoot}/a-very-long-name-that-says-everything-about-this-document.md`).click();
+    for (const step of [".pi", ".pi/web", ".pi/web/artifacts", `.pi/web/artifacts/${name}`]) await row(page, `${workspaceRoot}/${step}`).click();
     await page.getByRole("button", { name: "Source" }).click();
-    await expect(page.locator(".cm-content")).toBeVisible();
-    const boxes = await page.locator("#filesPanel").evaluate((panel) => [...panel.querySelectorAll<HTMLElement>(".filesViewerHeader > *, .filesViewerTools button, .filesViewerActions > *, .filesClose")]
-      .map((item) => ({ name: item.title || item.textContent!, box: item.getBoundingClientRect() })).filter(({ box }) => box.width > 0)
-      .map(({ name, box }) => ({ name, left: box.left, right: box.right, top: box.top, bottom: box.bottom })));
-    expect(boxes.map((item) => item.name)).toEqual(expect.arrayContaining(["Preview", "Source", "Diff", "Save", "Download", "Close files"]));
-    for (const a of boxes) {
-      expect(a.right, `${a.name} at ${width}`).toBeLessThanOrEqual(width + .5);
-      for (const b of boxes) if (a !== b) expect(a.left < b.right - .5 && b.left < a.right - .5 && a.top < b.bottom - .5 && b.top < a.bottom - .5, `${a.name} over ${b.name} at ${width}`).toBe(false);
-    }
+    await page.locator(".cm-content").click();
+    await page.keyboard.type("x");
+    await expect(page.locator("#fileSaveButton")).toBeVisible();
+    expect(await problems(), `${width}x${height}, tree`).toEqual([]);
+    if (await isStacked(page)) continue;
+
+    await page.getByRole("button", { name: "Columns" }).click();
+    expect(await problems(), `${width}x${height}, columns`).toEqual([]);
+    const divider = (await page.locator("#filesTreeResize").boundingBox())!;
+    await page.mouse.move(divider.x + 2, height - 40);
+    await page.mouse.down();
+    await page.mouse.move(width - 20, height - 40, { steps: 4 });
+    await page.mouse.up();
+    expect(await problems(), `${width}x${height}, list as wide as it goes`).toEqual([]);
+    await page.getByRole("button", { name: "Hide the list" }).click();
+    expect(await problems(), `${width}x${height}, no list`).toEqual([]);
   }
 });
 
