@@ -177,8 +177,13 @@ test("bucket owners survive delayed rename acknowledgements and reconcile remote
   });
   const cyan = page.getByRole("textbox", { name: "Cyan bucket name" }); const handle = page.getByRole("button", { name: "Reorder Builds bucket" });
   const originalHandle = await page.getByRole("button", { name: "Reorder Cyan bucket" }).elementHandle();
+  const firstRow = page.locator(".settingsBucketNameRow").first();
+  const live = page.locator("#settingBucketNames [aria-live=polite]");
+  let firstRowTop = 0;
   try {
-    await cyan.fill("Builds"); await cyan.press("Tab"); await saved; await handle.focus(); await page.keyboard.press("Space");
+    await cyan.fill("Builds"); await cyan.press("Tab"); await saved; await handle.focus();
+    firstRowTop = await firstRow.evaluate(row => row.getBoundingClientRect().top);
+    await page.keyboard.press("Space");
     await expect(handle).toHaveAttribute("aria-pressed", "true");
   } finally { release(); }
   await expect(page.locator("#settingsStatus")).toContainText("Bucket names saved");
@@ -186,9 +191,17 @@ test("bucket owners survive delayed rename acknowledgements and reconcile remote
   await expect(page.locator('#settingDefaultBucketColorSelect option[value="cyan"]')).toHaveText("Builds");
   await expect(handle).toBeFocused(); await expect(handle).toHaveAttribute("aria-pressed", "true");
   expect(await handle.evaluate((element, original) => element === original, originalHandle)).toBe(true);
+  await expect(live).toHaveText("Builds bucket picked up.");
+  // Clip visually, rather than hide from assistive technology or clear the announcement.
+  await expect(live).toHaveCSS("position", "absolute");
+  await expect(live).toHaveCSS("clip-path", "inset(50%)");
+  expect(await firstRow.evaluate(row => row.getBoundingClientRect().top)).toBeCloseTo(firstRowTop, 1);
   for (let index = 0; index < 6; index++) await page.keyboard.press("ArrowUp");
   await page.keyboard.press("Space"); await expect(page.locator("#settingsStatus")).toContainText("Bucket order saved");
   await expect(handle).toBeFocused(); await expect(page.locator(".settingsBucketNameDefault").first()).toHaveText("Cyan");
+  await expect(live).toHaveText("Builds bucket dropped.");
+  await expect(live).toHaveCSS("clip-path", "inset(50%)");
+  expect(await firstRow.evaluate(row => row.getBoundingClientRect().top)).toBeCloseTo(firstRowTop, 1);
   await expect(page.locator("#settingsNavBuckets .settingsNavSummary")).toHaveText("1 custom · Custom order");
   await expect(page.locator("#settingDefaultBucketColorSelect option").nth(1)).toHaveText("Builds");
   await expect.poll(async () => (await (await page.request.get("/api/session-ui-state")).json()).sessionUiState.bucketOrder)
