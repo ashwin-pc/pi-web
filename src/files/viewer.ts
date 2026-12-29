@@ -6,7 +6,7 @@ import { renderCommitView } from "../git/commitView.js";
 import { renderArtifactMarkdown } from "../markdown/artifact.js";
 import { el, shape } from "./dom.js";
 import { createFileEditor, type SourceText } from "./editor.js";
-import { baseName, fileKind, hasSource, mediaMimeType, shortAge } from "./fileKinds.js";
+import { baseName, fileKind, hasSource, mediaMimeType, parentPath, shortAge } from "./fileKinds.js";
 import { mountImagePreview } from "./imagePreview.js";
 import { attachSwipe } from "./swipe.js";
 
@@ -57,7 +57,7 @@ export function initFileViewer(options: {
   getSessionId: () => string;
   /** Where the browser can load the file from. */
   urlFor: (file: ViewerFile) => string;
-  /** Shorter form of a path for the footer. */
+  /** Shorter form of a path, for the header. */
   displayPath: (path: string) => string;
   onBack: () => void;
   onStep: (direction: -1 | 1) => void;
@@ -82,6 +82,7 @@ export function initFileViewer(options: {
   const body = find("artifactBrowserPreviewBody");
   const editorHost = find("fileEditor");
   const foot = find("filesViewerFoot");
+  const note = find("filesViewerNote");
   const openLink = find<HTMLAnchorElement>("artifactBrowserPreviewOpen");
   const download = find<HTMLAnchorElement>("artifactBrowserPreviewDownload");
   const previous = find<HTMLButtonElement>("filesViewerPrevious");
@@ -266,31 +267,28 @@ export function initFileViewer(options: {
     renderFoot();
   }
 
+  /** Beside the name: the message a file came from, or else its folder. */
   function renderFoot() {
+    const file = current?.kind === "file" ? current.file : undefined;
+    const readOnly = file && current?.kind === "file" && current.mode === "source" && !editorHost.hidden && editor.isReadOnly(keyOf(file));
+    note.textContent = status || (readOnly ? "View only" : "");
+    note.title = readOnly && !status ? "Only files in the session’s folder can be edited" : "";
+    note.classList.toggle("filesViewerNote--status", Boolean(status));
     foot.replaceChildren();
     if (current?.kind === "commit") { foot.append(el("span", "filesViewerPath", current.details.commit.shortHash)); return; }
-    if (current?.kind !== "file") return;
-    const { file } = current;
-    const readOnly = current.mode === "source" && !editorHost.hidden && editor.isReadOnly(keyOf(file));
-    if (status) foot.append(el("span", "filesViewerStatus", status));
-    if (file.origin) {
+    if (file?.origin) {
       const { origin } = file;
       const button = el("button", "filesOrigin", shape("message"),
-        el("span", "filesOriginAsk", [shortAge(origin.at), origin.ask && `“${origin.ask}”`].filter(Boolean).join(" · ") || "Linked in a reply"),
-        el("span", "filesOriginAction", "Show in conversation"));
+        el("span", "filesOriginAsk", [shortAge(origin.at), origin.ask && `“${origin.ask}”`].filter(Boolean).join(" · ") || "Linked in a reply"));
       button.title = `Show in conversation${origin.ask ? `\n“${origin.ask}”` : ""}`;
       button.setAttribute("aria-label", `Show in conversation: ${origin.ask || file.name}`);
       button.addEventListener("click", () => options.onOrigin(origin));
       foot.append(button);
-    } else if (file.path) {
-      const path = el("span", "filesViewerPath", displayPath(file.path));
+    } else if (file?.path) {
+      const folder = parentPath(displayPath(file.path));
+      const path = el("span", "filesViewerPath", folder);
       path.title = file.path;
       foot.append(path);
-    }
-    if (readOnly) {
-      const note = el("span", "filesViewerNote", "View only");
-      note.title = "Only files in the session’s folder can be edited";
-      foot.append(note);
     }
   }
 

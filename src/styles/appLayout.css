@@ -245,9 +245,14 @@
 }
 
 @media (max-width: 1024px) {
-  .appSidePanel {
-    padding-top: max(0px, env(safe-area-inset-top));
-    padding-bottom: max(0px, env(safe-area-inset-bottom));
+  /* Only an installed app can reach under the system's own bars. A browser keeps the page
+     clear of them, and some still report their size: the panel would then leave that much
+     room a second time. */
+  @media (display-mode: standalone), (display-mode: fullscreen) {
+    .appSidePanel {
+      padding-top: max(0px, env(safe-area-inset-top));
+      padding-bottom: max(0px, env(safe-area-inset-bottom));
+    }
   }
 
   .sessionDrawer.appSidePanel,

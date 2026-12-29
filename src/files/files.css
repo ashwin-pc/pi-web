@@ -1,19 +1,44 @@
 /* The Files panel. `data-files-layout` says whether the list and the viewer are next to
    each other ("split") or take turns ("stacked"). It follows the width of the panel, not
-   of the window, so a narrow side panel on a desktop works like a phone. */
+   of the window, so a narrow side panel on a desktop works like a phone.
+
+   A file is what people come for, so its viewer reaches from the top of the panel to the
+   bottom and has one row of its own. The switches above the list belong to the list, are
+   as wide as the list, and leave together with it. */
 .filesPanel {
   --files-tree-width: 310px;
   --files-columns-width: 58%;
+  --files-row: 36px;
+  --files-sub-row: 32px;
   display: grid;
-  grid-template: "lenses actions" 36px "sub sub" 30px "body body" minmax(0, 1fr) / minmax(0, 1fr) auto;
+  grid-template: "lenses divider viewer" var(--files-row) "sub divider viewer" var(--files-sub-row) "list divider viewer" minmax(0, 1fr) / var(--files-tree-width) 1px minmax(0, 1fr);
   color: var(--text);
   font-size: 13px;
   line-height: 1.4;
 }
-.filesPanel[data-files-layout="stacked"] { grid-template: "title actions" 38px "sub sub" 32px "body body" minmax(0, 1fr) "lenses lenses" 42px / minmax(0, 1fr) auto; }
-/* On a small screen a file gets everything except the switch between the views. */
-.filesPanel[data-files-layout="stacked"][data-files-view="viewer"]:not([data-files-extension]) { grid-template: "body body" minmax(0, 1fr) "lenses lenses" 42px / minmax(0, 1fr) auto; }
-.filesPanel[data-files-layout="stacked"][data-files-view="viewer"]:not([data-files-extension]) > :is(.filesPanelTitle, .filesActions, .filesSubBar) { display: none; }
+.filesPanel[data-files-columns] { grid-template-columns: var(--files-columns-width) 1px minmax(0, 1fr); }
+.filesPanel--listHidden { grid-template: "viewer" minmax(0, 1fr) / minmax(0, 1fr) !important; }
+.filesPanel--listHidden > :is(.filesLenses, .filesSubBar, .filesExplorer, .filesTreeResize) { display: none; }
+
+.filesPanel[data-files-layout="stacked"] { grid-template: "sub close" 38px "list list" minmax(0, 1fr) "lenses lenses" 42px / minmax(0, 1fr) 34px !important; }
+.filesPanel[data-files-layout="stacked"] > :is(.filesLenses, .filesSubBar) { display: flex; }
+.filesPanel[data-files-layout="stacked"] > .filesExplorer { display: block; }
+.filesPanel[data-files-layout="stacked"] > :is(.filesViewer, .filesTreeResize) { display: none; }
+.filesPanel[data-files-layout="stacked"][data-files-view="viewer"] { grid-template: "viewer" minmax(0, 1fr) / minmax(0, 1fr) !important; }
+.filesPanel[data-files-layout="stacked"][data-files-view="viewer"] > :is(.filesLenses, .filesSubBar, .filesExplorer) { display: none; }
+.filesPanel[data-files-layout="stacked"][data-files-view="viewer"] > .filesViewer { display: grid; }
+
+/* A page that an extension adds to Changes takes the place of both the list and the viewer. */
+.filesPanel[data-files-lens="changes"][data-files-extension] { grid-template: "lenses close" var(--files-row) "sub sub" var(--files-sub-row) "list list" minmax(0, 1fr) / minmax(0, 1fr) 34px !important; }
+.filesPanel[data-files-lens="changes"][data-files-extension][data-files-layout="stacked"] { grid-template: "sub close" 38px "list list" minmax(0, 1fr) "lenses lenses" 42px / minmax(0, 1fr) 34px !important; }
+.filesPanel[data-files-lens="changes"][data-files-extension] > :is(.filesLenses, .filesSubBar) { display: flex; }
+.filesPanel[data-files-lens="changes"][data-files-extension] > .filesExplorer { display: block; }
+.filesPanel[data-files-lens="changes"][data-files-extension] > :is(.filesViewer, .filesTreeResize) { display: none; }
+
+/* The panel's close button stands in the corner: over the row of the file, or beside the switches when there is no file. */
+.filesClose { grid-area: viewer; z-index: 4; align-self: start; justify-self: end; margin: 4px 4px 0 0; }
+.filesPanel[data-files-layout="stacked"][data-files-view="list"] > .filesClose,
+.filesPanel[data-files-lens="changes"][data-files-extension] > .filesClose { grid-area: close; align-self: stretch; justify-self: stretch; width: auto; height: auto; margin: 0; border-bottom: 1px solid var(--border); border-radius: 0; }
 
 .filesPanel :is(button, a, select) { font-weight: inherit; }
 .filesPanel :is(button, a, summary, .filesViewer):focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
@@ -23,22 +48,19 @@
 .filesIconButton:disabled { opacity: .3; }
 .filesPanel svg { flex: none; width: 15px; height: 15px; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 
-.filesPanelTitle { grid-area: title; display: none; align-self: center; margin: 0; padding-left: 12px; font-size: 13px; font-weight: 600; }
-.filesPanel[data-files-layout="stacked"] .filesPanelTitle { display: block; }
-.filesActions { grid-area: actions; display: flex; align-items: center; gap: 2px; padding: 0 6px; border-bottom: 1px solid var(--border); }
-.filesPanel[data-files-layout="stacked"] :is(.filesActions, .filesPanelTitle) { height: 100%; border-bottom: 1px solid var(--border); }
-.filesPanel[data-files-layout="stacked"] .filesPanelTitle { line-height: 37px; }
-.filesLenses { grid-area: lenses; display: flex; align-items: center; gap: 2px; min-width: 0; padding: 0 6px; border-bottom: 1px solid var(--border); }
-.filesLenses button { display: flex; align-items: center; justify-content: center; gap: 6px; height: 26px; min-height: 26px; padding: 0 10px; border: 0; border-radius: 6px; color: var(--muted); background: transparent; font-size: 13px; white-space: nowrap; }
+.filesActions { display: flex; align-items: center; flex: none !important; gap: 1px; margin-left: auto; padding-left: 4px; }
+.filesActions .filesIconButton { width: 26px; height: 26px; min-height: 26px; }
+.filesLenses { grid-area: lenses; display: flex; align-items: center; gap: 2px; min-width: 0; padding: 0 6px; overflow-x: auto; border-bottom: 1px solid var(--border); scrollbar-width: none; }
+.filesLenses button { display: flex; align-items: center; justify-content: center; flex: none; gap: 6px; height: 26px; min-height: 26px; padding: 0 10px; border: 0; border-radius: 6px; color: var(--muted); background: transparent; font-size: 13px; white-space: nowrap; }
 .filesLenses button:hover { color: var(--text); }
 .filesLenses button[aria-pressed="true"] { color: var(--text); background: color-mix(in srgb, var(--text) 10%, transparent); }
 .filesLensCount { color: color-mix(in srgb, var(--muted) 70%, transparent); font-size: 11px; font-variant-numeric: tabular-nums; }
 .filesLensCount:empty { display: none; }
 .filesLenses button[aria-pressed="true"] .filesLensCount { color: var(--accent); }
 .filesPanel[data-files-layout="stacked"] .filesLenses { border-top: 1px solid var(--border); border-bottom: 0; }
-.filesPanel[data-files-layout="stacked"] .filesLenses button { flex: 1; height: 32px; }
+.filesPanel[data-files-layout="stacked"] .filesLenses button { flex: 1 0 auto; height: 32px; }
 
-.filesSubBar { grid-area: sub; display: flex; align-items: center; min-width: 0; padding: 0 6px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+.filesSubBar { grid-area: sub; display: flex; align-items: center; min-width: 0; padding: 0 4px 0 6px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 12px; }
 .filesSubBar > * { min-width: 0; }
 .filesTabs { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .filesTabs button { flex: none; height: 22px; min-height: 22px; padding: 0 8px; border: 0; border-radius: 5px; color: var(--muted); background: transparent; font-size: 12px; white-space: nowrap; }
@@ -58,32 +80,10 @@
 /* iOS zooms the page when a field with smaller text gets the focus. */
 @media (pointer: coarse) { .filesSearch { font-size: 16px; } }
 
-.filesPanelBody { grid-area: body; position: relative; display: grid; grid-template-columns: var(--files-tree-width) 1px minmax(0, 1fr); min-width: 0; min-height: 0; overflow: hidden; }
-.filesPanel[data-files-columns] .filesPanelBody { grid-template-columns: var(--files-columns-width) 1px minmax(0, 1fr); }
-.filesPanel--treeCollapsed .filesPanelBody { grid-template-columns: 0 16px minmax(0, 1fr) !important; }
-/* A collapsed list keeps a sliver, so that its divider stays clear of the handle that resizes the panel. */
-@media (min-width: 1025px) { .filesPanel--treeCollapsed .filesPanelBody { grid-template-columns: 5px 16px minmax(0, 1fr) !important; } }
-.filesPanel--treeCollapsed .filesExplorer { visibility: hidden; }
-.filesExplorer { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.filesExplorer { grid-area: list; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .filesPanel[data-files-columns] .filesExplorer { overflow: hidden; }
 /* The line is one pixel. The zone that can be grabbed lies over the first pixels of the viewer, which are empty. */
-.filesTreeResize { position: relative; z-index: 3; width: 7px; background: linear-gradient(var(--border), var(--border)) 0 0 / 1px 100% no-repeat; }
-.filesTreeResize button { position: absolute; top: 50%; left: .5px; z-index: 2; display: grid; place-items: center; width: 14px; height: 30px; min-height: 30px; padding: 0; border: 1px solid var(--border); border-radius: 5px; color: var(--muted); background: var(--panel); opacity: 0; transform: translate(-50%, -50%); transition: opacity .12s ease; }
-.filesTreeResize button svg { width: 10px; height: 10px; }
-.filesTreeResize:is(:hover, :focus-within) button, .filesPanel--treeCollapsed .filesTreeResize button { opacity: 1; }
-@media (hover: none) { .filesTreeResize button { opacity: .75; } }
-.filesTreeResize button:hover { color: var(--accent); }
-.filesPanel--treeCollapsed .filesTreeResize { width: 16px; }
-.filesPanel--treeCollapsed .filesTreeResize button { left: 8px; }
-.filesPanel[data-files-layout="stacked"] .filesPanelBody { grid-template-columns: minmax(0, 1fr) !important; }
-.filesPanel[data-files-layout="stacked"] .filesTreeResize { display: none; }
-.filesPanel[data-files-layout="stacked"] .filesExplorer { visibility: visible; }
-.filesPanel[data-files-layout="stacked"][data-files-view="list"] .filesViewer,
-.filesPanel[data-files-layout="stacked"][data-files-view="viewer"]:not([data-files-extension]) .filesExplorer { display: none; }
-/* A page that an extension adds to Changes uses the whole panel. */
-.filesPanel[data-files-lens="changes"][data-files-extension] .filesPanelBody { grid-template-columns: minmax(0, 1fr) !important; }
-.filesPanel[data-files-lens="changes"][data-files-extension] :is(.filesViewer, .filesTreeResize) { display: none; }
-.filesPanel[data-files-lens="changes"][data-files-extension] .filesExplorer { display: block; }
+.filesTreeResize { grid-area: divider; position: relative; z-index: 3; width: 7px; background: linear-gradient(var(--border), var(--border)) 0 0 / 1px 100% no-repeat; }
 
 /* Lists ------------------------------------------------------------------ */
 .filesList { min-width: 0; padding: 3px 0 20px; }
@@ -162,31 +162,43 @@ button.filesGroupHeading:hover .filesGroupTitle { color: var(--accent); }
 .filesColumn.filesSwipeReady { box-shadow: inset 2px 0 var(--accent); }
 
 /* Viewer ----------------------------------------------------------------- */
-.filesViewer { overflow: hidden; display: grid; grid-template: "head actions" 32px "content content" minmax(0, 1fr) "foot foot" 28px / minmax(0, 1fr) auto; min-width: 0; min-height: 0; background: #0b0c0e; }
-.filesPanel[data-files-layout="stacked"] .filesViewer { grid-template: "head head" 38px "content content" minmax(0, 1fr) "foot actions" 34px / minmax(0, 1fr) auto; }
-.filesViewerHeader, .filesViewerActions, .filesViewerFooter { position: relative; z-index: 2; touch-action: pan-y; }
-.filesViewerHeader { grid-area: head; display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 2px 0 10px; border-bottom: 1px solid var(--border); background: var(--panel); }
-.filesViewerHeader strong { flex: 1; min-width: 0; overflow: hidden; font-size: 13px; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
-.filesViewerHeader .filesTabs { flex: none; }
+/* One row: the name, where the file came from, how it is shown, and what can be done with it. */
+.filesViewer { grid-area: viewer; container: files-viewer / inline-size; overflow: hidden; display: grid; grid-template: "head foot tools actions" var(--files-row) "content content content content" minmax(0, 1fr) / minmax(60px, max-content) minmax(0, 1fr) auto auto; min-width: 0; min-height: 0; background: #0b0c0e; }
+.filesViewer > :is(.filesViewerHeader, .filesViewerFoot, .filesViewerTools, .filesViewerActions) { position: relative; z-index: 2; display: flex; align-items: center; min-width: 0; border-bottom: 1px solid var(--border); background: var(--panel); touch-action: pan-y; }
+.filesViewerHeader { grid-area: head; gap: 4px; padding-left: 8px; }
+.filesViewerHeader strong { min-width: 0; overflow: hidden; font-size: 13px; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+.filesViewerFoot { grid-area: foot; gap: 8px; padding: 0 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+/* The way a file is shown is never cut off; a long name gives way instead. */
+.filesViewer > .filesViewerTools { grid-area: tools; gap: 4px; min-width: max-content; }
+.filesViewerTools .filesTabs { overflow: visible; }
+.filesViewer > .filesViewerActions { grid-area: actions; min-width: max-content; padding-right: 36px; }
+.filesViewerActions .filesIconButton { width: 27px; }
 .filesViewerBack { display: none; }
+/* On a small screen: the name at the top, and the rest at the bottom, near the thumb. */
+.filesPanel[data-files-layout="stacked"] .filesViewer { grid-template: "head tools" 38px "content content" minmax(0, 1fr) "foot actions" 38px / minmax(0, 1fr) auto; }
+.filesPanel[data-files-layout="stacked"] .filesViewer > :is(.filesViewerFoot, .filesViewerActions) { border-top: 1px solid var(--border); border-bottom: 0; }
+.filesPanel[data-files-layout="stacked"] .filesViewerHeader { padding-left: 4px; }
+.filesPanel[data-files-layout="stacked"] .filesViewerTools { padding-right: 36px; }
+.filesPanel[data-files-layout="stacked"] .filesViewer > .filesViewerActions { justify-content: flex-end; padding-right: 4px; }
+.filesPanel[data-files-layout="stacked"] .filesViewerActions .filesIconButton { width: 34px; }
 .filesPanel[data-files-layout="stacked"] .filesViewerBack { display: grid; }
-.filesPanel[data-files-layout="stacked"] .filesViewerHeader { padding: 0 6px 0 4px; }
+/* Back leads to the list, unless the file was opened from the conversation. */
+.filesPanel[data-files-layout="stacked"]:not([data-files-from="conversation"]) .filesListToggle { display: none; }
 .filesSave { flex: none; height: 22px; min-height: 22px; padding: 0 9px; border: 0; border-radius: 5px; color: #1a1408; background: var(--accent); font-size: 12px; }
 .filesSave:disabled { color: var(--muted); background: transparent; opacity: .5; }
-.filesViewerActions { grid-area: actions; display: flex; align-items: center; padding-right: 4px; border-bottom: 1px solid var(--border); background: var(--panel); }
-.filesPanel[data-files-layout="stacked"] .filesViewerActions { border-top: 1px solid var(--border); border-bottom: 0; }
-.filesViewerFooter { grid-area: foot; display: flex; align-items: center; min-width: 0; border-top: 1px solid var(--border); background: var(--panel); }
-.filesViewerFoot { display: flex; align-items: center; flex: 1; gap: 8px; min-width: 0; height: 100%; color: var(--muted); font-size: 12px; white-space: nowrap; }
-.filesViewerPath { min-width: 0; padding-left: 10px; overflow: hidden; text-overflow: ellipsis; }
-.filesViewerNote { flex: none; margin-left: auto; padding-right: 10px; color: color-mix(in srgb, var(--muted) 80%, transparent); }
-.filesViewerStatus { flex: none; padding-left: 10px; color: var(--accent); }
-.filesOrigin { display: flex; align-items: center; flex: 1; gap: 7px; height: 100%; min-width: 0; min-height: 0; padding: 0 10px; border: 0; color: var(--muted); background: transparent; font-size: 12px; text-align: left; white-space: nowrap; }
-.filesOrigin:hover { color: var(--text); background: color-mix(in srgb, var(--text) 4%, transparent); }
+.filesViewerPath { min-width: 0; overflow: hidden; color: color-mix(in srgb, var(--muted) 76%, transparent); text-overflow: ellipsis; }
+.filesViewerNote { flex: none; margin-left: 4px; color: color-mix(in srgb, var(--muted) 80%, transparent); font-size: 11px; white-space: nowrap; }
+.filesViewerNote:empty { display: none; }
+.filesViewerNote--status { color: var(--accent); }
+.filesOrigin { display: flex; align-items: center; gap: 6px; height: 24px; min-width: 0; min-height: 0; padding: 0 7px; border: 0; border-radius: 6px; color: var(--muted); background: transparent; font-size: 12px; text-align: left; white-space: nowrap; }
+.filesOrigin svg { color: var(--accent); }
+@media (hover: hover) { .filesOrigin:hover { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); } }
 .filesOriginAsk { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.filesOriginAction { flex: none; margin-left: auto; color: var(--accent); }
-.filesPanel[data-files-layout="stacked"] .filesOriginAction { display: none; }
-.filesPanel[data-files-layout="stacked"] .filesOrigin svg { color: var(--accent); }
-.filesEditorControls { display: flex; align-items: center; flex: none; padding-right: 4px; }
+/* Beside a list there can be too little room for words. The icon is enough then: the list has the request. */
+@container files-viewer (max-width: 519px) { .filesPanel[data-files-layout="split"] .filesOriginAsk { display: none; } }
+.filesPanel[data-files-layout="stacked"] .filesOrigin { height: 100%; }
+/* Over the corner of the text, where an image has its zoom. */
+.filesEditorControls { position: absolute; right: 14px; bottom: 8px; z-index: 2; display: flex; align-items: center; padding: 1px; border-radius: 7px; background: rgba(10, 12, 16, .84); }
 .filesEditorControls .filesIconButton { height: 26px; min-height: 26px; }
 .filesFont { width: 26px; font-size: 11px; }
 .filesViewerContent { grid-area: content; position: relative; display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; overflow: hidden; touch-action: pan-y pinch-zoom; }
@@ -213,8 +225,15 @@ button.filesGroupHeading:hover .filesGroupTitle { color: var(--accent); }
 .artifactBrowserPreviewBody--audio audio { display: block; width: min(100%, 700px); }
 .artifactBrowserPreviewBody--markdown { padding: clamp(16px, 4cqw, 34px); }
 .filesPanel[data-files-layout="stacked"] .artifactBrowserPreviewBody--markdown { padding: 16px 15px 30px; }
-.artifactBrowserPreviewBody--diff, .artifactBrowserPreviewBody--commit { padding: 10px; }
-.artifactBrowserPreviewBody--diff .gitDiffToolbar { margin-top: 0; padding-top: 0; border-top: 0; }
+.artifactBrowserPreviewBody--commit { padding: 10px; }
+/* The diff of one file starts at the edge, and its layout switch shares the line with the name. */
+.artifactBrowserPreviewBody--diff { padding: 0; }
+.artifactBrowserPreviewBody--diff .gitPatchFile { margin: 0; border: 0; border-radius: 0; }
+.artifactBrowserPreviewBody--diff .gitPatchFile summary { padding: 6px 44px 6px 10px; }
+.artifactBrowserPreviewBody--diff .gitDiffToolbar { position: absolute; top: 1px; right: 6px; z-index: 1; margin: 0; padding: 0; border: 0; }
+.artifactBrowserPreviewBody--diff .gitDiffToolbar > span { display: none; }
+.artifactBrowserPreviewBody--diff .gitDiffToolbar .diffLayoutToggle { height: 28px; min-height: 28px; }
+.artifactBrowserPreviewBody--diff .gitImageDiff { padding: 10px; }
 
 .fileTabs { grid-row: 1; display: flex; min-width: 0; height: 28px; overflow-x: auto; border-bottom: 1px solid var(--border); background: var(--panel); scrollbar-width: none; }
 .fileTab { display: flex; flex: 0 0 auto; max-width: 200px; border-right: 1px solid var(--border); color: var(--muted); }
@@ -228,9 +247,9 @@ button.filesGroupHeading:hover .filesGroupTitle { color: var(--accent); }
 .fileEditorHost .cm-scroller { overflow: auto; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
 
 @media (max-height: 520px) {
-  .filesPanel { grid-template-rows: 32px 27px minmax(0, 1fr); }
-  .filesPanel[data-files-layout="split"] .filesViewer { grid-template-rows: 28px minmax(0, 1fr) 25px; }
-  .filesPanel .filesIconButton { height: 25px; min-height: 25px; }
+  .filesPanel { --files-row: 32px; --files-sub-row: 28px; }
+  .filesPanel[data-files-layout="split"] .filesIconButton { height: 25px; min-height: 25px; }
+  .filesPanel[data-files-layout="split"] > .filesClose { margin-top: 3px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .filesPanel *, .filesPanel *::before { transition: none !important; }

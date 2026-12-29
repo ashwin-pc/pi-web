@@ -241,12 +241,12 @@ test.describe("panel resize handle", () => {
 
       // Collapsed, the divider sits beside the panel's own handle. Its button must not end up underneath it.
       await page.locator("#filesTreeCollapse").click();
-      await expect(panel).toHaveClass(/filesPanel--treeCollapsed/);
+      await expect(panel).toHaveClass(/filesPanel--listHidden/);
       const button = await spanFrom(page.locator("#filesTreeCollapse"), (await panel.boundingBox())!.x);
       const panelZone = await spanFrom(rightHandle(page), (await panel.boundingBox())!.x);
       expect(button.start).toBeGreaterThanOrEqual(panelZone.end);
       await page.locator("#filesTreeCollapse").click();
-      await expect(panel).not.toHaveClass(/filesPanel--treeCollapsed/);
+      await expect(panel).not.toHaveClass(/filesPanel--listHidden/);
 
       await divider.focus();
       const tree = page.locator(".filesExplorer");

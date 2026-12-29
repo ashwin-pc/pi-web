@@ -41,6 +41,15 @@ describe("files anywhere on the machine", () => {
     await expect(readablePath(workspace, "../x")).rejects.toMatchObject({ status: 400 });
   });
 
+  it("shows the beginning of a folder that is too long to list", async () => {
+    const root = await folder();
+    for (const name of ["c.txt", "a.txt", "b.txt"]) await writeFile(join(root, name), "");
+    await mkdir(join(root, "z"));
+    const listing = await listWorkspaceDirectory(root, root, true, 2);
+    expect(listing.entries.map((entry) => entry.name)).toEqual(["z", "a.txt"]);
+    expect(listing.omitted).toBe(2);
+  });
+
   it("explains a missing file and accepts the home folder", async () => {
     const workspace = await folder();
     await expect(readablePath(workspace, "/no/such/file")).rejects.toMatchObject({ status: 404 });

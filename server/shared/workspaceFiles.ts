@@ -111,14 +111,16 @@ function languageFor(path: string) {
   } as Record<string, string>)[extname(name)] || "text";
 }
 
-export async function listWorkspaceDirectory(cwd: string, pathValue: unknown, showHidden = false) {
+export async function listWorkspaceDirectory(cwd: string, pathValue: unknown, showHidden = false, limit = listingLimit) {
   const { path, target } = await readablePath(cwd, pathValue);
   const info = await stat(target);
   if (!info.isDirectory()) throw new WorkspaceFileError("Path is not a directory");
   const entries = (await readdir(target, { withFileTypes: true }).catch((error) => { throw fileError(error); }))
-    .filter((entry) => showHidden || !hiddenDirectories.has(entry.name));
+    .filter((entry) => showHidden || !hiddenDirectories.has(entry.name))
+    // In the order of the list, so that a folder that is cut off shows its beginning.
+    .sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name));
   const root = isAbsolute(path) ? undefined : await workspaceRoot(cwd);
-  const items = await mapConcurrent(entries.slice(0, listingLimit), 64, async (entry) => {
+  const items = await mapConcurrent(entries.slice(0, limit), 64, async (entry) => {
     const fullPath = join(target, entry.name);
     const link = entry.isSymbolicLink();
     let kind: "file" | "directory" | "symlink" = link ? "symlink" : entry.isDirectory() ? "directory" : "file";

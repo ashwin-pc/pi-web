@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { accessSync, constants, createReadStream, existsSync, statSync } from "node:fs";
+import { createReadStream, existsSync, statSync } from "node:fs";
 import { mkdir, writeFile, unlink, rm } from "node:fs/promises";
 import { avatarDirectory, commitAvatarGeneration, exportAvatarPackage, exportAvatarZip, identityManifest, publicIdentityAssets, readAvatar, readAvatarBody, readAvatarPackageBody, storeAvatar, storeAvatarPackage } from "./server/appIdentity.js";
 import { extname, isAbsolute, join, relative, resolve } from "node:path";
@@ -27,9 +27,8 @@ import { defaultSettingsValues, validateSettingsValues } from "./server/extensio
 import { findArtifactFile, isValidArtifactPath } from "./server/shared/artifacts.js";
 import { normalizeSubmittedAttachments, resolveAttachmentFile, storeAttachment } from "./server/shared/attachments.js";
 import { assertDirectory, createDirectory, listDirectories } from "./server/shared/fsList.js";
+import { handleFilesRoute } from "./server/files/routes.js";
 import { gitCommitDetails, gitCwdForReading, gitCwdFromRepoParam, gitDiff, gitLog, gitStatus, gitSync, isGitRepo, listGitRepos, readGitImage } from "./server/shared/git.js";
-import { gitAnnotations } from "./server/shared/gitAnnotations.js";
-import { fileError, findFiles, listWorkspaceDirectory, readablePath, readWorkspaceFile, readWorkspaceImage, WorkspaceFileError, writeWorkspaceFile } from "./server/shared/workspaceFiles.js";
 import type { PiWebSession } from "./server/types.js";
 import type { BaseSessionStateDto, InteractionResponseDto, SessionInfoDto } from "./server/session/dto.js";
 import { SessionActivity } from "./server/session/activity.js";
@@ -840,97 +839,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         }
       }
 
-      if (method === "GET" && url.pathname === "/api/files/tree") {
-        try {
-          const cwd = await requestCwdFromSessionId(url.searchParams.get("sessionId"));
-          return sendJson(res, 200, await listWorkspaceDirectory(cwd, url.searchParams.get("path") || "", url.searchParams.get("hidden") === "1"));
-        } catch (error) {
-          return sendJson(res, error instanceof WorkspaceFileError ? error.status : 500, { ok: false, error: error instanceof Error ? error.message : String(error) });
-        }
-      }
-
-      if (method === "GET" && url.pathname === "/api/files/git") {
-        try {
-          const cwd = await requestCwdFromSessionId(url.searchParams.get("sessionId"));
-          const path = url.searchParams.get("path") || "";
-          const { target } = await readablePath(cwd, path);
-          return sendJson(res, 200, await gitAnnotations(target, await listWorkspaceDirectory(cwd, path, true)));
-        } catch (error) {
-          return sendJson(res, error instanceof WorkspaceFileError ? error.status : 500, { ok: false, error: error instanceof Error ? error.message : String(error) });
-        }
-      }
-
-      if (method === "GET" && url.pathname === "/api/files/find") {
-        try {
-          const cwd = await requestCwdFromSessionId(url.searchParams.get("sessionId"));
-          return sendJson(res, 200, await findFiles(cwd, url.searchParams.get("path") || "", url.searchParams.get("q")));
-        } catch (error) {
-          return sendJson(res, error instanceof WorkspaceFileError ? error.status : 500, { ok: false, error: error instanceof Error ? error.message : String(error) });
-        }
-      }
-
-      if (method === "GET" && url.pathname === "/api/files/artifacts") {
-        try {
-          const sessionId = url.searchParams.get("sessionId") || "";
-          return sendJson(res, 200, url.searchParams.get("scope") === "folder"
-            ? await sessionService.folderArtifacts(sessionId, url.searchParams.get("q") || "")
-            : await sessionService.artifacts(sessionId));
-        } catch (error) {
-          const status = Number((error as { status?: unknown })?.status);
-          return sendJson(res, status >= 400 && status < 600 ? status : 500, { ok: false, error: error instanceof Error ? error.message : String(error) });
-        }
-      }
-
-      if (method === "GET" && url.pathname === "/api/files/raw") {
-        try {
-          const cwd = await requestCwdFromSessionId(url.searchParams.get("sessionId"));
-          const { path, target } = await readablePath(cwd, url.searchParams.get("path") || "");
-          if (!statSync(target).isFile()) throw new WorkspaceFileError("Path is not a file");
-          accessSync(target, constants.R_OK);
-          // Any file on the machine can be shown, so none of them may run as part of pi-web.
-          // The browser's own PDF viewer does not start inside a sandbox; a PDF runs no page script.
-          return serveFile(req, res, target, {
-            "x-content-type-options": "nosniff",
-            // Another site must not be able to embed what is on this machine.
-            "cross-origin-resource-policy": "same-origin",
-            ...(extname(path).toLowerCase() === ".pdf" ? {} : { "content-security-policy": "sandbox allow-scripts" }),
-          });
-        } catch (error) {
-          const cause = fileError(error);
-          return sendJson(res, cause instanceof WorkspaceFileError ? cause.status : 500, { ok: false, error: cause instanceof Error ? cause.message : String(cause) });
-        }
-      }
-
-      if (method === "GET" && url.pathname === "/api/files/read") {
-        try {
-          const cwd = await requestCwdFromSessionId(url.searchParams.get("sessionId"));
-          return sendJson(res, 200, await readWorkspaceFile(cwd, url.searchParams.get("path") || ""));
-        } catch (error) {
-          return sendJson(res, error instanceof WorkspaceFileError ? error.status : 500, { ok: false, error: error instanceof Error ? error.message : String(error) });
-        }
-      }
-
-      if (method === "GET" && url.pathname === "/api/files/image") {
-        try {
-          const cwd = await requestCwdFromSessionId(url.searchParams.get("sessionId"));
-          const image = await readWorkspaceImage(cwd, url.searchParams.get("path") || "");
-          res.writeHead(200, { "content-type": image.mimeType, "content-length": image.data.length, "cache-control": "no-store" });
-          res.end(image.data);
-          return;
-        } catch (error) {
-          return sendJson(res, error instanceof WorkspaceFileError ? error.status : 500, { ok: false, error: error instanceof Error ? error.message : String(error) });
-        }
-      }
-
-      if (method === "PUT" && url.pathname === "/api/files/write") {
-        const body = await readBody(req) as { sessionId?: unknown; path?: unknown; content?: unknown; expectedRevision?: unknown };
-        try {
-          const cwd = await requestCwdFromSessionId(typeof body.sessionId === "string" ? body.sessionId : null);
-          return sendJson(res, 200, await writeWorkspaceFile(cwd, body.path, body.content, body.expectedRevision));
-        } catch (error) {
-          return sendJson(res, error instanceof WorkspaceFileError ? error.status : 500, { ok: false, error: error instanceof Error ? error.message : String(error) });
-        }
-      }
+      if (await handleFilesRoute(req, res, url, { cwdForSession: requestCwdFromSessionId, artifacts: sessionService, readBody, serveFile })) return;
 
       if (method === "GET" && url.pathname === "/api/git/repos") {
         return sendJson(res, 200, await listGitRepos(await requestCwdFromSessionId(url.searchParams.get("sessionId"))));

@@ -168,7 +168,7 @@ One panel holds every file: what the session made, what is on the machine, and w
 - **Browse** shows the whole machine as a tree or as columns, with changed and ignored files marked and the branch of each repository. Search finds files below the folder; typing a path such as `/etc` or `~/notes` goes there.
 - **Changes** shows uncommitted changes and history; see [Git](#git-status-graph-and-commit-diffs).
 
-The panel opens on Session when the session has linked something, otherwise on Browse, and then on the view chosen last for that session. On a small screen the list and the viewer take turns, and the three views are at the bottom. A swipe goes to the next file, from a file in the list to its message, or up a column.
+The panel opens on Session when the session has linked something, otherwise on Browse, and then on the view chosen last for that session. A file gets nearly the whole height: beside the list, everything else fits in one row, and the list can be hidden. On a small screen the list and the viewer take turns, and the three views are below the list. A swipe goes to the next file, from a file in the list to its message, or up a column.
 
 The source view is a CodeMirror editor with syntax highlighting, search, line wrapping and adjustable text. A file with unsaved changes stays open while others are viewed, also in another session.
 

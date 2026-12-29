@@ -181,17 +181,10 @@
       </section>
 
       <aside id="filesPanel" class="filesPanel" aria-label="Files" hidden>
-        <h2 class="filesPanelTitle">Files</h2>
         <div class="filesLenses" role="group" aria-label="Files to show">
           <button id="filesSessionLens" type="button" aria-pressed="true"><span>Session</span><span class="filesLensCount"></span></button>
           <button id="filesBrowseLens" type="button" aria-pressed="false"><span>Browse</span><span class="filesLensCount"></span></button>
           <button id="filesChangesLens" type="button" aria-pressed="false"><span>Changes</span><span class="filesLensCount"></span></button>
-        </div>
-        <div class="filesActions">
-          <button id="filesLayoutToggle" class="filesIconButton" type="button" aria-label="Thumbnails"></button>
-          <button id="filesFindButton" class="filesIconButton" type="button" aria-label="Search" title="Search" aria-pressed="false"></button>
-          <button id="filesRefreshButton" class="filesIconButton" type="button" aria-label="Refresh files" title="Refresh files"></button>
-          <button id="filesCloseButton" class="filesIconButton" type="button" aria-label="Close files" title="Close files"></button>
         </div>
         <div id="filesSubBar" class="filesSubBar">
           <div id="filesScopes" class="filesTabs" role="group" aria-label="Sessions to include">
@@ -203,42 +196,48 @@
             <button id="gitStatusTab" type="button" class="gitTab active" aria-pressed="true">Files</button>
             <button id="gitGraphTab" type="button" class="gitTab" aria-pressed="false">History</button>
           </div>
+          <div class="filesActions">
+            <button id="filesLayoutToggle" class="filesIconButton" type="button" aria-label="Thumbnails"></button>
+            <button id="filesFindButton" class="filesIconButton" type="button" aria-label="Search" title="Search" aria-pressed="false"></button>
+            <button id="filesRefreshButton" class="filesIconButton" type="button" aria-label="Refresh files" title="Refresh files"></button>
+          </div>
         </div>
-        <div class="filesPanelBody">
-          <nav class="filesExplorer" aria-label="Files from this session">
-            <div id="filesSession" class="filesList"></div>
-            <div id="filesTree" class="filesList" hidden></div>
-            <div id="gitPrimaryPane" class="filesList gitPrimaryPane" hidden></div>
-          </nav>
-          <div id="filesTreeResize" class="filesTreeResize" role="separator" aria-label="Resize the list" aria-orientation="vertical" tabindex="0"><button id="filesTreeCollapse" type="button"></button></div>
-          <section id="artifactBrowserPreview" class="filesViewer" aria-label="File" tabindex="-1">
-            <header class="filesViewerHeader">
-              <button id="artifactBrowserPreviewBack" class="filesIconButton filesViewerBack" type="button" aria-label="Back to the list" title="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
-              <strong id="artifactBrowserPreviewTitle"></strong>
-              <button id="fileSaveButton" class="filesSave" type="button" disabled hidden>Save</button>
-              <div id="filesViewerModes" class="filesTabs" role="group" aria-label="Show as" hidden></div>
-            </header>
-            <div class="filesViewerActions">
-              <button id="filesViewerPrevious" class="filesIconButton" type="button" aria-label="Previous preview" title="Previous" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
-              <button id="filesViewerNext" class="filesIconButton" type="button" aria-label="Next preview" title="Next" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
-              <a id="artifactBrowserPreviewOpen" class="filesIconButton" target="_blank" rel="noopener noreferrer" aria-label="Open in a new tab" title="Open in a new tab" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></svg></a>
-              <a id="artifactBrowserPreviewDownload" class="filesIconButton" download aria-label="Download" title="Download" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M4 20h16"/></svg></a>
+        <nav class="filesExplorer" aria-label="Files from this session">
+          <div id="filesSession" class="filesList"></div>
+          <div id="filesTree" class="filesList" hidden></div>
+          <div id="gitPrimaryPane" class="filesList gitPrimaryPane" hidden></div>
+        </nav>
+        <div id="filesTreeResize" class="filesTreeResize" role="separator" aria-label="Resize the list" aria-orientation="vertical" tabindex="0"></div>
+        <section id="artifactBrowserPreview" class="filesViewer" aria-label="File" tabindex="-1">
+          <header class="filesViewerHeader">
+            <button id="artifactBrowserPreviewBack" class="filesIconButton filesViewerBack" type="button" aria-label="Back" title="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
+            <button id="filesTreeCollapse" class="filesIconButton filesListToggle" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M3 5h18v14H3zM9 5v14M5.5 9h1M5.5 12h1"/></svg></button>
+            <strong id="artifactBrowserPreviewTitle"></strong>
+            <span id="filesViewerNote" class="filesViewerNote" aria-live="polite"></span>
+          </header>
+          <div id="filesViewerFoot" class="filesViewerFoot"></div>
+          <div class="filesViewerTools">
+            <button id="fileSaveButton" class="filesSave" type="button" disabled hidden>Save</button>
+            <div id="filesViewerModes" class="filesTabs" role="group" aria-label="Show as" hidden></div>
+          </div>
+          <div class="filesViewerActions">
+            <button id="filesViewerPrevious" class="filesIconButton" type="button" aria-label="Previous preview" title="Previous" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
+            <button id="filesViewerNext" class="filesIconButton" type="button" aria-label="Next preview" title="Next" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+            <a id="artifactBrowserPreviewOpen" class="filesIconButton" target="_blank" rel="noopener noreferrer" aria-label="Open in a new tab" title="Open in a new tab" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></svg></a>
+            <a id="artifactBrowserPreviewDownload" class="filesIconButton" download aria-label="Download" title="Download" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M4 20h16"/></svg></a>
+          </div>
+          <div class="filesViewerContent">
+            <div id="fileTabs" class="fileTabs" hidden></div>
+            <div id="artifactBrowserPreviewBody" class="artifactBrowserPreviewBody"></div>
+            <div id="fileEditor" class="fileEditor" hidden></div>
+            <div id="filesEditorControls" class="filesEditorControls" role="group" aria-label="Editor" hidden>
+              <button id="fileWrapToggle" class="filesIconButton" type="button" aria-label="Wrap long lines" title="Wrap long lines" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M4 6h16M4 12h13a3 3 0 0 1 0 6h-4m2-2-2 2 2 2M4 18h5"/></svg></button>
+              <button id="fileFontSmaller" class="filesIconButton filesFont" type="button" aria-label="Smaller text" title="Smaller text">A−</button>
+              <button id="fileFontLarger" class="filesIconButton filesFont" type="button" aria-label="Larger text" title="Larger text">A+</button>
             </div>
-            <div class="filesViewerContent">
-              <div id="fileTabs" class="fileTabs" hidden></div>
-              <div id="artifactBrowserPreviewBody" class="artifactBrowserPreviewBody"></div>
-              <div id="fileEditor" class="fileEditor" hidden></div>
-            </div>
-            <footer class="filesViewerFooter">
-              <div id="filesViewerFoot" class="filesViewerFoot" aria-live="polite"></div>
-              <div id="filesEditorControls" class="filesEditorControls" role="group" aria-label="Editor" hidden>
-                <button id="fileWrapToggle" class="filesIconButton" type="button" aria-label="Wrap long lines" title="Wrap long lines" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M4 6h16M4 12h13a3 3 0 0 1 0 6h-4m2-2-2 2 2 2M4 18h5"/></svg></button>
-                <button id="fileFontSmaller" class="filesIconButton filesFont" type="button" aria-label="Smaller text" title="Smaller text">A−</button>
-                <button id="fileFontLarger" class="filesIconButton filesFont" type="button" aria-label="Larger text" title="Larger text">A+</button>
-              </div>
-            </footer>
-          </section>
-        </div>
+          </div>
+        </section>
+        <button id="filesCloseButton" class="filesIconButton filesClose" type="button" aria-label="Close files" title="Close files"></button>
       </aside>
 
       <section id="messages" class="messages" aria-live="polite"></section>

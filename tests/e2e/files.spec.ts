@@ -374,7 +374,7 @@ test.describe("Browse", () => {
     await expect(page.locator(".cm-content:visible")).toContainText("# Updated workspace");
     await save.click();
     await expect.poll(() => saved).toMatchObject({ path: `${workspaceRoot}/README.md`, sessionId: "mock-current", expectedRevision: "r1", content: "# Updated workspace\n" });
-    await expect(page.locator(".filesViewerStatus")).toHaveText("Saved");
+    await expect(page.locator(".filesViewerNote")).toHaveText("Saved");
     await expect(page.locator("#fileTabs")).toBeHidden();
   });
 
@@ -441,11 +441,16 @@ test("Back leaves a file, then the panel, and Forward returns", async ({ page })
   await expect(panel).toBeHidden();
 });
 
-test("the bottom switch leaves a file on a small screen", async ({ page }) => {
+test("a file leaves room for itself: the views belong to the list", async ({ page }) => {
   await routeFiles(page);
   await page.goto("/");
   await openFiles(page);
   await session(page, "report.md").click();
+  // Everything that is not the file fits in one row beside a list, and in two on a small screen.
+  const share = () => page.locator("#filesPanel").evaluate((panel) => panel.clientHeight - panel.querySelector("#artifactBrowserPreviewBody")!.clientHeight);
+  await expect(body(page).locator("h1")).toBeVisible();
+  expect(await share()).toBeLessThanOrEqual(await isStacked(page) ? 77 : 37);
+  await toList(page);
   await page.locator("#filesBrowseLens").click();
   await expect(row(page, `${workspaceRoot}/README.md`)).toBeVisible();
   await page.locator("#filesSessionLens").click();
@@ -463,10 +468,98 @@ test("the list can be resized and hidden", async ({ page }, testInfo) => {
   await page.mouse.move(box.x + 2, box.y + 80);
   await page.mouse.down(); await page.mouse.move(box.x + 80, box.y + 80); await page.mouse.up();
   expect((await explorer.boundingBox())!.width).toBeGreaterThan(before + 40);
-  await page.locator("#filesTreeCollapse").click();
+  await session(page, "report.md").click();
+  await page.getByRole("button", { name: "Hide the list" }).click();
   await expect(explorer).toBeHidden();
-  await page.locator("#filesTreeCollapse").click();
+  // The switches of the list go with it, and the file gets their room.
+  await expect(page.locator(".filesLenses")).toBeHidden();
+  const [panelBox, bodyBox] = [(await page.locator("#filesPanel").boundingBox())!, (await body(page).boundingBox())!];
+  expect(panelBox.height - bodyBox.height).toBeLessThanOrEqual(37);
+  expect(panelBox.width - bodyBox.width).toBeLessThanOrEqual(1);
+  // It is remembered, but asking for a view shows the list again.
+  await page.reload();
+  await openFiles(page);
   await expect(explorer).toBeVisible();
+  await session(page, "report.md").click();
+  await page.getByRole("button", { name: "Hide the list" }).click();
+  await page.locator("#messages").click();
+  await page.keyboard.press("g");
+  await expect(page.locator("#filesPanel")).toHaveAttribute("data-files-lens", "changes");
+  await expect(explorer).toBeVisible();
+});
+
+test("a page from an extension does not stay in the way of other views", async ({ page }) => {
+  await routeFiles(page);
+  await page.request.post("/api/mock/state", { data: { webContributions: [{ version: 1, key: "github", slot: "git-tab", kind: "rendered", title: "GitHub", label: "GitHub" }] } });
+  await page.route("**/api/web-contributions/invoke", (route) => route.fulfill({ json: { ok: true, html: "<p>From the extension</p>" } }));
+  await page.goto("/");
+  await openFiles(page);
+  await page.locator("#filesChangesLens").click();
+  await page.locator(".gitExtensionTab").click();
+  await expect(page.getByText("From the extension")).toBeVisible();
+  await expect(page.locator("#artifactBrowserPreview")).toBeHidden();
+  await expect(page.locator("#filesCloseButton")).toBeInViewport();
+  await page.locator("#filesSessionLens").click();
+  await session(page, "report.md").click();
+  await expect(body(page).locator("h1")).toBeVisible();
+  if (await isStacked(page)) await expect(page.locator(".filesExplorer")).toBeHidden();
+  else await expect(page.locator(".filesExplorer")).toBeVisible();
+});
+
+test("a file from the conversation leads back to it, and also to the list", async ({ page }) => {
+  await routeFiles(page);
+  await page.goto("/");
+  await page.locator("#prompt").fill("show markdown artifact");
+  await page.locator("#promptForm").evaluate((form: HTMLFormElement) => form.requestSubmit());
+  await page.locator(".artifactPreview--markdown").getByRole("button", { name: "Open in Artifacts panel" }).click();
+  await expect(body(page).locator("h1")).toBeVisible();
+  if (!await isStacked(page)) return;
+  await page.getByRole("button", { name: "Show the list" }).click();
+  await expect(session(page, "latest.png")).toBeVisible();
+  await expect(page.locator("#artifactBrowserPreview")).toBeHidden();
+});
+
+test("the row of a file never hides how it is shown or what can be done with it", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "Sets its own sizes");
+  const { contents, folders } = await routeFiles(page);
+  folders[workspaceRoot]!.push(["a-very-long-name-that-says-everything-about-this-document.md", "file"]);
+  contents[`${workspaceRoot}/a-very-long-name-that-says-everything-about-this-document.md`] = "# Long";
+  await page.route("**/api/files/git?**", (route) => route.fulfill({ json: { ok: true, path: workspaceRoot, repo: { root: workspaceRoot, branch: "main", ahead: 0, behind: 0 }, files: [{ path: "a-very-long-name-that-says-everything-about-this-document.md", indexStatus: " ", worktreeStatus: "M", label: "modified", staged: false }], ignored: [], repositories: {} } }));
+  for (const [width, height] of [[772, 702], [393, 852], [852, 393], [1440, 860]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    await openFiles(page);
+    await page.locator("#filesBrowseLens").click();
+    await row(page, `${workspaceRoot}/a-very-long-name-that-says-everything-about-this-document.md`).click();
+    await page.getByRole("button", { name: "Source" }).click();
+    await expect(page.locator(".cm-content")).toBeVisible();
+    const boxes = await page.locator("#filesPanel").evaluate((panel) => [...panel.querySelectorAll<HTMLElement>(".filesViewerHeader > *, .filesViewerTools button, .filesViewerActions > *, .filesClose")]
+      .map((item) => ({ name: item.title || item.textContent!, box: item.getBoundingClientRect() })).filter(({ box }) => box.width > 0)
+      .map(({ name, box }) => ({ name, left: box.left, right: box.right, top: box.top, bottom: box.bottom })));
+    expect(boxes.map((item) => item.name)).toEqual(expect.arrayContaining(["Preview", "Source", "Diff", "Save", "Download", "Close files"]));
+    for (const a of boxes) {
+      expect(a.right, `${a.name} at ${width}`).toBeLessThanOrEqual(width + .5);
+      for (const b of boxes) if (a !== b) expect(a.left < b.right - .5 && b.left < a.right - .5 && a.top < b.bottom - .5 && b.top < a.bottom - .5, `${a.name} over ${b.name} at ${width}`).toBe(false);
+    }
+  }
+});
+
+test("room is kept for the system's bars only where a page reaches under them", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "mobile", "Full-screen panels");
+  const client = await page.context().newCDPSession(page);
+  await client.send("Emulation.setSafeAreaInsetsOverride" as never, { insets: { top: 32, bottom: 14 } } as never);
+  await routeFiles(page);
+  await page.goto("/");
+  await openFiles(page);
+  await expect(page.locator("#filesPanel")).toHaveCSS("padding-top", "0px");
+  // Chromium cannot pretend to be an installed app, so its rule is read instead.
+  const installed = await page.evaluate(() => [...document.styleSheets].flatMap((sheet) => { try { return [...sheet.cssRules]; } catch { return []; } })
+    .flatMap(function flatten(rule): string[] {
+      const nested = "cssRules" in rule ? [...(rule as CSSGroupingRule).cssRules].flatMap(flatten).map((text) => rule instanceof CSSMediaRule ? `${rule.conditionText} ${text}` : text) : [];
+      return [...(rule instanceof CSSStyleRule ? [rule.cssText] : []), ...nested];
+    }).filter((text) => text.includes(".appSidePanel") && text.includes("safe-area-inset-top")));
+  expect(installed).toHaveLength(1);
+  expect(installed[0]).toContain("display-mode: standalone");
 });
 
 test("nothing is wider than the panel on the screens of a foldable", async ({ page }, testInfo) => {
