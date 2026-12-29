@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
@@ -637,4 +637,44 @@ test("the server shows any file, runs none of them as pi-web, and writes only in
     expect(await (await page.request.get("/api/files/artifacts?sessionId=mock-current")).json()).toMatchObject({ ok: true, scope: "session" });
     expect((await page.request.get("/api/files/artifacts?sessionId=unknown")).status()).toBe(404);
   } finally { await rm(outside, { recursive: true, force: true }); }
+});
+
+test("an SVG is shown as a picture and never runs as pi-web, wherever it is", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "The server does not depend on the screen");
+  const outside = await mkdtemp(join(tmpdir(), "pi-web-svg-"));
+  // The mock server works in this checkout, and git ignores its artifacts.
+  const inside = join(".pi/web/artifacts", `svg-${process.pid}`);
+  await mkdir(inside, { recursive: true });
+  try {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="gold"/><script>
+      document.documentElement.setAttribute("data-ran", "yes");
+      try { localStorage.setItem("svg-was-here", "yes"); } catch {}
+    </script></svg>`;
+    for (const folder of [inside, outside]) await writeFile(join(folder, "picture.svg"), svg);
+    await page.goto("/");
+    for (const path of [join(inside, "picture.svg"), join(outside, "picture.svg")]) {
+      const url = `/api/files/image?${new URLSearchParams({ sessionId: "mock-current", path })}`;
+      const response = await page.request.get(url);
+      expect(response.status(), path).toBe(200);
+      expect(response.headers(), path).toMatchObject({
+        "content-type": "image/svg+xml", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin", "content-security-policy": "sandbox",
+      });
+      // In the page it is still a picture.
+      expect(await page.evaluate(async (source) => {
+        const image = new Image();
+        image.src = source;
+        await image.decode();
+        return [image.naturalWidth, image.naturalHeight];
+      }, url), path).toEqual([20, 10]);
+      // In a tab of its own, its script does not run and cannot reach what belongs to pi-web.
+      const tab = await page.context().newPage();
+      await tab.goto(url);
+      expect(await tab.evaluate(() => [document.documentElement.getAttribute("data-ran"), self.origin]), path).toEqual([null, "null"]);
+      await tab.close();
+      expect(await page.evaluate(() => localStorage.getItem("svg-was-here")), path).toBeNull();
+    }
+  } finally {
+    await rm(outside, { recursive: true, force: true });
+    await rm(inside, { recursive: true, force: true });
+  }
 });
