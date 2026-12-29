@@ -11,6 +11,10 @@ import { HttpError } from "../shared/httpError.js";
 export type ToolActionSpec = Extract<PiWebContribution, { slot: "tool-action" }>;
 
 export const TOOL_ACTION_MARKDOWN_LIMIT = 50_000;
+export const TOOL_ANNOTATION_LIMIT = 200;
+const MAX_NOTE_LENGTH = 300;
+/** Entries read from a handler's list before giving up; most of a broken list is not worth scanning. */
+const MAX_ANNOTATION_ENTRIES = 1_000;
 const MAX_TOOLS = 50;
 const MAX_IDENTIFIER_LENGTH = 200;
 
@@ -62,6 +66,35 @@ export function findToolCall(branch: unknown, toolCallId: unknown): PiWebToolCal
   return undefined;
 }
 
+export type LocatedAnnotations = { arg: string; items: Array<{ start: number; end: number; note: string }> };
+
+/**
+ * Notes on exact quotes from one argument of the call. Each quote is looked
+ * for in the argument as the session holds it, after the quote before it, so
+ * the browser is given positions in text the agent really sent. A quote that
+ * is not there, or that is out of order, is left out. So is the whole list
+ * when the argument is not text: other targets are not marked yet.
+ */
+export function locateAnnotations(raw: unknown, args: Record<string, unknown>): LocatedAnnotations | undefined {
+  const source = raw && typeof raw === "object" ? raw as { target?: unknown; items?: unknown } : undefined;
+  const target = source?.target && typeof source.target === "object" ? source.target as { arg?: unknown } : undefined;
+  const arg = identifier(target?.arg);
+  const text = arg && Object.hasOwn(args, arg) ? args[arg] : undefined;
+  if (!arg || typeof text !== "string" || !Array.isArray(source?.items)) return undefined;
+  const items: LocatedAnnotations["items"] = [];
+  let from = 0;
+  for (const entry of source.items.slice(0, MAX_ANNOTATION_ENTRIES) as Array<{ quote?: unknown; note?: unknown } | null>) {
+    const quote = typeof entry?.quote === "string" ? entry.quote.trim() : "";
+    const note = line(entry?.note, MAX_NOTE_LENGTH);
+    const start = quote && note ? text.indexOf(quote, from) : -1;
+    if (start < 0) continue;
+    from = start + quote.length;
+    items.push({ start, end: from, note: note! });
+    if (items.length === TOOL_ANNOTATION_LIMIT) break;
+  }
+  return items.length ? { arg, items } : undefined;
+}
+
 /** Run one action on one tool call of this session and return its bounded answer. */
 export async function runToolAction(
   action: { key: string; source: ToolActionSpec; tools: readonly string[] },
@@ -77,6 +110,7 @@ export async function runToolAction(
   const result = await action.source.render({ context, signal });
   const markdown = typeof result?.markdown === "string"
     ? result.markdown.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").trimEnd().slice(0, TOOL_ACTION_MARKDOWN_LIMIT) : "";
-  if (!markdown) throw new Error("Tool action returned no result");
-  return { label: line(action.source.label, 80) || line(action.source.title, 200) || action.key, markdown };
+  const annotations = locateAnnotations(result?.annotations, context.args);
+  if (!markdown && !annotations) throw new Error("Tool action returned no result");
+  return { label: line(action.source.label, 80) || line(action.source.title, 200) || action.key, markdown, ...(annotations ? { annotations } : {}) };
 }

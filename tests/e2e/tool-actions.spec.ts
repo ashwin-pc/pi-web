@@ -279,3 +279,242 @@ test("on a touch screen a swipe to the left hides the answer, and a short one sp
   await expect(answer(bash(page))).toHaveAttribute("data-status", "done");
   await expect(answer(bash(page)).locator(".toolCardActionResultHint")).toHaveCount(0);
 });
+
+// ── Notes on quotes from an argument ────────────────────────────────────────
+
+/** Positions as the server gives them: each quote found in the argument after the one before it. */
+function notesOn(arg: string, text: string, notes: Array<[quote: string, note: string]>) {
+  let from = 0;
+  return { arg, items: notes.map(([quote, note]) => {
+    const start = text.indexOf(quote, from);
+    if (start < 0) throw new Error(`Fixture quote is not in the argument: ${quote}`);
+    from = start + quote.length;
+    return { start, end: from, note };
+  }) };
+}
+const commandNotes: Array<[string, string]> = [
+  ["git status --short", "Lists the changed files, one per line."],
+  ["npm test", "Runs the project's test script, which can take several minutes, and fails the whole command when any test fails."],
+];
+const noted = { ok: true, markdown: "Checks the tree, then runs the tests.", annotations: notesOn("command", command, commandNotes) };
+const marks = (card: ReturnType<typeof bash>) => card.locator(".toolCardMark");
+const note = (card: ReturnType<typeof bash>) => answer(card).locator('.toolCardWalkNote[aria-current="true"]');
+const count = (card: ReturnType<typeof bash>) => answer(card).locator(".toolCardWalkCount");
+const argument = (card: ReturnType<typeof bash>, key: string) => card.locator(".toolCardArgRow").filter({ has: card.page().locator(".toolCardArgKey", { hasText: new RegExp(`^${key}$`) }) }).locator(".toolCardArgValue");
+
+test("notes are marked in the argument the card already shows, and the answer shows one at a time", async ({ page }) => {
+  const calls = await open(page, { reply: () => noted });
+  await actions(bash(page)).click();
+  await expect(answer(bash(page))).toHaveAttribute("data-status", "done");
+  await expect(answer(bash(page)).locator(".toolCardActionResultBody")).toHaveText("Checks the tree, then runs the tests.");
+  // Each quote is marked where it stands, and the argument reads as before.
+  await expect(marks(bash(page))).toHaveText(["git status --short", "npm test"]);
+  await expect(argument(bash(page), "command")).toHaveText(command);
+  // The first note shows; the quote is not repeated, because it is marked above.
+  await expect(marks(bash(page)).first()).toHaveAttribute("aria-current", "true");
+  await expect(note(bash(page))).toHaveText(commandNotes[0][1]);
+  await expect(count(bash(page))).toHaveText("1/2");
+  const previous = answer(bash(page)).getByRole("button", { name: "Previous note" });
+  const next = answer(bash(page)).getByRole("button", { name: "Next note" });
+  await expect(previous).toHaveAttribute("aria-disabled", "true");
+
+  // Stepping moves nothing: the line is already as tall as its tallest note.
+  const height = (await answer(bash(page)).boundingBox())!.height;
+  await next.click();
+  await expect(note(bash(page))).toHaveText(commandNotes[1][1]);
+  await expect(count(bash(page))).toHaveText("2/2");
+  await expect(marks(bash(page)).nth(1)).toHaveAttribute("aria-current", "true");
+  await expect(marks(bash(page)).first()).not.toHaveAttribute("aria-current", "true");
+  await expect(next).toHaveAttribute("aria-disabled", "true");
+  expect((await answer(bash(page)).boundingBox())!.height).toBeCloseTo(height, 1);
+  // At the last note the button does nothing; it is not removed, so the stepper does not shift.
+  await next.click({ force: true });
+  await expect(count(bash(page))).toHaveText("2/2");
+
+  // A marked quote goes straight to its note; the note line goes to the next, and round to the first.
+  await marks(bash(page)).first().click();
+  await expect(note(bash(page))).toHaveText(commandNotes[0][1]);
+  await answer(bash(page)).locator(".toolCardWalk").click();
+  await expect(count(bash(page))).toHaveText("2/2");
+  await answer(bash(page)).locator(".toolCardWalk").click();
+  await expect(count(bash(page))).toHaveText("1/2");
+  // The arrow keys step while focus is in the answer, and focus stays there at either end.
+  await next.focus();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  await expect(count(bash(page))).toHaveText("2/2");
+  await expect(next).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(count(bash(page))).toHaveText("1/2");
+  await next.click();
+
+  // With the argument folded away, the note leads with its quote.
+  await bash(page).locator(".toolCardDetails > .toolCardSummary").click();
+  await expect(note(bash(page))).toHaveText(`npm test ${commandNotes[1][1]}`);
+  await expect(note(bash(page)).locator("code")).toHaveText("npm test");
+  await bash(page).locator(".toolCardDetails > .toolCardSummary").click();
+  await expect(note(bash(page))).toHaveText(commandNotes[1][1]);
+
+  // Hiding the answer takes the marks off; showing it again returns to the same note without a new call.
+  await answer(bash(page)).getByRole("button", { name: "Hide" }).click();
+  await expect(marks(bash(page))).toHaveCount(0);
+  await expect(argument(bash(page), "command")).toHaveText(command);
+  await actions(bash(page)).click();
+  await expect(count(bash(page))).toHaveText("2/2");
+  await expect(marks(bash(page)).nth(1)).toHaveAttribute("aria-current", "true");
+  // A redrawn transcript is new card elements; the marks and the place belong to the tool call.
+  const first = await bash(page).elementHandle();
+  const refetched = page.waitForResponse(response => response.url().includes("/api/messages?"));
+  await page.request.post("/api/mock/event", { data: { type: "state_changed", sessionId: "mock-current" } });
+  await refetched;
+  await expect.poll(() => first!.evaluate(node => node.isConnected)).toBe(false);
+  await expect(marks(bash(page))).toHaveText(["git status --short", "npm test"]);
+  await expect(count(bash(page))).toHaveText("2/2");
+  expect(calls).toHaveLength(1);
+});
+
+test("notes work on any text argument: a file being written, through its highlighted code", async ({ page }) => {
+  const content = "export function add(a: number, b: number) {\n  return a + b; // sum\n}\n";
+  const write = page.locator('.toolCard[data-tool-call-id="write-1"]');
+  const transcript = [
+    messages[0],
+    { role: "toolResult", toolName: "write", toolCallId: "write-1", text: "Wrote src/add.ts", toolArgs: { path: "src/add.ts", content } },
+    messages[messages.length - 1],
+  ];
+  const fileNotes: Array<[string, string]> = [
+    ["function add(a: number, b: number)", "Takes two numbers."],
+    ["return a + b;", "Adds them, with no check for overflow."],
+  ];
+  let reply: object = { ok: true, markdown: "Adds a helper.", annotations: notesOn("content", content, fileNotes) };
+  await page.route("**/api/settings", route => route.request().method() === "GET" ? route.fulfill({ json: { settings: { appearance: { density: "compact" } } } }) : route.continue());
+  await page.route("**/api/messages?*", route => route.fulfill({ json: { ok: true, messages: transcript } }));
+  await page.route("**/api/web-contributions/invoke", route => route.fulfill({ json: reply }));
+  await page.request.post("/api/mock/state", { data: { webContributions: [{ ...inspect, label: undefined }] } });
+  await page.goto("/");
+  await write.locator(".toolCardExpandToggle").click();
+  const code = argument(write, "content").locator("code.hljs");
+  // The file is highlighted, so its text is spread over many elements.
+  await expect(code.locator("span[class^='hljs-']").first()).toBeVisible();
+  await actions(write).click();
+  await expect(answer(write)).toHaveAttribute("data-status", "done");
+  // A quote that crosses highlighted words is marked piece by piece, and the code reads as before.
+  const firstQuote = write.locator('.toolCardMark[data-note="0"]');
+  expect(await firstQuote.count()).toBeGreaterThan(1);
+  expect((await firstQuote.allTextContents()).join("")).toBe(fileNotes[0][0]);
+  expect(await code.evaluate(node => node.textContent)).toBe(content);
+  await expect(code.locator("span[class^='hljs-']").first()).toBeVisible();
+  await expect(note(write)).toHaveText(fileNotes[0][1]);
+  // Any piece of a quote selects its note, and every piece of the current quote is marked as current.
+  await write.locator('.toolCardMark[data-note="1"]').first().click();
+  await expect(note(write)).toHaveText(fileNotes[1][1]);
+  await expect(write.locator('.toolCardMark[aria-current="true"]')).toHaveCount(await write.locator('.toolCardMark[data-note="1"]').count());
+  await answer(write).getByRole("button", { name: "Hide" }).click();
+  await expect(write.locator(".toolCardMark")).toHaveCount(0);
+  expect(await code.evaluate(node => node.textContent)).toBe(content);
+
+  // Notes the card cannot place are left out, and the rest of the answer still shows:
+  // an argument the card does not show, and positions past the end of the text.
+  for (const annotations of [notesOn("missing", content, fileNotes), { arg: "content", items: [{ start: 0, end: content.length + 5, note: "Too long." }] }]) {
+    reply = { ok: true, markdown: "Adds a helper.", annotations };
+    await page.reload();
+    await write.locator(".toolCardExpandToggle").click();
+    await actions(write).click();
+    await expect(answer(write).locator(".toolCardActionResultBody")).toHaveText("Adds a helper.");
+    await expect(answer(write).locator(".toolCardWalk, .toolCardWalkStepper")).toHaveCount(0);
+    await expect(write.locator(".toolCardMark")).toHaveCount(0);
+  }
+});
+
+test("comfortable density shows no arguments, so each note leads with its quote, and a long quote opens in place", async ({ page }) => {
+  const long = "gh pr view 7 --json mergeable,mergeStateStatus,headRefOid,reviews --jq '.mergeable'";
+  const whole = `${command}; ${long}`;
+  const transcript = messages.map(message => message.toolCallId === "bash-1" ? { ...message, toolArgs: { command: whole } } : message);
+  const reply = { ok: true, markdown: "Checks the tree, runs the tests, then asks whether the PR can merge.", annotations: notesOn("command", whole, [...commandNotes, [long, "Prints whether the PR can merge."]]) };
+  await open(page, { density: "comfortable", transcript, reply: () => reply });
+  await bash(page).locator(".toolCardHeader .toolCardAction").click();
+  await expect(answer(bash(page))).toHaveAttribute("data-status", "done");
+  await expect(marks(bash(page)).first()).toBeHidden();
+  await expect(note(bash(page))).toHaveText(`git status --short ${commandNotes[0][1]}`);
+  const next = answer(bash(page)).getByRole("button", { name: "Next note" });
+  await next.click();
+  await expect(note(bash(page))).toHaveText(`npm test ${commandNotes[1][1]}`);
+  // A long quote is cut short. It is the only place to read it here, so it opens in place, without stepping.
+  await next.click();
+  await expect(note(bash(page)).locator("code")).toHaveText(`${long.slice(0, 48)}…`);
+  const reveal = note(bash(page)).getByRole("button", { name: "Show the whole quote" });
+  await expect(reveal).toHaveAttribute("aria-expanded", "false");
+  await reveal.click();
+  await expect(note(bash(page)).locator("code")).toHaveText(long);
+  await expect(count(bash(page))).toHaveText("3/3");
+  const shorten = note(bash(page)).getByRole("button", { name: "Shorten long quotes" });
+  await expect(shorten).toHaveAttribute("aria-expanded", "true");
+  await expect(shorten).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(note(bash(page)).locator("code")).toHaveText(`${long.slice(0, 48)}…`);
+  const box = (await answer(bash(page)).boundingBox())!;
+  expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width + 0.5);
+});
+
+test("on a short screen the argument fits the view, and the current quote is scrolled into it", async ({ page }) => {
+  // A phone on its side: the transcript is shorter than a long argument used to be.
+  await page.setViewportSize({ width: 780, height: 360 });
+  const pieces = Array.from({ length: 30 }, (_, index) => `gh pr checks ${300 + index} 2>&1`);
+  const long = pieces.join(" | rg -v pass; ");
+  const transcript = messages.map(message => message.toolCallId === "bash-1" ? { ...message, toolArgs: { command: long } } : message);
+  const reply = { ok: true, markdown: "Lists the checks of thirty PRs.", annotations: notesOn("command", long, pieces.map((piece, index) => [piece, `Lists the checks of PR ${300 + index}.`] as [string, string])) };
+  await open(page, { transcript, reply: () => reply });
+  const pane = bash(page).locator(".toolCardArgs");
+  expect((await pane.boundingBox())!.height).toBeLessThanOrEqual(360 - 200 + 1);
+  expect(await pane.evaluate(node => node.scrollHeight > node.clientHeight)).toBe(true);
+  await actions(bash(page)).click();
+  await expect(count(bash(page))).toHaveText("1/30");
+  // With the card at the top of the transcript, its argument and its answer are both in view.
+  await bash(page).evaluate(node => node.scrollIntoView({ block: "start" }));
+  // Step to the last note with the keyboard; the pane scrolls to its quote, and the transcript does not move.
+  const next = answer(bash(page)).getByRole("button", { name: "Next note" });
+  await next.focus();
+  const top = (await bash(page).boundingBox())!.y;
+  for (let step = 1; step < 30; step += 1) await page.keyboard.press("ArrowRight");
+  await expect(count(bash(page))).toHaveText("30/30");
+  const [current, view] = [(await marks(bash(page)).last().boundingBox())!, (await pane.boundingBox())!];
+  expect(current.y).toBeGreaterThanOrEqual(view.y);
+  expect(current.y + current.height).toBeLessThanOrEqual(view.y + view.height + 0.5);
+  // The composer lies over the foot of the transcript; the quote is clear of it.
+  expect(current.y + current.height).toBeLessThanOrEqual((await page.locator("#promptForm").boundingBox())!.y);
+  expect((await bash(page).boundingBox())!.y).toBe(top);
+});
+
+test("on a touch screen a swipe on the note steps through the notes and does not hide the answer", async ({ page, context, hasTouch }) => {
+  test.skip(!hasTouch, "Touch gesture.");
+  await open(page, { reply: () => noted });
+  await actions(bash(page)).click();
+  await expect(count(bash(page))).toHaveText("1/2");
+  const cdp = await context.newCDPSession(page);
+  const swipe = async (distance: number) => {
+    const box = (await answer(bash(page)).locator(".toolCardWalk").boundingBox())!;
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    for (let step = 1; step <= 8; step += 1) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x - distance * step / 8, y }] });
+    const moved = await answer(bash(page)).locator(".toolCardWalk").evaluate(node => new DOMMatrix(getComputedStyle(node).transform).m41);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    return moved;
+  };
+  // Over the note a swipe steps, so the header names that gesture, not the one that hides the answer.
+  await expect(answer(bash(page)).locator(".toolCardActionResultHint")).toHaveText("swipe the note to step");
+  // The note follows the finger; a short swipe springs back and changes nothing.
+  expect(await swipe(24)).toBeLessThan(-5);
+  await expect(count(bash(page))).toHaveText("1/2");
+  // To the left is the next note. A long swipe here never hides the answer.
+  await swipe(160);
+  await expect(count(bash(page))).toHaveText("2/2");
+  await expect(answer(bash(page))).toHaveAttribute("data-status", "done");
+  // The gesture is named until it has been used once.
+  await expect(answer(bash(page)).locator(".toolCardActionResultHint")).toHaveCount(0);
+  // Past the last note there is nowhere to go, and the line resists.
+  expect(Math.abs(await swipe(160))).toBeLessThan(30);
+  await expect(count(bash(page))).toHaveText("2/2");
+  // To the right is the note before.
+  await swipe(-160);
+  await expect(count(bash(page))).toHaveText("1/2");
+  await expect(note(bash(page))).toHaveText(commandNotes[0][1]);
+});
