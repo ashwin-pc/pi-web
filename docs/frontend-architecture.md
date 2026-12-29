@@ -35,7 +35,7 @@ Feature modules receive the pieces they need explicitly. Prefer passing `state`,
 - `src/status/statusBar.ts` - session title/path display, title rename flow, WebSocket connection status UI.
 - `src/sessions/sessionDrawer.ts` - sessions drawer, cwd grouping, new/open session flows, folder picker, empty-cwd chooser.
 - `src/realtime/realtime.ts` - WebSocket lifecycle and Pi event dispatch.
-- `src/files/panel.ts` - the Files panel: wires the views, the viewer and the history together. `filesHistory.ts` is what an entry of the browser's history holds, `filesLayout.ts` divides the room between list and file, `placesBar.ts` is the path in Browse, and `conversationFiles.ts` finds the files that the conversation shows.
+- `src/files/panel.ts` - the Files panel: wires the views, the viewer and the history together. `filesHistory.ts` is what an entry of the browser's history holds, `filesLayout.ts` divides the room between list and file, `filesNavigation.ts` finds the next and previous file, `searchBar.ts` and `placesBar.ts` are the search field and the path above the list, and `conversationFiles.ts` finds the files that the conversation shows.
 - `server/files/routes.ts` - the `/api/files/*` routes.
 - `src/files/sessionView.ts`, `src/files/browseView.ts` - the lists of the Session and Browse views.
 - `src/files/viewer.ts`, `src/files/editor.ts` - the one viewer that every view opens files in, and its source editor.

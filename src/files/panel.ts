@@ -5,12 +5,14 @@ import { panelOverlayModeQuery } from "../layout/responsive.js";
 import type { RightPanelManager } from "../layout/rightPanel.js";
 import { createFilesApi } from "./api.js";
 import { createBrowseView } from "./browseView.js";
-import { addressOf, artifactFile, conversationPreviews } from "./conversationFiles.js";
-import { el, iconButton, shape } from "./dom.js";
+import { artifactFile } from "./conversationFiles.js";
+import { el, shape } from "./dom.js";
 import { artifactRootPath, baseName, isWithin, joinPath, parentPath, relativePath } from "./fileKinds.js";
 import { createImageRegistry, lenses, placeOf, readPlace, sameFile, withPlace, type FilesLens, type FilesPlace, type FilesView, type StepsThrough } from "./filesHistory.js";
 import { createFilesLayout } from "./filesLayout.js";
+import { createFilesNavigation } from "./filesNavigation.js";
 import { createPlacesBar } from "./placesBar.js";
+import { createSearchBar } from "./searchBar.js";
 import { createSessionView, type SessionScope } from "./sessionView.js";
 import { stored, store } from "./storage.js";
 import { fileFromPath, initFileViewer, type FileOrigin, type FileViewer, type ViewerFile, type ViewerMode } from "./viewer.js";
@@ -23,6 +25,8 @@ const swipedKey = "pi-web.files.swiped";
 const columnsKey = "pi-web.files.columns";
 const rememberedSessions = 100;
 
+/** A path is a place to go to, not a name to look for. */
+function isPath(value: string) { return /^[/~]/.test(value); }
 function storedLenses(): Array<[string, FilesLens]> {
   try {
     const value = JSON.parse(stored(lensKey) || "[]");
@@ -66,7 +70,6 @@ export function initFilesPanel(options: {
   let lensChosen = false;
   let view: FilesView = "list";
   let session: string | undefined;
-  let searching = false;
   /** Whether going back in the browser's history closes the viewer. */
   let ownsHistory = false;
   let stepsThrough: StepsThrough = "list";
@@ -81,15 +84,22 @@ export function initFilesPanel(options: {
   const layout = createFilesLayout({
     panel, explorer, divider: find("filesTreeResize"), viewer: find("artifactBrowserPreview"), toggle: find("filesTreeCollapse"),
     onShowList: () => { setView("list"); ownsHistory = false; writeHistory(); focusList(); },
-    onChange: () => updateSteps(),
+    onChange: () => navigation.update(),
   });
   const { stacked } = layout;
+
+  const navigation = createFilesNavigation({
+    viewer: () => viewer, through: () => stepsThrough, describe,
+    keepsMode: () => lens === "changes",
+    listed: () => lens === "session" ? sessionView.sequence() : lens === "browse" ? browseView.sequence()
+      : changesView.sequence().map(({ file, root }): ViewerFile => ({ ...fileFromPath(joinPath(root, file.path)), change: { root, file } })),
+  });
 
   const viewer: FileViewer = initFileViewer({
     panel, apiHeaders, getSessionId, urlFor, displayPath,
     onBack: leaveViewer,
     onStep: step,
-    stepName: (direction) => { const { items, index } = neighbours(); return index < 0 ? "" : items[(index + direction + items.length) % items.length]!.name; },
+    stepName: navigation.nameOf,
     onSwiped,
     onMode: () => writeHistory(),
     onLink: followLink,
@@ -201,7 +211,7 @@ export function initFilesPanel(options: {
     const leaving = stacked() && view === "viewer";
     setView(state.view === "viewer" && (state.file || state.image || state.commit) ? "viewer" : "list");
     ownsHistory = state.view === "viewer";
-    select(); updateSteps();
+    select(); navigation.update();
     if (view === "viewer" && stacked()) viewer.focus(); else if (leaving) focusList();
   }
 
@@ -236,7 +246,7 @@ export function initFilesPanel(options: {
     show();
     setView("viewer");
     writeHistory();
-    select(); updateSteps();
+    select(); navigation.update();
   }
   function presentFile(file: ViewerFile, mode?: ViewerMode) { present(() => viewer.showFile(describe(file), mode)); }
   function openFromList(file: ViewerFile, mode?: ViewerMode, automatic = false) {
@@ -262,34 +272,11 @@ export function initFilesPanel(options: {
     focusList();
   }
 
-  function neighbours(): { items: Array<{ open: () => void; key: string; name: string }>; index: number } {
-    const shown = viewer.shown();
-    if (stepsThrough === "conversation") {
-      const key = shown?.kind === "image" ? addressOf(shown.image.src) : shown?.kind === "file" && shown.file.url ? addressOf(shown.file.url) : "";
-      const items = conversationPreviews().map((item) => ({ name: artifactFile(item.url)?.name || item.name, key: addressOf(item.url), open: () => {
-        const file = artifactFile(item.url);
-        if (file) viewer.showFile(describe(file)); else viewer.showImage({ src: item.url, name: item.name });
-      } }));
-      return { items, index: items.findIndex((item) => item.key === key) };
-    }
-    const mode = shown?.kind === "file" ? shown.mode : undefined;
-    const files = lens === "changes"
-      ? changesView.sequence().map(({ file, root }): ViewerFile => ({ ...fileFromPath(joinPath(root, file.path)), change: { root, file } }))
-      : lens === "session" ? sessionView.sequence() : browseView.sequence();
-    const items = files.map((file) => ({ name: file.name, key: file.path || "", open: () => viewer.showFile(describe(file), lens === "changes" ? mode : undefined) }));
-    return { items, index: shown?.kind === "file" ? items.findIndex((item) => item.key === shown.file.path) : -1 };
-  }
   function step(direction: -1 | 1) {
-    const { items, index } = neighbours();
-    if (items.length < 2 || index < 0) return;
-    items[(index + direction + items.length) % items.length]!.open();
+    if (!navigation.step(direction)) return;
     writeHistory();
-    select(); updateSteps();
+    select(); navigation.update();
     explorer.querySelector(".selected")?.scrollIntoView({ block: "nearest" });
-  }
-  function updateSteps() {
-    const { items, index } = neighbours();
-    viewer.updateSteps(items.length > 1 && index >= 0);
   }
 
   function showOrigin(origin: FileOrigin) {
@@ -307,7 +294,7 @@ export function initFilesPanel(options: {
       const id = getSessionId();
       if (id) store(lensKey, JSON.stringify([[id, next], ...storedLenses().filter(([known]) => known !== id)].slice(0, rememberedSessions)));
     }
-    if (next !== lens) { if (explorer.clientHeight) scroll[lens] = explorer.scrollTop; closeSearch(); }
+    if (next !== lens) { if (explorer.clientHeight) scroll[lens] = explorer.scrollTop; search.close(); }
     lens = next;
     panel.dataset.filesLens = next;
     for (const name of lenses) {
@@ -321,7 +308,7 @@ export function initFilesPanel(options: {
     renderBars();
     if (!panel.hidden) loadLens();
     changesView.setActive(!panel.hidden && next === "changes" && Boolean(getSessionId()));
-    updateSteps();
+    navigation.update();
   }
   function loadLens(force = false) {
     if (!getSessionId()) { lists[lens].replaceChildren(el("div", "filesNote", "Session context is unavailable. Open a conversation to browse its files.")); return; }
@@ -363,61 +350,35 @@ export function initFilesPanel(options: {
     layoutToggle.title = lens === "session" ? "Thumbnails" : "Columns";
     layoutToggle.setAttribute("aria-label", layoutToggle.title);
     layoutToggle.replaceChildren(shape(lens === "session" ? "grid" : "columns"));
-    for (const name of lenses) subBars[name].hidden = searching || name !== lens;
+    for (const name of lenses) subBars[name].hidden = search.active() || name !== lens;
     for (const item of subBars.session.querySelectorAll<HTMLButtonElement>("button")) item.setAttribute("aria-pressed", String(item.dataset.scope === sessionView.scope()));
     places.render();
   }
 
   const places = createPlacesBar(subBars.browse, { open: (path) => void browseView.open(path), folder: () => browseView.folder(), sessionFolder: () => browseView.sessionFolder() });
 
-  const search = el("input", "filesSearch");
-  search.type = "search";
-  search.autocomplete = "off";
-  search.spellcheck = false;
-  const searchRow = el("div", "filesSearchRow", shape("search"), search, iconButton("close", "Close search", () => { closeSearch(); findButton.focus(); }));
-  searchRow.hidden = true;
-  subBar.prepend(searchRow);
-  function applySearch(value: string) {
-    sessionView.setQuery(lens === "session" ? value : "");
-    // A path is a place to go to, not a name to look for.
-    browseView.setQuery(lens === "browse" && !/^[/~]/.test(value) ? value : "");
-    changesView.setQuery(lens === "changes" ? value : "");
-    updateSteps();
-  }
-  function openSearch() {
-    searching = true;
-    searchRow.hidden = false;
-    search.placeholder = lens === "session" ? "Find a file by name" : lens === "browse" ? `Find below ${baseName(browseView.folder())}, or go to a /path` : "Find a changed file or a commit";
-    search.setAttribute("aria-label", search.placeholder);
-    findButton.setAttribute("aria-pressed", "true");
-    renderBars();
-    search.focus();
-  }
-  function closeSearch() {
-    if (!searching) return;
-    searching = false;
-    searchRow.hidden = true;
-    search.value = "";
-    findButton.setAttribute("aria-pressed", "false");
-    applySearch("");
-    renderBars();
-  }
+  const search = createSearchBar({
+    bar: subBar, button: findButton,
+    placeholder: () => lens === "session" ? "Find a file by name" : lens === "browse" ? `Find below ${baseName(browseView.folder())}, or go to a /path` : "Find a changed file or a commit",
+    onChange(value) {
+      sessionView.setQuery(lens === "session" ? value : "");
+      browseView.setQuery(lens === "browse" && !isPath(value) ? value : "");
+      changesView.setQuery(lens === "changes" ? value : "");
+      navigation.update();
+    },
+    onSubmit: (value) => { if (lens === "browse" && isPath(value)) void goTo(value); },
+    onLeave: () => explorer.querySelector<HTMLElement>("button.filesRow, button.filesCard")?.focus(),
+    onToggle: renderBars,
+  });
   async function goTo(path: string) {
-    try { const listing = await api.list(path); closeSearch(); await browseView.open(listing.path); return; }
+    try { const listing = await api.list(path); search.close(); await browseView.open(listing.path); return; }
     catch { /* Not a folder that can be listed, so it may be a file in one. */ }
     const folder = await api.list(parentPath(path)).catch(() => undefined);
-    closeSearch();
+    search.close();
     if (folder) await browseView.open(folder.path);
     // The viewer opens it, or says why it cannot.
     openFromList(fileFromPath(folder ? joinPath(folder.path, baseName(path)) : path));
   }
-  search.addEventListener("input", () => applySearch(search.value.trim()));
-  search.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeSearch(); findButton.focus(); }
-    else if (event.key === "Enter" && lens === "browse" && /^[/~]/.test(search.value.trim())) { event.preventDefault(); void goTo(search.value.trim()); }
-    else if (event.key === "ArrowDown") { event.preventDefault(); explorer.querySelector<HTMLElement>("button.filesRow, button.filesCard")?.focus(); }
-  });
-
   // Panel -----------------------------------------------------------------
 
   function refresh() {
@@ -435,7 +396,7 @@ export function initFilesPanel(options: {
     session = next;
     for (const name of lenses) { loaded[name] = false; scroll[name] = 0; }
     lensChosen = false; ownsHistory = false;
-    closeSearch();
+    search.close();
     sessionView.setScope("session");
     sessionView.reset(); browseView.reset(); changesView.reset();
     viewer.sessionChanged(); viewer.clear();
@@ -447,7 +408,7 @@ export function initFilesPanel(options: {
   const handle = rightPanels.register({
     id: "files", side: "right", panel, trigger: button, closeButton: find("filesCloseButton"), width: "860px", minWidth: 360, maxWidth: 10_000,
     onEscape: () => {
-      if (searching) { closeSearch(); return true; }
+      if (search.active()) { search.close(); return true; }
       if (!stacked() || view !== "viewer") return false;
       leaveViewer();
       return true;
@@ -484,14 +445,12 @@ export function initFilesPanel(options: {
     if (wasViewing) { setView("list"); ownsHistory = false; }
     writeHistory();
   });
-  for (const item of subBars.session.querySelectorAll<HTMLButtonElement>("button")) item.addEventListener("click", () => { sessionView.setScope(item.dataset.scope as SessionScope); renderBars(); updateSteps(); });
+  for (const item of subBars.session.querySelectorAll<HTMLButtonElement>("button")) item.addEventListener("click", () => { sessionView.setScope(item.dataset.scope as SessionScope); renderBars(); navigation.update(); });
   layoutToggle.addEventListener("click", () => {
     if (lens === "session") { thumbnails = !thumbnails; store(thumbnailsKey, thumbnails ? "on" : "off"); sessionView.setThumbnails(thumbnails); }
     else { columns = !columns; store(columnsKey, columns ? "on" : "off"); browseView.setColumns(columns); panel.toggleAttribute("data-files-columns", columns); }
     renderBars();
   });
-  findButton.append(shape("search"));
-  findButton.addEventListener("click", () => { if (searching) { closeSearch(); findButton.focus(); } else openSearch(); });
   find("filesRefreshButton").append(shape("refresh"));
   find("filesRefreshButton").addEventListener("click", refresh);
   find("filesCloseButton").replaceChildren(shape("close"));
