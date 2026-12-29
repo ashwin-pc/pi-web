@@ -514,7 +514,7 @@ const contributionPolicies = {
     descriptor: (_entry: Extract<WebContribution, { slot: "composer-suggestion" }>) => ({}),
   },
   "tool-action": {
-    allowedKinds: ["rendered"], viewFields: ["markdown"], viewBudget: TOOL_ACTION_MARKDOWN_LIMIT,
+    allowedKinds: ["rendered"], viewFields: ["markdown", "annotations"], viewBudget: TOOL_ACTION_MARKDOWN_LIMIT,
     // An empty list means every tool, so it is left out of the descriptor.
     descriptor: (entry: Extract<WebContribution, { slot: "tool-action" }>) => (entry.tools.length ? { match: { tools: entry.tools } } : {}),
   },

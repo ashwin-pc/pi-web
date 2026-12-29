@@ -1,11 +1,14 @@
 import type { ApiHeaders } from "../app/api.js";
 import { iconElement, isIconName, type IconName } from "../app/icons.js";
 import type { MarkdownRenderer } from "../markdown/render.js";
+import { trackHorizontalSwipe } from "./horizontalSwipe.js";
+import { attachAnnotations, detachAnnotations, parseToolAnnotations, type ToolAnnotations } from "./toolAnnotations.js";
 
 /**
  * Extension actions on tool cards (the `tool-action` slot). An action is a
  * quiet button in the card's Arguments row; its answer is Markdown shown inside
- * the card, under the arguments it describes.
+ * the card, under the arguments it describes, and it may carry notes on quotes
+ * from one argument (see toolAnnotations.ts).
  *
  * The transcript is redrawn from history whenever it changes, so an answer
  * belongs to the tool call, not to the card element that happened to show it.
@@ -18,6 +21,9 @@ type Answer = {
   title: string;
   status: "loading" | "done" | "error";
   text: string;
+  annotations?: ToolAnnotations;
+  /** The note on show, kept so a redrawn or reopened answer is where the reader left it. */
+  current: number;
   controller?: AbortController;
 };
 type Host = { headers: ApiHeaders; getSessionId: () => string; markdown: MarkdownRenderer };
@@ -26,7 +32,6 @@ type Host = { headers: ApiHeaders; getSessionId: () => string; markdown: Markdow
 export const maxToolActionsPerCard = 4;
 const maxAnswers = 100;
 const swipeHideDistance = 96;
-const systemEdge = 24;
 const swipeLearnedKey = "pi-web.tool-action.swipe-learned";
 
 /** The swipe is named in the answer's header on touch screens until it has been used once. */
@@ -235,7 +240,7 @@ async function ask(card: HTMLElement, call: ToolCall, action: ToolAction) {
   const key = answerId(id, action.key);
   answers.get(key)?.controller?.abort();
   const controller = new AbortController();
-  const answer: Answer = { actionKey: action.key, title: action.label || action.title, status: "loading", text: "", controller };
+  const answer: Answer = { actionKey: action.key, title: action.label || action.title, status: "loading", text: "", current: 0, controller };
   remember(key, answer);
   openAnswers.set(id, action.key);
   renderAnswer(card, true);
@@ -251,9 +256,12 @@ async function ask(card: HTMLElement, call: ToolCall, action: ToolAction) {
       }),
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok || !data.ok || typeof data.markdown !== "string") throw new Error(data.error || response.statusText || "No answer");
+    const annotations = parseToolAnnotations(data.annotations);
+    const markdown = typeof data.markdown === "string" ? data.markdown : "";
+    if (!response.ok || !data.ok || (!markdown && !annotations)) throw new Error(data.error || response.statusText || "No answer");
     answer.status = "done";
-    answer.text = data.markdown;
+    answer.text = markdown;
+    answer.annotations = annotations;
   } catch (error) {
     if (controller.signal.aborted) return;
     answer.status = "error";
@@ -307,6 +315,7 @@ function drawAnswer(card: HTMLElement) {
   // The answer is rebuilt when it arrives; keyboard focus inside it must not fall to the page.
   const hadFocus = Boolean(previous?.contains(document.activeElement));
   previous?.remove();
+  detachAnnotations(card);
   const call = calls.get(card);
   const id = host && call ? callId(host.getSessionId(), call.toolCallId) : "";
   const openKey = id ? openAnswers.get(id) : undefined;
@@ -349,10 +358,12 @@ function drawAnswer(card: HTMLElement) {
     body.classList.add("markdownBody");
     host!.markdown.renderAssistantMarkdown(body, shown.text);
   }
-  result.append(header, body);
+  // An answer may be notes alone.
+  result.append(header, ...(shown.status === "done" && !shown.text ? [] : [body]));
   attachSwipeToHide(result, () => { swipeLearned(); hide(card, id); });
   (card.querySelector(":scope > .toolCardDetails") ?? card.querySelector(":scope > .toolCardHeader"))?.insertAdjacentElement("afterend", result);
-  if (hadFocus) header.querySelector<HTMLElement>(".toolCardAction:last-child")?.focus({ preventScroll: true });
+  if (shown.status === "done" && shown.annotations) attachAnnotations(card, result, shown.annotations, shown);
+  if (hadFocus) header.querySelector<HTMLElement>(":scope > .toolCardAction:last-child")?.focus({ preventScroll: true });
   return result;
 }
 
@@ -363,41 +374,23 @@ function drawAnswer(card: HTMLElement) {
  * outer edge of the screen is left to the system's back gesture.
  */
 function attachSwipeToHide(result: HTMLElement, hideAnswer: () => void) {
-  let swipe: { id: number; x: number; y: number; dx: number; active: boolean } | undefined;
   const settle = () => {
     result.style.transition = "transform .16s ease, opacity .16s ease";
     result.style.transform = "";
     result.style.opacity = "";
     window.setTimeout(() => { result.style.transition = ""; }, 180);
   };
-  result.addEventListener("pointerdown", (event) => {
-    if (event.pointerType !== "touch" || !event.isPrimary) return;
-    if (event.clientX < systemEdge || event.clientX > window.innerWidth - systemEdge) return;
-    if (event.target instanceof Element && event.target.closest("button, a, input, summary, pre, table")) return;
-    swipe = { id: event.pointerId, x: event.clientX, y: event.clientY, dx: 0, active: false };
+  trackHorizontalSwipe(result, {
+    directions: "left",
+    // Controls, and the note line, which has a swipe of its own, are not handles for this one.
+    accept: (event) => !(event.target instanceof Element && event.target.closest("button, a, input, summary, pre, table, .toolCardWalk")),
+    move: (dx) => {
+      result.style.transform = `translateX(${dx}px)`;
+      result.style.opacity = String(Math.max(.25, 1 + dx / (swipeHideDistance * 2.5)));
+    },
+    end: (dx, released) => {
+      if (released && dx <= -swipeHideDistance) hideAnswer();
+      else settle();
+    },
   });
-  result.addEventListener("pointermove", (event) => {
-    if (!swipe || event.pointerId !== swipe.id) return;
-    const dx = event.clientX - swipe.x;
-    const dy = event.clientY - swipe.y;
-    if (!swipe.active) {
-      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { swipe = undefined; return; }
-      if (dx > -10) return;
-      swipe.active = true;
-      result.setPointerCapture?.(event.pointerId);
-    }
-    swipe.dx = Math.min(0, dx);
-    result.style.transform = `translateX(${swipe.dx}px)`;
-    result.style.opacity = String(Math.max(.25, 1 + swipe.dx / (swipeHideDistance * 2.5)));
-  });
-  const end = (event: PointerEvent) => {
-    if (!swipe || event.pointerId !== swipe.id) return;
-    const { dx, active } = swipe;
-    swipe = undefined;
-    if (!active) return;
-    if (event.type === "pointerup" && dx <= -swipeHideDistance) hideAnswer();
-    else settle();
-  };
-  result.addEventListener("pointerup", end);
-  result.addEventListener("pointercancel", end);
 }
