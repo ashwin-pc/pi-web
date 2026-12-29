@@ -24,6 +24,8 @@ export type ActionSubject = {
   id: string;
   /** What the extension is asked about. Ids only: pi-web reads the rest from the session. */
   context: Record<string, unknown>;
+  /** Changes whenever an answer about the subject would: an answer asked for under another version is out of date. */
+  version: string;
   /** The answer is drawn as a child of this element, which holds still while it opens. */
   element: HTMLElement;
   /** The actions offered on this subject now. */
@@ -54,7 +56,7 @@ type Answer = {
   status: "loading" | "done" | "error";
   text: string;
   notes?: unknown;
-  /** What was asked about. A subject that has changed since shows the answer as out of date. */
+  /** The subject's version when it was asked about. */
   asked: string;
   controller?: AbortController;
   // Where the reader is in the notes, kept so a redrawn or reopened answer is where they left it.
@@ -125,7 +127,6 @@ export function parseActions(value: unknown): Action[] {
 
 const subjectId = (sessionId: string, subject: ActionSubject) => `${sessionId}\0${subject.slot}\0${subject.id}`;
 const answerId = (subject: string, actionKey: string) => `${subject}\0${actionKey}`;
-const asked = (subject: ActionSubject) => JSON.stringify(subject.context);
 
 export function actionButton(subject: ActionSubject, action: Action) {
   const button = document.createElement("button");
@@ -232,7 +233,7 @@ async function ask(subject: ActionSubject, action: Action) {
   const key = answerId(id, action.key);
   answers.get(key)?.controller?.abort();
   const controller = new AbortController();
-  const answer: Answer = { actionKey: action.key, title: action.label || action.title, status: "loading", text: "", asked: asked(subject), current: 0, controller };
+  const answer: Answer = { actionKey: action.key, title: action.label || action.title, status: "loading", text: "", asked: subject.version, current: 0, controller };
   remember(key, answer);
   openAnswers.set(id, action.key);
   renderAnswer(subject, true);
@@ -341,7 +342,7 @@ function drawAnswer(subject: ActionSubject) {
   title.textContent = shown.title;
   header.append(title);
   // What was asked about has changed since, such as a run that gained actions.
-  const stale = shown.status === "done" && shown.asked !== asked(subject);
+  const stale = shown.status === "done" && shown.asked !== subject.version;
   const hint = (text: string) => Object.assign(document.createElement("span"), { className: "toolCardActionResultHint", textContent: text });
   if (stale) {
     const outOfDate = hint("out of date");

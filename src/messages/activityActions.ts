@@ -35,6 +35,8 @@ export function parseCallNotes(value: unknown): CallNote[] | undefined {
 const part = (run: HTMLElement, name: string) => run.querySelector<HTMLElement>(`:scope > ${name}`);
 const cardsOf = (run: HTMLElement) => [...(part(run, ".activitySummaryBody")?.children ?? [])] as HTMLElement[];
 const callIds = (run: HTMLElement) => cardsOf(run).flatMap((card) => card.dataset.toolCallId ? [card.dataset.toolCallId] : []);
+/** The run as an answer about it depends on it: which calls it holds, and which of them are still running. */
+const runVersion = (run: HTMLElement) => cardsOf(run).flatMap((card) => card.dataset.toolCallId ? [`${card.dataset.toolCallId}${card.classList.contains("toolCard--running") ? " running" : ""}`] : []).join("\n");
 
 /** What a call's card says it is: the tool and the start of what it was given. */
 function cardLabel(card: HTMLElement) {
@@ -83,6 +85,7 @@ function subjectFor(run: HTMLElement, ids: readonly string[]): ActionSubject {
     id: ids[0],
     // The calls are named by id only; the server reads each call from the session.
     context: { toolCallIds: ids },
+    version: runVersion(run),
     element: run,
     actions: actions.slice(0, maxActions),
     actionsLabel: `Actions on this run of ${ids.length} tool call${ids.length === 1 ? "" : "s"}`,
@@ -103,7 +106,7 @@ function subjectFor(run: HTMLElement, ids: readonly string[]): ActionSubject {
 export function refreshActivityActions(run: HTMLElement) {
   const ids = callIds(run);
   const offered = ids.length > 0 && ids.length <= maxActivityActionCalls && actions.length > 0;
-  const signature = offered ? `${published}\n${ids.join("\n")}` : "";
+  const signature = offered ? `${published}\n${runVersion(run)}` : "";
   if (drawn.get(run) === signature) return;
   drawn.set(run, signature);
   part(run, ".activitySummaryHeader")?.querySelector(":scope > .toolCardActions")?.remove();

@@ -158,6 +158,27 @@ test("an answer survives a redraw, and is marked out of date when its run gains 
   await expect(count(run)).toHaveText("1/3");
 });
 
+test("an answer asked for while a call was still running is out of date once that call has finished", async ({ page }) => {
+  const asked = await open(page, { reply: () => ({ ok: true, markdown: "The tests are still running." }) });
+  // The agent starts a call: a new run with one call that has no result yet.
+  const live = { toolCallId: "bash-live", toolName: "bash", args: { command: "npm test" } };
+  const agent = (event: object) => page.request.post("/api/mock/event", { data: { type: "agent_event", sessionId: "mock-current", event } });
+  await agent({ type: "tool_execution_start", ...live });
+  const run = runs(page).last();
+  await expect(run.locator('.toolCard[data-tool-call-id="bash-live"]')).toHaveClass(/toolCard--running/);
+  await button(run).click();
+  await expect(answer(run)).toHaveAttribute("data-status", "done");
+  await expect(answer(run).getByText("out of date")).toHaveCount(0);
+  // The call finishes. The run holds the same calls, but the answer was written without the result.
+  await agent({ type: "tool_execution_end", ...live, isError: false, result: { content: [{ type: "text", text: "12 passed" }] } });
+  await expect(run.locator('.toolCard[data-tool-call-id="bash-live"]')).not.toHaveClass(/toolCard--running/);
+  await expect(answer(run).locator(".toolCardActionResultHint")).toHaveText("out of date");
+  await answer(run).getByRole("button", { name: "Ask again" }).click();
+  await expect.poll(() => asked.length).toBe(2);
+  expect(asked.map(entry => entry.context)).toEqual([{ toolCallIds: ["bash-live"] }, { toolCallIds: ["bash-live"] }]);
+  await expect(answer(run).getByText("out of date")).toHaveCount(0);
+});
+
 test("a failure can be tried again, an answer may be Markdown alone, and notes for calls outside the run are left out", async ({ page }) => {
   let reply: object = { ok: false, error: "The helper model did not answer in 30 seconds." };
   const asked = await open(page, { reply: () => reply });

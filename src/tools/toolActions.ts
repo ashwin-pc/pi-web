@@ -56,6 +56,8 @@ function subjectFor(card: HTMLElement, call: ToolCall): ActionSubject {
     id: call.toolCallId,
     // The call is named by id only; the server reads the call itself from the session.
     context: { toolCallId: call.toolCallId },
+    // What a card's actions are asked about, the call as the agent made it, does not change.
+    version: call.toolCallId,
     element: card,
     actions: toolActionsFor(actions, call.toolName),
     actionsLabel: "Tool call actions",
