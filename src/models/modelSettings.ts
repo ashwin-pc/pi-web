@@ -206,7 +206,9 @@ export function createModelSettings(options: {
     if (!mode) {
       select.hidden = true;
       section.querySelector('label')!.removeAttribute('for');
-      section.querySelector('#approvalModeDescription')!.textContent = approvalDiscoveryError || ((pendingOperations.get(operationKey()) || 0) > 0 ? 'Loading approval profiles…' : 'Approval profiles are not available from this session yet. Close and reopen Approvals to try again.');
+      // Discovery starts after the picker transition. Absence of a catalog
+      // before that request finishes is not evidence of unavailable profiles.
+      section.querySelector('#approvalModeDescription')!.textContent = approvalDiscoveryError || 'Loading approval profiles…';
       section.querySelector('#approvalModeContext')!.textContent = 'Only profiles advertised by this session are shown.';
       return;
     }
@@ -346,6 +348,7 @@ export function createModelSettings(options: {
     approvalButton?.setAttribute('aria-expanded', String(open));
     if (open) {
       blurActiveEditableOnMobile();
+      approvalDiscoveryError = '';
       renderApprovalMode();
       picker?.open();
     }
@@ -528,8 +531,12 @@ export function createModelSettings(options: {
     picker = createModelPicker(elements.modelSelectEl, () => setModelSettingsOpen(false), async (force) => {
       const key = operationKey();
       approvalDiscoveryError = '';
-      try { await refreshModels(true, force); }
-      catch (error) {
+      try {
+        await refreshModels(true, force);
+        if (operationKey() === key && !activeSessionState(state)?.approvalMode) {
+          approvalDiscoveryError = 'This session did not offer any approval profiles. Reopen Approvals to check again.';
+        }
+      } catch (error) {
         if (operationKey() === key) approvalDiscoveryError = error instanceof Error ? error.message : String(error);
         throw error;
       } finally { renderApprovalMode(); }

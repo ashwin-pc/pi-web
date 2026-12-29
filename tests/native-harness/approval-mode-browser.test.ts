@@ -154,8 +154,20 @@ it('approval discovery explains preparation failure and late readiness without i
   const page = await browser.newPage({ extraHTTPHeaders: { 'x-ag-fixture-user': 'synthetic-owner' }, serviceWorkers: 'block', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   await page.route('**/api/session/prepare-models', route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Synthetic profile discovery unavailable' }) }));
   await page.goto(`${app.origin}/?sessionId=${created.body.sessionId}`);
+  // Capture the first visible frame as well as the settled state: the picker
+  // can defer preparation until its opening view transition is finished.
+  await page.evaluate(() => {
+    const panel = document.querySelector<HTMLElement>('#modelSettingsPopover')!;
+    const observer = new MutationObserver(() => {
+      if (panel.hidden) return;
+      panel.dataset.firstProfileStatus = panel.querySelector('#approvalModeDescription')?.textContent ?? '';
+      observer.disconnect();
+    });
+    observer.observe(panel, { attributes: true, attributeFilter: ['hidden'] });
+  });
   await openSettings(page);
   await browserExpect(page.locator('#approvalModeDescription')).toContainText('Synthetic profile discovery unavailable');
+  expect(await page.locator('#modelSettingsPopover').getAttribute('data-first-profile-status')).toBe('Loading approval profiles…');
   await browserExpect(page.locator('#approvalModeSelect')).toBeHidden();
   await evidence(page, 'discovery-failure-mobile');
   await page.locator('#modelSettingsButton').click();
