@@ -4,6 +4,7 @@ import { dirname } from 'node:path';
 import { assertDirectory } from '../shared/fsList.js';
 import { validateHandle, type ExpectedIdentity } from '../harnesses/identity.js';
 import { SessionServiceError } from './errors.js';
+import { ApprovalModes, applyApprovalMode } from './approvalModes.js';
 import { PreparedDrafts, type PreparedDraft } from './preparedDrafts.js';
 import { PromptNotSubmittedError } from './promptNotSubmitted.js';
 import { editFingerprint, editTargets, planEdit } from './historyEdit.js';
@@ -32,6 +33,7 @@ export class HarnessRegistry {
  private readonly listeners = new Set<(event: SessionServiceEvent) => void>();
  private loaded?: Promise<void>;
  private readonly prepared: PreparedDrafts;
+ private readonly policies = new ApprovalModes();
  constructor(readonly adapters: readonly SessionAdapter[], private readonly file: string, limits: { preparedDraftIdleMs?: number; maxPreparedDrafts?: number } = {}) { this.prepared = new PreparedDrafts(limits.preparedDraftIdleMs, limits.maxPreparedDrafts); }
  initialize() { this.closing = false; return this.loaded ??= this.load(); }
  private async load() {
@@ -114,7 +116,7 @@ export class HarnessRegistry {
    throw error;
   }
  }
- private async get(id: string) {
+ private async get(id: string, explicit = false) {
   const live = this.live.get(id); if (live) return live;
   const b = this.binding(id), adapter = this.adapter(b.harnessId);
   const coldOpen = adapter.harness.capabilities.lifecycle?.coldOpen;
@@ -123,16 +125,23 @@ export class HarnessRegistry {
   const witness = b.nativeSession.replayWitness;
   const verifyReplay = coldOpen?.status === 'deferred' && b.nativeSession.status === 'resumable' &&
     typeof witness === 'string' && witness.length > 0 && witness.length <= 128 && !Object.values(b.admissions ?? {}).includes('pending');
-  if (coldOpen && coldOpen.status !== 'supported' && !verifyReplay) throw new SessionServiceError(`This ${adapter.harness.name} session is live-only in pi-web. Its original agent connection is no longer available, so it cannot be reopened here. Choose New session from Session actions to start a separate conversation. The original session has not been replaced.`, 501);
+  // A lost first execution predating witnesses requires independent native
+  // corroboration. Only explicit open may attempt it, never state, Send or a retry.
+  const recover = explicit && !!adapter.recoverInterrupted && coldOpen?.status === 'deferred' && !witness && !b.materializing &&
+    b.nativeSession.status === 'unavailable' && b.nativeSession.persistence === 'persistent' && !!b.firstMessage && b.firstMessage.length < 240 &&
+    !!b.firstSubmissionId && b.admissions?.[b.firstSubmissionId] === 'accepted' && Object.keys(b.admissions).length === 1 && !b.editReceipts;
+  if (coldOpen && coldOpen.status !== 'supported' && !verifyReplay && !recover) throw new SessionServiceError(`This ${adapter.harness.name} session is live-only in pi-web. Its original agent connection is no longer available, so it cannot be reopened here. Choose New session from Session actions to start a separate conversation. The original session has not been replaced.`, 501);
   let h: SessionHandle | undefined;
   try {
-   h = await this.accepted(await adapter.open({ sessionId: id, cwd: b.cwd, nativeSession: structuredClone(b.nativeSession) }), this.expected(b));
-   if (verifyReplay) {
-    const state = h.state();
-    if (state.phase !== 'idle' || state.nativeSession.status !== 'resumable' || state.nativeSession.replayWitness !== witness || !(await h.messages()).length) throw new Error('Missing verified history');
+   const input = { sessionId: id, cwd: b.cwd, nativeSession: structuredClone(b.nativeSession) };
+   h = await this.accepted(await (recover ? adapter.recoverInterrupted!(input, b.firstMessage!) : adapter.open(input)), this.expected(b));
+   if (verifyReplay || recover) {
+    const state = h.state(), messages = await h.messages();
+    if (state.phase !== 'idle' || state.activeExecution || state.pendingInteractions.length || state.nativeSession.status !== 'resumable' || !state.nativeSession.replayWitness || !messages.length ||
+        (recover ? messages.length !== 2 || messages[0]?.role !== 'user' || messages[0].text !== b.firstMessage || messages[1]?.role !== 'assistant' || !messages[1].interrupted : state.nativeSession.replayWitness !== witness)) throw new Error('Missing verified history');
    }
   } catch (error) {
-   if (!verifyReplay) throw error;
+   if (!verifyReplay && !recover) throw error;
    await h?.dispose();
    throw new SessionServiceError(`Could not verify the complete ${adapter.harness.name} history. The original session has not been replaced. Check the original agent profile or choose New session.`, 409);
   }
@@ -158,6 +167,7 @@ export class HarnessRegistry {
   return { cwd: state.cwd, sessionId: state.sessionId, sessionFile: `native:${state.sessionId}`, harnessId: state.harnessId,
    sessionTitle: name || state.sessionTitle || 'New session', ...(name ? { sessionName: name } : {}),
    capabilities: projectNativeCapabilities(state.capabilities),
+   approvalMode: this.policies.view(b.id, this.live.get(b.id), state.phase === 'unavailable' ? undefined : state.approvalMode),
    queue: { steering: [], followUp: this.followUps.get(state.sessionId)?.items.map(item => item.message) ?? [] },
    isStreaming: nativeRuntime(state).isRunning, isRetrying: false, isCompacting: false,
    ...(state.activeExecution ? { activeExecution: { id: state.activeExecution.id } } : {}),
@@ -169,6 +179,11 @@ export class HarnessRegistry {
   };
  }
  async state(id: string) { if (this.isDraft(id)) return this.draftState(this.binding(id)); return this.serial(id, async () => this.projectState((await this.get(id)).state())); }
+ // A saved URL bootstraps over HTTP and WebSocket in parallel. Both must
+ // resolve the same cold binding; subsequent snapshots remain observational.
+ async view(id: string) {
+  return !this.live.has(id) && !this.isDraft(id) ? this.open(id) : this.state(id);
+ }
  runtime(id: string) { const h = this.live.get(id); return h ? nativeRuntime(h.state(), this.followUps.get(id)?.items.length) : { loaded: false, isRunning: false, isStreaming: false, isRetrying: false, isCompacting: false, pendingMessageCount: 0 }; }
  /** Status is observational: do not resume a cold native session to answer it. */
  settlementRuntime(id: string) {
@@ -191,6 +206,7 @@ export class HarnessRegistry {
   const thinkingLevels = observed?.thinkingLevels ?? b.draftModel?.thinkingLevels ?? [];
   return { sessionId: b.id, sessionFile: `native:${b.id}`, cwd: b.cwd, harnessId: b.harnessId, sessionTitle: b.name || 'New session', ...(b.name ? { sessionName: b.name } : {}),
    isCreationDraft: true, creationRevision: b.revision || 0, creationLocked: !!b.materializing,
+   approvalMode: this.policies.view(b.id, prepared?.handle, observed?.approvalMode ?? this.policies.catalog(b.id), b.revision || 0),
    ...(b.firstSubmissionId ? { creationSubmission: { id: b.firstSubmissionId, status: b.admissions?.[b.firstSubmissionId] || 'pending' } } : {}),
    thinkingLevels, thinkingLevel: observed?.thinkingLevel ?? b.selectedThinkingLevel ?? b.draftModel?.defaultThinkingLevel ?? '',
    capabilities: { ...projectNativeCapabilities(adapter.harness.capabilities), thinkingLevel: thinkingLevels.length > 0, models: !!adapter.modelCatalog || !!adapter.prepareDraft, modelPreparation: !!adapter.prepareDraft, cwdChange: !b.materializing },
@@ -219,6 +235,8 @@ export class HarnessRegistry {
     }
     this.invalidSelections.delete(b.id);
    }
+   const policy = this.policies.draft(b.id);
+   if (policy) await applyApprovalMode(prepared.handle, policy);
    return prepared;
   } catch (error) { await this.prepared.release(b.id); throw error; }
  }
@@ -247,7 +265,7 @@ export class HarnessRegistry {
   return { id: randomUUID(), harnessId, cwd, draft: true, ...(landing ? { landing: true } : {}), revision: 0, admissions: {}, nativeSession: { harnessId, persistence: 'persistent', status: 'unmaterialized' }, created: now, modified: now };
  }
  private async retireDraft(id: string) {
-  await this.prepared.release(id);
+  await this.prepared.release(id); this.policies.forget(id);
   // Rotate the implicit entry point in the SAME write. An explicit bookmark
   // for the retired ID must still fail, never follow another user's switch.
   const landing = this.landing?.id === id ? this.landing : undefined;
@@ -271,7 +289,7 @@ export class HarnessRegistry {
   const b = this.binding(id); this.adapter(harnessId);
   if (!b.draft || b.materializing || (revision !== undefined && revision !== (b.revision || 0))) throw new SessionServiceError('Session selection is no longer editable; refresh before continuing', 409);
   cwd = await assertDirectory(cwd);
-  await this.prepared.release(id); this.invalidSelections.delete(id);
+  await this.prepared.release(id); this.invalidSelections.delete(id); this.policies.forget(id);
   await this.persist(rows => { const row = rows.get(id)!; if (row.harnessId !== harnessId) { delete row.selectedModel; delete row.selectedThinkingLevel; delete row.draftModel; } row.harnessId = harnessId; row.nativeSession = { harnessId, persistence: 'persistent', status: 'unmaterialized' }; row.cwd = cwd; row.revision = (row.revision || 0) + 1; });
   return this.draftState(this.binding(id));
  }); }
@@ -304,8 +322,15 @@ export class HarnessRegistry {
  }); }
  async open(id: string) { return this.serial(id, async () => {
   if (this.isDraft(id)) return this.draftState(this.binding(id));
-  const live = this.live.get(id); if (live && (live.state().phase === 'unavailable' || this.quarantined.has(id))) { this.subscriptions.get(id)?.(); this.subscriptions.delete(id); this.live.delete(id); await live.dispose(); }
-  const handle = await this.get(id); await this.publish(handle); this.quarantined.delete(id); return this.projectState(handle.state());
+  const live = this.live.get(id);
+  if (live && (live.state().phase === 'unavailable' || this.quarantined.has(id))) {
+   if (live.state().activeExecution || live.state().pendingInteractions.length || this.followUps.has(id)) throw new SessionServiceError('This session still has pending work.', 409);
+   this.subscriptions.get(id)?.(); this.subscriptions.delete(id);
+   await live.dispose();
+   if (live.retirementConfirmed?.() === false) throw new SessionServiceError('Could not confirm the original agent stopped.', 409);
+   this.live.delete(id); this.policies.forget(id);
+  }
+  const handle = await this.get(id, true); await this.publish(handle); this.quarantined.delete(id); return this.projectState(handle.state());
  }); }
  list(): SessionInfoDto[] { return [...this.bindings.values()].filter(b => !b.retired).map(b => ({ id: b.id, path: `native:${b.id}`, harnessId: b.harnessId, cwd: b.cwd, created: b.created, modified: b.modified, isCurrent: false, ...(b.name ? { name: b.name } : {}), ...(b.firstMessage ? { firstMessage: b.firstMessage } : {}), ...(this.live.has(b.id) ? { messageCount: this.live.get(b.id)!.state().stats.totalMessages } : {}) })); }
  async messages(id: string): Promise<MessageDto[]> { return this.serial(id, async () => {
@@ -318,11 +343,12 @@ export class HarnessRegistry {
    // Preserve native ordering and thinking rather than flattening everything into prose.
    // This is display content, not a fabricated Pi SDK message/event.
    const content = parts.map(p => p.type === 'toolCall'
-    ? { type: p.type, id: p.toolCallId, toolName: p.toolName, args: p.args }
+    ? { type: p.type, id: p.toolCallId, toolName: p.toolName, args: p.args,
+        ...(p.status === 'completed' && !p.result ? { status: p.status } : {}) }
     : JSON.parse(JSON.stringify(p))) as JsonValue;
    const common = { entryId: row.id, text, content, ...(row.errorMessage ? { errorMessage: row.errorMessage } : {}) };
    if (row.role === 'user') result.push({ role: 'user', ...common, ...(targets.has(row) ? { editTarget: targets.get(row) } : {}) });
-   else result.push({ role: 'assistant', ...common, isError: row.status === 'error', ...(row.stopped ? { stopped: true } : {}), toolCalls: tools.map(p => ({ id: p.toolCallId, toolName: p.toolName, args: p.args })) });
+   else result.push({ role: 'assistant', ...common, isError: row.status === 'error', ...(row.stopped ? { stopped: true } : {}), ...(row.interrupted ? { interrupted: true } : {}), toolCalls: tools.map(p => ({ id: p.toolCallId, toolName: p.toolName, args: p.args })) });
    for (const tool of tools) if (tool.result) {
     const text = tool.result.parts.map(p => p.type === 'text' ? p.text : '[image]').join('\n');
     result.push({ role: 'toolResult', entryId: `${row.id}:${tool.toolCallId}:result`, toolCallId: tool.toolCallId, toolName: tool.toolName, toolArgs: tool.args, isError: tool.result.isError, text,
@@ -401,7 +427,8 @@ export class HarnessRegistry {
    }
    if (b.draft) {
     if (input.creationRevision !== (b.revision || 0) || input.attachments.length || !input.message.trim() || input.message.length > 64000) throw new SessionServiceError('Creation configuration changed or input is unsupported; no native thread was created', 409);
-    if (this.adapter(b.harnessId).prepareDraft && (this.prepared.peek(id) || b.selectedModel)) {
+    const policy = this.policies.draft(id);
+    if (this.adapter(b.harnessId).prepareDraft && (this.prepared.peek(id) || b.selectedModel || policy)) {
      try { await this.preparedFor(b); if (this.invalidSelections.has(id)) throw new SessionServiceError('Saved model is unavailable; choose an advertised model before sending', 409); }
      catch (error) { throw new PromptNotSubmittedError(error instanceof Error ? error.message : String(error), error instanceof SessionServiceError ? error.status : 409); }
      finally { this.prepared.idle(id); }
@@ -411,7 +438,9 @@ export class HarnessRegistry {
     const h = await this.accepted(retained?.handle ?? await this.adapter(b.harnessId).create({ sessionId: id, cwd: b.cwd }), this.expected(b));
     try {
      await this.persist(rows => { const row = rows.get(id)!; row.nativeSession = structuredClone(h.state().nativeSession); row.draft = false; delete row.materializing; delete row.draftModel; });
+     this.policies.forget(id);
      this.attach(h);
+     if (policy) await applyApprovalMode(h, policy);
      if (b.selectedModel && !this.preparedSelectionApplied(b, retained)) { if (!h.modelOperations?.supportsSelection()) throw new SessionServiceError('Selected model cannot be applied by this adapter', 409); await h.modelOperations.select({ kind: 'native', model: b.selectedModel, thinkingLevel: b.selectedThinkingLevel }); }
     } catch (error) { this.quarantined.add(id); if (!this.live.has(id)) { this.attach(h); } throw error; }
     b = this.binding(id);
@@ -463,12 +492,14 @@ export class HarnessRegistry {
    let prepared = this.prepared.peek(id);
    if (prepared?.retirementUnconfirmed) throw new SessionServiceError('Native draft retirement is unconfirmed; inspect owned setup before retrying', 409);
    if (prepared?.handle.state().phase === 'unavailable') { await this.prepared.release(id); prepared = undefined; }
-   const catalog = prepared ? await prepared.handle.modelOperations?.list() : await this.adapter(b.harnessId).modelCatalog?.(b.cwd);
+   const draftCatalog = !prepared ? await this.adapter(b.harnessId).modelCatalog?.(b.cwd) : undefined;
+   const catalog = prepared ? await prepared.handle.modelOperations?.list() : draftCatalog;
    if (prepared) this.prepared.idle(id);
+   else this.policies.advertise(id, draftCatalog?.approvalMode);
    const selected = b.selectedModel ? catalog?.models.find(row => row.id === b.selectedModel) : catalog?.current;
    const thinkingLevels = prepared ? catalog?.thinkingLevels : selected?.thinkingLevels;
    const thinkingLevel = prepared ? catalog?.thinkingLevel : b.selectedThinkingLevel ?? selected?.defaultThinkingLevel;
-   return { cwd: b.cwd, creationRevision: b.revision || 0, modelSelectionInvalid: this.invalidSelections.has(id), current: catalog?.current, pendingModel: this.preparedSelectionApplied(b, prepared) ? null : b.draftModel ?? null, models: catalog?.models || [], thinkingLevel: thinkingLevel ?? '', thinkingLevels: thinkingLevels ?? [], catalogRefreshFailed: false };
+   return { cwd: b.cwd, creationRevision: b.revision || 0, approvalMode: this.draftState(b).approvalMode, modelSelectionInvalid: this.invalidSelections.has(id), current: catalog?.current, pendingModel: this.preparedSelectionApplied(b, prepared) ? null : b.draftModel ?? null, models: catalog?.models || [], thinkingLevel: thinkingLevel ?? '', thinkingLevels: thinkingLevels ?? [], catalogRefreshFailed: false };
   }
   const h = await this.get(id);
   if (!h.modelOperations?.supportsSelection()) {
@@ -477,6 +508,28 @@ export class HarnessRegistry {
   }
   const result = await h.modelOperations.list();
   return { ...result, current: result.current, catalogRefreshFailed: false };
+ }); }
+ async setApprovalMode(id: string, revision: string, mode: string) { return this.serial(id, async () => {
+  const b = this.binding(id), handle = b.draft ? this.prepared.peek(id)?.handle : this.live.get(id);
+  if (b.materializing || this.quarantined.has(id) || this.followUps.has(id) || this.stopping.has(id) || Object.values(b.admissions ?? {}).includes('pending')) throw new SessionServiceError('Wait for the session to become idle.', 409);
+  const options = b.draft ? this.draftState(b).approvalMode : handle && this.projectState(handle.state()).approvalMode;
+  if (!options || revision !== options.revision || !options.choices.some(choice => choice.id === mode)) throw new SessionServiceError('Approval options changed. Reopen settings before continuing.', 409);
+  if (!b.draft) {
+   await applyApprovalMode(handle!, mode);
+   return this.projectState(handle!.state());
+  }
+  try {
+   if (handle) {
+    const prepared = await this.preparedFor(b);
+    if (prepared.handle !== handle) throw new SessionServiceError('Draft setup changed. Reopen settings.', 409);
+    await applyApprovalMode(handle, mode);
+   } else if (options.timing !== 'next-turn') throw new SessionServiceError('Prepare this session first.', 409);
+   // Older Send requests must not silently inherit a changed draft policy.
+   await this.persist(rows => { rows.get(id)!.revision = (b.revision || 0) + 1; });
+   this.policies.stage(id, mode);
+   return this.draftState(this.binding(id));
+  } catch (error) { if (handle) await this.prepared.release(id); throw error; }
+  finally { this.prepared.idle(id); }
  }); }
  async setModel(id: string, provider: string, model: string, thinkingLevel?: string, revision?: number) { return this.serial(id, async () => {
   if (thinkingLevel !== undefined && (!thinkingLevel || thinkingLevel.length > 128)) throw new SessionServiceError('Invalid reasoning level', 400);
@@ -533,7 +586,7 @@ export class HarnessRegistry {
   if (!choice || choice.confirmation || (choice.persistence && choice.persistence !== 'request')) return false;
   return handle!.respondInteraction(response);
  }
- async dispose() { this.closing = true; this.followUps.clear(); this.stopping.clear(); const prepared = this.prepared.dispose(); for (const unsubscribe of this.subscriptions.values()) unsubscribe(); this.subscriptions.clear(); await Promise.allSettled([...this.queues.values()]); await Promise.allSettled([...this.live.values()].map(h => h.dispose())); this.live.clear(); await prepared; await this.writing; }
+ async dispose() { this.closing = true; this.followUps.clear(); this.stopping.clear(); const prepared = this.prepared.dispose(); for (const unsubscribe of this.subscriptions.values()) unsubscribe(); this.subscriptions.clear(); await Promise.allSettled([...this.queues.values()]); await Promise.allSettled([...this.live.values()].map(h => h.dispose())); this.live.clear(); this.policies.clear(); await prepared; await this.writing; }
 }
 export function projectNativeCapabilities(capabilities: SessionSnapshotDto['capabilities']) { const { historyRemoval: _unsupported, ...supported } = capabilities; return { ...supported, modelScopedThinking: true, queue: true, followUp: true, steering: false, attachments: false, context: false, interactionChoices: true }; }
 export function nativeRuntime(state: SessionSnapshotDto, pendingMessageCount = 0) { const running = !!state.activeExecution || ['starting', 'running', 'settling'].includes(state.phase); return { loaded: true, isRunning: running, isStreaming: running, isRetrying: false, isCompacting: false, pendingMessageCount }; }

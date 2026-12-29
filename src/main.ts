@@ -480,7 +480,7 @@ function renderActiveSessionMetadata() {
   const view = activeSessionState(state);
   elements.conversationTreeButton.hidden = view?.capabilities?.tree === false;
   elements.conversationTreeButton.disabled = view?.capabilities?.tree === false;
-  elements.modelSettingsButton.disabled = view?.capabilities?.models === false || view?.creationLocked === true;
+  elements.modelSettingsButton.disabled = (view?.capabilities?.models === false && !view?.approvalMode) || view?.creationLocked === true;
   realtime?.refreshInteractions();
   state.currentModelKey = modelKey(view?.model);
   state.currentModelDisplay = view?.model ? modelLabel(view.model) : "";

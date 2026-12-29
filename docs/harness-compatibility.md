@@ -20,7 +20,7 @@ The shared tests run through the ordinary authenticated app. Pi uses the actual 
 | Recover pending approval after last viewer leaves; use in-page Stop while pending | No: browser confirmation blocks, disconnect cancels | Yes | Yes |
 | Rename and keep name after reload | Yes | Host metadata | Host metadata |
 | Queue plain-text follow-ups through browser reload | Yes | In-memory host FIFO | In-memory host FIFO |
-| Reopen nonempty history after actual server restart and complete follow-up | Yes | Yes, also installed CLI | Verified text histories only, also installed CLI |
+| Reopen nonempty history after actual server restart and complete follow-up | Yes | Yes, also installed CLI | Verified text, selected completed tools and narrowly corroborated interrupted first turns |
 | Correct an earlier question, discard later context, continue | Yes, via Pi tree | Yes, eligible plain-text turns in paginated 0.166.0 threads | **No**: no native prefix rewind |
 | Navigate alternate branches | Pi-specific | Not applicable | Not applicable |
 | Mid-turn steering, attachments, retry, compaction, materialized history deletion | Pi features | Not enabled | Not enabled |
@@ -44,9 +44,9 @@ The shared tests run through the ordinary authenticated app. Pi uses the actual 
 | Pi SDK 1.10.0 | [Scripted provider](scripted-provider-baseline.md), real SDK tools, extensions and browser workflows | External provider behavior |
 | Codex 0.166.0 | Real app-server with [loopback Responses model](../tests/native-harness/real-codex-proof.md): tool execution, reasoning, streaming, Stop/reconnect, approved vs cancelled command, nonempty restart, `thread/revert` and next-request context after Edit | Live provider, all native policy combinations or other CLI versions |
 | Codex 0.155.0-alpha.16 | Legacy pinned protocol fixtures only | Installed CLI compatibility in this run |
-| Antigravity 1.5.14 | Network-confined ACP v1 metadata, catalog, model and thought-level changes, invalid choice rejection and [same-session text recovery and follow-up](antigravity.md#verified-restart-recovery) with the installed CLI and a loopback Gemini endpoint | External inference, installed approvals, tools, arbitrary histories or Edit |
+| Antigravity 1.5.14 | Network-confined ACP v1 metadata, catalog, model and thought-level changes, invalid choice rejection and [same-session text recovery and follow-up](antigravity.md#verified-restart-recovery) with the installed CLI and a loopback Gemini endpoint | External inference, unrestricted approvals, arbitrary tools, arbitrary histories or Edit |
 
-Both examples use the same registration path. For Codex, both standalone and in a mixed catalog, the restart test asserts exact web/thread identity and restored messages, **no** model request on reopen, then prior prompt, tool output and answer in the next model request. Antigravity's `session/load` also acknowledged a nonexistent ID. Only a complete replay matching an independently saved witness counts. The installed test verifies the original text exchange appears in the follow-up model request after the server stops and starts again.
+Both examples use the same registration path. For Codex, both standalone and in a mixed catalog, the restart test asserts exact web/thread identity and restored messages, **no** model request on reopen, then prior prompt, tool output and answer in the next model request. Antigravity's `session/load` also acknowledged a nonexistent ID. A matching witness or independent native corroboration of a lost first execution is required. See [approval modes and scopes](native-harnesses.md#change-approval-mode). The installed test verifies the original text exchange appears in the follow-up model request after the server stops and starts again.
 
 ## Reproduce
 

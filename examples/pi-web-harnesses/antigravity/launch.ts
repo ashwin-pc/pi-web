@@ -56,6 +56,7 @@ export function captureLaunch(options: AntigravityOptions) {
   const env = nativeChildEnvironment(process.env);
   return {
     available: Boolean(findNativeExecutable(command, env)),
+    appRoot: join(root, app),
     prepare(cwd: string) {
       if (!isAbsolute(cwd) || realpathSync(cwd) !== cwd || !lstatSync(cwd).isDirectory()) throw new Error('Antigravity workspace must be canonical absolute directory');
       noSymlinks(root);

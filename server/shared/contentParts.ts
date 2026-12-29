@@ -1,6 +1,6 @@
 export type ContentPart =
   | { kind: "text" | "thinking"; text: string }
-  | { kind: "tool"; id?: string; toolName: string; args: Record<string, unknown>; startedAt?: string | number };
+  | { kind: "tool"; id?: string; toolName: string; args: Record<string, unknown>; startedAt?: string | number; status?: "completed" };
 
 /** Shared ordering vocabulary; callers own policy, budgets and serialization. */
 export function readContentPart(part: unknown): ContentPart | undefined {
@@ -14,6 +14,7 @@ export function readContentPart(part: unknown): ContentPart | undefined {
   if (value.type !== "toolCall") return;
   return {
     kind: "tool", id: typeof value.id === "string" ? value.id : undefined,
+    ...(value.status === "completed" ? { status: value.status } : {}),
     toolName: typeof value.toolName === "string" ? value.toolName : typeof value.name === "string" ? value.name : "tool",
     args: value.arguments && typeof value.arguments === "object" ? value.arguments as Record<string, unknown> : value.args && typeof value.args === "object" ? value.args as Record<string, unknown> : {},
     startedAt: typeof value.startedAt === "string" || typeof value.startedAt === "number" ? value.startedAt : undefined,

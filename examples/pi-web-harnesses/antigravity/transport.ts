@@ -3,7 +3,7 @@ import { TextDecoder } from 'node:util';
 import { NativeProcessLifecycle, processGuardian } from '@ashwin-pc/pi-web/harnesses';
 import { AcpError, envelope, object, type Envelope, type RpcId } from './protocol.js';
 export interface Launch {command:string; args:string[]; cwd:string; env:NodeJS.ProcessEnv}
-type Pending = {resolve:(v:unknown)=>void; reject:(e:Error)=>void; timer:ReturnType<typeof setTimeout>};
+type Pending = {resolve:(v:unknown)=>void; reject:(e:Error)=>void; timer:ReturnType<typeof setTimeout>|undefined};
 /** Owned NDJSON channel. Native error text/stacks/stderr are intentionally never public. */
 export class AcpTransport {
   private child: ChildProcess;
@@ -59,11 +59,12 @@ export class AcpTransport {
     if(frame.error!==undefined){const err=object(frame.error)!;pending.reject(new AcpError(err.code===-32000?'Antigravity authentication required':'Antigravity request rejected',err.code as number));}
     else pending.resolve(frame.result);
   }
-  request(method:string,params:unknown,timeout=this.timeout):{sent:Promise<void>;result:Promise<unknown>} {
+  request(method:string,params:unknown,timeout:number|null=this.timeout):{sent:Promise<void>;result:Promise<unknown>} {
     if(this.closed||this.lifecycle?.exiting)throw new AcpError('Antigravity channel closed or exiting','closed');
     if(this.pending.size>=32)throw new AcpError('ACP pending request limit');
     const id=++this.nextId;
-    const result=new Promise<unknown>((resolve,reject)=>{const timer=setTimeout(()=>this.fail(new AcpError('Antigravity request deadline exceeded','timeout')),timeout);this.pending.set(id,{resolve,reject,timer});});
+    const result=new Promise<unknown>((resolve,reject)=>{// Only an explicit null opts out (session/prompt); control RPCs retain the default deadline.
+      const timer=timeout===null?undefined:setTimeout(()=>this.fail(new AcpError('Antigravity request deadline exceeded','timeout')),timeout);this.pending.set(id,{resolve,reject,timer});});
     // Always attach a handler before IO can fail; caller still owns rejection.
     void result.catch(()=>{});
     return {sent:this.write({jsonrpc:'2.0',id,method,params}),result};

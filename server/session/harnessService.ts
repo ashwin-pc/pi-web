@@ -48,6 +48,7 @@ export class HarnessSessionService {
   async disposeAll(reason: 'reset' | 'idle' = 'reset') { await this.registry.dispose(); await this.store?.disposeAll(reason); }
   async cwdForSessionId(id: string) { return (await this.identity(id)).cwd; }
   async state(id: string) { return this.owner(id).state(id); }
+  async view(id: string) { return this.isManaged(id) ? this.registry.view(id) : this.state(id); }
   async messages(id: string, scope?: 'branch') { return this.owner(id).messages(id, scope); }
   async notices(id: string) { return this.owner(id).notices(id); }
   async list(extraCwds: string[] = []) {
@@ -85,6 +86,11 @@ export class HarnessSessionService {
   async abort(id: string, waitFor?: 'idle', expectedExecutionId?: string) { return this.owner(id).abort(id, waitFor, expectedExecutionId); }
   async stats(id: string) { return { sessionId: id, stats: (await this.state(id)).stats }; }
   async models(id: string, options: { refresh?: boolean; force?: boolean } = {}) { return this.owner(id).models(id, options); }
+  async setApprovalMode(id: string, revision: string, mode: string) {
+    const owner = this.owner(id);
+    if (!owner.setApprovalMode) throw new SessionServiceError('Approval modes are not available for this session', 501);
+    return owner.setApprovalMode(id, revision, mode);
+  }
   async prepareModels(id: string, revision: number, cancel = false) {
     if (!this.owner(id).descriptor.deferred) throw new SessionServiceError('Retained draft setup is unavailable for this session', 400);
     return cancel ? this.registry.cancelPreparation(id, revision) : this.registry.prepareModels(id, revision);

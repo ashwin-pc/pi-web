@@ -140,6 +140,7 @@ function client(message) {
   }
   if (method === 'model/list') return reply(id, { data: [ { id: 'catalog-row', isDefault: true, model: 'selected-model', displayName: 'Selected model', hidden: false, supportedReasoningEfforts: ['low', 'medium', 'high'].map(reasoningEffort => ({ reasoningEffort, description: reasoningEffort })), defaultReasoningEffort: 'medium' }, ...(process.env.PI_WEB_CODEX_PEER_ALT_MODEL === '1' ? [{ id: 'alternate-row', model: 'alternate-model', displayName: 'Alternate model', hidden: false, supportedReasoningEfforts: ['low', 'medium'].map(reasoningEffort => ({ reasoningEffort, description: reasoningEffort })), defaultReasoningEffort: 'low' }] : []) ], nextCursor: null });
   if (method === 'turn/start' && thread && params.threadId === thread.id && thread.status.type === 'idle') {
+    if (params.approvalPolicy && process.env.PI_WEB_CODEX_PEER_REJECT_POLICY === '1') return reject(id, 'Synthetic policy rejected');
     if (params.model && process.env.PI_WEB_CODEX_PEER_REJECT_MODEL === '1') return reject(id, 'Synthetic model rejected');
     if (params.effort && !(params.model === 'alternate-model' ? ['low', 'medium'] : ['low', 'medium', 'high']).includes(params.effort)) return reject(id, 'Unsupported reasoning effort');
     if (params.model) thread.model = params.model;

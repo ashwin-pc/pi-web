@@ -22,6 +22,7 @@ export function managedHarness(adapter: SessionAdapter, registry: HarnessRegistr
     commands: async () => [],
     models: session => registry.models(session),
     setModel: (...args) => registry.setModel(...args),
+    setApprovalMode: (...args) => registry.setApprovalMode(...args),
     prompt: (session, input) => registry.prompt(session, input),
     abort: async (session, waitFor, expected) => {
       if (waitFor) throw new SessionServiceError('Wait for idle is not supported; observe completion', 501);

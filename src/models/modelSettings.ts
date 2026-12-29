@@ -1,3 +1,4 @@
+import '../styles/modelApproval.css';
 import { responseErrorMessage } from '../app/apiErrors.js';
 import { createModelPicker } from "./modelPicker.js";
 import type { ApiClient } from "../app/api.js";
@@ -129,7 +130,8 @@ export function createModelSettings(options: {
     else delete elements.formEl.dataset.modelSelectionPending;
     const empty = document.getElementById?.('emptyCwdChooser'); if (empty) empty.inert = busy;
     elements.modelSelectEl.disabled = busy; elements.thinkingSelectEl.disabled = busy;
-    elements.modelSettingsButton.disabled = (pendingSelections.get(operationKey()) || 0) > 0 || activeSessionState(state)?.capabilities?.models === false || activeSessionState(state)?.creationLocked === true;
+    elements.modelSettingsButton.disabled = (pendingSelections.get(operationKey()) || 0) > 0 || (activeSessionState(state)?.capabilities?.models === false && !activeSessionState(state)?.approvalMode) || activeSessionState(state)?.creationLocked === true;
+    renderApprovalMode();
   }
   function beginMutation(sessionId: string, preparing = false) {
     const key = operationKey(sessionId);
@@ -154,6 +156,61 @@ export function createModelSettings(options: {
       if (data.modelSelectionInvalid && data.error) addMessage('system', String(data.error), 'error');
     })().catch(error => { if (sessionId === state.currentSessionId && operationKey(sessionId) === key) addMessage('system', error instanceof Error ? error.message : String(error), 'error'); throw error; }).finally(() => { if (preparations.get(key) === work) preparations.delete(key); finish(); });
     preparations.set(key, work); return work;
+  }
+
+  function approvalModeBlocked() {
+    const view = activeSessionState(state);
+    return !view || view.creationLocked === true || Boolean(view.activeExecution || view.runtime?.isRunning || view.runtime?.pendingMessageCount || view.queue?.steering.length || view.queue?.followUp.length) || (pendingOperations.get(operationKey()) || 0) > 0;
+  }
+
+  function renderApprovalMode() {
+    const popover = elements.modelSettingsPopover;
+    if (!popover?.querySelector) return;
+    const mode = activeSessionState(state)?.approvalMode;
+    let section = popover.querySelector<HTMLElement>('.modelApproval');
+    if (!mode) { section?.remove(); return; }
+    if (!section) {
+      section = document.createElement('section');
+      section.className = 'modelApproval';
+      const label = document.createElement('label');
+      label.htmlFor = 'approvalModeSelect'; label.textContent = 'Approval mode';
+      const select = document.createElement('select');
+      select.id = 'approvalModeSelect'; select.setAttribute('aria-describedby', 'approvalModeDescription approvalModeContext');
+      const description = document.createElement('p'); description.id = 'approvalModeDescription';
+      const context = document.createElement('p'); context.id = 'approvalModeContext';
+      context.setAttribute('aria-live', 'polite');
+      section.append(label, select, description, context);
+      const content = popover.querySelector('.modelSettingsContent') || popover;
+      content.insertBefore(section, content.querySelector('.modelPicker'));
+    }
+    const select = section.querySelector('select')!;
+    const sessionId = state.currentSessionId, key = operationKey(), revision = mode.revision;
+    const selected = mode.pending ?? mode.current;
+    select.replaceChildren();
+    if (!selected || !mode.choices.some(choice => choice.id === selected)) {
+      const placeholder = new Option(selected ? `Current: ${selected}` : 'Inherited default', '');
+      placeholder.disabled = true; select.append(placeholder);
+    }
+    for (const choice of mode.choices) select.append(new Option(choice.label, choice.id));
+    select.value = mode.choices.some(choice => choice.id === selected) ? selected! : '';
+    select.disabled = approvalModeBlocked() || !mode.choices.length;
+    section.querySelector('#approvalModeDescription')!.textContent = mode.choices.find(choice => choice.id === selected)?.description || (selected ? 'The current mode is not an editable choice.' : 'Using the session’s inherited approval policy.');
+    section.querySelector('#approvalModeContext')!.textContent = [mode.pending ? `Effective: ${mode.choices.find(choice => choice.id === mode.current)?.label || mode.current || 'Inherited default'}. Selected for next turn.` : mode.timing === 'next-turn' ? 'Changes apply next turn.' : 'Changes apply immediately.', mode.sandbox ? `Sandbox: ${mode.sandbox} (unchanged).` : '', mode.reviewer ? `Reviewer: ${mode.reviewer}.` : ''].filter(Boolean).join(' ');
+    select.onchange = async () => {
+      const choice = select.value;
+      if (state.currentSessionId !== sessionId || operationKey() !== key || activeSessionState(state)?.approvalMode?.revision !== revision || approvalModeBlocked() || !mode.choices.some(item => item.id === choice)) { renderApprovalMode(); return; }
+      const finish = beginMutation(sessionId), request = sessionState.captureSnapshotRequest(sessionId);
+      try {
+        const res = await fetch('/api/session/approval-mode', { method: 'POST', headers: api.headers(), body: JSON.stringify({ sessionId, revision, mode: choice }) });
+        if (!res.ok) throw new Error(await responseErrorMessage(res, 'Unable to change approval mode'));
+        const data = await res.json();
+        if (state.currentSessionId !== sessionId || operationKey() !== key) return;
+        sessionState.applySnapshot(data, { request });
+        updateSummary();
+      } catch (error) {
+        if (state.currentSessionId === sessionId && operationKey() === key) addMessage('system', error instanceof Error ? error.message : String(error), 'error');
+      } finally { finish(); }
+    };
   }
 
   function ensureCurrentModelSummary() {
@@ -245,6 +302,10 @@ export function createModelSettings(options: {
       elements.modelSettingsButton.title = description;
       elements.modelSettingsButton.setAttribute('aria-label', description);
     }
+    if (view?.approvalMode) {
+      elements.modelSettingsButton.title += ' · Approval mode';
+      elements.modelSettingsButton.setAttribute('aria-label', `${elements.modelSettingsButton.getAttribute('aria-label')}, approval mode`);
+    }
     renderMutationState();
   }
 
@@ -256,6 +317,7 @@ export function createModelSettings(options: {
     modelSettingsOpen = open;
     if (open) {
       blurActiveEditableOnMobile();
+      renderApprovalMode();
       picker?.open();
     }
     const button = elements.modelSettingsButton;
@@ -368,7 +430,7 @@ export function createModelSettings(options: {
     if (!res.ok) throw new Error(await responseErrorMessage(res, 'Unable to load models'));
     const data = await res.json();
     if (sessionId !== state.currentSessionId || operationKey(sessionId) !== key) return;
-    const view = sessionState.applySnapshot({ sessionId, cwd: data.cwd || "", model: data.current, pendingModel: data.pendingModel ?? null, thinkingLevel: data.thinkingLevel, thinkingLevels: data.thinkingLevels, ...(typeof data.creationRevision === 'number' ? { creationRevision: data.creationRevision, modelSelectionInvalid: data.modelSelectionInvalid === true } : {}) }, { request });
+    const view = sessionState.applySnapshot({ sessionId, cwd: data.cwd || "", ...('approvalMode' in data ? { approvalMode: data.approvalMode } : {}), model: data.current, pendingModel: data.pendingModel ?? null, thinkingLevel: data.thinkingLevel, thinkingLevels: data.thinkingLevels, ...(typeof data.creationRevision === 'number' ? { creationRevision: data.creationRevision, modelSelectionInvalid: data.modelSelectionInvalid === true } : {}) }, { request });
     if (!view) return;
     if (sessionId !== state.currentSessionId) return;
     populateModelSelect(data.models || [], data.pendingModel ? modelKey(data.pendingModel) : state.currentModelKey);

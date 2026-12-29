@@ -83,6 +83,16 @@ export interface ExecutionTerminalDto {
   provenance?: { revision: RuntimeRevisionDto; admissionOrdinal: number; effectEligible: boolean };
 }
 
+/** Choices are policy settings for this native session, never grants for a pending request. */
+export interface ApprovalModeDto {
+  current?: string;
+  pending?: string;
+  choices: { id: string; label: string; description: string }[];
+  timing: 'immediate' | 'next-turn';
+  sandbox?: string;
+  reviewer?: string;
+}
+
 export interface NativeSettingsDto {
   /** Observed native settings, not Pi model/default-setting overrides. */
   model?: string;
@@ -165,6 +175,7 @@ export interface BaseSessionStateDto {
   executionControl?: { status: "unconfirmed"; operation: "interrupt"; executionId: string; nativeExecutionId?: string; observedAt: string; error: string };
   pendingInteractions?: InteractionRequestDto[];
   nativeSettings?: NativeSettingsDto;
+  approvalMode?: ApprovalModeDto;
   error?: string;
   capabilities: HarnessCapabilitiesDto;
   /** Adapter-observed output stream, distinct from legacy SDK whole-run isStreaming. */
@@ -277,6 +288,8 @@ type MessageDtoBase = {
   status?: "streaming" | "completed" | "error" | "interrupted";
   /** One producer-owned neutral terminal indicator per interrupted turn. */
   stopped?: boolean;
+  /** Recovered without an assistant terminal; distinct from a user Stop. */
+  interrupted?: boolean;
   errorMessage?: string;
   stopReason?: string;
   details?: JsonValue;

@@ -574,6 +574,16 @@ export type HarnessCapabilities = {
   interactions: boolean;
 };
 
+export type ApprovalModeState = {
+  revision: string;
+  current?: string;
+  pending?: string;
+  choices: { id: string; label: string; description: string }[];
+  timing: 'immediate' | 'next-turn';
+  sandbox?: string;
+  reviewer?: string;
+};
+
 export type SessionQueueState = {
   steering: string[];
   followUp: string[];
@@ -593,6 +603,7 @@ export type SessionViewState = SessionRecord & {
   model?: SessionModel;
   /** Session-local selection awaiting native turn acceptance; model remains observed. */
   pendingModel?: SessionModel | null;
+  approvalMode?: ApprovalModeState | null;
   thinkingLevel?: string;
   thinkingLevels?: string[];
   capabilities?: HarnessCapabilities;

@@ -970,7 +970,8 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         noteViewerLeaseFromRequest(req, await sessionService.identity(requestedSessionId), url.searchParams.get("clientId"));
         return sendJson(res, 200, {
           ok: true,
-          ...await decorateServiceState(await sessionService.state(requestedSessionId)),
+          ...await decorateServiceState(await (url.searchParams.has('sessionId') && req.headers['x-pi-web-client-id'] && url.searchParams.get('includeSessionUiState') !== 'false'
+            ? sessionService.view(requestedSessionId) : sessionService.state(requestedSessionId))),
           // Candidate validation only needs the session snapshot. Keep the full
           // response as the default for existing API consumers and bootstrap.
           ...(url.searchParams.get("includeSessionUiState") === "false" ? {} : await readOptionalSessionUiState()),
@@ -1415,6 +1416,15 @@ const server = createServer(withAccessLog(async (req, res, url) => {
           refresh: url.searchParams.get("refresh") === "1",
           force: url.searchParams.get("force") === "1",
         }) });
+      }
+
+      if (method === 'POST' && url.pathname === '/api/session/approval-mode') {
+        const body = await readBody(req) as Record<string, unknown>;
+        if (!body || typeof body.sessionId !== 'string' || !body.sessionId.trim() || typeof body.revision !== 'string' || !body.revision || body.revision.length > 128 ||
+            typeof body.mode !== 'string' || !body.mode || body.mode.length > 128 || Object.keys(body).some(k => !['sessionId', 'revision', 'mode'].includes(k))) throw new SessionServiceError('A session, current revision and advertised approval mode are required', 400);
+        const state = await decorateServiceState(await sessionService.setApprovalMode(body.sessionId, body.revision, body.mode));
+        broadcast({ type: 'state_changed', ...state });
+        return sendJson(res, 200, { ok: true, ...state });
       }
 
       if (method === 'POST' && url.pathname === '/api/session/prepare-models') {

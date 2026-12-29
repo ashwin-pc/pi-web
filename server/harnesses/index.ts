@@ -38,6 +38,7 @@ export interface Harness {
   commands(id: string): Promise<SlashCommandDto[]>;
   models(id: string, options?: { refresh?: boolean; force?: boolean }): Promise<ModelsResultDto>;
   setModel(id: string, provider: string, model: string, effort?: string, revision?: number): Promise<BaseSessionStateDto>;
+  setApprovalMode?(id: string, revision: string, mode: string): Promise<BaseSessionStateDto>;
   prompt(id: string, input: SessionPromptInput): Promise<{ sessionId: string; admission?: 'confirmed' | 'unknown' }>;
   abort(id: string, waitFor?: 'idle', expectedExecutionId?: string): Promise<{ sessionId: string; idle?: true; pendingMessageCount?: number | null }>;
   respondInteraction(response: InteractionResponseDto): boolean;

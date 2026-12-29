@@ -1264,6 +1264,10 @@ export function createMessageList(options: {
         if (result) {
           renderToolResultMessage(result, addToolHistoryCard, call.args);
           renderedToolResultIds.add(call.id || "");
+        } else if (call.status === 'completed') {
+          // ACP can confirm the call without reporting its output. Keep the
+          // original arguments visible; there is no synthetic transcript result.
+          addToolHistoryCard(call.toolName, false, { toolCallId: call.id, text: '' }, call.args);
         } else if (isStreaming) {
           addPendingToolCard(call.id, call.toolName, call.args, call.startedAt);
         }
@@ -1301,7 +1305,8 @@ export function createMessageList(options: {
       }
       case "assistant":
         renderAssistantMessageParts(message, { addToolHistoryCard, addPendingToolCard, addRuntimeErrorCard, completedToolResults, renderedToolResultIds, isStreaming, renderText });
-        if (message.stopped) addMessage("system", "Stopped");
+        if (message.interrupted) addMessage('system', 'Interrupted before a final reply. Some tool output may be missing.');
+        else if (message.stopped) addMessage("system", "Stopped");
         return;
       case "user": {
         if (presentation.kind !== "prose") return;

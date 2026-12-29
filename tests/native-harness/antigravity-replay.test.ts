@@ -89,6 +89,6 @@ it('binds witness to exact native identity and releases ownership after rejected
 });
 it('rejects malformed and foreign binding metadata before launching',async()=>{
  const s=await setup();await turn(s.handle);const ref=s.handle.state().nativeSession;await s.handle.dispose();const peers=await readdir(join(s.root,'peers'));
- for(const patch of [{harnessId:'foreign'},{persistence:'ephemeral' as const},{status:'live-only' as const},{sessionId:undefined},{replayWitness:'v2:'+'a'.repeat(64)},{replayWitness:'a'.repeat(129)}])await expect(s.open(s.adapter(),{...ref,...patch})).rejects.toThrow();
+ for(const patch of [{harnessId:'foreign'},{persistence:'ephemeral' as const},{status:'live-only' as const},{sessionId:undefined},{replayWitness:'v3:'+'a'.repeat(64)},{replayWitness:'a'.repeat(129)}])await expect(s.open(s.adapter(),{...ref,...patch})).rejects.toThrow();
  expect(await readdir(join(s.root,'peers'))).toEqual(peers);
 });

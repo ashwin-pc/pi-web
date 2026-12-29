@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { approvalChoices, approvalMode } from './approval-mode.js';
 import { codexProtocolProfile, incompleteHistory, validatePublicThreadEnvelope, type CodexProtocolProfile } from './profiles.js';
 import { findNativeExecutable } from '@ashwin-pc/pi-web/harnesses';
 import type { AdapterCreateInput, AdapterOpenInput, AdapterPromptInput, AdapterSessionInfo, ModelDto, ModelOperations, SessionAdapter, SessionHandle } from '@ashwin-pc/pi-web/harnesses';
@@ -87,6 +88,16 @@ class CodexHandle implements SessionHandle {
   // 0.166 exposes selection on turn/start, not a metadata settings mutation.
   private nextTurnModel?: string;
   private nextTurnEffort?: string;
+  private nextTurnApproval?: string;
+  async setApprovalMode(mode: string): Promise<void> {
+    if (this.profile?.version !== '0.166.0') throw new Error('Approval policy selection is unsupported for this Codex profile');
+    if (!approvalChoices.some(choice => choice.id === mode)) throw new Error('Unsupported Codex approval policy');
+    this.live();
+    if (this.rewinding || this.modelMutation !== 'idle' || this.controls.size || this.submitting || this.activeTurnId || this.snapshot.phase !== 'idle') throw new Error('Approval policy selection requires an idle Codex session without pending mutations or approvals');
+    this.nextTurnApproval = mode;
+    this.snapshot.approvalMode = { ...this.snapshot.approvalMode!, pending: mode };
+    this.emitState();
+  }
   readonly modelOperations: ModelOperations = {
     supportsSelection: () => this.profile?.settingsMutation === true || this.profile?.version === '0.166.0',
     mutationState: () => this.modelMutation,
@@ -303,9 +314,9 @@ class CodexHandle implements SessionHandle {
       if (this.historyShape(after) !== this.historyShape(expected) || this.activeTurnId || this.controls.size || this.threadStatus !== 'idle') throw new Error('Codex rewind prefix could not be verified');
       this.transcript.clear(); this.items.clear(); this.turns.clear(); this.lastAssistantByTurn.clear(); this.outputItems.clear(); this.cancelledItems.clear();
       this.historyOmitted = false; this.activeFlags = []; this.activeTurnId = undefined;
-      const settings = this.snapshot.nativeSettings; const model = this.snapshot.model;
+      const settings = this.snapshot.nativeSettings, policy = this.snapshot.approvalMode, model = this.snapshot.model;
       this.hydrate(after, {}, true);
-      this.snapshot.nativeSettings = settings; this.snapshot.model = model;
+      this.snapshot.nativeSettings = settings; this.snapshot.approvalMode = policy; this.snapshot.model = model;
       if (this.historyOmitted) throw new Error('Codex rewind retained undisplayed history');
       for (const row of this.transcript.values()) this.emit({ type: 'message_replace', sessionId: this.sessionId, message: this.editTarget(row), final: true });
     } catch (error) {
@@ -338,10 +349,17 @@ class CodexHandle implements SessionHandle {
         threadId: this.nativeId(), input: [{ type: "text", text: input.message, text_elements: [] }],
         ...(this.nextTurnModel ? { model: this.nextTurnModel } : {}),
         ...(this.nextTurnEffort ? { effort: this.nextTurnEffort } : {}),
+        ...(this.nextTurnApproval ? { approvalPolicy: this.nextTurnApproval } : {}),
         ...(input.clientMessageId ? { clientUserMessageId: input.clientMessageId } : {}),
       }));
       const turn = object(result?.turn);
       const turnId = requiredString(turn?.id, "accepted turn ID");
+      if (this.nextTurnApproval && this.snapshot.approvalMode) {
+        const { pending: _pending, ...effective } = this.snapshot.approvalMode;
+        this.snapshot.approvalMode = { ...effective, current: this.nextTurnApproval };
+        this.nextTurnApproval = undefined;
+        this.emitState();
+      }
       if (this.nextTurnModel && this.snapshot.pendingModel) {
         // A successful turn/start acknowledgment accepts this native override.
         this.snapshot.model = this.snapshot.pendingModel;
@@ -531,6 +549,7 @@ class CodexHandle implements SessionHandle {
     const nativeProvider = typeof settings.modelProvider === "string" ? settings.modelProvider : String(thread.modelProvider ?? "codex");
     const effort = typeof settings.reasoningEffort === "string" ? settings.reasoningEffort : undefined;
     if (typeof settings.cwd === "string") this.snapshot.cwd = settings.cwd;
+    if (this.profile?.version === '0.166.0') this.snapshot.approvalMode = approvalMode(settings, this.nextTurnApproval);
     this.snapshot.nativeSettings = {
       ...(model ? { model } : {}), modelProvider: nativeProvider, ...(effort ? { reasoningEffort: effort } : {}),
       ...(typeof settings.approvalPolicy === "string" ? { permissionMode: `${settings.approvalPolicy}${typeof settings.approvalsReviewer === "string" ? ` (${settings.approvalsReviewer})` : ""}` } : {}),
@@ -623,6 +642,7 @@ class CodexHandle implements SessionHandle {
       const model = requiredString(settings.model, "effective model");
       const provider = requiredString(settings.modelProvider, "effective model provider");
       const effort = typeof settings.effort === "string" ? settings.effort : undefined;
+      if (this.profile?.version === '0.166.0') this.snapshot.approvalMode = approvalMode(settings, this.nextTurnApproval);
       this.snapshot.nativeSettings = {
         model, modelProvider: provider,
         ...(effort ? { reasoningEffort: effort } : {}),
@@ -1008,7 +1028,7 @@ export function createCodexAdapter(inputOptions: CodexAdapterOptions = {}): Sess
         let current: ModelDto | undefined;
         const models = await modelCatalog(rpc, registrationId, model => { current = model; });
         const thinkingLevels = profile.version === '0.166.0' ? current?.thinkingLevels ?? [] : [];
-        return { cwd, ...(current ? { current } : {}), models, thinkingLevel: thinkingLevels.length ? current?.defaultThinkingLevel ?? '' : '', thinkingLevels };
+        return { cwd, ...(current ? { current } : {}), ...(profile.version === '0.166.0' ? { approvalMode: approvalMode({}) } : {}), models, thinkingLevel: thinkingLevels.length ? current?.defaultThinkingLevel ?? '' : '', thinkingLevels };
       }
       finally { await rpc.dispose(); }
     },

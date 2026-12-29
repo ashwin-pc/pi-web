@@ -23,6 +23,7 @@ export interface HarnessCapabilitiesDto extends DriverCapabilities {
 }
 
 export interface BaseSessionStateDto {
+  approvalMode?: (import('./native/dto.js').ApprovalModeDto & { revision: string }) | null;
   isCreationDraft?: boolean;
   modelSelectionInvalid?: boolean;
   creationLocked?: boolean;
@@ -106,7 +107,7 @@ type MessageDtoBase = {
 
 export type MessageDto = MessageDtoBase & (
   | { role: "user"; isError?: boolean }
-  | { role: "assistant"; stopped?: boolean; toolCalls?: Array<{ id?: string; toolName: string; args: JsonValue; startedAt?: string }>; isError: boolean }
+  | { role: "assistant"; stopped?: boolean; interrupted?: boolean; toolCalls?: Array<{ id?: string; toolName: string; args: JsonValue; startedAt?: string }>; isError: boolean }
   | { role: "system"; isError?: boolean }
   | { role: "toolResult"; toolCallId?: string; toolName?: string; toolArgs?: JsonValue; toolDiff?: ToolDiffDto; isError: boolean }
   | { role: "bashExecution"; command?: JsonValue; output?: JsonValue; exitCode?: JsonValue; cancelled: boolean; truncated: boolean; fullOutputPath?: JsonValue; excludeFromContext: boolean }

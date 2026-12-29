@@ -129,12 +129,12 @@ export class Projection {
     if (kind === 'tool_call') {
       if (tool || this.tools.size >= 128) throw new AcpError('Duplicate or excess ACP tool');
       tool = { type: 'toolCall', id: `local-tool:${this.tools.size}`, nativeItemId: id,
-        toolCallId: id, toolName: text(update.title, 'tool title', 4096), args: {}, status: 'pending' };
+        toolCallId: id, toolName: text(update.name ?? update.title, 'tool name', 4096), args: {}, status: 'pending' };
     }
     if (!tool) throw new AcpError('ACP tool update before creation');
-    if (update.title !== undefined) tool.toolName = text(update.title, 'tool title', 4096);
+    if (update.name !== undefined || update.title !== undefined) tool.toolName = text(update.name ?? update.title, 'tool name', 4096);
     if (update.args !== undefined && update.rawInput !== undefined && JSON.stringify(update.args) !== JSON.stringify(update.rawInput)) throw new AcpError('Conflicting ACP tool arguments');
-    if (update.rawInput !== undefined) tool.args = ownedJson(update.rawInput);
+    if (update.rawInput !== undefined || update.args !== undefined) tool.args = ownedJson(update.rawInput !== undefined ? update.rawInput : update.args);
     if (update.rawOutput !== undefined) tool.result = { parts: tool.result?.parts ?? [], isError: tool.status === 'error', details: ownedJson(update.rawOutput) };
     if (update.status !== undefined) {
       switch (update.status) {
@@ -176,13 +176,23 @@ export class Projection {
 
   finish(reason: string): TranscriptMessageDto | undefined {
     if (typeof reason !== 'string' || Buffer.byteLength(reason) > 256 || !terminalReasons.has(reason)) throw new AcpError('Invalid ACP terminal metadata');
+    return this.finalize(reason);
+  }
+
+  /** The end of an ACP replay segment is not evidence of end_turn. */
+  finishReplay() {
+    if (this.hasUnfinishedTools()) throw new AcpError('Incomplete ACP replay tool');
+    return this.finalize();
+  }
+
+  private finalize(reason?: string): TranscriptMessageDto | undefined {
     const previous = this.current;
     if (!previous && reason !== 'cancelled') return;
     const truncated = this.hasUnfinishedTools();
     const candidate: TranscriptMessageDto = {
       ...(previous ?? { role: 'assistant' as const, isError: false, id: `local:${this.scope}:${this.sequence + 1}`, parts: [], text: '', executionId: this.messages.at(-1)?.executionId }), stopReason: reason,
       ...(reason === 'cancelled' ? { stopped: true } : {}),
-      status: reason === 'cancelled' ? 'interrupted' : reason === 'end_turn' && !truncated ? 'completed' : 'error',
+      status: reason === undefined ? undefined : reason === 'cancelled' ? 'interrupted' : reason === 'end_turn' && !truncated ? 'completed' : 'error',
       ...(truncated && reason !== 'cancelled' ? { errorMessage: 'Native turn ended with unfinished tools' } : {}),
       parts: (previous?.parts ?? []).map(part => part.type === 'text' || part.type === 'thinking'
         ? { ...part, status: 'completed' as const }

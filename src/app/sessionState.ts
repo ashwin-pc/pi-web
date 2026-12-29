@@ -266,6 +266,8 @@ export function reduceSessionSnapshot(state: AppState, value: unknown, fallbackS
   if (hasOwn(data, "cwd") && typeof data.cwd === "string") next.cwd = data.cwd;
   if (hasOwn(data, "model")) next.model = recordValue(data.model) as SessionViewState["model"];
   else if (completeSnapshot) next.model = undefined;
+  if (hasOwn(data, "approvalMode")) next.approvalMode = recordValue(data.approvalMode) as SessionViewState["approvalMode"] || null;
+  else if (completeSnapshot) next.approvalMode = null;
   if (hasOwn(data, "pendingModel")) next.pendingModel = recordValue(data.pendingModel) as SessionViewState["pendingModel"] || null;
   else if (completeSnapshot) next.pendingModel = null;
   if (hasOwn(data, "thinkingLevel")) next.thinkingLevel = optionalString(data.thinkingLevel) || "off";

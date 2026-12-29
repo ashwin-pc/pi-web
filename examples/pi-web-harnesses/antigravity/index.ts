@@ -5,13 +5,15 @@ import {captureLaunch,type AntigravityOptions} from './launch.js';
 import {AcpTransport} from './transport.js';
 import {AcpError,initializeResult,object,text,stopReason,type Envelope} from './protocol.js';
 import {Projection} from './projection.js';
-import {ReplayProjection,replayText,replayWitness} from './replay.js';
+import {ReplayProjection,replayableUpdate,replayWitness} from './replay.js';
+import {interruptedEvidence,verifyInterrupted,verifyListing} from './interrupted.js';
+import {modeConfig} from './mode.js';
 import {permission,selection,type Permission} from './permissions.js';
 import {modelCatalog,type ModelCatalog} from './models.js';
 import {thinkingConfig} from './thinking.js';
 export type {AntigravityOptions} from './launch.js';
 const deferred={status:'deferred' as const,reason:'Native discovery and unrestricted history replay are not supported'};
-const coldOpen={status:'deferred' as const,reason:'After a server restart, only verified text conversations can reopen. Tool use or interruptions prevent recovery.'};
+const coldOpen={status:'deferred' as const,reason:'Only verified text and supported tool history can reopen. Some interrupted sessions cannot be recovered.'};
 function capabilities(id:string):HarnessCapabilitiesDto{return {harness:id,queue:false,steering:false,followUp:false,thinkingLevel:false,tree:false,compaction:false,retry:false,bash:false,extensions:false,interactions:true,executionPhases:true,cwdChange:false,historyRemoval:'binding',models:false,context:false,attachments:false,historyFork:false,lifecycle:{discovery:{...deferred},coldOpen:{...coldOpen},completeHistory:{...deferred}}};}
 class AntigravityHandle implements SessionHandle {
   readonly harnessId:string; readonly sessionId:string;
@@ -58,6 +60,9 @@ class AntigravityHandle implements SessionHandle {
   };
   private applyConfig(value:unknown):void{
     const catalog=modelCatalog(value,this.harnessId),thinking=thinkingConfig(value);
+    const mode=modeConfig(value);
+    this.snapshot.approvalMode=mode;
+    if(mode)this.snapshot.nativeSettings={...this.snapshot.nativeSettings,mode:mode.current};
     this.catalog=catalog;
     this.snapshot.capabilities.models=this.catalog.models.length>0;
     this.snapshot.capabilities.thinkingLevel=thinking.levels.length>0;
@@ -69,6 +74,25 @@ class AntigravityHandle implements SessionHandle {
       this.snapshot.model=this.catalog.current;
     }
   }
+  async setApprovalMode(mode:string):Promise<void>{
+    const rpc=this.live(), prior=this.snapshot.approvalMode;
+    if(this.snapshot.phase!=='idle'||this.snapshot.activeExecution||this.modelMutation!=='idle'||this.controlPending||this.controls.size||!prior?.choices.some(c=>c.id===mode))throw new AcpError('An idle session and an advertised mode are required');
+    if(mode===prior.current)return;
+    const model=this.snapshot.model?.id, thinking=this.snapshot.thinkingLevel;
+    this.controlPending=true;
+    try {
+      const request=rpc.request('session/set_config_option',{sessionId:this.snapshot.nativeSession.sessionId,configId:'mode',value:mode});
+      await request.sent;
+      const result=object(await request.result);
+      if(modeConfig(result?.configOptions)?.current!==mode)throw new AcpError('Antigravity did not acknowledge the mode');
+      this.applyConfig(result!.configOptions);
+      if(this.snapshot.model?.id!==model||this.snapshot.thinkingLevel!==thinking)throw new AcpError('Antigravity mode update changed other settings');
+      this.stateEvent();
+    }catch(error){
+      if(!(error instanceof AcpError&&typeof error.code==='number'&&this.snapshot.approvalMode?.current===prior.current)&&!rpc.closed)rpc.fail(new AcpError('Antigravity mode update could not be verified'));
+      throw error;
+    }finally{this.controlPending=false;}
+  }
   private listeners=new Set<(e:SessionServiceEvent)=>void>();
   private projection=new Projection(); private controls=new Map<string,Permission>();
   private retiring=false;private controlPending=false;private disposed?:Promise<void>;
@@ -77,28 +101,36 @@ class AntigravityHandle implements SessionHandle {
   private replayEligible=true;
   private restoring?:ReplayProjection;
   private loaded=false;
+  private interrupted=false;
   private invalidateWitness(permanent=false):void {delete this.snapshot.nativeSession.replayWitness;if(this.snapshot.nativeSession.status==='resumable')this.snapshot.nativeSession.status='live-only';if(permanent)this.replayEligible=false;}
   private refreshWitness():void {
     this.invalidateWitness();
     const sessionId=this.snapshot.nativeSession.sessionId;
     if(!this.loadSupported||!this.replayEligible||!sessionId)return;
     const witness=replayWitness(this.projection.messages,{harnessId:this.harnessId,sessionId,cwd:this.snapshot.cwd});
-    if(witness){this.snapshot.nativeSession.replayWitness=witness;this.snapshot.nativeSession.status='resumable';}
+    if(witness){this.snapshot.nativeSession.replayWitness=this.interrupted?`interrupted:${witness}`:witness;this.snapshot.nativeSession.status='resumable';}
   }
   constructor(input:AdapterCreateInput,private options:AntigravityOptions,private launch:ReturnType<typeof captureLaunch>,private releaseOwnership:()=>void=()=>{},private ownsNative:()=>boolean=()=>false){
     this.harnessId=options.id??'antigravity';this.sessionId=input.sessionId??randomUUID();
     this.snapshot={cwd:input.cwd,sessionId:this.sessionId,sessionTitle:'Antigravity session',harnessId:this.harnessId,nativeSession:{harnessId:this.harnessId,persistence:'persistent',status:'live-only'},phase:'starting',activity:'idle',pendingInteractions:[],capabilities:capabilities(this.harnessId),isStreaming:false,outputStreaming:false,isRetrying:false,isCompacting:false,stats:{userMessages:0,assistantMessages:0,toolResults:0,totalMessages:0}};
   }
-  async start(input:AdapterCreateInput,restore?:AdapterOpenInput['nativeSession']):Promise<this>{
+  async start(input:AdapterCreateInput,restore?:AdapterOpenInput['nativeSession'],lostPrompt?:string):Promise<this>{
     if(input.signal?.aborted)throw new AcpError('Antigravity creation aborted');
     const rpc=new AcpTransport(this.launch.prepare(input.cwd),{message:f=>this.ingress(f),closed:e=>this.unavailable(e.message)},this.options.requestTimeoutMs);this.rpc=rpc;
     const abort=()=>{void this.dispose();};input.signal?.addEventListener('abort',abort,{once:true});
     try {
       const init=rpc.request('initialize',{protocolVersion:1,clientInfo:{name:'pi-web',version:'0.7.0'},clientCapabilities:{fs:{readTextFile:false,writeTextFile:false},terminal:false,auth:{terminal:false}}},this.options.startupTimeoutMs??15000);await init.sent;const initialized=await init.result;initializeResult(initialized);
       this.loadSupported=object(object(initialized)?.agentCapabilities)?.loadSession===true;
+      let trace:string|undefined;
       if(restore){
         this.loaded=true; // Failed restoration must never close/mutate the retained session.
         if(!this.loadSupported)throw new AcpError('Antigravity load replay is not advertised');
+        this.interrupted=!!lostPrompt||!!restore.replayWitness?.startsWith('interrupted:');
+        if(this.interrupted){
+          if(!object(object(object(object(initialized)?.agentCapabilities)?.sessionCapabilities)?.list))throw new AcpError('No native listing support');
+          await verifyListing(rpc,restore.sessionId!,input.cwd);
+          if(lostPrompt)trace=await interruptedEvidence(this.launch.appRoot,restore.sessionId!);
+        }
         this.snapshot.nativeSession.sessionId=restore.sessionId;
         this.restoring=new ReplayProjection();
       }
@@ -107,11 +139,16 @@ class AntigravityHandle implements SessionHandle {
       if(restore){
         if(nativeId!==restore.sessionId)throw new AcpError('Foreign ACP replay identity');
         const projection=this.restoring!.finish();
-        if(replayWitness(projection.messages,{harnessId:this.harnessId,sessionId:nativeId,cwd:input.cwd})!==restore.replayWitness)throw new AcpError('Antigravity replay witness mismatch');
+        if(lostPrompt){
+          if(!trace||trace!==await interruptedEvidence(this.launch.appRoot,nativeId))throw new AcpError('Antigravity history changed during recovery');
+          verifyInterrupted(trace,lostPrompt,projection.messages);
+        }
+        if(this.interrupted)projection.messages[1]!.interrupted=true;
         this.projection=projection;this.restoring=undefined;this.hasPrompted=true;this.refreshWitness();
+        if(!this.snapshot.nativeSession.replayWitness||(!lostPrompt&&this.snapshot.nativeSession.replayWitness!==restore.replayWitness))throw new AcpError('Antigravity replay witness mismatch');
       }else this.snapshot.nativeSession.sessionId=nativeId;
       this.applyConfig(result?.configOptions);
-      if(result?.modes!==undefined){const modes=object(result.modes);if(!modes||!Array.isArray(modes.availableModes))throw new AcpError('Invalid ACP modes');const current=text(modes.currentModeId,'current mode',512);if(!modes.availableModes.some(v=>object(v)?.id===current))throw new AcpError('Invalid ACP current mode');this.snapshot.nativeSettings={mode:current};}
+      if(result?.modes!==undefined){const modes=object(result.modes);if(!modes||!Array.isArray(modes.availableModes))throw new AcpError('Invalid ACP modes');const current=text(modes.currentModeId,'current mode',512);if(!modes.availableModes.some(v=>object(v)?.id===current)||this.snapshot.approvalMode&&(this.snapshot.approvalMode.current!==current||this.snapshot.approvalMode.choices.some(c=>!(modes.availableModes as unknown[]).some(v=>object(v)?.id===c.id))))throw new AcpError('Invalid ACP current mode');this.snapshot.nativeSettings={mode:current};}
       if(this.retiring||rpc.closed||input.signal?.aborted)throw new AcpError('Antigravity creation retired');
       this.snapshot.phase='idle';this.stateEvent();return this;
     } catch(e){await this.dispose();throw e;}finally{input.signal?.removeEventListener('abort',abort);}
@@ -132,7 +169,7 @@ class AntigravityHandle implements SessionHandle {
     if(input.mode!=='prompt'||input.attachments.length||input.contextGuard!==undefined||input.expectedExecutionId!==undefined||!input.executionId||typeof input.message!=='string'||!input.message||input.message.length>65536)throw new AcpError('Antigravity supports plain text prompt only');
     this.projection.validateAdmission();this.invalidateWitness();rpc.resetBudget();this.snapshot.activeExecution={id:input.executionId,owner:'host'};this.snapshot.phase='running';this.snapshot.activity='working';this.snapshot.isStreaming=true;this.snapshot.outputStreaming=true;
     const user=this.projection.begin(input.executionId,input.message,input.clientMessageId);this.emit({type:'message_replace',sessionId:this.sessionId,message:user,final:true});this.stateEvent();
-    const pending=rpc.request('session/prompt',{sessionId:this.snapshot.nativeSession.sessionId,prompt:[{type:'text',text:input.message}]},this.options.promptTimeoutMs??120000);
+    const pending=rpc.request('session/prompt',{sessionId:this.snapshot.nativeSession.sessionId,prompt:[{type:'text',text:input.message}]},this.options.promptTimeoutMs??null);
     void pending.result.then(v=>this.terminal(input.executionId,stopReason(v))).catch(()=>rpc.fail(new AcpError('Antigravity prompt failed')));
     this.hasPrompted=true;
     await pending.sent;return {sessionId:this.sessionId,executionId:input.executionId,acknowledgement:'not-exposed'};
@@ -147,7 +184,7 @@ class AntigravityHandle implements SessionHandle {
     if(this.retiring){if(frame.id!==undefined&&frame.method==='session/request_permission')void this.rpc?.respond(frame.id,{outcome:{outcome:'cancelled'}}).catch(()=>{});return;}
     if(this.restoring&&frame.id!==undefined)throw new AcpError('Unexpected ACP request during replay');
     if(frame.method==='session/request_permission'&&frame.id!==undefined){
-      this.invalidateWitness(true);
+      this.invalidateWitness();
       const execution=this.snapshot.activeExecution?.id;if(!execution)throw new AcpError('ACP permission outside active prompt');
       const c=permission(frame.params,frame.id,this.sessionId,this.snapshot.nativeSession.sessionId!,execution,this.options.interactionTimeoutMs??30000);
       if(this.controls.size>=16)throw new AcpError('Too many ACP permissions');
@@ -157,10 +194,16 @@ class AntigravityHandle implements SessionHandle {
     if(frame.method!=='session/update')throw new AcpError('Unsupported ACP notification');
     const p=object(frame.params);if(!p||p.sessionId!==this.snapshot.nativeSession.sessionId)throw new AcpError('Foreign ACP session update');const update=object(p.update);if(!update)throw new AcpError('Invalid ACP update');
     if(update.sessionUpdate==='config_option_update'){this.applyConfig(update.configOptions);this.stateEvent();return;}
-    const metadata=['available_commands_update','usage_update','session_info_update','current_mode_update'].includes(String(update.sessionUpdate));
+    if(update.sessionUpdate==='current_mode_update'){
+      const mode=text(update.currentModeId,'mode',128);
+      this.snapshot.nativeSettings={...this.snapshot.nativeSettings,mode};
+      if(this.snapshot.approvalMode)this.snapshot.approvalMode={...this.snapshot.approvalMode,current:mode};
+      this.stateEvent();return;
+    }
+    const metadata=['available_commands_update','usage_update','session_info_update'].includes(String(update.sessionUpdate));
     if(metadata)return; // bounded by transport; no billing/terminal/settings claims
     if(this.restoring){this.restoring.update(update);return;}
-    if(!replayText(update))this.invalidateWitness(true);
+    if(!replayableUpdate(update)||update.status==='failed')this.invalidateWitness(true);
     const execution=this.snapshot.activeExecution?.id;if(!execution)throw new AcpError('ACP content outside active prompt');
     const message=this.projection.update(update,execution);if(message)this.emit({type:'message_replace',sessionId:this.sessionId,message,final:false});
   }
@@ -172,7 +215,7 @@ class AntigravityHandle implements SessionHandle {
     this.emit({type:'execution_terminal',terminal:{sessionId:this.sessionId,executionId,outcome:reason==='cancelled'?'interrupted':reason==='end_turn'&&!incomplete?'succeeded':reason==='refusal'?'failed':'incomplete',observedAt:new Date().toISOString()}});this.stateEvent();
   }
   respondInteraction(response:InteractionResponseDto):boolean{const c=this.controls.get(response.id);if(!c||this.retiring)return false;const chosen=selection(c,response,this.sessionId,this.snapshot.activeExecution?.id);if(chosen===false)return false;this.resolveControl(c,chosen,'responded');return true;}
-  private resolveControl(c:Permission,chosen:string|undefined,reason:'responded'|'expired'|'cancelled'|'disposed'):void{if(!this.controls.delete(c.request.id))return;clearTimeout(c.timer);if(this.rpc&&!this.rpc.closed)void this.rpc.respond(c.rpcId,{outcome:chosen===undefined?{outcome:'cancelled'}:{outcome:'selected',optionId:chosen}}).catch(()=>{});this.emit({type:'interaction_resolved',sessionId:this.sessionId,id:c.request.id,reason});this.stateEvent();}
+  private resolveControl(c:Permission,chosen:string|undefined,reason:'responded'|'expired'|'cancelled'|'disposed'):void{if(!this.controls.delete(c.request.id))return;if(!chosen||!c.request.choices?.some(choice=>c.choices.get(choice.id)===chosen&&choice.meaning==='accept'&&choice.persistence==='request'))this.invalidateWitness(true);clearTimeout(c.timer);if(this.rpc&&!this.rpc.closed)void this.rpc.respond(c.rpcId,{outcome:chosen===undefined?{outcome:'cancelled'}:{outcome:'selected',optionId:chosen}}).catch(()=>{});this.emit({type:'interaction_resolved',sessionId:this.sessionId,id:c.request.id,reason});this.stateEvent();}
   cancelInteractions(reason:'timeout'|'disconnect'|'disposed'):void{for(const c of [...this.controls.values()])this.resolveControl(c,undefined,reason==='timeout'?'expired':reason==='disposed'?'disposed':'cancelled');}
   private unavailable(error:string):void{
     this.invalidateWitness(true);
@@ -202,19 +245,22 @@ export function createAntigravityAdapter(options:AntigravityOptions={}):SessionA
       throw error;
     }
   };
-  return {webIdentity:'host',harness:{id,name:'Antigravity',enabled:true,available:launch.available,...(!launch.available?{unavailableReason:'Antigravity executable not found'}:{}),capabilities:capabilities(id)}, create, prepareDraft:create,
-    async open(input){
+  async function restore(input:AdapterOpenInput,lostPrompt?:string){
       const ref=input.nativeSession;
-      if(ref.harnessId!==id||ref.persistence!=='persistent'||ref.status!=='resumable'||typeof ref.sessionId!=='string'||!ref.sessionId||ref.sessionId.length>4096||typeof ref.replayWitness!=='string'||!/^v1:[0-9a-f]{64}$/.test(ref.replayWitness))throw new AcpError('Antigravity cold open and complete history are deferred without verified replay witness');
+      const eligible=lostPrompt ? ref.status==='unavailable'&&ref.replayWitness===undefined : ref.status==='resumable'&&typeof ref.replayWitness==='string'&&/^(?:v[12]|interrupted:v2):[0-9a-f]{64}$/.test(ref.replayWitness);
+      if(ref.harnessId!==id||ref.persistence!=='persistent'||!eligible||typeof ref.sessionId!=='string'||!ref.sessionId||ref.sessionId.length>4096)throw new AcpError('Antigravity cold open and complete history are deferred without verified replay witness');
       if(setupRetirementUnconfirmed)throw new AcpError('Prior Antigravity setup retirement is unconfirmed');
       if(owners.has(ref.sessionId))throw new AcpError('Duplicate live Antigravity native session ownership');
       const native=ref.sessionId;owners.add(native);
       const handle=new AntigravityHandle({cwd:input.cwd,sessionId:input.sessionId},captured,launch,()=>owners.delete(native),()=>true);
-      try{return await handle.start({cwd:input.cwd,sessionId:input.sessionId},ref);}
+      try{return await handle.start({cwd:input.cwd,sessionId:input.sessionId},ref,lostPrompt);}
       catch(error){
         try{await handle.dispose();}catch{}
         if(!handle.retirementConfirmed()){setupRetirementUnconfirmed=true;handle.nativeOwnershipUnconfirmed();}
         throw error;
       }
-    },async list(){throw new AcpError('Antigravity native discovery is deferred');}};
+  }
+  return {webIdentity:'host',harness:{id,name:'Antigravity',enabled:true,available:launch.available,...(!launch.available?{unavailableReason:'Antigravity executable not found'}:{}),capabilities:capabilities(id)}, create, prepareDraft:create,
+    open:input=>restore(input),recoverInterrupted:(input,firstMessage)=>restore(input,firstMessage),
+    async list(){throw new AcpError('Antigravity native discovery is deferred');}};
 }

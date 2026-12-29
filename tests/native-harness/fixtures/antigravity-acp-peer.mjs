@@ -26,6 +26,7 @@ let input = Buffer.alloc(0);
 let initialized = false;
 let sessionId;
 const replay = process.argv.includes('--replay');
+const list = process.argv.includes('--list');
 const replayPath = id => {
   if (typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,128}$/.test(id)) throw new Error('invalid synthetic replay id');
   return join(rootArg, `replay-${id}.json`);
@@ -42,7 +43,9 @@ let closing = false;
 let modelValue = 'synthetic-model-a';
 let thinkingLevel = 'high';
 const thoughtOptions = () => ({id:'thought_level',name:'Thinking level',type:'select',currentValue:thinkingLevel,options:[{value:'low',name:'Low'},{value:'high',name:'High'},...(option('thinking-options') === 'medium-on-b' && modelValue === 'synthetic-model-b' ? [{value:'medium',name:'Medium'}] : [])]});
-const modelOptions = () => option('model-options') ? [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: modelValue, options: [{ value: 'synthetic-model-a', name: 'Model A' }, { value: 'synthetic-model-b', name: 'Model B' }] }, ...(option('model-options') === 'ack' && !(option('thinking-options') === 'none-on-b' && modelValue === 'synthetic-model-b') ? [thoughtOptions()] : [])] : [];
+let modeValue = 'default';
+const modeChoices = [{value:'default',name:'Default'}, {value:'accept-edits',name:'Accept edits'}, {value:'plan',name:'Plan'}];
+const modelOptions = () => option('model-options') ? [...(option('approval-modes') ? [{ id:'mode',category:'mode',type:'select',currentValue:modeValue,options:modeChoices }] : []), { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: modelValue, options: [{ value: 'synthetic-model-a', name: 'Model A' }, { value: 'synthetic-model-b', name: 'Model B' }] }, ...(option('model-options') === 'ack' && !(option('thinking-options') === 'none-on-b' && modelValue === 'synthetic-model-b') ? [thoughtOptions()] : [])] : [];
 function send(frame) {
   const data = `${JSON.stringify(frame)}\n`;
   if (Buffer.byteLength(data) > MAX_FRAME) throw new Error('synthetic frame exceeds limit');
@@ -71,7 +74,7 @@ function shutdown(code, reason) {
   process.stdin.pause();
   process.stdout.end(() => process.exit(code));
 }
-const modes = () => ({ currentModeId: 'synthetic-default', availableModes: [{ id: 'synthetic-default', name: 'Default', description: 'Synthetic ask-before-effects policy; no effects implemented.' }] });
+const modes = () => option('approval-modes') ? { currentModeId:modeValue,availableModes:modeChoices.map(({value,name})=>({id:value,name})) } : ({ currentModeId: 'synthetic-default', availableModes: [{ id: 'synthetic-default', name: 'Default', description: 'Synthetic ask-before-effects policy; no effects implemented.' }] });
 function receive(frame) {
   journal('frame_received', { frame });
   if (!frame || frame.jsonrpc !== '2.0' || Array.isArray(frame)) throw new Error('invalid JSON-RPC envelope');
@@ -90,10 +93,16 @@ function receive(frame) {
     if (initialized) return error(id, -32600, 'Already initialized');
     initialized = true;
     journal('initialize', { clientCapabilities: params.clientCapabilities, clientInfo: params.clientInfo });
-    result(id, { protocolVersion: config.protocolVersion, agentInfo: { name: 'synthetic-acp-peer', version: 'test-only' }, agentCapabilities: { loadSession: replay && option('load-support') !== 'false', promptCapabilities: { image: false, audio: false, embeddedContext: false }, sessionCapabilities: replay && option('load-support') !== 'false' ? { load: {} } : {} }, authMethods: [] });
+    result(id, { protocolVersion: config.protocolVersion, agentInfo: { name: 'synthetic-acp-peer', version: 'test-only' }, agentCapabilities: { loadSession: replay && option('load-support') !== 'false', promptCapabilities: { image: false, audio: false, embeddedContext: false }, sessionCapabilities: replay && option('load-support') !== 'false' ? { load: {}, ...(list ? { list: {} } : {}) } : {} }, authMethods: [] });
   } else if (!initialized) error(id, -32600, 'Initialize first');
-  else if (method === 'session/new') {
+  else if (method === 'session/list' && list) {
+    journal('session_list', {cwd:params.cwd});
+    // Deliberately ignore the cwd, like the installed peer. The host must filter.
+    const sessions = readdirSync(rootArg).filter(p => p.startsWith('listed-')).map(p => JSON.parse(readFileSync(join(rootArg,p),'utf8')));
+    result(id,{sessions});
+  } else if (method === 'session/new') {
     sessionId = config.duplicateSessionId ?? `synthetic-acp-${process.pid}`;
+    if (list) writeFileSync(join(rootArg, `listed-${sessionId}.json`), JSON.stringify({sessionId,cwd:params.cwd,title:'Synthetic session',updatedAt:'2026-01-01T00:00:00Z'}));
     journal('session_new', { sessionId, cwd: params.cwd, mcpServers: params.mcpServers });
     if (!isAbsolute(params.cwd ?? '') || !Array.isArray(params.mcpServers)) return error(id, -32602, 'Absolute cwd and mcpServers required');
     result(id, { sessionId, modes: modes(), ...(option('model-options') ? { configOptions: modelOptions() } : {}) });
@@ -125,6 +134,14 @@ function receive(frame) {
     if (option('replay-fault') === 'rpc-error') return error(id, -32603, 'Synthetic load error');
     result(id, { sessionId: option('replay-fault') === 'identity' ? 'foreign-synthetic-session' : sessionId, modes: modes(), ...(option('model-options') ? { configOptions: modelOptions() } : {}) });
   } else if (method === 'session/set_config_option') {
+    if (params.sessionId === sessionId && params.configId === 'mode' && option('approval-modes')) {
+      if (!modeChoices.some(v=>v.value===params.value) || option('approval-modes')==='reject') return error(id,-32602,'Invalid mode');
+      if (option('approval-modes')==='mismatch') return result(id,{configOptions:modelOptions()});
+      modeValue=params.value;
+      update({sessionUpdate:'current_mode_update',currentModeId:modeValue});
+      update({sessionUpdate:'config_option_update',configOptions:modelOptions()});
+      return result(id,{configOptions:modelOptions()});
+    }
     if (params.sessionId === sessionId && params.configId === 'thought_level' && option('model-options') === 'ack') {
       if (option('thinking-options') === 'reject') return error(id,-32602,'Thinking selection rejected');
       if (!thoughtOptions().options.some(row=>row.value===params.value)) return error(id,-32602,'Invalid thinking level');

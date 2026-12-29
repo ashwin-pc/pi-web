@@ -1,6 +1,6 @@
 // A driver implements one handle per live session. host.sessions(driver) adds
 // the shared draft, routing, persistence, execution and admission behavior.
-import type { HarnessDescriptorDto, InteractionResponseDto, InterruptReceiptDto, MessageDto, NativeSessionRefDto, PromptInputDto, PromptReceiptDto, SessionServiceEvent, SessionSnapshotDto, ModelsResultDto } from './dto.js';
+import type { ApprovalModeDto, HarnessDescriptorDto, InteractionResponseDto, InterruptReceiptDto, MessageDto, NativeSessionRefDto, PromptInputDto, PromptReceiptDto, SessionServiceEvent, SessionSnapshotDto, ModelsResultDto } from './dto.js';
 export interface AdapterPromptInput extends PromptInputDto { executionId: string }
 export interface AdapterCreateInput { cwd: string; sessionId?: string; persistence?: 'persistent' | 'ephemeral'; signal?: AbortSignal; onRegistered?(handle: SessionHandle): void }
 export interface AdapterOpenInput { sessionId: string; cwd: string; nativeSession: NativeSessionRefDto }
@@ -13,6 +13,8 @@ export interface ModelOperations {
 export interface SessionHandle {
  readonly sessionId: string; readonly harnessId: string; readonly modelOperations?: ModelOperations;
  state(): SessionSnapshotDto; messages(): Promise<MessageDto[]>;
+ /** Idle only. Advertise options and the acknowledged/pending policy in state(). */
+ setApprovalMode?(mode: string): Promise<void>;
  /** Rewind before an advertised user entry, never prompt or switch threads.
   * Resolve only after verifying the exact native prefix and publishing it via messages(). */
  rewind?(reference: string): Promise<void>;
@@ -27,11 +29,13 @@ export interface SessionHandle {
 }
 export interface SessionAdapter {
  webIdentity: 'host'; harness: HarnessDescriptorDto;
- /** Read native catalog without creating a native session/thread. */
- modelCatalog?(cwd: string): Promise<ModelsResultDto>;
+ /** Read the installed native catalog and optional preselectable policies without creating a session. */
+ modelCatalog?(cwd: string): Promise<ModelsResultDto & { approvalMode?: ApprovalModeDto }>;
  /** Explicit pre-prompt setup retains the eventual session; never discovery by dummy prompt. */
  prepareDraft?(input: AdapterCreateInput): Promise<SessionHandle>;
  create(input: AdapterCreateInput): Promise<SessionHandle>;
  open(input: AdapterOpenInput): Promise<SessionHandle>;
+ /** Explicit reopen only: independently verify a lost first execution. Never create, prompt or grant. */
+ recoverInterrupted?(input: AdapterOpenInput, firstMessage: string): Promise<SessionHandle>;
  list(cwd: string): Promise<AdapterSessionInfo[]>;
 }
