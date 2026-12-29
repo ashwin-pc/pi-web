@@ -144,6 +144,16 @@ export type PiWebContribution =
       render: (event: PiWebToolActionEvent) => PiWebToolActionView | Promise<PiWebToolActionView>;
     }
   | {
+      slot: "activity-action";
+      kind: "rendered";
+      /** Tooltip and accessible name of the button. */
+      title: string;
+      /** Text shown on the button. Omit it, and give an `icon`, for an icon-only button. */
+      label?: string;
+      icon?: string;
+      render: (event: PiWebActivityActionEvent) => PiWebActivityActionView | Promise<PiWebActivityActionView>;
+    }
+  | {
       slot: "header-action" | "artifact-action" | "git-tab" | "panel" | "system-info";
       kind: "rendered";
       title: string;
@@ -175,6 +185,40 @@ export type PiWebToolActionView = {
   markdown?: string;
   /** Notes on exact quotes from text the card already shows. Give `markdown`, `annotations`, or both. */
   annotations?: PiWebToolAnnotations;
+};
+
+/** The run of tool calls an `activity-action` was invoked on, each read by pi-web from the session's current branch. */
+export type PiWebActivityContext = {
+  /** The run's tool calls, in order. At least one, at most 200. */
+  calls: PiWebToolCallContext[];
+};
+
+export type PiWebActivityActionEvent = {
+  context: PiWebActivityContext;
+  /** Aborted when the browser stops waiting, so a slow handler can stop too. */
+  signal: AbortSignal;
+};
+
+export type PiWebActivityActionView = {
+  /** Markdown shown under the run's row. */
+  markdown?: string;
+  /** Notes on calls of the run. Give `markdown`, `annotations`, or both. */
+  annotations?: PiWebActivityAnnotations;
+};
+
+/**
+ * Notes attached to tool calls of a run. pi-web shows one note at a time and
+ * marks its call in the run: the reader steps through the notes in order.
+ */
+export type PiWebActivityAnnotations = {
+  /** What the notes are attached to. Today that is the run's calls. */
+  target: { calls: true };
+  /**
+   * At most one note per call. `toolCallId` is one of `context.calls`; a note
+   * for any other call is left out. `note` is one line of plain text, at most
+   * 300 characters. pi-web shows the notes in the run's order.
+   */
+  items: Array<{ toolCallId: string; note: string }>;
 };
 
 /**

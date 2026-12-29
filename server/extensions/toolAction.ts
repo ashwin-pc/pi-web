@@ -12,19 +12,19 @@ export type ToolActionSpec = Extract<PiWebContribution, { slot: "tool-action" }>
 
 export const TOOL_ACTION_MARKDOWN_LIMIT = 50_000;
 export const TOOL_ANNOTATION_LIMIT = 200;
-const MAX_NOTE_LENGTH = 300;
+export const MAX_NOTE_LENGTH = 300;
 /** Entries read from a handler's list before giving up; most of a broken list is not worth scanning. */
 const MAX_ANNOTATION_ENTRIES = 1_000;
 const MAX_TOOLS = 50;
 const MAX_IDENTIFIER_LENGTH = 200;
 
 /** One printable line, or undefined. Tool names and call ids are identifiers, never prose. */
-function identifier(value: unknown) {
+export function identifier(value: unknown) {
   if (typeof value !== "string" || !value || value.length > MAX_IDENTIFIER_LENGTH || value !== value.trim()) return undefined;
   return /[\u0000-\u001F\u007F]/.test(value) ? undefined : value;
 }
 
-const line = (value: unknown, limit: number) => typeof value === "string"
+export const line = (value: unknown, limit: number) => typeof value === "string"
   ? value.replace(/[\u0000-\u001F\u007F]/g, "").trim().slice(0, limit) || undefined : undefined;
 
 /** The tool names an action is limited to. An empty list means every tool. */
@@ -64,6 +64,12 @@ export function findToolCall(branch: unknown, toolCallId: unknown): PiWebToolCal
     }
   }
   return undefined;
+}
+
+/** An answer's Markdown without control characters, cut at the slot's limit. */
+export function boundedMarkdown(value: unknown) {
+  return typeof value === "string"
+    ? value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").trimEnd().slice(0, TOOL_ACTION_MARKDOWN_LIMIT) : "";
 }
 
 export type LocatedAnnotations = { arg: string; items: Array<{ start: number; end: number; note: string }> };
@@ -108,8 +114,7 @@ export async function runToolAction(
   if (!context) throw new HttpError("Tool call not found in this session", 404);
   if (action.tools.length && !action.tools.includes(context.toolName)) throw new HttpError("Tool action does not match this tool", 400);
   const result = await action.source.render({ context, signal });
-  const markdown = typeof result?.markdown === "string"
-    ? result.markdown.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").trimEnd().slice(0, TOOL_ACTION_MARKDOWN_LIMIT) : "";
+  const markdown = boundedMarkdown(result?.markdown);
   const annotations = locateAnnotations(result?.annotations, context.args);
   if (!markdown && !annotations) throw new Error("Tool action returned no result");
   return { label: line(action.source.label, 80) || line(action.source.title, 200) || action.key, markdown, ...(annotations ? { annotations } : {}) };
