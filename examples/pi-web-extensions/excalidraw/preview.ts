@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import type { PiWebArtifactConnect, PiWebArtifactContext, PiWebArtifactPreviewView, PiWebJson } from "@ashwin-pc/pi-web/extensions";
-import { MAX_PNG_BYTES, artifactRelative, readDiagram, readPrefs, resolvePreviewSource, savePng, writePrefs } from "./store.js";
+import { MAX_PNG_BYTES, artifactRelative, readDiagram, readPrefs, resolvePreviewSource, savePng, writePrefs, type Scene } from "./store.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -26,8 +26,13 @@ const LIBS = {
   assets: `https://esm.sh/@excalidraw/excalidraw@${EXCALIDRAW}/dist/prod/`,
   css: `https://esm.sh/@excalidraw/excalidraw@${EXCALIDRAW}/dist/prod/index.css`,
 };
-/** Scenes up to this size travel inside the preview HTML; larger ones stream over the bridge. */
-const EMBED_LIMIT = 800_000;
+/**
+ * A scene travels inside the preview page while the page stays within this
+ * many characters; otherwise it loads over the bridge. Core caps preview HTML
+ * at 1,000,000 characters, and escaping for <script> can grow the scene's JSON
+ * (each "<" becomes six characters), so the check is on the finished page.
+ */
+const PAGE_LIMIT = 900_000;
 const CHUNK = 45_000;
 
 const esc = (value: unknown) => String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -79,12 +84,16 @@ export function excalidrawPreview(getCwd: () => string) {
         name: diagram.relative.split("/").at(-1),
         title: diagram.scene.piWeb?.title,
         fileHash: diagram.hash,
-        scene: Buffer.byteLength(diagram.text) <= EMBED_LIMIT ? diagram.scene : null,
+        scene: diagram.scene as Scene | null,
         // pi-web itself is dark, so the canvas starts dark until the user picks otherwise.
         theme: (await readPrefs()).theme ?? "dark",
         libs: LIBS,
       };
-      return { html: page(`<div id="root"></div><div id="pi-loading">Loading…</div>`, boot, await runtimeSource()), artifactBridge: true };
+      const body = `<div id="root"></div><div id="pi-loading">Loading…</div>`;
+      const script = await runtimeSource();
+      let html = page(body, boot, script);
+      if (html.length > PAGE_LIMIT) html = page(body, { ...boot, scene: null }, script);
+      return { html, artifactBridge: true };
     } catch (error) {
       return { html: errorPage("Cannot show this diagram", error instanceof Error ? error.message : String(error)) };
     }

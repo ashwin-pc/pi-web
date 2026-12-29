@@ -56,5 +56,5 @@ The preview loads React 19.1.1, Excalidraw 0.18.1 and, for Mermaid diagrams, `@e
 
 ## Limits
 
-- Scenes up to 800 KB travel inside the preview page. Larger ones are loaded in chunks over the bridge. Pictures are capped at 8 MB.
+- A scene travels inside the preview page while the page stays under 900,000 characters (core caps preview pages at 1,000,000). Larger scenes load in chunks over the bridge. Pictures are capped at 8 MB.
 - When pi updates a diagram, its reply links it again and that new card shows the new version. Older cards in the chat keep showing what they first loaded until you reload or reopen them.

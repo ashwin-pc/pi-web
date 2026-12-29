@@ -37,8 +37,14 @@ export function stateDir() {
   return resolve(base.startsWith("~/") ? join(homedir(), base.slice(2)) : base);
 }
 
-function pictureBase(source: string) {
-  return join(stateDir(), sha256(source).slice(0, 40));
+/**
+ * Cache key for a diagram's picture. The same file can be spelled two ways:
+ * core hands the preview a path that is not passed through realpath, while the
+ * tool's path is. Canonicalize, so a symlinked workspace or file shares one key.
+ */
+async function pictureBase(source: string) {
+  const canonical = await realpath(source).catch(() => resolve(source));
+  return join(stateDir(), sha256(canonical).slice(0, 40));
 }
 
 async function atomicWrite(path: string, data: string | Buffer) {
@@ -151,14 +157,14 @@ export function parseScene(text: string, label: string): Scene {
   return value as Scene;
 }
 
-export function newScene(input: { title?: string; elements?: any[]; mermaid?: string; appState?: Record<string, any> }): Scene {
+export function newScene(input: { title?: string; elements?: any[]; mermaid?: string; appState?: Record<string, any>; files?: Record<string, any> }): Scene {
   return {
     type: "excalidraw",
     version: 2,
     source: "pi-web excalidraw extension",
     elements: input.elements ?? [],
     appState: { viewBackgroundColor: "#ffffff", ...(input.appState ?? {}) },
-    files: {},
+    files: input.files ?? {},
     piWeb: {
       ...(input.title ? { title: input.title } : {}),
       ...(input.mermaid ? { mermaid: input.mermaid } : {}),
@@ -184,15 +190,17 @@ export async function writeSource(path: string, scene: Scene) {
 export async function savePng(source: string, png: Buffer, fileHash: string) {
   if (png.length > MAX_PNG_BYTES) throw new Error("Picture is too large.");
   if (png.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") throw new Error("Not a PNG.");
-  await atomicWrite(`${pictureBase(source)}.png`, png);
-  await atomicWrite(`${pictureBase(source)}.png.json`, JSON.stringify({ fileHash, savedAt: new Date().toISOString() }));
+  const base = await pictureBase(source);
+  await atomicWrite(`${base}.png`, png);
+  await atomicWrite(`${base}.png.json`, JSON.stringify({ fileHash, savedAt: new Date().toISOString() }));
 }
 
 /** The last picture a browser drew, and whether it shows the file as it is now. */
 export async function readPng(source: string, fileHash: string) {
   try {
-    const meta = JSON.parse(await readFile(`${pictureBase(source)}.png.json`, "utf8"));
-    const png = await readFile(`${pictureBase(source)}.png`);
+    const base = await pictureBase(source);
+    const meta = JSON.parse(await readFile(`${base}.png.json`, "utf8"));
+    const png = await readFile(`${base}.png`);
     return { png, current: meta.fileHash === fileHash, savedAt: String(meta.savedAt || "") };
   } catch {
     return undefined;

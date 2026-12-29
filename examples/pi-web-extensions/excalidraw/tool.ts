@@ -94,7 +94,7 @@ export function registerExcalidrawTool(pi: PiWebExtensionAPI) {
       if (params.elements && params.mermaid) throw new Error("Pass either elements or mermaid, not both.");
       let scene = replaces
         ? newScene({ title: params.title ?? current.scene.piWeb?.title, elements: params.elements, mermaid: params.mermaid,
-          appState: { ...(current.scene.appState ?? {}) } })
+          appState: { ...(current.scene.appState ?? {}) }, files: referencedFiles(current.scene.files, params.elements) })
         : parseScene(current.text, file.relative);
       const notes: string[] = [];
       if (params.add || params.patch || params.remove) {
@@ -112,6 +112,16 @@ export function registerExcalidrawTool(pi: PiWebExtensionAPI) {
       return written("Updated", file.relative, file.url, scene, notes);
     },
   });
+}
+
+/**
+ * Image data lives in the scene's files, keyed by each image element's fileId.
+ * Keep the files that replacement elements still point at, so passing back the
+ * elements from read with raw:true does not drop embedded images.
+ */
+function referencedFiles(files: Record<string, any> | undefined, elements: Record<string, any>[] | undefined) {
+  const ids = new Set((elements ?? []).map((element) => element?.fileId).filter((id) => typeof id === "string"));
+  return Object.fromEntries(Object.entries(files ?? {}).filter(([id]) => ids.has(id)));
 }
 
 function truncate(text: string, max = 60_000) {

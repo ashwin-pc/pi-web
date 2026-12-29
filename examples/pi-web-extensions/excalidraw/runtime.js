@@ -55,7 +55,7 @@ const bridge = (() => {
     if (state === "ready") return;
     if (state === "closed" || state === "reopen-required") throw new Error("Preview needs to be reopened");
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(port ? "Preview connection is not ready" : "Saving is unavailable here")), 15000);
+      const timer = setTimeout(() => reject(new Error(port ? "Preview connection is not ready" : "Preview connection is unavailable")), 15000);
       waiters.push(() => { clearTimeout(timer); resolve(); });
     });
   }
