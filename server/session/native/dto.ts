@@ -478,6 +478,9 @@ export interface InteractionQuestionDto {
   initialValue?: string;
 }
 
+/** One week for a human decision, not a grant or a timeout for other dialogs. */
+export const DEFAULT_APPROVAL_TIMEOUT_MS = 7 * 24 * 60 * 60 * 1_000;
+
 export interface InteractionRequestDto {
   id: string;
   source: "extension" | "approval" | "clarify" | "sudo" | "secret";

@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SessionHandle } from "../../server/session/native/adapter.js";
 import { jsonRoundTrip, type SessionServiceEvent, type ToolCallPartDto } from "../../server/session/native/dto.js";
 import { createCodexAdapter, type CodexAdapterOptions } from "../../examples/pi-web-harnesses/codex/index.js";
@@ -602,6 +602,30 @@ describe("Codex production adapter through native process ingress", () => {
     expect(events.some((event) => event.type === "interaction")).toBe(false);
     expect(JSON.stringify(events)).not.toContain("context-secret-marker");
     expect(JSON.stringify(await handle.messages())).not.toContain("context-secret-marker");
+  });
+
+  it.each([6, 7])("keeps a permission for a week and checks the absolute deadline on day %i", async (days) => {
+    const { handle, peer } = await fixture();
+    await prompt(handle);
+    const day = 86_400_000;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await controlPeer(peer, { action: 'approval', requestId: 'week' });
+      await expect.poll(() => handle.state().pendingInteractions.length).toBe(1);
+      const pending = handle.state().pendingInteractions[0]!;
+      expect(pending.timeout).toBe(7 * day);
+      await vi.advanceTimersByTimeAsync(6 * day);
+      expect(handle.state().pendingInteractions).toEqual([pending]);
+      const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(pending.expiresAt!) - (7 - days) * day);
+      try {
+        const reply = { id: pending.id, sessionId: handle.sessionId, choiceID: 'accept' };
+        expect(handle.respondInteraction(reply)).toBe(days < 7);
+        expect(handle.respondInteraction(reply)).toBe(false);
+      } finally { now.mockRestore(); }
+      expect(handle.state().pendingInteractions).toEqual([]);
+    } finally { vi.useRealTimers(); }
+    const response = await waitObserved(peer, row => row.direction === 'client' && row.message.id === 'week');
+    expect(response.message.result).toEqual({ decision: days < 7 ? 'accept' : 'cancel' });
   });
 
   it("expires/disconnects controls without approval, rejects late/native-resolved responses", async () => {

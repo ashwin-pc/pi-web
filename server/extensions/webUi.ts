@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { InteractionRequestDto, InteractionResponseDto } from "../session/views.js";
+import { DEFAULT_APPROVAL_TIMEOUT_MS } from "../session/native/dto.js";
 import { validQuestionResponse } from "../session/native/questions.js";
 import { artifactFilterCanMatch, artifactKinds, artifactMatches, normalizeArtifactFilter } from "../shared/artifactMatching.js";
 import type { ExtensionUIDialogOptions, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
@@ -696,8 +697,8 @@ function requestInteraction<T>(
   return deps.withWorkLease(value, `extension-interaction:${method}`, () => new Promise<T>((resolvePromise) => {
     const id = randomUUID();
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
-    const timeoutMs = opts?.timeout ?? 120_000;
     const approval = method === "confirm" || (method === "select" && opts?.blockedKind === "permission");
+    const timeoutMs = opts?.timeout ?? (approval ? DEFAULT_APPROVAL_TIMEOUT_MS : 120_000);
     const request: InteractionRequestDto = {
       id, sessionId: value.sessionId, sessionFile: value.sessionFile,
       timeout: timeoutMs, expiresAt: new Date(Date.now() + timeoutMs).toISOString(),

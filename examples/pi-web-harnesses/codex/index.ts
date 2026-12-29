@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { approvalChoices, approvalMode } from './approval-mode.js';
 import { codexProtocolProfile, incompleteHistory, validatePublicThreadEnvelope, type CodexProtocolProfile } from './profiles.js';
 import { codexQuestions, type CodexQuestionForm } from './questions.js';
-import { findNativeExecutable, validQuestionResponse } from '@ashwin-pc/pi-web/harnesses';
+import { DEFAULT_APPROVAL_TIMEOUT_MS, findNativeExecutable, validQuestionResponse } from '@ashwin-pc/pi-web/harnesses';
 import type { AdapterCreateInput, AdapterOpenInput, AdapterPromptInput, AdapterSessionInfo, ModelDto, ModelOperations, SessionAdapter, SessionHandle } from '@ashwin-pc/pi-web/harnesses';
 import { jsonRoundTrip, type ActiveExecutionDto, type HarnessCapabilitiesDto, type InteractionRequestDto, type InteractionResponseDto, type InterruptReceiptDto, type JsonValue, type MessageDto, type MessagePartDto, type NativeSessionRefDto, type PromptReceiptDto, type SessionServiceEvent, type SessionSnapshotDto, type TranscriptMessageDto } from '@ashwin-pc/pi-web/harnesses';
 import { codexApproval, unsupportedControlResponse, type CodexApproval } from "./approvals.js";
@@ -940,7 +940,7 @@ class CodexHandle implements SessionHandle {
     const approval = matches ? codexApproval(native, item?.native, this.profile?.version) : undefined;
     if (!matches || !approval) { this.rejectControl(native, matches); return; }
     const id = randomUUID();
-    const timeout = this.options.interactionTimeoutMs ?? 120_000;
+    const timeout = this.options.interactionTimeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS;
     const request: InteractionRequestDto = { id, sessionId: this.sessionId, source: "approval", kind: "approval", title: approval.title,
       body: approval.description, presentation: approval.presentation, payload: { harness: this.harnessId, ...(item && turnId ? { messageId: itemMessageId(turnId, String(item.native.id)) } : {}) },
       choices: approval.choices,

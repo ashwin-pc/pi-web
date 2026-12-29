@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import type {AdapterCreateInput, AdapterOpenInput, AdapterPromptInput, SessionAdapter, SessionHandle, ModelOperations} from '@ashwin-pc/pi-web/harnesses';
-import {jsonRoundTrip,type HarnessCapabilitiesDto,type SessionSnapshotDto,type SessionServiceEvent,type InteractionResponseDto,type InterruptReceiptDto,type PromptReceiptDto,type MessageDto} from '@ashwin-pc/pi-web/harnesses';
+import {DEFAULT_APPROVAL_TIMEOUT_MS,jsonRoundTrip,type HarnessCapabilitiesDto,type SessionSnapshotDto,type SessionServiceEvent,type InteractionResponseDto,type InterruptReceiptDto,type PromptReceiptDto,type MessageDto} from '@ashwin-pc/pi-web/harnesses';
 import {captureLaunch,type AntigravityOptions} from './launch.js';
 import {AcpTransport} from './transport.js';
 import {AcpError,initializeResult,object,text,stopReason,type Envelope} from './protocol.js';
@@ -192,7 +192,7 @@ class AntigravityHandle implements SessionHandle {
       this.invalidateWitness();
       const execution=this.snapshot.activeExecution?.id;if(!execution)throw new AcpError('ACP permission outside active prompt');
       if(execution===this.cancelledQuestionExecution){void this.rpc!.respond(frame.id,{outcome:{outcome:'cancelled'}}).catch(()=>{});return;}
-      const c=permission(frame.params,frame.id,this.sessionId,this.snapshot.nativeSession.sessionId!,execution,this.options.interactionTimeoutMs??30000);
+      const c=permission(frame.params,frame.id,this.sessionId,this.snapshot.nativeSession.sessionId!,execution,this.options.interactionTimeoutMs??DEFAULT_APPROVAL_TIMEOUT_MS);
       if(this.controls.size>=16)throw new AcpError('Too many ACP permissions');
       c.timer=setTimeout(()=>this.resolveControl(c,undefined,'expired'),c.request.timeout);this.controls.set(c.request.id,c);this.emit({type:'interaction',request:c.request});this.stateEvent();return;
     }
@@ -246,7 +246,14 @@ class AntigravityHandle implements SessionHandle {
       if(result===false||Buffer.byteLength(JSON.stringify(result))>240*1024)return false;
       this.resolveQuestion(question,result,'responded');return true;
     }
-    const c=this.controls.get(response.id);if(!c||this.retiring)return false;const chosen=selection(c,response,this.sessionId,this.snapshot.activeExecution?.id);if(chosen===false)return false;this.resolveControl(c,chosen,'responded');return true;}
+    const c=this.controls.get(response.id);
+    if(!c||this.retiring||!this.rpc?.accepting)return false;
+    // After sleep the deadline can pass before the timer callback runs.
+    if(!(Date.parse(c.request.expiresAt!)>Date.now())){this.resolveControl(c,undefined,'expired');return false;}
+    const chosen=selection(c,response,this.sessionId,this.snapshot.activeExecution?.id);
+    if(chosen===false)return false;
+    this.resolveControl(c,chosen,'responded');return true;
+  }
   private resolveControl(c:Permission,chosen:string|undefined,reason:'responded'|'expired'|'cancelled'|'disposed'):void{if(!this.controls.delete(c.request.id))return;if(!chosen||!c.request.choices?.some(choice=>c.choices.get(choice.id)===chosen&&choice.meaning==='accept'&&choice.persistence==='request'))this.invalidateWitness(true);clearTimeout(c.timer);if(this.rpc&&!this.rpc.closed)void this.rpc.respond(c.rpcId,{outcome:chosen===undefined?{outcome:'cancelled'}:{outcome:'selected',optionId:chosen}}).catch(()=>{});this.emit({type:'interaction_resolved',sessionId:this.sessionId,id:c.request.id,reason});this.stateEvent();}
   private resolveQuestion(c:Elicitation,result:{action:'cancel'}|{action:'accept';content:Record<string,string|string[]|boolean>},reason:'responded'|'expired'|'cancelled'|'disposed'):void {
     if(!this.questions.delete(c.request.id))return;clearTimeout(c.timer);

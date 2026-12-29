@@ -59,7 +59,13 @@ On phones, **Back** and **Next** move between questions without sending anything
 - **Codex 0.166.0:** supported non-secret `item/tool/requestUserInput` forms. The protocol is experimental. Availability depends on the agent’s existing mode and configuration; pi-web does not enable the tool. A native resolution retires the request even if a viewer still has it open.
 - **Pi:** extension `select`, `input` and `editor` calls. Confirmations and permission selections stay separate. This does not install a questionnaire tool or convert terminal widgets.
 
-Reloading or returning to the session retrieves **unresolved requests**, not a saved copy of unsent answers. The first valid reply settles the request for all viewers. The owning harness must still be running. Native forms expire after ten minutes by default; Pi dialogs default to two minutes unless the extension supplies its own timeout. A restart can lose pending requests. Do not enter secrets.
+Reloading or returning to the session retrieves **unresolved requests**, not a saved copy of unsent answers. The first valid reply settles the request for all viewers. The owning harness must still be running. Native questions expire after ten minutes by default; Pi questions default to two minutes unless the extension supplies its own timeout. A restart can lose pending requests. Do not enter secrets.
+
+### Return to an approval
+
+Pending approvals in Antigravity, Codex and Pi wait **seven days** by default. You can close the browser and return to the same session. The request and its original deadline remain with the live owner; the first valid response settles it for all viewers. Review the operation again before you approve it. Waiting is never consent, and expiry grants nothing.
+
+An adapter or extension can specify a different timeout. Stop, cancellation, a native decision or loss of the agent connection can end the wait earlier. The session may stay busy and hold resources while waiting. This is not a persistent queue: restarting the server or agent can lose a pending decision.
 
 ### Change approval mode
 

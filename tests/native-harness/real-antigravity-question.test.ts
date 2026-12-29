@@ -78,6 +78,12 @@ it.skipIf(process.env.PI_WEB_TEST_REAL_ANTIGRAVITY_QUESTION !== '1').each(combin
     }
     expect((await app.request('/api/interactions/respond', { sessionId, id: question.id, answers, ...(scenario.multiple ? { textAnswers } : {}) })).status).toBe(200);
     const after = await settled(reply);
+    // Leaving the session and returning after an answer must not retire the
+    // live connection or turn the question into a second session/prompt.
+    const reopened = await app.request('/api/sessions/open', { sessionId });
+    expect(reopened.status).toBe(200);
+    expect(reopened.body.sessionId).toBe(sessionId);
+    expect((await settled(reply)).history.map(m => m.entryId)).toEqual(after.history.map(m => m.entryId));
     expect(after.history.filter(m => m.role === 'user').map(m => m.text)).toEqual(['SYNTHETIC_QUESTION_REQUEST']);
     expect(after.call).toMatchObject({ toolName: 'ask_question', status: 'completed' });
     expect(requests).toHaveLength(2);

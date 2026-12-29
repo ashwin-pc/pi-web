@@ -806,6 +806,42 @@ describe("LocalSessionService contract", () => {
     expect(service.lifecycleSnapshot().liveSessions[0]?.leases).toEqual([]);
   });
 
+  it("retains pending approvals beyond the last viewer's lease, without extending question deadlines", async () => {
+    vi.useFakeTimers();
+    const day = 86_400_000;
+    let clients = 1;
+    const { service, fixture, initial } = await fixtureService({ clientCount: () => clients });
+    service.acquireViewer(initial.sessionId, 'phone');
+    const connection = service.connectViewer('phone')!;
+    const ui = fixture.extensionOptions.uiContext;
+    const answer = ui.confirm('Run command?', 'Review command');
+    const selection = ui.select('Other permission', ['Allow', 'Deny'], { blockedKind: 'permission' });
+    const text = ui.input('Question');
+    const pending = () => service.interactions(initial.sessionId);
+    const [confirm, select, question] = pending();
+    expect(question.timeout).toBe(120_000);
+    for (const approval of [confirm, select]) {
+      expect(approval).toMatchObject({ source: 'approval', timeout: 7 * day, expiresAt: new Date(Date.now() + 7 * day).toISOString() });
+    }
+    clients = 0;
+    service.disconnectViewer(connection);
+    await vi.advanceTimersByTimeAsync(6 * day);
+    expect(service.viewerSession('phone')).toBeNull();
+    await expect(text).resolves.toBeUndefined();
+    expect(pending()).toEqual([confirm, select]);
+    expect(service.hasActiveWorkForPath(initial.sessionFile)).toBe(true);
+    clients = 1;
+    const reply = { id: confirm.id, sessionId: initial.sessionId, choiceID: confirm.choices![0].id };
+    expect(service.respondInteraction(reply)).toBe(true);
+    expect(service.respondInteraction(reply)).toBe(false);
+    await expect(answer).resolves.toBe(true);
+    await vi.advanceTimersByTimeAsync(day);
+    await expect(selection).resolves.toBeUndefined();
+    expect(service.respondInteraction({ id: select.id, value: 'Allow' })).toBe(false);
+    expect(pending()).toEqual([]);
+    expect(service.hasActiveWorkForPath(initial.sessionFile)).toBe(false);
+  });
+
   it("denies timed-out and disconnected interactions through the service boundary", async () => {
     vi.useFakeTimers();
     let clients = 1;
