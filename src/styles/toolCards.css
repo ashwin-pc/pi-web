@@ -325,7 +325,7 @@ details[open] > .toolCardSummary::before { content: "▼ "; }
   color: var(--muted);
   /* Never taller than a short screen shows, such as a phone on its side: the
      app header, the card's two rows and the composer take about 200px. */
-  max-height: min(280px, max(96px, calc(100dvh - 200px)));
+  max-height: min(280px, max(96px, calc(100dvh - var(--app-top) - 200px)));
   overflow: auto;
   border-top: 1px solid var(--border);
 }

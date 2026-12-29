@@ -216,10 +216,11 @@ export function detachAnnotations(card: HTMLElement) {
  */
 export function attachAnnotations(card: HTMLElement, result: HTMLElement, annotations: ToolAnnotations, state: { current: number }) {
   detachAnnotations(card);
-  const value = argumentValue(card, annotations.arg);
-  const marks = value ? markQuotes(value, annotations.items) : undefined;
   const header = result.querySelector(":scope > .toolCardActionResultHeader");
-  if (!value || !marks || !header) return;
+  const value = header ? argumentValue(card, annotations.arg) : null;
+  // Marks are placed last, so none is left behind without a controller to clear it.
+  const marks = value ? markQuotes(value, annotations.items) : undefined;
+  if (!header || !value || !marks) return;
   const controller = new AbortController();
   const { signal } = controller;
   attached.set(card, controller);
