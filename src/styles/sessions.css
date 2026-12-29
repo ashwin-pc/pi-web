@@ -1114,6 +1114,12 @@
 .sessionBarTab.unread:not(.active):not(.return-target) .sessionBarTabLabel {
   font-weight: 800;
 }
+.sessionBarDraftIcon {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-right: 4px;
+}
 .sessionBarUnreadDot {
   width: 6px;
   height: 6px;
