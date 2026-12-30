@@ -1451,7 +1451,7 @@ html[data-overview-direction="overview"]::view-transition-old(overview-conversat
 .sessionLaneDrawer:not([data-board="true"]) .sessionLaneDrawerBody { touch-action:pan-y pinch-zoom }
 .sessionLaneDrawer.session-dragging[data-board="true"] .sessionLaneDrawerBody { scroll-snap-type:none }
 /* A first-use gesture cue floats over the strip's top edge, so nothing shifts when it appears. */
-.sessionOverviewNotice { position:absolute;left:50%;bottom:calc(34px + env(safe-area-inset-bottom));z-index:12;transform:translateX(-50%);display:flex;align-items:center;gap:2px;box-sizing:border-box;max-width:calc(100% - 16px);height:26px;padding:0 3px 0 10px;border:1px solid var(--border);border-radius:13px;background:color-mix(in srgb,var(--panel) 90%,var(--text));box-shadow:0 6px 18px rgba(0,0,0,.45);color:var(--text);font-size:11px;white-space:nowrap;pointer-events:none }
+.sessionOverviewNotice { position:absolute;left:50%;bottom:34px;z-index:12;transform:translateX(-50%);display:flex;align-items:center;gap:2px;box-sizing:border-box;max-width:calc(100% - 16px);height:26px;padding:0 3px 0 10px;border:1px solid var(--border);border-radius:13px;background:color-mix(in srgb,var(--panel) 90%,var(--text));box-shadow:0 6px 18px rgba(0,0,0,.45);color:var(--text);font-size:11px;white-space:nowrap;pointer-events:none }
 .sessionOverviewNoticeText { min-width:0;overflow:hidden;text-overflow:ellipsis;padding-right:6px }
 .sessionOverviewNotice button { flex:none;height:20px;min-height:20px;padding:0 7px;border:0;border-radius:10px;background:transparent;color:var(--accent);font-size:11px;font-weight:650;pointer-events:auto }
 .sessionOverviewNotice button:hover { background:color-mix(in srgb,var(--text) 8%,transparent) }

@@ -62,8 +62,16 @@
   max-height: calc(100dvh - var(--app-top) - max(16px, var(--safe-top)) - max(16px, var(--safe-bottom)));
 }
 .citationQuoteDialog {
-  max-width: calc(100vw - max(16px, var(--safe-left)) - max(16px, var(--safe-right)));
-  max-height: calc(100dvh - var(--app-top) - max(16px, var(--safe-top)) - max(16px, var(--safe-bottom)));
+  max-width: calc(100vw - max(14px, var(--safe-left)) - max(14px, var(--safe-right)));
+  max-height: min(70vh, 520px, calc(100dvh - var(--app-top) - max(16px, var(--safe-top)) - max(16px, var(--safe-bottom))));
+}
+.securityDialog,
+.citationQuoteDialog,
+.shortcutHelp {
+  top: calc(var(--app-top) + var(--safe-top));
+  right: var(--safe-right);
+  bottom: var(--safe-bottom);
+  left: var(--safe-left);
 }
 
 .webHeaderActionPopover {
@@ -73,12 +81,19 @@
 }
 .composer .modelSettingsPopover {
   max-width: calc(100vw - var(--app-layout-left-width, 0px) - var(--app-layout-right-width, 0px) - max(16px, var(--safe-left)) - max(16px, var(--safe-right)));
-  max-height: min(72vh, calc(100dvh - var(--app-top) - var(--safe-top) - 72px - var(--safe-bottom)));
+  max-height: calc(100dvh - var(--app-top) - max(120px, calc(var(--safe-top) + 72px + var(--safe-bottom))));
 }
 
 /* Toasts are positioned independently of the app and its side panels. */
 .workspaceTrustNotice {
   max-width: calc(100vw - max(8px, var(--safe-left)) - max(8px, var(--safe-right)));
+}
+
+/* Unlike the other panels, the desktop tree already has an outer 16px gutter. */
+@media (min-width: 1025px) {
+  .conversationTreePanel.appSidePanel {
+    padding: max(16px, var(--safe-top)) max(16px, var(--safe-right)) max(16px, var(--safe-bottom)) max(16px, var(--safe-left));
+  }
 }
 
 @media (max-width: 640px) {
