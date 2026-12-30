@@ -10,10 +10,23 @@ export function bindDriver(
   adapter: SessionAdapter,
   registry: HarnessRegistry,
   globalCwd: () => string,
+  noSession: boolean,
 ): Provider {
   const { id, capabilities } = adapter.harness;
   return {
-    descriptor: { ...adapter.harness, capabilities: projectNativeCapabilities(capabilities), deferred: true },
+    harness: {
+      ...adapter.harness,
+      capabilities: projectNativeCapabilities(capabilities),
+      ...(noSession
+        ? {
+            enabled: false,
+            available: false,
+            unavailableReason:
+              'This harness needs persisted session identity; no-session mode is unsupported.',
+          }
+        : {}),
+    },
+    drafts: registry,
     start: () => registry.initialDraft(id, globalCwd()),
     create: (previousId, cwd = globalCwd(), deferred) =>
       deferred ? registry.createDraft(id, cwd, previousId) : registry.create(id, cwd),

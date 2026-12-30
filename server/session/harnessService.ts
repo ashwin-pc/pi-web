@@ -31,12 +31,12 @@ export class HarnessSessionService {
     return this.host.registry;
   }
   get defaultHarnessId() {
-    return this.host.defaultHarness.descriptor.id;
+    return this.host.defaultHarness.harness.id;
   }
   catalog() {
     return {
       defaultHarnessId: this.defaultHarnessId,
-      harnesses: Array.from(this.host.harnesses.values(), (h) => h.descriptor),
+      harnesses: Array.from(this.host.harnesses.values(), (h) => ({ ...h.harness, deferred: !!h.drafts })),
     };
   }
   get landingId() {
@@ -139,24 +139,30 @@ export class HarnessSessionService {
   }
   private async created(target: Provider, result: BaseSessionStateDto) {
     await this.verifyOwner(target, result.sessionId, result.cwd);
-    if (target.descriptor.deferred) await this.host.finalizeCreatedSession(result.sessionId);
+    if (target.drafts) await this.host.finalizeCreatedSession(result.sessionId);
     return result;
   }
-  async create(previousId?: string, cwd?: string, harnessId = this.defaultHarnessId, deferred = false) {
-    const target = this.owners.selected(harnessId);
-    const previous = previousId ? await this.owners.resolve(previousId) : undefined;
+  async create(previousId?: string, cwd?: string, harnessId?: string, deferred = false) {
+    const target = this.owners.selected(harnessId ?? this.defaultHarnessId);
+    // Legacy New treats a missing source as an absent workspace hint. Never
+    // pass an unowned ID to a driver or allow this exception for an Open/Send.
+    const previous = !previousId
+      ? undefined
+      : harnessId === undefined
+        ? await this.owners.find(previousId)
+        : await this.owners.resolve(previousId);
     const same = previous?.owner === target;
-    if (!cwd && (!same || target.descriptor.deferred)) cwd = previous?.cwd;
+    if (!cwd && (!same || target.drafts)) cwd = previous?.cwd;
     return this.created(target, await target.create(same ? previousId : undefined, cwd, deferred));
   }
   async configureEmpty(id: string, harnessId: string, cwd: string, revision?: number) {
     const target = this.owners.selected(harnessId),
       source = await this.owners.owner(id);
-    if (source.descriptor.deferred) {
-      if (!this.registry.isDraft(id))
+    if (source.drafts) {
+      if (!source.drafts.isDraft(id))
         throw new SessionServiceError('Agent and directory are fixed after native materialization', 409);
-      if (target.descriptor.deferred) return this.registry.configureDraft(id, harnessId, cwd, revision);
-      return this.registry.replaceDraft(id, revision, async () =>
+      if (target.drafts) return source.drafts.configureDraft(id, harnessId, cwd, revision);
+      return source.drafts.replaceDraft(id, revision, async () =>
         this.created(target, await target.create(undefined, cwd)),
       );
     }
@@ -205,9 +211,9 @@ export class HarnessSessionService {
     return owner.setApprovalMode(id, revision, mode);
   }
   async prepareModels(id: string, revision: number, cancel = false) {
-    if (!(await this.owners.owner(id)).descriptor.deferred)
-      throw new SessionServiceError('Retained draft setup is unavailable for this session', 400);
-    return cancel ? this.registry.cancelPreparation(id, revision) : this.registry.prepareModels(id, revision);
+    const { drafts } = await this.owners.owner(id);
+    if (!drafts) throw new SessionServiceError('Retained draft setup is unavailable for this session', 400);
+    return cancel ? drafts.cancelPreparation(id, revision) : drafts.prepareModels(id, revision);
   }
   async setModel(id: string, provider: string, model: string, thinkingLevel?: string, revision?: number) {
     return (

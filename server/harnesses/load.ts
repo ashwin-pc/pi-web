@@ -76,24 +76,16 @@ export async function loadHarnesses(deps: HostDependencies, env = process.env) {
   for (const specifier of harnessSpecifiers(env)) {
     const driver = await register(specifier, context);
     validate(driver, specifier, harnesses);
-    const id = driver.harness.id;
-    if (driver.webIdentity === 'provider') {
-      // Keep the receiver intact for class-based adapters and private fields.
-      const descriptor = { ...driver.harness, deferred: false };
-      harnesses.set(id, Object.assign(driver, { descriptor }));
-    } else {
-      const provider = bindDriver(driver, registry, deps.globalCwd);
-      if (env.PI_WEB_NO_SESSION === '1') {
-        provider.descriptor.enabled = provider.descriptor.available = false;
-        provider.descriptor.unavailableReason =
-          'This harness needs persisted session identity; no-session mode is unsupported.';
-      } else adapters.push(driver);
-      harnesses.set(id, provider);
-    }
+    const provider =
+      driver.webIdentity === 'host'
+        ? bindDriver(driver, registry, deps.globalCwd, env.PI_WEB_NO_SESSION === '1')
+        : driver;
+    if (driver.webIdentity === 'host' && provider.harness.enabled) adapters.push(driver);
+    harnesses.set(driver.harness.id, provider);
   }
   const first = harnesses.values().next().value;
-  if (!first?.descriptor.enabled || !first.descriptor.available)
-    throw new Error(first?.descriptor.unavailableReason || 'Default harness unavailable');
+  if (!first?.harness.enabled || !first.harness.available)
+    throw new Error(first?.harness.unavailableReason || 'Default harness unavailable');
   return {
     registry,
     harnesses,

@@ -16,7 +16,7 @@ export class Ownership {
   }
   selected(id: string) {
     const provider = this.host.harnesses.get(id);
-    if (!provider?.descriptor.enabled || !provider.descriptor.available) {
+    if (!provider?.harness.enabled || !provider.harness.available) {
       throw new SessionServiceError('Session harness is unavailable; no fallback was attempted', 409);
     }
     return provider;
@@ -29,7 +29,9 @@ export class Ownership {
     if (owner.locate) throw conflict();
     return owner;
   }
-  async resolve(id: string, cwd?: string) {
+  /** A New request may omit an unknown source hint; reserved IDs, disabled
+   * owners, conflicts and index failures are never treated as missing hints. */
+  async find(id: string, cwd?: string) {
     if (!id) throw missing();
     const bound = this.bound(id);
     if (bound) return { owner: bound, cwd: this.host.registry.identity(id).cwd };
@@ -39,8 +41,14 @@ export class Ownership {
     const matches = claims.filter((claim) => claim.location !== undefined);
     if (matches.length > 1 || this.host.registry.owns(id)) throw conflict();
     const match = matches[0];
-    if (!match?.location || !match.location.cwd) throw missing();
-    return { owner: this.selected(match.owner.descriptor.id), cwd: match.location.cwd };
+    if (!match) return;
+    if (!match.location || typeof match.location.cwd !== 'string' || !match.location.cwd) throw conflict();
+    return { owner: this.selected(match.owner.harness.id), cwd: match.location.cwd };
+  }
+  async resolve(id: string, cwd?: string) {
+    const claim = await this.find(id, cwd);
+    if (!claim) throw missing();
+    return claim;
   }
   async owner(id: string, cwd?: string) {
     return (await this.resolve(id, cwd)).owner;
@@ -49,15 +57,15 @@ export class Ownership {
     const rows = new Map<string, SessionInfoDto>();
     const conflicts = new Set<string>();
     for (const provider of this.indexed) {
-      if (!provider.descriptor.available || !provider.descriptor.enabled) continue;
+      if (!provider.harness.available || !provider.harness.enabled) continue;
       for (const row of await provider.list(cwds)) {
         const id = row.id;
         if (this.host.registry.owns(id) || conflicts.has(id)) continue;
         const prev = rows.get(id);
-        if (prev && (prev.harnessId !== provider.descriptor.id || prev.path !== row.path)) {
+        if (prev && (prev.harnessId !== provider.harness.id || prev.path !== row.path)) {
           rows.delete(id);
           conflicts.add(id);
-        } else rows.set(id, { ...row, harnessId: provider.descriptor.id });
+        } else rows.set(id, { ...row, harnessId: provider.harness.id });
       }
     }
     // Preserve disabled bindings for diagnosis without launching their providers.

@@ -12,11 +12,6 @@ import type {
 import type { HarnessDescriptorDto } from '../session/native/dto.js';
 import type { HarnessRegistry } from '../session/harnessRegistry.js';
 
-export interface Descriptor extends HarnessDescriptorDto {
-  capabilities: HarnessCapabilitiesDto;
-  deferred: boolean;
-}
-
 /** Host-side integrations supplied by an owner, not host services given to it. */
 export type WebFeatures = Pick<
   LocalSessionService,
@@ -74,7 +69,11 @@ export interface Provider
     Partial<
       Pick<SessionService, 'commands' | 'notices' | 'setModel' | 'respondInteraction' | 'rename' | 'delete'>
     > {
-  readonly descriptor: Descriptor;
+  readonly harness: HarnessDescriptorDto & { capabilities: HarnessCapabilitiesDto };
+  readonly drafts?: Pick<
+    HarnessRegistry,
+    'isDraft' | 'configureDraft' | 'replaceDraft' | 'cancelPreparation' | 'prepareModels'
+  >;
   readonly web?: WebFeatures;
   locate?(id: string, cwd?: string): Promise<{ cwd: string } | undefined>;
   view?(id: string): Promise<BaseSessionStateDto>;

@@ -19,6 +19,7 @@
   },
   "include": [
     "server.ts",
+    "server/bundled/**/*.ts",
     "supervisor.ts",
     "vite.config.ts",
     "src/**/*.ts",

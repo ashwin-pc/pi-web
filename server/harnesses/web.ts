@@ -22,7 +22,7 @@ export class WebIntegrations {
     private readonly owners: Ownership,
   ) {
     this.all = [...host.harnesses.values()].flatMap((p) =>
-      p.descriptor.enabled && p.descriptor.available && p.web ? [p.web] : [],
+      p.harness.enabled && p.harness.available && p.web ? [p.web] : [],
     );
   }
   async forSession(id: string) {

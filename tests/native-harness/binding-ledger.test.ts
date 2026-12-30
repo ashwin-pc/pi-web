@@ -30,14 +30,14 @@ function draft(id: string, retired = false): Binding {
   };
 }
 const oldId = '12345678-1234-4123-8123-123456789012';
-const reservedId = 'd3660000-1234-4123-8123-123456789012';
+const reservedId = 'd3660000-1234-8123-8123-123456789012';
 
 it('bounds new retired draft rows but preserves legacy claims, native bindings and disabled drafts', async () => {
   const file = await fixture();
   const legacy = draft(oldId, true),
-    active = draft('d3660000-2222-4222-8222-222222222222');
+    active = draft('d3660000-2222-8222-8222-222222222222');
   const native: Binding = {
-    ...draft('d3660000-3333-4333-8333-333333333333'),
+    ...draft('d3660000-3333-8333-8333-333333333333'),
     draft: false,
     revision: 7,
     admissions: { admitted: 'accepted' },
@@ -57,8 +57,8 @@ it('bounds new retired draft rows but preserves legacy claims, native bindings a
       () => rows,
       (next) =>
         next.set(
-          `d3660000-1234-4123-8123-${i.toString().padStart(12, '0')}`,
-          draft(`d3660000-1234-4123-8123-${i.toString().padStart(12, '0')}`, true),
+          `d3660000-1234-8123-8123-${i.toString().padStart(12, '0')}`,
+          draft(`d3660000-1234-8123-8123-${i.toString().padStart(12, '0')}`, true),
         ),
       (next) => {
         rows = next;
@@ -101,7 +101,7 @@ it('never compacts pending admission evidence or native references from retired 
     admissions: { pending: 'pending' as const },
   };
   const reference = {
-    ...draft('d3660000-2222-4222-8222-222222222222', true),
+    ...draft('d3660000-2222-8222-8222-222222222222', true),
     nativeSession: {
       harnessId: 'disabled',
       persistence: 'persistent' as const,
@@ -131,7 +131,7 @@ it('creates non-reusable UUID drafts and atomically rotates the landing without 
   await registry.initialize();
   const root = join(file, '..');
   const first = await registry.initialDraft('synthetic', root);
-  expect(first.sessionId).toMatch(/^d3660000-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  expect(first.sessionId).toMatch(/^d3660000-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   let current = first;
   for (let i = 0; i < 20; i++) {
     await registry.discardDraft(current.sessionId);
