@@ -1,4 +1,5 @@
-// Installed-style public plugin: only Node builtins, no host implementation imports.
+// Synthetic installed-style plugin: deterministic disk-backed replies, not an AI provider.
+// Only Node builtins; no host implementation imports or provider credentials.
 import { mkdir, readFile, writeFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -74,5 +75,7 @@ export default function (host) {
           cwd, modified: new Date(0).toISOString(), messageCount: record.messages.length, firstMessage: record.messages[0]?.text };
       }));
     } };
-  return host.sessions(adapter);
+  // Registration must work without host mutation of the driver or its descriptor.
+  Object.freeze(adapter.harness);
+  return host.sessions(Object.freeze(adapter));
 }

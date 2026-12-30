@@ -13,8 +13,8 @@ async function configured(env: NodeJS.ProcessEnv) {
   }, env);
   return registry.adapters;
 }
-import { captureLaunch } from '../../examples/pi-web-harnesses/antigravity/launch.js';
-import { permission } from '../../examples/pi-web-harnesses/antigravity/permissions.js';
+import { captureLaunch } from '../../server/bundled/antigravity/launch.js';
+import { permission } from '../../server/bundled/antigravity/permissions.js';
 
 it('selects the ordered sample drivers with no profile or native process on catalog construction', async () => {
  const root = await realpath(await mkdtemp(join(tmpdir(), 'agy-catalog-')));
@@ -43,7 +43,7 @@ it('disabling the preview preserves native ownership and leaves Pi usable across
     const peers = join(app.root, 'codex-peer/peers');
     const beforePeers = await readdir(peers);
     expect(beforePeers).toHaveLength(1);
-    app = await app.restart({ PI_WEB_MULTI_HARNESS: '0' });
+    app = await app.restart({ PI_WEB_HARNESSES: '["pi"]' });
     expect((await app.request('/api/harnesses')).body.harnesses).toMatchObject([{ id: 'pi' }]);
     for (const sessionId of ids) {
       const opened = await app.request('/api/sessions/open', { sessionId });

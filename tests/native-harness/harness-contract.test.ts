@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { expect, it, vi } from 'vitest';
 import { checkSessionAdapter } from '../../server/harnesses/testing.js';
 import type { SessionAdapter, SessionHandle, SessionSnapshotDto } from '../../server/harnesses/index.js';
-import { createCodexAdapter } from '../../examples/pi-web-harnesses/codex/index.js';
-import { createAntigravityAdapter } from '../../examples/pi-web-harnesses/antigravity/index.js';
+import { createCodexAdapter } from '../../server/bundled/codex/index.js';
+import { createAntigravityAdapter } from '../../server/bundled/antigravity/index.js';
 import { antigravityPeerPath } from './fixtures/antigravityPeerControl.js';
 
 it.each(['codex', 'antigravity'] as const)('checks the stock %s driver with an isolated controlled CLI', async kind => {

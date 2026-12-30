@@ -6,7 +6,6 @@ import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager
 import { createAssistantMessageEventStream, type AssistantMessage } from "@earendil-works/pi-ai";
 import { agentMessage } from "../server/session/agentMessages.js";
 import { PiSessionHandle } from "../server/session/piHandle.js";
-import { LocalSessionService } from "../server/session/service.js";
 import type { PiWebSession } from "../server/types.js";
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -37,45 +36,8 @@ async function fixture() {
     return stream;
   };
   cleanups.push(async () => { session.dispose(); await rm(cwd, { recursive: true, force: true }); });
-  return { session, runtime, cwd, requests, finish: (aborted = false) => finish(aborted) };
+  return { session, requests, finish: (aborted = false) => finish(aborted) };
 }
-it("a rejected Pi edit restores the original leaf and lets the same staged draft be sent after auth repair", async () => {
-  const { session, runtime, cwd, requests, finish } = await fixture();
-  const running = session.prompt("original question");
-  await vi.waitFor(() => expect(requests).toHaveLength(1));
-  finish(); await running;
-  const service = new LocalSessionService({
-    modelRuntime: runtime, sessionFactory: { create: async () => ({ session: session as unknown as PiWebSession }), list: async () => [] },
-    additionalExtensionPaths: () => [], globalCwd: () => cwd, clientCount: () => 0,
-    sessionConfig: { defaultsFor: async () => ({}), finalizeCreatedSession: async () => undefined },
-  });
-  try {
-    const { sessionId } = await service.initialize();
-    const before = session.sessionManager.getLeafId();
-    const original = await service.messages(sessionId);
-    const editTarget = original.find(message => message.role === 'user')!.editTarget!;
-    expect(editTarget.effect).toBe('branch');
-    const input = { editTarget, message: 'corrected question', attachments: [], mode: 'steer', clientMessageId: 'rejected' };
-    // Keep the SDK's actual prompt validation and session navigation. Only
-    // the isolated auth lookup is unavailable, not the provider transport.
-    const configured = vi.spyOn(runtime, 'hasConfiguredAuth').mockReturnValue(false);
-    const check = vi.spyOn(runtime, 'checkAuth').mockResolvedValue(undefined);
-    try {
-      await expect(service.prompt(sessionId, input)).rejects.toThrow(/API key|authentication/i);
-      expect(check).toHaveBeenCalled();
-      expect(requests).toHaveLength(1);
-      expect(session.sessionManager.getLeafId()).toBe(before);
-      expect(await service.messages(sessionId)).toEqual(original);
-    } finally { configured.mockRestore(); check.mockRestore(); }
-    await expect(service.prompt(sessionId, { ...input, clientMessageId: 'retry' })).resolves.toMatchObject({ admission: 'confirmed' });
-    await vi.waitFor(() => expect(session.isIdle).toBe(true));
-    expect(requests).toHaveLength(2);
-    expect(JSON.stringify(requests[1])).toContain('corrected question');
-    expect(JSON.stringify(requests[1])).not.toContain('original question');
-    expect(session.sessionManager.getEntry(before!)).toBeDefined();
-  } finally { await service.disposeAll(); }
-});
-
 const notice = { customType: "agent-message", content: [{ type: "text" as const, text: "Peer heads-up" }], display: true, details: { deliveryId: "notice-1" } };
 
 describe("real SDK peer-message boundaries (offline provider)", () => {

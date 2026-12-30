@@ -2,9 +2,10 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import { transpileModule } from 'typescript';
 import { createSessionCreation, validCreationHarness } from '../src/sessions/sessionCreation.js';
+import { validCreationIcon } from '../src/sessions/sessionCreationIcon.js';
 
 afterEach(() => vi.unstubAllGlobals());
-const pi = { id: 'pi', name: 'Pi', available: true, deferred: false };
+const pi = { id: 'pi', name: 'Pi', promptName: 'pi', available: true, deferred: false, legacyDefaultRequest: true };
 const codex = { id: 'codex', name: 'Codex', available: true, deferred: true };
 
 it('uses catalog order instead of preferring Pi when no valid choice remains', () => {
@@ -203,10 +204,30 @@ it.each([undefined, 'codex'])('never substitutes Pi when changing the folder of 
  const body = source.slice(source.indexOf('  async function selectSessionCwd('), source.indexOf('  function openFolderPicker('));
  const javascript = transpileModule(body + '\nreturn selectSessionCwd;', {}).outputText;
  const configure = vi.fn(async () => {});
- const selectCwd = new Function('state', 'configureEmptySession', javascript)({ currentSessionId: 'draft', sessionsById: { draft: { isCreationDraft: true, harnessId } } }, configure);
+ const addMessage = vi.fn();
+ const selectCwd = new Function('state', 'configureEmptySession', 'addMessage', javascript)({ currentSessionId: 'draft', sessionsById: { draft: { isCreationDraft: true, harnessId } } }, configure, addMessage);
  await selectCwd('/new-workspace');
- if (harnessId) expect(configure).toHaveBeenCalledExactlyOnceWith(harnessId, '/new-workspace');
- else expect(configure).not.toHaveBeenCalled();
+ if (harnessId) {
+  expect(configure).toHaveBeenCalledExactlyOnceWith(harnessId, '/new-workspace');
+  expect(addMessage).not.toHaveBeenCalled();
+ } else {
+  expect(configure).not.toHaveBeenCalled();
+  expect(addMessage).toHaveBeenCalledWith('system', expect.stringMatching(/agent.*refresh/i), 'error');
+ }
+});
+
+it('uses descriptor glyphs and prompt names without trusting markup or matching agent IDs', async () => {
+ const { rail, creation, view, prompt } = await setupPicker([
+  { ...codex, id: 'garden', promptName: 'Gardener', icon: { path: 'M2 3h4v6Z', filled: true, weight: 2.2 } },
+  { ...pi, icon: { path: '<script>unsafe()</script>' } },
+ ], 'garden');
+ view.harnessId = 'garden'; creation.refresh();
+ expect(prompt.placeholder).toBe('Ask Gardener…');
+ const icons = rail()!.children.map(b => b.children[0].children[0]);
+ expect(icons[0]?.getAttribute('d')).toBe('M2 3h4v6Z');
+ expect(icons[0]?.getAttribute('fill')).toBe('currentColor');
+ expect(rail()!.children[0].children[0].getAttribute('stroke-width')).toBe('2.2');
+ expect(icons[1]?.getAttribute('d')).toMatch(/^M/);
 });
 
 it('preserves the legacy Pi-default new-session wire shape', async () => {
@@ -215,4 +236,67 @@ it('preserves the legacy Pi-default new-session wire shape', async () => {
  creation.initialize();
  expect(await creation.selectedHarness()).toBe('pi');
  expect(creation.creationRequest('pi')).toEqual({});
+});
+
+it('does not infer legacy wire omission or draft lifecycle from an adapter ID', async () => {
+ const { creation, view, select, prompt } = await setupPicker([
+  { id: 'pi', name: 'Renamed adapter', available: true }, codex,
+ ]);
+ expect(creation.creationRequest('pi')).toEqual({ harnessId: 'pi' });
+ expect(prompt.placeholder).toBe('Ask Renamed adapter…');
+ view.isCreationDraft = false; creation.refresh();
+ expect(select.disabled).toBe(true);
+});
+
+it.each(['', ' '.repeat(2001), { unsafe: true }])('ignores malformed or oversized prompt names: %j', async promptName => {
+ const { prompt } = await setupPicker([{ ...pi, promptName }, codex]);
+ expect(prompt.placeholder).toBe('Ask Pi…');
+});
+
+it('allows any default descriptor to explicitly advertise legacy wire compatibility', async () => {
+ const external = { id: 'external', name: 'External', available: true, deferred: false, legacyDefaultRequest: true };
+ const { creation } = await setupPicker([external, pi], 'external');
+ expect(creation.creationRequest('external')).toEqual({});
+ expect(creation.creationRequest('pi')).toEqual({ harnessId: 'pi' });
+});
+
+it.each([
+ { path: '<script>unsafe()</script>' }, { path: 'M0 0\" onload=\"unsafe()' },
+ { path: 'M0 0L' }, { path: 'M0 0C1 2 3' }, { path: 'M0 0A1 1 0 2 0 4 4' },
+ { path: 'M0 0A-1 1 0 0 0 4 4' }, { path: 'M0 0L1e999 2' },
+ { path: 'M,0 0' }, { path: 'M0,,0' }, { path: 'M0 0,' },
+ { path: 'L0 0' }, { path: 'M0 0' + ' '.repeat(2000) },
+ { path: 'M0 0', filled: 'true' }, { path: 'M0 0', weight: NaN },
+ { path: 'M0 0', weight: 0 }, { path: 'M0 0', weight: 25 },
+])('rejects malformed/unbounded icon metadata and renders an inert terminal instead: %j', async icon => {
+ expect(validCreationIcon(icon)).toBe(false);
+ const { rail } = await setupPicker([{ ...pi, icon }, codex]);
+ const svg = rail()!.children[0].children[0];
+ expect(svg.children).toHaveLength(1);
+ expect(svg.children[0].getAttribute('d')).toMatch(/^M6 9/);
+ expect(svg.children[0].getAttribute('d')).not.toBe(icon.path);
+ expect(Object.hasOwn(svg, 'innerHTML')).toBe(false);
+});
+
+it('keeps ownerless model operations distinct from real Pi ownership', async () => {
+ const source = await readFile(new URL('../src/models/modelSettings.ts', import.meta.url), 'utf8');
+ // Exercise the actual operation-key implementation, not a duplicated fallback expression.
+ const declaration = source.match(/  function operationKey\([^\n]+/)!;
+ const javascript = transpileModule(declaration[0] + '\nreturn operationKey;', {}).outputText;
+ const state: any = { currentSessionId: 'session', sessionsById: { session: { cwd: '/workspace' } } };
+ const operationKey = new Function('state', javascript)(state);
+ const ownerless = operationKey();
+ expect(JSON.parse(ownerless)[1]).toBeNull();
+ state.sessionsById.session.harnessId = 'pi';
+ expect(operationKey()).not.toBe(ownerless);
+ delete state.sessionsById.session.harnessId;
+ state.sessionsById.session.capabilities = { harness: 'external' };
+ expect(JSON.parse(operationKey())[1]).toBe('external');
+});
+
+it.each([
+ 'M2 3h4v6Z', 'm.9 2.3c1 2 3 4 5 6s1 2 3 4q1 2 3 4t1 2',
+ 'M0 0A4 5 0 1 0 8 9Z', 'M0 0L1e-2 -3.4 5 6',
+])('accepts valid SVG path syntax without parsing markup: %s', path => {
+ expect(validCreationIcon({ path, filled: false, weight: 2.2 })).toBe(true);
 });

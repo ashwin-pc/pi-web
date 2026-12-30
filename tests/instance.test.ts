@@ -36,7 +36,7 @@ process.exit(2);
 `;
   await writeFile(join(bin, "tmux"), shim); await chmod(join(bin, "tmux"), 0o755);
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: root, PATH: `${bin}:${process.env.PATH}`, SHIM_ROOT: root,
-    PI_CODING_AGENT_DIR: join(root, "synthetic-agent"), PI_WEB_HARNESSES: '["pi"]', PI_WEB_MULTI_HARNESS: "0",
+    PI_CODING_AGENT_DIR: join(root, "synthetic-agent"), PI_WEB_HARNESSES: '["pi"]',
     PI_WEB_TOKEN: "inherited-secret", PI_WEB_AUTH_STORE: "/do-not-touch/auth.json", PI_WEB_SETTINGS_FILE: "/do-not-touch/settings.json", PI_WEB_CHILD_PORT: "1", PI_WEB_CWD: "/wrong", PI_WEB_AUTH_POLICY: "open" };
   const launch = (...args: string[]) => exec(process.execPath, [resolve("scripts/instance.mjs"), "regression", ...args], { env, cwd: env.SHIM_CWD || process.cwd(), timeout: 20_000 });
   return { root, env, launch };
@@ -140,19 +140,18 @@ else process.exitCode = 2;
   }, 30_000);
 
   it.each([
-    { selection: '["codex","pi"]', multi: "0" },
-    { selection: undefined, multi: "1" },
-  ])("seeds Pi for actual mixed or legacy selection: %j", async ({ selection, multi }) => {
+    { selection: '["codex","pi"]' },
+    { selection: '["pi","codex","antigravity"]' },
+  ])("seeds Pi for explicit mixed selection: %j", async ({ selection }) => {
     const { root, env, launch } = await fixture();
     if (selection === undefined) delete env.PI_WEB_HARNESSES;
     else env.PI_WEB_HARNESSES = selection;
-    env.PI_WEB_MULTI_HARNESS = multi;
     await mkdir(env.PI_CODING_AGENT_DIR!, { recursive: true });
     for (const file of ["auth.json", "models.json"]) await writeFile(join(env.PI_CODING_AGENT_DIR!, file), "synthetic-" + file);
     try {
       await launch();
       for (const file of ["auth.json", "models.json"]) expect(await readFile(join(root, ".pi/web-instances/regression/pi", file), "utf8")).toBe("synthetic-" + file);
-      expect(await readFile(join(root, "command"), "utf8")).toContain(`PI_WEB_MULTI_HARNESS='${multi}'`);
+      expect(await readFile(join(root, "command"), "utf8")).toContain(`PI_WEB_HARNESSES='${selection}'`);
     } finally { await launch("--stop").catch(() => {}); }
   }, 30_000);
 

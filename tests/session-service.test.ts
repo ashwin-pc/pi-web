@@ -230,69 +230,6 @@ async function fixtureService(options: FixtureServiceOptions = {}) {
   return { service, initial, fixture: sessions.get("current")!, creates, cwd };
 }
 
-describe("staged Pi branch edits", () => {
-  async function prepared() {
-    const { initial, service } = await fixtureService();
-    await initial.prompt("old question");
-    const id = initial.sessionId;
-    const editTarget = (await service.messages(id)).at(-1)?.editTarget;
-    expect(editTarget).toMatchObject({ sessionId: id, reference: expect.any(String), effect: "branch" });
-    const input = { message: "corrected", mode: "steer", attachments: [], clientMessageId: "edit-one", editTarget: editTarget! };
-    const prompt = vi.spyOn(initial, "prompt");
-    const navigate = vi.spyOn(initial, "navigateTree");
-    return { initial, id, service, input, prompt, navigate };
-  }
-
-  it("prepares without navigating, rejects stale or forged targets before touching the SDK", async () => {
-    const { initial, id, service, input, prompt, navigate } = await prepared();
-    expect(await service.branchEdit(id, "user-2")).toMatchObject({ text: "old question", editTarget: input.editTarget });
-    await expect(service.branchEdit(id, "call")).rejects.toMatchObject({ status: 409 });
-    for (const editTarget of [{ ...input.editTarget, sessionId: "other" }, { ...input.editTarget, reference: "user-2" }, { ...input.editTarget, effect: "replace" as const }]) {
-      await expect(service.prompt(id, { ...input, editTarget })).rejects.toMatchObject({ status: 409 });
-    }
-    for (const message of [" /new", " !echo command"]) await expect(service.prompt(id, { ...input, message })).rejects.toMatchObject({ status: 409 });
-    initial.isStreaming = true;
-    await expect(service.prompt(id, input)).rejects.toMatchObject({ status: 409 });
-    initial.isStreaming = false;
-    await initial.prompt("other tab");
-    await expect(service.prompt(id, input)).rejects.toThrow(/conversation changed/i);
-    expect(navigate).not.toHaveBeenCalled();
-    expect(prompt).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps both the SDK's veto and its actual destination authoritative", async () => {
-    const { id, service, input, prompt, navigate } = await prepared();
-    navigate.mockResolvedValueOnce({ cancelled: true });
-    await expect(service.prompt(id, input)).rejects.toThrow(/cancel/i);
-    // A session_tree hook can move to a different point before returning.
-    await expect(service.prompt(id, input)).rejects.toThrow(/conversation changed/i);
-    expect(prompt).not.toHaveBeenCalled();
-  });
-
-  it("fences duplicate sends and competing navigation during the SDK hook; Stop wins before dispatch", async () => {
-    const { initial, id, service, input, prompt, navigate } = await prepared();
-    let unblock!: () => void, entered!: () => void;
-    const gate = new Promise<void>(resolve => { unblock = resolve; });
-    const called = new Promise<void>(resolve => { entered = resolve; });
-    navigate.mockImplementationOnce(async () => {
-      entered(); await gate;
-      initial.sessionManager.getLeafId = () => "result";
-      return { cancelled: false };
-    });
-    const send = service.prompt(id, input);
-    await called;
-    try {
-      await expect(service.prompt(id, input)).rejects.toMatchObject({ status: 409 });
-      await expect(service.prompt(id, { ...input, editTarget: undefined })).rejects.toMatchObject({ status: 409 });
-      await expect(service.navigate(id, "call", {})).rejects.toMatchObject({ status: 409 });
-      await service.abort(id);
-    } finally { unblock(); }
-    await expect(send).rejects.toMatchObject({ status: 409 });
-    expect(navigate).toHaveBeenCalledTimes(1);
-    expect(prompt).not.toHaveBeenCalled();
-  });
-});
-
 describe("extension status inventory", () => {
   it("publishes only loaded paths through status and reload, independent of settings schemas", async () => {
     const { service, fixture, cwd } = await fixtureService({ isMock: true });

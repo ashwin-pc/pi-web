@@ -3,7 +3,6 @@ import { createMessagePresentation, createThinkingPresentation, renderThinkingBo
 import type { ApiHeaders } from "../app/api.js";
 import { iconElement, type IconName } from "../app/icons.js";
 import { sessionCitationFromHref, type AttachedImage, type Role, type SessionCitation } from "../app/types.js";
-import type { EditTarget } from "../drafts/sessionDraftStore.js";
 import type { MessageDto } from "../../server/session/dto.js";
 import { attachImageActions } from "../components/imageActions.js";
 import type { MarkdownRenderer } from "../markdown/render.js";
@@ -31,13 +30,11 @@ export type MessageActionKind = "edit" | "rerun" | "continue";
 export type MessageActionContext = {
   action: MessageActionKind;
   entryId: string;
-  editTarget?: EditTarget;
   parentEntryId?: string;
   role: "user" | "assistant";
   text: string;
 };
 export type MessageMetadata = {
-  editTarget?: EditTarget;
   entryId?: string;
   parentEntryId?: string;
   copyText?: string;
@@ -672,16 +669,12 @@ export function createMessageList(options: {
     const actionText = () => copyText || body.textContent || "";
     const entryId = metadata.entryId?.trim();
     if (entryId) messageEl.dataset.entryId = entryId;
-    if (role === "user" && metadata.editTarget && onMessageAction) {
-      appendMessageActionButton(actions, "square-pen", "Edit message from here", "Edit", () => {
-        void onMessageAction({ action: "edit", entryId: entryId || "", editTarget: metadata.editTarget, role, text: actionText() });
-      });
-    }
     if (entryId && onMessageAction && options.canUseHistoryActions?.() !== false) {
-      const runAction = (action: 'rerun' | 'continue') => {
+      const runAction = (action: MessageActionKind) => {
         void onMessageAction({ action, entryId, parentEntryId: metadata.parentEntryId?.trim(), role, text: actionText() });
       };
       if (role === "user") {
+        appendMessageActionButton(actions, "square-pen", "Edit message from here", "Edit", () => runAction("edit"));
         appendMessageActionButton(actions, "rotate-ccw", "Rerun message from here", "Rerun", () => runAction("rerun"));
       } else {
         appendMessageActionButton(actions, "corner-down-right", "Continue from this assistant message", "Continue", () => runAction("continue"));
@@ -1315,7 +1308,7 @@ export function createMessageList(options: {
         if (presentation.kind !== "prose") return;
         const text = presentation.text;
         const attachments = message.attachments || imagesFromRawContent(rawContent(message));
-        if (text || attachments.length) addMessage("user", text, presentation.extraClass, attachments, { editTarget: message.editTarget, entryId: message.entryId, parentEntryId: message.parentEntryId, timestamp: message.timestamp });
+        if (text || attachments.length) addMessage("user", text, presentation.extraClass, attachments, { entryId: message.entryId, parentEntryId: message.parentEntryId, timestamp: message.timestamp });
         return;
       }
       case "system":
@@ -1392,11 +1385,6 @@ export function createMessageList(options: {
     try {
       isStreaming = Boolean(historyIsStreaming);
       const allMessages = (data.messages || []) as MessageDto[];
-      if (data.editTargets) for (const message of allMessages) {
-        if (message.role !== 'user' || !message.entryId || !Object.hasOwn(data.editTargets, message.entryId)) continue;
-        const target = data.editTargets[message.entryId];
-        if (target?.sessionId === sessionId && typeof target.reference === 'string') message.editTarget = target;
-      }
       const blocks = allMessages.flatMap(message => assistantParts(message).flatMap(part =>
         part.kind === "text" ? [textBlockOwner(message, part.key, part.text)] : []));
       const { reusable, retained, appendOnly, nextRegistry } = planRetention(blocks, artifactOwners, sessionId, messagesEl, allMessages);

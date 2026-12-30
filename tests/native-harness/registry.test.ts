@@ -3,7 +3,7 @@ import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HarnessRegistry } from '../../server/session/harnessRegistry.js';
-import { createCodexAdapter } from '../../examples/pi-web-harnesses/codex/index.js';
+import { createCodexAdapter } from '../../server/bundled/codex/index.js';
 import { acceptedTurn, controlPeer, peerForThread, readObserved } from './fixtures/codex-peer-control.js';
 import { reusableEmptySession } from '../../src/sessions/newSession.js';
 import type { AppState } from '../../src/app/types.js';
@@ -95,6 +95,22 @@ it('keeps a read-classified command and its original arguments while running and
   expect(messages.at(completed ? -2 : -1)).toMatchObject({ content: [call], toolCalls: [call] });
   if (completed) expect(messages.at(-1)).toMatchObject({ toolName: call.toolName, toolArgs: call.args, text: 'The file' });
  }
+});
+it('preserves legacy replacement evidence without treating it as an ordinary-send receipt', async () => {
+ const f = await fixture(), { sessionId } = await f.registry.create('third', f.root);
+ await f.registry.dispose();
+ const saved = JSON.parse(await readFile(f.file, 'utf8'));
+ const binding = saved.bindings.find((row: { id: string }) => row.id === sessionId);
+ binding.admissions = { 'legacy-edit': 'accepted' };
+ binding.editReceipts = { 'legacy-edit': 'a'.repeat(64) };
+ await writeFile(f.file, JSON.stringify(saved));
+ const cold = new HarnessRegistry([f.adapter], f.file); cleanups.push(() => cold.dispose()); await cold.initialize();
+ await expect(cold.prompt(sessionId, { message: 'not a replacement', attachments: [], clientMessageId: 'legacy-edit' })).rejects.toThrow(/unavailable earlier-message replacement/);
+ await cold.rename(sessionId, 'Legacy evidence retained');
+ expect(JSON.parse(await readFile(f.file, 'utf8')).bindings[0].editReceipts).toEqual(binding.editReceipts);
+ binding.editReceipts['legacy-edit'] = 'invalid';
+ await writeFile(f.file, JSON.stringify(saved));
+ await expect(new HarnessRegistry([f.adapter], f.file).initialize()).rejects.toThrow(/Invalid legacy edit receipt/);
 });
 it('rejects corrupt bindings instead of silently losing owner identity', async () => {
  const f = await fixture(); await writeFile(f.file, JSON.stringify({ version: 1, bindings: [{ id: 'not-a-web-id' }] })); await expect(new HarnessRegistry([], f.file).initialize()).rejects.toThrow('Invalid');

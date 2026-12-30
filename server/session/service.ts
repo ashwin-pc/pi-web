@@ -18,7 +18,6 @@ import { EphemeralCaptureStore } from "../extensions/captureStore.js";
 import { mapPiEvent } from "./piEventMap.js";
 import { ResponsePreviewReader } from "./responsePreview.js";
 import { PiSessionHandle } from "./piHandle.js";
-import { piBranchEdit, resolvePiBranchEdit, staleBranchEdit } from "./piEdit.js";
 import { PromptNotSubmittedError } from "./promptNotSubmitted.js";
 import { PromptLifecycle, withSettleTimeout } from "./promptLifecycle.js";
 import { SessionNoticeBook, type SessionNoticeDto } from "./notices.js";
@@ -117,7 +116,6 @@ type LiveSessionEntry = {
   viewerClientIds: Set<string>;
   workLeases: Map<symbol, WorkLease>;
   prompts: PromptLifecycle;
-  branching?: boolean;
   disposeTimer?: ReturnType<typeof setTimeout>;
   disposing?: boolean;
 };
@@ -442,10 +440,13 @@ export class LocalSessionService implements SessionService {
   hasActiveRetryForPath(path: string) { return Array.from(this.liveSessions.get(path)?.workLeases.values() || []).some((lease) => lease.kind === "retry"); }
   sessionForId(id: string) { return this.liveById.get(id); }
   cwdForSession(value: PiWebSession) { return this.sessionCwd(value); }
-  async cwdForSessionId(id: string) {
+  async locate(id: string, cwd?: string) {
     const live = this.liveById.get(id);
-    if (live) return this.sessionCwd(live);
-    const info = await this.findSessionLocationById(id);
+    if (live) return { cwd: this.sessionCwd(live) };
+    return this.findSessionLocationById(id, cwd);
+  }
+  async cwdForSessionId(id: string) {
+    const info = await this.locate(id);
     if (!info) throw new SessionServiceError("Session not found", 404);
     return info.cwd || this.deps.globalCwd();
   }
@@ -614,20 +615,7 @@ export class LocalSessionService implements SessionService {
       if (!value.sessionManager.getBranch) throw new SessionServiceError("Active session branch is unavailable", 503);
       return jsonSafe(branchMessages(value.sessionManager.getBranch()));
     }
-    const messages = this.runtimeFor(value).messages();
-    for (const row of messages) {
-      if (row.role !== 'user' || !row.entryId) continue;
-      const edit = piBranchEdit(value, row.entryId);
-      if (edit) row.editTarget = edit.editTarget;
-    }
-    return jsonSafe(messages);
-  }
-
-  /** The tree shows truncated previews and may include inactive branches. */
-  async branchEdit(sessionId: string, entryId: string) {
-    const edit = piBranchEdit(await this.require(sessionId), entryId);
-    if (!edit) throw staleBranchEdit();
-    return { text: edit.text, editTarget: edit.editTarget };
+    return jsonSafe(this.runtimeFor(value).messages());
   }
 
   async transcriptImage(sessionId: string, imageId: string): Promise<{ data: Buffer; mimeType: string } | undefined> {
@@ -790,63 +778,15 @@ export class LocalSessionService implements SessionService {
 
   private checkBranchAdmission(value: PiWebSession) {
     const entry = this.liveSessions.get(sessionPathKey(value));
-    if (!entry || entry.disposing || entry.branching) throw new PromptNotSubmittedError('Wait for the current history change to finish.');
+    if (!entry || entry.disposing) throw new PromptNotSubmittedError('Wait for the current history change to finish.');
     return entry;
   }
 
   async prompt(sessionId: string, input: SessionPromptInput) {
     const value = await this.require(sessionId);
-    const entry = this.checkBranchAdmission(value);
-    const admission = input.editTarget ? await this.branchAndPrompt(value, entry, input) : await this.startSessionPrompt(value, input);
+    this.checkBranchAdmission(value);
+    const admission = await this.startSessionPrompt(value, input);
     return { sessionId: value.sessionId, ...(admission ? { admission } : {}) };
-  }
-
-  private async branchAndPrompt(value: PiWebSession, entry: LiveSessionEntry, input: SessionPromptInput) {
-    const selected = resolvePiBranchEdit(value, input);
-    const busy = () => value.isStreaming || value.isCompacting || value.isRetrying || value.isIdle === false ||
-      value.pendingMessageCount || value.agent.hasQueuedMessages?.();
-    if (entry.workLeases.size || busy()) throw new PromptNotSubmittedError('Wait for the current response to finish before editing.');
-    // Reserve this session synchronously through the SDK's asynchronous tree
-    // hooks and prompt preflight. Stop may clear leases but still wins the epoch.
-    const epoch = entry.prompts.epoch;
-    const original = value.sessionManager.getLeafId!();
-    const ownsDestination = () => !busy() && this.liveById.get(selected.editTarget.sessionId) === value &&
-      value.sessionManager.getLeafId?.() === selected.parentId;
-    entry.branching = true;
-    try {
-      return await this.withWorkLease(value, 'branch-edit', 'general', async () => {
-        const result = await this.navigatePi(value, selected.id, {});
-        if (result.cancelled || result.aborted) throw new PromptNotSubmittedError('Branch edit canceled. The replacement was not sent.');
-        // session_tree extensions can redirect the leaf or start their own run.
-        if (!ownsDestination()) throw staleBranchEdit();
-        try {
-          if (entry.prompts.epoch !== epoch) throw new PromptNotSubmittedError('Branch edit canceled. The replacement was not sent.');
-          return await this.startSessionPrompt(value, { ...input, waitFor: 'admission' });
-        } catch (error) {
-          // PromptLifecycle rejects only before admission. Never roll back an
-          // accepted run, a provider failure, or a different writer's choice.
-          if (!ownsDestination()) throw error;
-          if (original !== selected.parentId) await this.restoreRejectedBranch(value, original);
-          throw new PromptNotSubmittedError(errorMessage(error));
-        }
-      });
-    } finally { entry.branching = false; }
-  }
-
-  private async restoreRejectedBranch(value: PiWebSession, original: string | null) {
-    const manager = value.sessionManager;
-    const previous = original && manager.getEntry?.(original);
-    // navigateTree on a prompt means *before* the prompt. A bare root or
-    // prompt leaf needs the SDK's exact cursor operation instead.
-    if (original && !['user', 'custom'].includes(entryMessage(previous)?.role)) {
-      await this.navigatePi(value, original, {});
-    } else if (value.refreshContext && (original ? manager.branch : manager.resetLeaf)) {
-      if (original) manager.branch!(original);
-      else manager.resetLeaf!();
-      value.refreshContext();
-      this.emit({ type: 'state', state: this.projectState(value), includeThinkingLevels: true });
-    }
-    if (manager.getLeafId?.() !== original) throw new PromptNotSubmittedError('The edit was not sent. Check the active branch before trying again.');
   }
 
   async sendAgentMessage(sessionId: string, senderSessionId: string, input: AgentMessageInput) {

@@ -2,23 +2,22 @@ import type { ApiClient } from '../app/api.js';
 import type { SessionViewState } from '../app/types.js';
 import { focusIfKeyboardFriendly } from '../app/focus.js';
 import './sessionCreation.css';
+import { creationIcon, type CreationIcon } from './sessionCreationIcon.js';
+import { legacySessionCreation } from './legacySessionCreation.js';
 export interface CreationHarness {
  id: string;
  name: string;
+ promptName?: string;
+ icon?: CreationIcon;
  available: boolean;
  enabled?: boolean;
  /** Whether the host owns an empty draft until the first prompt. */
  deferred?: boolean;
+ /** The default adapter accepts the legacy creation body without an explicit identity. */
+ legacyDefaultRequest?: boolean;
  unavailableReason?: string;
  capabilities?: { lifecycle?: { coldOpen?: { status: 'supported' | 'deferred' | 'unsupported'; reason?: string } } };
 }
-// Brand glyphs match the empty-session concept; unknown catalog entries use a terminal.
-const agentGlyphs: Record<string, string> = {
- pi: '<path stroke-width="2.2" d="M2.7 8.2C4.2 5.4 5.4 5.2 8 5.2h13M9 5.6l-.6 6.8c-.3 3.5-1.2 5.3-3.3 7M16.1 5.5l-1.1 10c-.5 4.4 3.1 4.8 5.6 2.2"/>',
- codex: '<path d="M10.25 2.8a3.6 3.6 0 0 1 3.5 0l6.1 3.5a3.5 3.5 0 0 1 1.65 3V15a3.5 3.5 0 0 1-1.75 3l-6 3.35a3.6 3.6 0 0 1-3.5 0L4.2 18a3.5 3.5 0 0 1-1.7-3V9.3a3.5 3.5 0 0 1 1.7-3Z"/><path d="m7.3 9 3.35 3-3.35 3m5 .1h4.3" stroke-width="1.95"/>',
- antigravity: '<path stroke="none" fill="currentColor" d="M.9 18.3c3.2-2 5.1-5.3 6.5-9.8C8.4 5 9.9 3 12 3c2.3 0 3.6 2.1 4.6 5.5 1.4 4.6 3.5 7.9 6.5 9.8l-1.4 2.2c-3.8-1.4-6.5-4.9-8.6-10.8-.6-1.9-1.5-1.9-2.2 0-2.1 5.9-4.7 9.4-8.6 10.8Z"/>',
- terminal: '<rect x="2" y="4" width="20" height="16" rx="4"/><path d="m6 9 3 3-3 3m6 0h5"/>',
-};
 const choiceKey = 'pi-web.creation-harness.v1';
 const selectable = (h: CreationHarness) => h.available && h.enabled !== false;
 export function validCreationHarness(harnesses: readonly CreationHarness[], remembered?: string, defaultHarnessId?: string): string | undefined {
@@ -38,8 +37,8 @@ export function createSessionCreation(options: {
  const node = () => typeof document === 'undefined' ? undefined : document.getElementById?.('harnessSelect') as HTMLSelectElement | null;
  let rail: HTMLDivElement | undefined, returnFocus = false;
  const buttons = new Map<string, HTMLButtonElement>();
- // Only the pre-catalog legacy UI may infer Pi; a catalog is not session ownership.
- const owner = (view: SessionViewState | undefined) => view?.harnessId || view?.capabilities?.harness || (!harnesses.length ? 'pi' : undefined);
+ // Catalog defaults and remembered New choices are never evidence of session ownership.
+ const owner = (view: SessionViewState | undefined) => view?.harnessId || view?.capabilities?.harness;
  function editable(view: SessionViewState | undefined) {
   const id = owner(view);
   const empty = view?.stats?.conversationMessages === 0 && !view.runtime?.isRunning && !view.runtime?.isStreaming;
@@ -62,9 +61,7 @@ export function createSessionCreation(options: {
   for (const harness of harnesses) {
    const button = document.createElement('button'); button.type = 'button'; button.dataset.agent = harness.id;
    button.title = harness.unavailableReason || select.title || harness.name;
-   const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-   icon.setAttribute('viewBox', '0 0 24 24'); icon.setAttribute('fill', 'none'); icon.setAttribute('stroke', 'currentColor'); icon.setAttribute('stroke-width', '1.7'); icon.setAttribute('stroke-linecap', 'round'); icon.setAttribute('stroke-linejoin', 'round'); icon.setAttribute('aria-hidden', 'true');
-   icon.innerHTML = Object.hasOwn(agentGlyphs, harness.id) ? agentGlyphs[harness.id] : agentGlyphs.terminal;
+   const icon = creationIcon(harness.icon);
    const label = document.createElement('span'); label.textContent = harness.name; button.append(icon, label);
    button.onclick = event => {
     if (busy || !editable(options.view()) || !selectable(harness)) return;
@@ -79,11 +76,11 @@ export function createSessionCreation(options: {
   const select = node(); if (!select) return;
   const view = options.view(), id = owner(view);
   const descriptor = harnesses.find(h => h.id === id);
-  // Preserve the original lower-case Pi prompt, including for older servers.
-  // The selected session, not the last New choice, owns this label.
+  // The actual session owner, not the last New choice, supplies presentation metadata.
   const prompt = document.getElementById('prompt') as HTMLTextAreaElement | null;
-  const agent = id === 'pi' ? id : descriptor?.name;
-  if (prompt) prompt.placeholder = agent ? `Ask ${agent}…` : 'Ask…';
+  const promptName = descriptor?.promptName;
+  const agent = typeof promptName === 'string' && promptName.length <= 2000 ? promptName.trim() || descriptor?.name : descriptor?.name;
+  if (prompt) prompt.placeholder = agent ? `Ask ${agent}…` : !initialized ? legacySessionCreation.promptPlaceholder : 'Ask…';
   const canEdit = editable(view), show = canEdit && harnesses.filter(selectable).length >= 2;
   const segmented = !!rail && show && harnesses.length <= 3;
   select.hidden = !show || segmented;
@@ -116,8 +113,7 @@ export function createSessionCreation(options: {
    const res = await fetch('/api/harnesses', { headers: options.api.headers() });
    if (!res.ok) throw new Error('Could not load available agents. No session was created.');
    const data = await res.json(); if (!Array.isArray(data.harnesses) || !data.harnesses.length) throw new Error('No session agents are available.');
-   // Older Pi-default servers did not advertise draft ownership.
-   harnesses = data.harnesses.map((h: CreationHarness) => ({ ...h, deferred: h.deferred ?? (h.id !== 'pi') }));
+   harnesses = data.harnesses;
    defaultHarnessId = typeof data.defaultHarnessId === 'string' ? data.defaultHarnessId : harnesses[0]?.id;
    remembered = validCreationHarness(harnesses, remembered, defaultHarnessId);
    const select = node();
@@ -144,13 +140,12 @@ export function createSessionCreation(options: {
   initialize() { initialized = true; void loadCatalog().catch(() => {}); },
   creationRequest(harnessId: string): { harnessId?: string; deferred?: true } {
    const descriptor = harnesses.find(h => h.id === harnessId);
-   // Only the legacy Pi-default wire protocol may omit the harness identity.
-   // An explicitly remembered Pi choice must stay Pi on a non-Pi-default host.
-   if (harnessId === 'pi' && (!defaultHarnessId || defaultHarnessId === 'pi')) return {};
+   // Legacy embedded callers have no catalog; initialized callers need explicit adapter metadata.
+   if ((!initialized && harnessId === legacySessionCreation.selectedHarness) || (harnessId === defaultHarnessId && descriptor?.legacyDefaultRequest === true)) return {};
    return { harnessId, ...(descriptor?.deferred === true ? { deferred: true as const } : {}) };
   },
   selectedHarness(): string | Promise<string> {
-   if (!initialized) return 'pi'; // legacy embedded Pi controller
+   if (!initialized) return legacySessionCreation.selectedHarness;
    const selected = () => {
     const id = validCreationHarness(harnesses, remembered, defaultHarnessId);
     if (!id) throw new Error('No session agent is currently available.');

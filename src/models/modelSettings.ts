@@ -122,7 +122,7 @@ export function createModelSettings(options: {
   const pendingOperations = new Map<string, number>();
   const pendingSelections = new Map<string, number>();
   const preparations = new Map<string, Promise<void>>();
-  function operationKey(sessionId = state.currentSessionId) { const view = state.sessionsById?.[sessionId]; return JSON.stringify([sessionId, view?.harnessId || view?.capabilities?.harness || 'pi', view?.cwd || '', view?.isCreationDraft ?? null, view?.isCreationDraft ? view.creationRevision : null]); }
+  function operationKey(sessionId = state.currentSessionId) { const view = state.sessionsById?.[sessionId]; return JSON.stringify([sessionId, view?.harnessId || view?.capabilities?.harness, view?.cwd || '', view?.isCreationDraft ?? null, view?.isCreationDraft ? view.creationRevision : null]); }
   function renderMutationState() {
     // Metadata-only consumers can render a summary without a composer surface.
     if (!elements.formEl) return;

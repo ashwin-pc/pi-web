@@ -133,6 +133,10 @@ export interface HarnessCapabilitiesDto {
 }
 
 export interface HarnessDescriptorDto {
+  /** Plain text label for the composer and bounded 24×24 path data, never markup. */
+  promptName?: string;
+  legacyDefaultRequest?: boolean;
+  icon?: { path: string; filled?: boolean; weight?: number };
   id: HarnessId;
   name: string;
   enabled: boolean;

@@ -57,12 +57,16 @@ export async function handleWorkspaceExtensionTrustRoute(
   res: ServerResponse,
   url: URL,
   auth: Authorized,
-  deps: RouteDependencies,
+  runtime: RouteDependencies | (Pick<RouteDependencies, 'readBody' | 'broadcast'> & {
+    resolve(id?: string): Promise<Pick<RouteDependencies, 'trust' | 'sessions'>>;
+  }),
 ): Promise<boolean> {
   if (url.pathname !== "/api/extensions/workspace-trust") return false;
-
+  const access = async (id?: string) => 'resolve' in runtime ? { ...runtime, ...await runtime.resolve(id) } : runtime;
   if (req.method === "GET") {
-    const session = await deps.sessions.require(url.searchParams.get("sessionId") || undefined);
+    const id = url.searchParams.get("sessionId") || undefined;
+    const deps = await access(id);
+    const session = await deps.sessions.require(id);
     send(res, 200, { ok: true, ...await statusFor(deps, session) });
     return true;
   }
@@ -72,7 +76,7 @@ export async function handleWorkspaceExtensionTrustRoute(
     return true;
   }
 
-  const body = await deps.readBody(req);
+  const body = await runtime.readBody(req);
   if (req.method === "POST") {
     const sessionId = sessionIdFrom(body);
     if (!sessionId) {
@@ -84,6 +88,7 @@ export async function handleWorkspaceExtensionTrustRoute(
       send(res, 400, { ok: false, error: "workspace is required" });
       return true;
     }
+    const deps = await access(sessionId);
     const session = await deps.sessions.require(sessionId) as {
       isStreaming?: boolean;
       isCompacting?: boolean;
@@ -121,6 +126,7 @@ export async function handleWorkspaceExtensionTrustRoute(
       return true;
     }
     const sessionId = sessionIdFrom(body);
+    const deps = await access(sessionId);
     const session = sessionId ? await deps.sessions.require(sessionId) : undefined;
     await deps.trust.revoke(workspace);
     deps.broadcast({ type: "workspace_trust_changed", workspace });

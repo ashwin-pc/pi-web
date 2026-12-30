@@ -2,9 +2,9 @@ import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm
 import { join, relative } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createAntigravityAdapter } from '../../examples/pi-web-harnesses/antigravity/index.js';
+import { createAntigravityAdapter } from '../../server/bundled/antigravity/index.js';
 import type { SessionHandle } from '../../server/session/native/adapter.js';
-import { captureLaunch, type AntigravityOptions } from '../../examples/pi-web-harnesses/antigravity/launch.js';
+import { captureLaunch, type AntigravityOptions } from '../../server/bundled/antigravity/launch.js';
 import { startAntigravityHostApp } from './fixtures/antigravityHostApp.js';
 import { antigravityPeerPath, readAntigravityPeerJournal, waitAntigravityPeerReady } from './fixtures/antigravityPeerControl.js';
 

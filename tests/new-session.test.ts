@@ -20,11 +20,14 @@ const noDraft = () => false;
 const emptySessionCandidates = (value: State, folder: string, hasDraft: (id: string) => boolean, window = "pinned") => candidatesIn(value, folder, hasDraft, window);
 const reusableEmptySession = (value: State, folder: string, hasDraft: (id: string) => boolean, window = "pinned") => reusableIn(value, folder, hasDraft, window);
 
-it('never reuses a legacy Pi tab for the selected non-Pi harness', () => {
+it('never infers an owner for legacy tabs when a harness is explicitly selected', () => {
   const legacy = empty('legacy-pi');
   const native = { ...empty('codex-draft'), harnessId: 'codex', isCreationDraft: true };
   const app = state(legacy, native);
   expect(reusableIn(app, cwd, noDraft, 'pinned', 'codex')?.id).toBe(native.id);
+  expect(reusableIn(app, cwd, noDraft, 'pinned', 'pi')).toBeUndefined();
+  expect(reusableIn(app, cwd, noDraft, 'pinned')?.id).toBe(legacy.id);
+  legacy.capabilities = { harness: 'pi' } as SessionViewState['capabilities'];
   expect(reusableIn(app, cwd, noDraft, 'pinned', 'pi')?.id).toBe(legacy.id);
   expect(reusableIn(app, cwd, noDraft, 'pinned', 'external')).toBeUndefined();
 });

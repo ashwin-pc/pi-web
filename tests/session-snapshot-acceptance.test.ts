@@ -387,16 +387,14 @@ describe("supplemental acceptance-propagation wiring contracts",  () => {
     expect(open).toContain("} finally {");
     expect(text).toContain('if (result === "failed") return;');
   });
-  it("keeps Edit local and propagates rejected message navigation before rerun", async () => {
+  it("propagates rejected message navigation through caller before edit/rerun", async () => {
     const text = await source("main.ts");
     const navigate = text.slice(text.indexOf("async function navigateMessageActionTarget("), text.indexOf("async function handleMessageAction("));
     expect(navigate).toContain('if (data.state && !sessionState.applySnapshot(data.state, { request })) {\n    if (scope.owns()) messages.addMessage("system", unappliedServerNavigation, "error");\n    return undefined;');
     expect(navigate.indexOf("return undefined;")).toBeLessThan(navigate.indexOf("await refreshMessages();"));
     const handle = text.slice(text.indexOf("async function handleMessageAction("), text.indexOf("const quoteReplies ="));
     expect(handle).toContain("if (!scope.owns() || !data || data.cancelled) return;");
-    expect(handle).toContain('if (context.editTarget) composer.stageEdit(context.editTarget, context.text);\n    return;');
-    expect(handle.indexOf("composer.stageEdit(")).toBeLessThan(handle.indexOf("await navigateMessageActionTarget("));
-    expect(handle).not.toContain("composer.setPromptText(");
+    expect(handle.indexOf("if (!scope.owns() || !data || data.cancelled) return;")).toBeLessThan(handle.indexOf("composer.setPromptText("));
     expect(handle.indexOf("if (!scope.owns() || !data || data.cancelled) return;")).toBeLessThan(handle.indexOf("await submitPromptFromMessageAction("));
   });
   it("gates nested command/tree state, not state-less commands or finally cleanup", async () => {

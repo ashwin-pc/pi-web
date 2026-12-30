@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { elicitation, elicitationAnswer } from '../../examples/pi-web-harnesses/antigravity/elicitation.js';
+import { elicitation, elicitationAnswer } from '../../server/bundled/antigravity/elicitation.js';
 const schema = {
   type: 'object',
   properties: {

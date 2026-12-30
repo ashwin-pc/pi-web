@@ -21,10 +21,16 @@ try {
   await copyFile(join(import.meta.dirname, 'fixtures/external-harness.mjs'), join(dir, 'external-harness.mjs'));
   // Resolve public exports in Node from the consumer, outside Vitest aliases.
   execFileSync(process.execPath, ['--input-type=module', '--eval', `
-    import { validateHandle } from '@ashwin-pc/pi-web/harnesses';
+    import assert from 'node:assert/strict';
+    import * as sdk from '@ashwin-pc/pi-web/harnesses';
+    assert.deepEqual(Object.keys(sdk).sort(), ['DEFAULT_APPROVAL_TIMEOUT_MS', 'NativePromptRejectedError', 'validQuestionResponse']);
     import { checkSessionAdapter } from '@ashwin-pc/pi-web/harnesses/testing';
     import plugin from './external-harness.mjs';
-    await plugin({ sessions: driver => checkSessionAdapter(driver, { cwd: process.cwd() }) });
+    await plugin({ sessions: driver => {
+      assert.ok(Object.isFrozen(driver), 'The external driver must support immutable registration');
+      assert.ok(Object.isFrozen(driver.harness), 'The external descriptor must remain immutable');
+      return checkSessionAdapter(driver, { cwd: process.cwd() });
+    } });
   `], { cwd: dir, stdio: 'inherit' });
   execFileSync(process.execPath, [resolve('node_modules/vitest/vitest.mjs'), 'run', 'tests/native-harness/harness-host.test.ts'], {
     stdio: 'inherit', env: { ...process.env, PI_WEB_TEST_INSTALLED_CONSUMER: dir },

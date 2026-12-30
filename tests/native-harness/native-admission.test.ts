@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { HarnessRegistry } from '../../server/session/harnessRegistry.js';
 import { PromptNotSubmittedError } from '../../server/session/promptNotSubmitted.js';
 import { NativeAdmission } from '../../server/session/nativeAdmission.js';
-import { createCodexAdapter } from '../../examples/pi-web-harnesses/codex/index.js';
+import { createCodexAdapter } from '../../server/bundled/codex/index.js';
 import { controlPeer, findPeer, peerForThread, readObserved, waitObserved } from './fixtures/codex-peer-control.js';
 
 const cleanup: Array<() => Promise<void>> = [];

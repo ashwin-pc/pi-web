@@ -19,7 +19,7 @@ async function host(root: string, reusePort?: number) {
  const child = spawn(process.execPath, ['--import', join(project, 'node_modules/tsx/dist/loader.mjs'), join(project, 'server.ts')], { cwd: join(root, 'workspace'), detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'], env: {
   PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: join(root, 'home'), USERPROFILE: join(root, 'home'), TMPDIR: join(root, 'tmp'), NODE_ENV: 'test', TSX_TSCONFIG_PATH: join(project, 'tsconfig.json'), PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1',
   PI_CODING_AGENT_DIR: join(root, 'agent'), PI_WEB_HOME: join(root, 'web'), PI_WEB_CWD: join(root, 'workspace'), PI_WEB_DEV: '0', PI_WEB_MOCK: '1', HOST: '127.0.0.1', PORT: String(port),
-  PI_WEB_AUTH_MODE: 'external', PI_WEB_AUTH_TRUSTED_HEADER: 'x-native-fixture-user', PI_WEB_MULTI_HARNESS: '1', PI_WEB_CODEX_COMMAND: process.execPath, PI_WEB_CODEX_ARGS: JSON.stringify([join(import.meta.dirname, 'fixtures/codex-0166-app-server-peer.mjs')]), PI_WEB_CODEX_PEER_DIR: root, PI_WEB_CODEX_PEER_COMPLETE_HISTORY_TOOL: '1',
+  PI_WEB_AUTH_MODE: 'external', PI_WEB_AUTH_TRUSTED_HEADER: 'x-native-fixture-user', PI_WEB_HARNESSES: '["pi","codex","antigravity"]', PI_WEB_CODEX_COMMAND: process.execPath, PI_WEB_CODEX_ARGS: JSON.stringify([join(import.meta.dirname, 'fixtures/codex-0166-app-server-peer.mjs')]), PI_WEB_CODEX_PEER_DIR: root, PI_WEB_CODEX_PEER_COMPLETE_HISTORY_TOOL: '1',
  } });
  for (const channel of ['stdout', 'stderr'] as const) child[channel].on('data', d => { output = (output + d).slice(-64_000); });
  const closed = new Promise<void>(r => child.once('close', () => r())); let stopped = false;
@@ -90,6 +90,19 @@ it('normal authenticated app selects mixed sessions, streams native output, guar
  await controlPeer(peer, { action: 'complete' });
  await expect.poll(async () => (await json(app.origin, `/api/state?sessionId=${nativeId}`)).isStreaming).toBe(false);
  await expect.poll(() => page.locator('#messages').innerText()).toContain('persisted controlled assistant');
+ // Native rewind remains a driver capability, not an exposed Edit action.
+ expect(await page.getByRole('button', { name: 'Edit message from here', exact: true }).count()).toBe(0);
+ expect(await page.locator('.composerEditNotice').count()).toBe(0);
+ const transcript = await json(app.origin, `/api/messages?sessionId=${nativeId}`);
+ expect(transcript.editTargets).toBeUndefined();
+ expect(transcript.messages.every((row: Record<string, unknown>) => row.editTarget === undefined)).toBe(true);
+ const replacement = { sessionId: nativeId, clientMessageId: 'unavailable-edit', message: 'must not replace', editTarget: { sessionId: nativeId, reference: 'stale' } };
+ for (const [path, status] of [['/api/prompt/edit', 404], ['/api/prompt', 409]] as const) {
+  const refused = await fetch(app.origin + path, { method: 'POST', headers: { ...headers, origin: app.origin }, body: JSON.stringify(replacement) });
+  expect(refused.status).toBe(status);
+ }
+ expect(await json(app.origin, `/api/messages?sessionId=${nativeId}`)).toEqual(transcript);
+ expect((await readObserved(peer)).filter(r => r.direction === 'client' && r.message.method === 'thread/revert')).toHaveLength(0);
  // Normal picker routes back to Pi without changing native identity or falling back.
  await openLauncherAction(page, 'New session');
  await page.locator('#sessionAgents').waitFor({ state: 'visible' });

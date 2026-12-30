@@ -4,10 +4,10 @@ import { dirname, join, resolve } from 'node:path';
 import { mkdir, appendFile } from 'node:fs/promises';
 import { startAntigravityHostApp } from './fixtures/antigravityHostApp.js';
 import { holdDraftCatalog } from './fixtures/composerReady.js';
-import { antigravityPeerPath, commandAntigravityPeer, readAntigravityPeerJournal, waitAntigravityPeerReady } from './fixtures/antigravityPeerControl.js';
+import { antigravityPeerPath, commandAntigravityPeer, readAntigravityPeerJournal, waitAntigravityPeerReady, waitAntigravityPeerJournal } from './fixtures/antigravityPeerControl.js';
 import { physicalTarget } from './fixtures/approvalGeometry.js';
 import { findPeer, readObserved, controlPeer, waitObserved } from './fixtures/codex-peer-control.js';
-import { object } from '../../examples/pi-web-harnesses/antigravity/protocol.js';
+import { object } from '../../server/bundled/antigravity/protocol.js';
 
 const evidenceDirectory = process.env.PI_WEB_APPROVAL_EVIDENCE_DIR || resolve(import.meta.dirname, '../../.pi/web/artifacts/compact/pill');
 const cleanup: Array<() => Promise<void>> = [];
@@ -420,6 +420,9 @@ it('all harnesses share composer geometry and search-first phone pickers without
         // comparing idle active sessions avoids treating streaming state as capability.
         if (harness === 'antigravity') {
           const peer = await waitAntigravityPeerReady(app.peers);
+          // The optimistic user message can precede native dispatch. Wait for
+          // the actual prompt receipt before completing the synthetic turn.
+          await waitAntigravityPeerJournal(peer.directory, row => row.event === 'prompt_received');
           await commandAntigravityPeer(peer.directory, { action: 'respondPrompt', stopReason: 'end_turn' });
         } else if (harness === 'codex') {
           const peer = await findPeer(join(app.root, 'codex-peer'), row => row.direction === 'client' && row.message.method === 'turn/start');

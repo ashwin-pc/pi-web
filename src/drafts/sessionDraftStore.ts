@@ -10,10 +10,7 @@ export type StoredQuoteDraft = {
   endOffset: number;
 };
 
-export type EditTarget = import('../../server/session/views.js').EditTarget;
-
 export type SessionDraft = {
-  editing?: { target: EditTarget; previousText: string; error?: string };
   /** Recovery only; never automatically submitted. */
   pendingSubmission?: { id: string; text: string; restored?: boolean };
   text: string;
@@ -52,18 +49,8 @@ function validQuote(item: unknown): item is StoredQuoteDraft {
 export type SessionDraftStore = ReturnType<typeof createSessionDraftStore>;
 
 type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-const editStorageKey = "pi-web-staged-edits-v1";
-function tabStorage(): DraftStorage | undefined {
-  try { return typeof sessionStorage === "undefined" ? undefined : sessionStorage; } catch { return undefined; }
-}
-
-export function createSessionDraftStore(storage: DraftStorage = localStorage, editStorage: DraftStorage | undefined = tabStorage()) {
+export function createSessionDraftStore(storage: DraftStorage = localStorage) {
   const sessions = new Map<string, SessionDraft>();
-  // Only staged edits are tab-local. Ordinary drafts retain their shared storage.
-  const edits = new Map<string, { text: string; editing: NonNullable<SessionDraft["editing"]> }>();
-  function persistEdits() {
-    try { editStorage?.setItem(editStorageKey, JSON.stringify(Object.fromEntries(edits))); } catch { /* In-memory ownership remains safe when storage is unavailable. */ }
-  }
   const dirtyFields = new Map<string, Set<keyof SessionDraft>>();
   let timer: number | undefined;
   let storageAvailable = true;
@@ -81,10 +68,8 @@ export function createSessionDraftStore(storage: DraftStorage = localStorage, ed
     try { return storage.getItem(key); } catch { storageAvailable = false; return null; }
   }
 
-  // Shared storage is never an authority for destructive send mode.
-  function normalize(value: Partial<SessionDraft> | undefined, allowEdit = false): SessionDraft {
+  function normalize(value: Partial<SessionDraft> | undefined): SessionDraft {
     return {
-      ...(allowEdit && value?.editing && typeof value.editing.target?.sessionId === "string" && typeof value.editing.target.reference === "string" && typeof value.editing.previousText === "string" ? { editing: value.editing } : {}),
       text: typeof value?.text === "string" ? value.text : "",
       attachments: Array.isArray(value?.attachments) ? value.attachments.filter(validAttachment) : [],
       quoteReplies: Array.isArray(value?.quoteReplies) ? value.quoteReplies.filter(validQuote) : [],
@@ -101,16 +86,6 @@ export function createSessionDraftStore(storage: DraftStorage = localStorage, ed
       } else malformedStoredState = initialStoredState;
     }
   } catch { malformedStoredState = initialStoredState || undefined; }
-
-  try {
-    const saved: unknown = JSON.parse(editStorage?.getItem(editStorageKey) || "{}");
-    if (saved && typeof saved === "object" && !Array.isArray(saved)) {
-      for (const [id, value] of Object.entries(saved)) {
-        const draft = normalize(value, true);
-        if (id && draft.editing?.target.sessionId === id) edits.set(id, { text: draft.text, editing: draft.editing });
-      }
-    }
-  } catch { /* Keep serving in-memory edits. */ }
 
   // Session-owned legacy records can be imported immediately. The old global
   // text is deliberately attached only when the initial active session is known.
@@ -179,17 +154,12 @@ export function createSessionDraftStore(storage: DraftStorage = localStorage, ed
         }
       } catch { /* Keep serving the in-memory store. */ }
     }
-    return { ...normalize(sessions.get(sessionId)), ...edits.get(sessionId) };
+    return normalize(sessions.get(sessionId));
   }
 
   function update(sessionId: string, patch: Partial<SessionDraft>, immediate = false) {
     if (!sessionId) return;
-    const current = normalize({ ...get(sessionId), ...patch }, true);
-    if (current.editing) {
-      edits.set(sessionId, { text: current.text, editing: current.editing });
-      if ("text" in patch || "editing" in patch) persistEdits();
-    } else if (edits.delete(sessionId)) persistEdits();
-    sessions.set(sessionId, current);
+    sessions.set(sessionId, normalize({ ...get(sessionId), ...patch }));
     const fields = dirtyFields.get(sessionId) || new Set<keyof SessionDraft>();
     for (const field of Object.keys(patch) as Array<keyof SessionDraft>) fields.add(field);
     dirtyFields.set(sessionId, fields);
@@ -203,7 +173,6 @@ export function createSessionDraftStore(storage: DraftStorage = localStorage, ed
     for (const field of fields) {
       if (field === "text") draft.text = "";
       else if (field === 'pendingSubmission') delete draft.pendingSubmission;
-      else if (field === 'editing') delete draft.editing;
       else draft[field] = [];
     }
     const patch: Partial<SessionDraft> = {};
@@ -232,7 +201,7 @@ export function createSessionDraftStore(storage: DraftStorage = localStorage, ed
         const current = sessions.get(id)!;
         const merged = normalize(external[id]);
         for (const field of fields) {
-          if (field === "text") { if (!current.editing) merged.text = current.text; }
+          if (field === "text") merged.text = current.text;
           else if (field === "attachments") merged.attachments = current.attachments;
           else if (field === 'pendingSubmission') { if (current.pendingSubmission) merged.pendingSubmission = current.pendingSubmission; else delete merged.pendingSubmission; }
           else if (field === "quoteReplies") merged.quoteReplies = current.quoteReplies;
@@ -255,18 +224,9 @@ export function createSessionDraftStore(storage: DraftStorage = localStorage, ed
   }
 
   window.addEventListener("pagehide", flush);
-  function stageEdit(sessionId: string, target: EditTarget, text: string) {
-    if (target.sessionId !== sessionId) throw new Error("This edit belongs to another session.");
-    const previous = get(sessionId);
-    update(sessionId, { text, editing: { target, previousText: previous.editing?.previousText ?? previous.text } }, true);
-  }
-  function cancelEdit(sessionId: string) {
-    const editing = get(sessionId).editing;
-    if (editing) update(sessionId, { text: editing.previousText, editing: undefined }, true);
-  }
   // Fires only for writes made by other tabs. A null key means storage was cleared.
   window.addEventListener("storage", (event) => {
     if (event.key === storageKey || event.key === null) changeListener?.();
   });
-  return { attachInitialSession, get, update, discard, flush, stageEdit, cancelEdit, onChange(listener: (sessionId?: string) => void) { changeListener = listener; } };
+  return { attachInitialSession, get, update, discard, flush, onChange(listener: (sessionId?: string) => void) { changeListener = listener; } };
 }

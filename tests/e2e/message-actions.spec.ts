@@ -1,5 +1,4 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { seedSessionUiState } from "./helpers/sessionUiState.js";
 
 async function clickMessageAction(page: Page, message: Locator, buttonName: string, menuLabel: string) {
   const width = page.viewportSize()?.width || 0;
@@ -47,6 +46,22 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.describe("message actions", () => {
+  test("rejects stale replacement routes without changing the conversation", async ({ page }) => {
+    await page.goto("/?sessionId=mock-current");
+    await expect(page.locator("#messages")).toContainText("Can you add image attachments?");
+    const snapshot = async () => (await page.request.get("/api/session/tree?sessionId=mock-current")).json();
+    const before = await snapshot();
+    const replacement = { sessionId: "mock-current", clientMessageId: "stale-edit", message: "Must not append", editTarget: { sessionId: "mock-current", reference: "stale", effect: "branch" } };
+    expect((await page.request.post("/api/prompt/edit", { data: replacement })).status()).toBe(404);
+    expect((await page.request.get("/api/session/tree/edit?sessionId=mock-current&entryId=stale")).status()).toBe(404);
+    expect((await page.request.post("/api/prompt", { data: replacement })).status()).toBe(409);
+    expect(await snapshot()).toEqual(before);
+    const messages = await (await page.request.get("/api/messages?sessionId=mock-current")).json();
+    expect(messages.editTargets).toBeUndefined();
+    expect(messages.messages.every((row: Record<string, unknown>) => row.editTarget === undefined)).toBe(true);
+    await expect(page.locator(".composerEditNotice")).toHaveCount(0);
+    await expect(page.locator("#messages")).not.toContainText("Must not append");
+  });
   test("copies user and assistant messages", async ({ page }) => {
     await page.addInitScript(() => {
       let copied = "";
@@ -77,10 +92,7 @@ test.describe("message actions", () => {
     await clickMessageAction(page, user, "Edit message from here", "Edit");
 
     await expect(page.locator("#prompt")).toHaveValue("Can you add image attachments?");
-    await expect(page.locator(".message.system", { hasText: "Loaded an earlier prompt" })).toHaveCount(0);
-    await expect(page.locator(".composerEditNotice")).toContainText("Send starts a new branch");
-    await expect(page.locator(".message.assistant", { hasText: "Image attachment support" })).toBeVisible();
-    await page.getByRole("button", { name: "Cancel edit" }).click();
+    await expect(page.locator(".message.system", { hasText: "Loaded an earlier prompt" })).toBeVisible();
 
     await page.request.post("/api/mock/reset");
     await page.reload();
@@ -92,71 +104,8 @@ test.describe("message actions", () => {
     await expect(page.locator(".message.assistant", { hasText: "Mock response" })).toBeVisible();
   });
 
-  test("Pi edit follows only its conversation on session switches; keyboard actions respect edit mode", async ({ page }) => {
-    await seedSessionUiState(page, { pinnedSessions: [{ id: "mock-current" }, { id: "mock-older" }] });
-    await page.goto("/?sessionId=mock-current");
-    const prompt = page.locator("#prompt");
-    const cancel = page.getByRole("button", { name: "Cancel edit" });
-    const tab = (id: string) => page.locator(`.sessionBarTab[data-session-id="${id}"] .sessionBarTabOpen`);
-    const user = page.locator(".message.user", { hasText: "Can you add image attachments?" }).first();
-    await expect(user).toBeVisible();
-    await prompt.fill("Original unsent draft");
-    await clickMessageAction(page, user, "Edit message from here", "Edit");
-    await prompt.fill("Local correction");
-    // CSS hiding alone does not disable the shortcuts or palette.
-    for (const selector of ['#attachButton', '#queueToggle']) {
-      await expect(page.locator(selector)).toBeHidden();
-      expect.soft(await page.locator(selector).evaluate((button: HTMLButtonElement) => button.hidden || button.disabled)).toBe(true);
-    }
-    await tab("mock-older").click();
-    await expect(page.locator("#messages")).toContainText("Resumed older session.");
-    await expect(cancel).toBeHidden();
-    await expect(prompt).toHaveValue("");
-    await prompt.fill("Another draft");
-    await tab("mock-current").click();
-    await expect(prompt).toHaveValue("Local correction");
-    await expect(page.locator(".message.assistant", { hasText: "Image attachment support" })).toBeVisible();
-    await cancel.click();
-    await expect(prompt).toHaveValue("Original unsent draft");
-    await expect(page.locator("#attachButton")).toBeVisible();
-    await tab("mock-older").click();
-    await expect(prompt).toHaveValue("Another draft");
-  });
-
-  test("a changed Pi branch rejects a staged edit without navigating or losing the draft", async ({ page }) => {
-    await page.goto("/?sessionId=mock-current");
-    const user = page.locator(".message.user", { hasText: "Can you add image attachments?" }).first();
-    await expect(user).toBeVisible();
-    const prompt = page.locator("#prompt");
-    await prompt.fill("Draft to keep");
-    const tree = async () => (await page.request.get("/api/session/tree?sessionId=mock-current")).json();
-    const before = await tree();
-    const writes: string[] = [];
-    page.on("request", request => {
-      const path = new URL(request.url()).pathname;
-      if (path === "/api/session/tree/navigate" || path.startsWith("/api/prompt")) writes.push(path);
-    });
-    await clickMessageAction(page, user, "Edit message from here", "Edit");
-    await expect(prompt).toHaveValue("Can you add image attachments?");
-    await prompt.fill("Staged correction");
-    expect(await tree()).toEqual(before);
-    expect(writes).toEqual([]);
-    // Another viewer explicitly switched branches before this editor submitted.
-    expect((await page.request.post("/api/session/tree/navigate", { data: { sessionId: "mock-current", targetId: "mock-a-alt" } })).ok()).toBe(true);
-    await expect(page.locator("#messages")).toContainText("Use a bottom sheet");
-    const moved = await tree();
-    const receipt = page.waitForResponse("**/api/prompt/edit");
-    await page.locator("#primaryButton").click();
-    expect((await receipt).status()).toBe(409);
-    await expect(page.locator(".composerEditNotice")).toContainText("The conversation changed");
-    await expect(prompt).toHaveValue("Staged correction");
-    expect(writes).toEqual(["/api/prompt/edit"]);
-    expect(await tree()).toEqual(moved);
-    await page.getByRole("button", { name: "Cancel edit" }).click();
-    await expect(prompt).toHaveValue("Draft to keep");
-  });
-
-  test("Rerun reports committed navigation without using a rejected DTO", async ({ page }) => {
+  for (const action of ["Edit", "Rerun"] as const) {
+    test(`${action} reports committed navigation without using a rejected DTO`, async ({ page }) => {
       // Synthetic frontend route fault; not SDK lifecycle/transport evidence.
       await page.goto("/?sessionId=mock-current");
       await expect(page.locator("#messages")).toContainText("Can you add image attachments?");
@@ -172,12 +121,13 @@ test.describe("message actions", () => {
       });
       const user = page.locator(".message.user", { hasText: "Can you add image attachments?" }).first();
       const returned = page.waitForResponse("**/api/session/tree/navigate");
-      await clickMessageAction(page, user, "Rerun message from here", "Rerun");
+      await clickMessageAction(page, user, action === "Edit" ? "Edit message from here" : "Rerun message from here", action);
       await (await returned).finished();
       expect(committedLeaf).not.toBeUndefined(); expect(committedLeaf).not.toEqual(before.leafId);
       await expect(page.locator(".message.system", { hasText: "Server navigation completed, but its result could not be applied" })).toBeVisible();
       await expect(page.locator("#prompt")).toHaveValue("Keep the current draft"); expect(promptPosts).toBe(0);
-  });
+    });
+  }
 
   test("continues from an assistant message by moving the active tree position", async ({ page }) => {
     await page.goto("/");
