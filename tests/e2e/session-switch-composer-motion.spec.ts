@@ -1,6 +1,40 @@
 import { expect, test } from "@playwright/test";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
 
+test("mobile tapping the compact prompt starts the composer transform animation", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "The expansion animation is touch-only");
+  await page.request.post("/api/mock/reset");
+  await seedSessionUiState(page, {
+    lanes: [{ sessionId: "mock-current", lane: "pinned", since: "2026-01-01T00:00:00.000Z" }],
+  });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  await expect(page.locator("#connectionStatus")).toBeHidden();
+  await page.locator(".sessionBarTab").filter({ hasText: "Current mock session" }).click();
+  const form = page.locator("#promptForm");
+  await expect(form).toHaveClass(/compactInactive/);
+  await expect(page.locator("#prompt")).not.toBeFocused();
+  // Record calls before tapping: the animation can finish before an assertion
+  // observes getAnimations(), especially on a busy mobile test runner.
+  await page.evaluate(() => {
+    const originalAnimate = Element.prototype.animate;
+    Element.prototype.animate = function (keyframes, options) {
+      const animation = originalAnimate.call(this, keyframes, options);
+      if (this.id === "promptForm") {
+        const frames = (animation.effect as KeyframeEffect).getKeyframes();
+        if (frames.some((frame) => typeof frame.transform === "string" && frame.transform.startsWith("scale("))) {
+          this.setAttribute("data-transform-animation-started", "true");
+        }
+      }
+      return animation;
+    };
+  });
+  await page.locator("#prompt").tap();
+  await expect(page.locator("#prompt")).toBeFocused();
+  await expect(form).not.toHaveClass(/compactInactive/);
+  await expect(form).toHaveAttribute("data-transform-animation-started", "true");
+});
+
 test("pinned draft restoration and input focus avoid layout animations", async ({ page }) => {
   await page.request.post("/api/mock/reset");
   await seedSessionUiState(page, {
