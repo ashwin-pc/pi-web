@@ -151,6 +151,19 @@ describe("send recovery", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("does not restore a send that turns out to be settled once the server has answered", async () => {
+    const tabs = browser();
+    void tabs.openPage("1").recovery.track(message, never);
+    tabs.closePages();
+    const next = tabs.openPage("2");
+    vi.stubGlobal("fetch", async () => {
+      tabs.pendingSends.remove(message.clientMessageId);
+      return Response.json({ ok: true, accepted: false });
+    });
+    await next.recovery.settle();
+    expect(next.drafts.get("a").text).toBe("");
+  });
+
   it("lets only one of several pages restore an abandoned send", async () => {
     const tabs = browser();
     void tabs.openPage("1").recovery.track({ ...message, attachments: [] }, never);

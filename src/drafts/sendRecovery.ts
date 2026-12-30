@@ -87,6 +87,8 @@ export function createSendRecovery(options: {
     // The page that sent it, or another page, has settled it in the meantime.
     if (!send || (send.restored && !listed.restored)) return;
     const outcome = await ask(send.clientMessageId);
+    // Browsers pass on another page's storage changes a moment after its lock.
+    if (!pendingSends.get(send.clientMessageId)) return;
     if (outcome === "accepted") {
       pendingSends.remove(send.clientMessageId);
       confirm(send);

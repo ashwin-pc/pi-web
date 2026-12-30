@@ -154,14 +154,11 @@ for (const locks of ["with", "without"]) {
     await sending;
 
     const second = await context.newPage();
-    const asked: string[] = [];
-    second.on("request", request => { if (request.url().includes("/api/prompt/receipt?")) asked.push(request.url()); });
     await second.goto("/");
     await expect(second.locator("#connectionStatus")).toBeHidden();
     release();
     await expect(second.locator(".message.user", { hasText: message })).toHaveCount(1);
     await expect(second.locator("#prompt")).toHaveValue("");
-    expect(asked).toEqual([]);
 
     await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith("pi-web-pending-send")))).toEqual([]);
     for (const tab of [page, second]) {
