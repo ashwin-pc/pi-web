@@ -30,6 +30,7 @@ test("a message the server received does not come back when the page reloads bef
 
   await expect(page.locator(".message.user", { hasText: message })).toHaveCount(1);
   await expect(page.locator("#connectionStatus")).toBeHidden();
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith("pi-web-pending-send")))).toEqual([]);
   await expect(page.locator("#prompt")).toHaveValue("");
   await expect(page.locator("#attachments")).not.toContainText("notes.txt");
   // Nothing is waiting to come back on a later visit either.
@@ -50,3 +51,88 @@ test("a message the server never received comes back after a reload", async ({ p
   await expect(page.locator("#attachments")).toContainText("notes.txt");
   await expect(page.locator(".message.user", { hasText: message })).toHaveCount(0);
 });
+
+test("text written while the server is asked is kept after the message that was never received", async ({ page }) => {
+  let held!: () => void;
+  const requested = new Promise<void>(resolve => { held = resolve; });
+  await page.route("**/api/prompt", () => { held(); });
+  let answer!: () => void;
+  const asked = new Promise<void>(resolve => { answer = resolve; });
+  await page.route("**/api/prompt/receipt?**", async route => { await asked; await route.continue(); });
+  await page.locator("#prompt").fill(message);
+  await expect(page.locator("#primaryButton")).toBeEnabled();
+  await page.locator("#primaryButton").click();
+  await requested;
+  await page.reload();
+
+  await expect(page.locator("#connectionStatus")).toBeHidden();
+  await expect(page.locator("#prompt")).toHaveValue("");
+  await page.locator("#prompt").fill("Something new");
+  answer();
+  await expect(page.locator("#prompt")).toHaveValue(`${message}\n\nSomething new`);
+});
+
+test("reloading again before the server has answered still does not bring the message back", async ({ page }) => {
+  let received!: () => void;
+  const reachedServer = new Promise<void>(resolve => { received = resolve; });
+  await page.route("**/api/prompt", async route => {
+    await route.fetch();
+    received();
+  });
+  let holding = true;
+  await page.route("**/api/prompt/receipt?**", async route => { if (!holding) await route.continue(); });
+  await page.locator("#prompt").fill(message);
+  await expect(page.locator("#primaryButton")).toBeEnabled();
+  await page.locator("#primaryButton").click();
+  await reachedServer;
+  await page.reload();
+  await expect(page.locator("#connectionStatus")).toBeHidden();
+  await expect(page.locator("#prompt")).toHaveValue("");
+  holding = false;
+  const secondQuestion = page.waitForResponse(response => response.url().includes("/api/prompt/receipt?"));
+  await page.reload();
+
+  expect(await (await secondQuestion).json()).toEqual({ ok: true, accepted: true });
+  await expect(page.locator(".message.user", { hasText: message })).toHaveCount(1);
+  await expect(page.locator("#prompt")).toHaveValue("");
+});
+
+test("a send that fails while the page stays open restores the message", async ({ page }) => {
+  await page.route("**/api/prompt", route => route.abort());
+  await sendWithAttachment(page);
+  await expect(page.locator("#prompt")).toHaveValue(message);
+  await expect(page.locator("#attachments")).toContainText("notes.txt");
+  await page.reload();
+  await expect(page.locator("#prompt")).toHaveValue(message);
+});
+
+test("a message is not restored when only the server's answer was lost", async ({ page }) => {
+  await page.route("**/api/prompt", async route => { await route.fetch(); await route.abort(); });
+  const asked = page.waitForResponse(response => response.url().includes("/api/prompt/receipt?"));
+  await sendWithAttachment(page);
+  expect(await (await asked).json()).toEqual({ ok: true, accepted: true });
+  await expect(page.locator(".message.assistant", { hasText: "Mock response" })).toBeVisible();
+  await expect(page.locator(".message.user", { hasText: message })).toHaveCount(1);
+  await expect(page.locator("#prompt")).toHaveValue("");
+  await expect(page.locator("#attachments")).not.toContainText("notes.txt");
+});
+
+// Safari cancels requests as soon as a reload starts, before the page goes away.
+// The page then restores the text while it cannot reach the server to ask.
+for (const received of [true, false]) {
+  test(`text restored while the server could not be asked is ${received ? "taken back if it was" : "kept if it was not"} received`, async ({ page }) => {
+    await page.route("**/api/prompt", async route => { if (received) await route.fetch(); await route.abort(); });
+    await page.route("**/api/prompt/receipt?**", route => route.abort(), { times: 1 });
+    await sendWithAttachment(page);
+    await expect(page.locator("#prompt")).toHaveValue(message);
+    const asked = page.waitForResponse(response => response.url().includes("/api/prompt/receipt?"));
+    await page.reload();
+
+    expect(await (await asked).json()).toEqual({ ok: true, accepted: received });
+    await expect(page.locator("#connectionStatus")).toBeHidden();
+    await expect(page.locator(".message.user", { hasText: message })).toHaveCount(received ? 1 : 0);
+    await expect(page.locator("#prompt")).toHaveValue(received ? "" : message);
+    if (received) await expect(page.locator("#attachments")).not.toContainText("notes.txt");
+    else await expect(page.locator("#attachments")).toContainText("notes.txt");
+  });
+}

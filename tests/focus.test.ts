@@ -110,7 +110,7 @@ describe("mobile focus wiring", () => {
     expect(accepted).toContain("setEditorExpanded(false);");
     expect(accepted).toContain("active.blur();");
     expect(accepted).toContain("applyCompactInactive(true);");
-    expect(failed).toContain("elements.promptEl.value = rawMessage;");
+    expect(failed).toContain("restoreUnsent(sessionId, { text: rawMessage, attachments: submittedAttachments });");
     expect(failed).not.toContain(".blur()");
     expect(failed).not.toContain("setEditorExpanded(false)");
     expect(accepted).toContain("if (shouldAvoidProgrammaticKeyboardFocus()) {");
