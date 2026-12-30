@@ -1,4 +1,4 @@
-import type { AdapterCreateInput, SessionAdapter } from './native/adapter.js';
+import { NativePromptRejectedError, type AdapterCreateInput, type SessionAdapter, type SessionHandle } from './native/adapter.js';
 import type { SessionServiceEvent } from './native/dto.js';
 import { PromptNotSubmittedError } from './promptNotSubmitted.js';
 
@@ -40,6 +40,24 @@ export class NativeAdmission {
     readonly firstMessage: string,
     readonly fingerprint?: string,
   ) {}
+
+  async send(handle: SessionHandle, message: string, sourceClientId?: string) {
+    let receipt;
+    try {
+      receipt = await handle.prompt({
+        message, mode: 'prompt', attachments: [], executionId: this.executionId,
+        clientMessageId: this.checkpoint, sourceClientId,
+      });
+    } catch (error) {
+      if (NativePromptRejectedError.is(error)) throw error;
+      if (this.defer()) return 'confirmed';
+      throw error;
+    }
+    if (receipt?.sessionId !== this.sessionId || receipt.executionId !== this.executionId) return 'invalid';
+    if (receipt.acknowledgement === 'accepted' || receipt.acknowledgement === 'not-exposed') return 'confirmed';
+    if (receipt.acknowledgement !== 'pending') return 'invalid';
+    return this.defer(receipt.nativeExecutionId) ? 'confirmed' : 'pending';
+  }
 
   /** Native events can precede the RPC result, even the whole turn. */
   observe(event: SessionServiceEvent): boolean {

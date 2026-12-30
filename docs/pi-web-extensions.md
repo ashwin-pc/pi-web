@@ -16,6 +16,10 @@ Both styles run through pi's existing extension runtime. pi-web does not have a 
 
 Use a regular pi extension when the extension should behave the same in terminal pi and pi-web. Use a pi-web extension when it depends on browser UI or HTML rendering.
 
+## Adding a session owner instead of a Pi extension
+
+To run another agent that owns its own conversation, use the [harness driver guide](./harness-authoring.md). This is a separate, trusted server plugin, not a Pi extension. Import `HarnessPlugin` and `SessionAdapter` from `@ashwin-pc/pi-web/harnesses` and return `host.sessions(adapter)`. The host handles web session IDs and routing; the driver owns native history and execution. `/harnesses/testing` provides driver checks. Register trusted drivers in default-first order with `PI_WEB_HARNESSES`; authenticated `GET /api/harnesses` lists their advertised capabilities. See [configuration and compatibility](./native-harnesses.md) before changing registrations. Existing Pi extensions do not need to change and are not automatically loaded into other agents.
+
 ## Regular pi extension in pi-web
 
 Regular pi extensions continue to work in pi-web:
