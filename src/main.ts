@@ -8,6 +8,7 @@ import "./styles/debugDiagnostics.css";
 import "highlight.js/styles/github-dark.css";
 import { createApiClient } from "./app/api.js";
 import { captureConversationNavigation, unappliedServerNavigation, type ConversationNavigationScope } from "./app/conversationNavigation.js";
+import { initChatKeyboardOverlay } from "./app/chatKeyboard.js";
 import { getAppElements, initAppHeightSync, syncAppHeight } from "./app/elements.js";
 import { initSwAutoReload } from "./app/sw-update.js";
 import { commandBarPlacement, initWindowControlsOverlay } from "./app/windowControlsOverlay.js";
@@ -92,6 +93,7 @@ try {
 }
 
 initAppHeightSync();
+initChatKeyboardOverlay();
 initWindowControlsOverlay(window, syncAppHeight);
 initSwAutoReload();
 

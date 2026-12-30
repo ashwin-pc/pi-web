@@ -265,6 +265,11 @@ export function createMessageList(options: {
   if (composerEl && "ResizeObserver" in window) {
     const jumpOffsetObserver = new ResizeObserver(updateJumpButtonOffset);
     jumpOffsetObserver.observe(composerEl);
+    // Keyboard overlay changes the transcript's content box, not the dock size.
+    jumpOffsetObserver.observe(messagesEl);
+    composerEl.addEventListener("transitionend", event => {
+      if (event.target === composerEl && event.propertyName === "translate") updateJumpButtonOffset();
+    });
     const observeDockRows = () => {
       for (const id of ["waitingSessions", "composerSuggestions"]) {
         const node = document.getElementById(id);

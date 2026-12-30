@@ -8,7 +8,7 @@ import { focusIfKeyboardFriendly, shouldAvoidProgrammaticKeyboardFocus } from ".
 import { recordDebugEvent } from "../app/debugDiagnostics.js";
 import { openImagePreview } from "../components/imageActions.js";
 import { createAttachmentPreviews } from "./attachmentPreviews.js";
-import { bindCompactInactiveAction } from "./compactInteractions.js";
+import { bindCompactInactiveAction, isCompactInactiveComposer } from "./compactInteractions.js";
 import type { QuoteRepliesController, QuoteReplySubmission } from "../quotes/quoteReplies.js";
 import type { SessionDraftStore } from "../drafts/sessionDraftStore.js";
 import { capturedTextInsertion, createComposerCapture, type ComposerCaptureDescriptor } from "./composerCapture.js";
@@ -805,9 +805,35 @@ export function createComposer(options: {
     // document.activeElement on mobile WebKit. The event itself is authoritative.
     let pageIsUnloading = false;
     window.addEventListener("beforeunload", () => { pageIsUnloading = true; });
+    // :has(#prompt:focus) changes the shell before focusin, so capture the
+    // pill on pointerdown. Animate only the painted shell, independently of
+    // the keyboard's CSS translate, without resizing the transcript per frame.
+    let pill: DOMRect | undefined;
+    elements.formEl.addEventListener("pointerdown", event => {
+      pill = event.pointerType === "touch" && event.target === elements.promptEl && isCompactInactiveComposer(elements.formEl)
+        && !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? elements.formEl.getBoundingClientRect() : undefined;
+    }, true);
+    elements.formEl.addEventListener("pointercancel", () => { pill = undefined; });
+    elements.formEl.addEventListener("click", () => { pill = undefined; });
     elements.formEl.addEventListener("focusin", (event) => {
+      const from = pill;
+      pill = undefined;
       if (event.target instanceof Node && elements.modelControl.contains(event.target)) return;
       applyCompactInactive(false);
+      if (from && event.target === elements.promptEl && !elements.formEl.classList.contains("expanded")) {
+        const to = elements.formEl.getBoundingClientRect();
+        if (to.height > from.height && to.width > 0) {
+          const timing = { duration: 200, easing: "cubic-bezier(.2, .75, .2, 1)" };
+          elements.formEl.animate([
+            { transformOrigin: "left bottom", transform: `scale(${from.width / to.width}, ${from.height / to.height})`, borderRadius: "32px" },
+            { transformOrigin: "left bottom", transform: "scale(1)", borderRadius: "16px" },
+          ], timing);
+          elements.formEl.querySelector(".composerFooter")?.animate([
+            { opacity: 0 }, { opacity: 1 },
+          ], timing);
+        }
+      }
       try { sessionStorage.setItem(restoreFocusStorageKey, "true"); } catch { /* ignore */ }
     });
     elements.formEl.addEventListener("focusout", () => window.setTimeout(() => {
