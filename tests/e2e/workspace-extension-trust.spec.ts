@@ -88,7 +88,7 @@ test("workspace extension notice supports review, dismiss, trust, and Settings r
 
   await page.locator("#sessionButton").click();
   await openSessionDrawerFooterAction(page, "Preferences");
-  await page.locator("#settingsNavExtensions").click();
+  await page.locator("#settingsNavWorkspaceTrust").click();
   const trustSettings = page.locator("#workspaceExtensionTrustSettings");
   await expect(trustSettings.getByText("/workspaces/demo", { exact: true })).toBeVisible();
   state.busy = true;

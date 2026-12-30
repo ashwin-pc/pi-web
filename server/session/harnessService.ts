@@ -2,6 +2,8 @@ import type { Harness, HarnessCatalogDto } from '../harnesses/index.js';
 import type { LoadedHarnesses } from '../harnesses/load.js';
 import type { SessionServiceEvent, InteractionResponseDto, SessionPromptInput } from './dto.js';
 import { SessionServiceError } from './errors.js';
+import { resolve } from 'node:path';
+import { ArtifactMentions, folderArtifacts, sessionArtifacts } from './sessionArtifacts.js';
 export { SessionServiceError } from './errors.js';
 
 /** Only creation consults the configured default. A stored ID always resolves
@@ -51,6 +53,31 @@ export class HarnessSessionService {
   async view(id: string) { return this.isManaged(id) ? this.registry.view(id) : this.state(id); }
   async messages(id: string, scope?: 'branch') { return this.owner(id).messages(id, scope); }
   async notices(id: string) { return this.owner(id).notices(id); }
+  private async artifactMentions(id: string, cwd: string) {
+    if (!this.isManaged(id)) return this.features(id).artifactMentions(id, cwd);
+    const found = new ArtifactMentions(cwd);
+    // A Files read must not reopen a cold provider or manufacture native history.
+    for (const message of await this.registry.messages(id, true)) {
+      if (message.role !== 'user' && message.role !== 'assistant') continue;
+      found.add({ type: 'message', id: message.entryId, timestamp: message.timestamp,
+        message: { role: message.role, content: [
+          { type: 'text', text: message.text || '' },
+          ...(message.role === 'assistant' ? (message.toolCalls || []).map(tool => ({ type: 'toolCall', arguments: tool.args })) : []),
+        ] } });
+    }
+    return found;
+  }
+  async artifacts(id: string) {
+    const cwd = await this.cwdForSessionId(id);
+    return sessionArtifacts(await this.artifactMentions(id, cwd), id, cwd, sessionId => this.cwdForSessionId(sessionId));
+  }
+  async folderArtifacts(id: string, query?: string) {
+    const cwd = await this.cwdForSessionId(id);
+    const sessions = (await this.list([cwd])).filter(session => resolve(session.cwd) === resolve(cwd));
+    return folderArtifacts({ sessionId: id, cwd, sessions, query,
+      readMentions: (sessionId, folder) => this.artifactMentions(sessionId, folder),
+      cwdFor: sessionId => this.cwdForSessionId(sessionId) });
+  }
   async list(extraCwds: string[] = []) {
     // Retain unavailable bindings in the list for recovery. The shared ledger
     // is read once even with multiple protocol drivers installed.

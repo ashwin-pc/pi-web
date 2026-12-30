@@ -1,3 +1,4 @@
+import { browseToArtifact } from "./helpers/filesPanel.js";
 import { test, expect, type Page } from "@playwright/test";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -78,9 +79,8 @@ test("real authenticated extension bridge replies, emits only to its tab, and cl
     // Real artifact browser, no synthetic chat messages, route fulfillment, mock
     // endpoints, fake WebSocket transports, model calls, or token extraction.
     await page.getByRole("button", { name: "Open session actions" }).click();
-    await page.getByRole("menuitem", { name: "File explorer" }).click();
-    await page.locator("#filesArtifactsScope").click();
-    await page.getByRole("button", { name: "Preview notes.gcode" }).click();
+    await page.getByRole("menuitem", { name: "Files" }).click();
+    await browseToArtifact(page, "notes.gcode");
     const panel = page.locator("#artifactBrowserPreviewBody");
     const frame = panel.locator("iframe").contentFrame();
     await expect(frame.locator("#request")).toBeEnabled();
@@ -127,7 +127,7 @@ test("real authenticated extension bridge replies, emits only to its tab, and cl
     preview = (last.preview as any).preview;
     const closing = page.waitForResponse(response => response.url().endsWith("/api/web-contributions/invoke")
       && response.request().postDataJSON()?.preview?.operation === "close");
-    await page.locator("#artifactBrowserPreviewBack").click();
+    await page.locator("#filesCloseButton").click();
     expect((await closing).ok()).toBe(true);
     await expect.poll(() => events.some(event => event.type === "artifact_bridge_event" && event.preview === preview && event.closed === true)).toBe(true);
     await expect(panel.locator("iframe")).toHaveCount(0);

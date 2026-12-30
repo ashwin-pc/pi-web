@@ -4,6 +4,7 @@ import { dirname } from 'node:path';
 import { assertDirectory } from '../shared/fsList.js';
 import { validateHandle, type ExpectedIdentity } from '../harnesses/identity.js';
 import { SessionServiceError } from './errors.js';
+import { sessionTitle } from './title.js';
 import { ApprovalModes, applyApprovalMode } from './approvalModes.js';
 import { validQuestionResponse } from './native/questions.js';
 import { PreparedDrafts, type PreparedDraft } from './preparedDrafts.js';
@@ -166,7 +167,7 @@ export class HarnessRegistry {
   const b = this.binding(state.sessionId);
   const name = b.name || state.sessionName;
   return { cwd: state.cwd, sessionId: state.sessionId, sessionFile: `native:${state.sessionId}`, harnessId: state.harnessId,
-   sessionTitle: name || state.sessionTitle || 'New session', ...(name ? { sessionName: name } : {}),
+   sessionTitle: sessionTitle(name, b.firstMessage), ...(name ? { sessionName: name } : {}),
    capabilities: projectNativeCapabilities(state.capabilities),
    approvalMode: this.policies.view(b.id, this.live.get(b.id), state.phase === 'unavailable' ? undefined : state.approvalMode),
    queue: { steering: [], followUp: this.followUps.get(state.sessionId)?.items.map(item => item.message) ?? [] },
@@ -205,7 +206,7 @@ export class HarnessRegistry {
  private draftState(b: Binding): BaseSessionStateDto {
   const adapter = this.adapter(b.harnessId), prepared = this.prepared.peek(b.id), observed = prepared?.retirementUnconfirmed ? undefined : prepared?.handle.state();
   const thinkingLevels = observed?.thinkingLevels ?? b.draftModel?.thinkingLevels ?? [];
-  return { sessionId: b.id, sessionFile: `native:${b.id}`, cwd: b.cwd, harnessId: b.harnessId, sessionTitle: b.name || 'New session', ...(b.name ? { sessionName: b.name } : {}),
+  return { sessionId: b.id, sessionFile: `native:${b.id}`, cwd: b.cwd, harnessId: b.harnessId, sessionTitle: sessionTitle(b.name, b.firstMessage), ...(b.name ? { sessionName: b.name } : {}),
    isCreationDraft: true, creationRevision: b.revision || 0, creationLocked: !!b.materializing,
    approvalMode: this.policies.view(b.id, prepared?.handle, observed?.approvalMode ?? this.policies.catalog(b.id), b.revision || 0),
    ...(b.firstSubmissionId ? { creationSubmission: { id: b.firstSubmissionId, status: b.admissions?.[b.firstSubmissionId] || 'pending' } } : {}),
@@ -333,9 +334,9 @@ export class HarnessRegistry {
   }
   const handle = await this.get(id, true); await this.publish(handle); this.quarantined.delete(id); return this.projectState(handle.state());
  }); }
- list(): SessionInfoDto[] { return [...this.bindings.values()].filter(b => !b.retired).map(b => ({ id: b.id, path: `native:${b.id}`, harnessId: b.harnessId, cwd: b.cwd, created: b.created, modified: b.modified, isCurrent: false, ...(b.name ? { name: b.name } : {}), ...(b.firstMessage ? { firstMessage: b.firstMessage } : {}), ...(this.live.has(b.id) ? { messageCount: this.live.get(b.id)!.state().stats.totalMessages } : {}) })); }
- async messages(id: string): Promise<MessageDto[]> { return this.serial(id, async () => {
-  if (this.isDraft(id)) return [];
+ list(): SessionInfoDto[] { return [...this.bindings.values()].filter(b => !b.retired).map(b => ({ id: b.id, path: `native:${b.id}`, harnessId: b.harnessId, cwd: b.cwd, title: sessionTitle(b.name, b.firstMessage), created: b.created, modified: b.modified, isCurrent: false, ...(b.name ? { name: b.name } : {}), ...(b.firstMessage ? { firstMessage: b.firstMessage } : {}), ...(this.live.has(b.id) ? { messageCount: this.live.get(b.id)!.state().stats.totalMessages } : {}) })); }
+ async messages(id: string, liveOnly = false): Promise<MessageDto[]> { return this.serial(id, async () => {
+  if (this.isDraft(id) || (liveOnly && !this.live.has(id))) return [];
   const handle = await this.get(id), rows = await handle.messages(); const result: MessageDto[] = [];
   const targets = editTargets(handle, rows);
   for (const row of rows) {

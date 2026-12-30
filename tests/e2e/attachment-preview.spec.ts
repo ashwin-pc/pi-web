@@ -68,7 +68,7 @@ for (const clock of [
       await expect(page.locator("#artifactBrowserPreviewBody > img")).toHaveAttribute("src", source!);
       await page.getByRole("button", { name: "Next preview" }).click();
       await expect(page.locator("#artifactBrowserPreviewBody h1")).toHaveText("Artifact report");
-      await page.goBack();
+      await page.getByRole("button", { name: "Previous preview" }).click();
       await expect(page.locator("#artifactBrowserPreviewBody > img")).toHaveAttribute("src", source!);
       await page.keyboard.press("Escape");
       await expect(page.locator("#filesPanel")).toBeHidden();

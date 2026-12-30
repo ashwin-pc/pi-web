@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { isStacked } from "./helpers/filesPanel.js";
 
 test.beforeEach(async ({ page }) => {
   await page.request.post("/api/mock/reset");
@@ -135,7 +136,7 @@ test("extension tabs remain available in the full-screen panel with a reduced vi
   await extensionTab.click();
   await expect(page.locator(".testGitHubExtension")).toBeVisible();
 
-  const panelWidth = (await page.locator("#gitPanel").boundingBox())?.width || 0;
+  const panelWidth = (await page.locator("#filesPanel").boundingBox())?.width || 0;
   expect(panelWidth).toBe(900);
   await page.unrouteAll({ behavior: "wait" });
 });
@@ -146,7 +147,8 @@ test("git panel opens, switches views, and commit rows do not overlap", async ({
   await page.goto("/");
   await openSessionDetails(page);
   await page.locator("#sessionInfoGit").click();
-  await expect(page.locator("#gitPanel")).toBeVisible();
+  await expect(page.locator("#filesPanel")).toBeVisible();
+  await expect(page.locator("#filesPanel")).toHaveAttribute("data-files-lens", "changes");
   await expect(page.locator("#gitStatusTab")).toHaveClass(/active/);
 
   await page.locator("#gitGraphTab").click();
@@ -271,21 +273,21 @@ test("git status repo accordions switch the selected file", async ({ page }) => 
   await expect(page.locator(".gitFileItem.selected .gitFilePath")).toHaveText("b.txt");
 });
 
-test("mobile launcher opens Git without activating a nonempty composer", async ({ page }) => {
+test("mobile launcher opens Files without activating a nonempty composer", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
 
   const composer = page.locator("#promptForm");
   const prompt = page.locator("#prompt");
-  await prompt.fill("A draft that should remain compact while opening Git");
+  await prompt.fill("A draft that should remain compact while opening Files");
   await prompt.blur();
 
   // A nonempty draft remains expanded when blurred so it cannot be hidden.
   await expect(composer).not.toHaveClass(/compactInactive/);
   await page.locator(".actionLauncherToggle").click();
-  await page.locator(".actionLauncherItem", { hasText: "Git" }).click();
+  await page.locator(".actionLauncherItem", { hasText: "Files" }).click();
 
-  await expect(page.locator("#gitPanel")).toBeVisible();
+  await expect(page.locator("#filesPanel")).toBeVisible();
   await expect(prompt).not.toBeFocused();
   await expect(composer).not.toHaveClass(/compactInactive/);
 });
@@ -320,30 +322,36 @@ test("git panel switches to a single visible pane when its container is narrow",
   await openSessionDetails(page);
   await page.locator("#sessionInfoGit").click();
 
-  await expect(page.locator("#gitPrimaryPane")).toBeVisible();
-  await expect(page.locator("#gitDetailPane")).toBeHidden();
-
+  const list = page.locator("#gitPrimaryPane");
+  const viewer = page.locator("#artifactBrowserPreview");
+  await expect(page.locator(".gitFileItem")).toBeVisible();
+  await expect(page.locator(".gitFileFolder")).toHaveText("src/git");
+  await expect(page.locator("#filesChangesLens .filesLensCount")).toHaveText("1");
+  if (!await isStacked(page)) {
+    // Next to the list, the first change is on screen already.
+    await expect(viewer.locator(".gitPatchFile")).toBeVisible();
+    return;
+  }
+  await expect(viewer).toBeHidden();
   await page.locator(".gitFileItem").click();
-
-  await expect(page.locator("#gitPrimaryPane")).toBeHidden();
-  await expect(page.locator("#gitDetailPane")).toBeVisible();
-  const back = page.locator(".gitBackButton");
-  await expect(back).toHaveAttribute("aria-label", "Back to changed files");
-  await expect(back.locator("svg")).toHaveCount(1);
-  await expect(back).toHaveText("");
+  await expect(list).toBeHidden();
+  await expect(viewer.locator(".gitPatchFile")).toBeVisible();
+  await expect(page.locator("#artifactBrowserPreviewTitle")).toHaveText("diffView.ts");
+  await page.locator("#artifactBrowserPreviewBack").click();
+  await expect(list).toBeVisible();
 });
 
-test("git panel remains single-pane when the software keyboard reduces viewport height", async ({ page }) => {
-  await page.setViewportSize({ width: 900, height: 500 });
+test("the layout follows the width, not a height that the software keyboard reduces", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await routeStableRepo(page);
   await page.goto("/");
   await openSessionDetails(page);
   await page.locator("#sessionInfoGit").click();
-
-  const panel = page.locator("#gitPanel");
-  await expect(panel).toBeVisible();
-  await expect.poll(async () => (await panel.boundingBox())?.width || 0).toBe(900);
+  await expect(page.locator("#filesPanel")).toHaveAttribute("data-files-layout", "stacked");
+  await page.setViewportSize({ width: 390, height: 420 });
+  await expect(page.locator("#filesPanel")).toHaveAttribute("data-files-layout", "stacked");
   await expect(page.locator("#gitPrimaryPane")).toBeVisible();
-  await expect(page.locator("#gitDetailPane")).toBeHidden();
+  await expect(page.locator("#artifactBrowserPreview")).toBeHidden();
 });
 
 test("git commit detail shows changed files, diff, and layout toggle", async ({ page }) => {
@@ -377,9 +385,18 @@ test("git commit detail shows changed files, diff, and layout toggle", async ({ 
   await expect(page.locator(".gitCommitFiles")).toBeVisible();
   await expect(page.locator(".gitPatchFile").first()).toBeVisible();
 
-  const diff = page.locator(".gitDetailPane .diffContainer").first();
+  const diff = page.locator("#artifactBrowserPreviewBody .diffContainer").first();
   await expect(diff).toHaveClass(/diffContainer--/);
   const wasStacked = (await diff.getAttribute("class"))?.includes("diffContainer--stacked") ?? false;
-  await page.locator(".gitDetailPane .diffLayoutToggle").first().click();
+  await page.locator("#artifactBrowserPreviewBody .diffLayoutToggle").first().click();
   await expect(diff).toHaveClass(wasStacked ? /diffContainer--sideBySide/ : /diffContainer--stacked/);
+
+  // On a small screen a commit is a place of its own: Back leaves it and Forward returns.
+  if (!await isStacked(page)) return;
+  await page.goBack();
+  await expect(page.locator(".gitCommitItem")).toBeVisible();
+  await expect(page.locator(".gitCommitDetails")).toBeHidden();
+  await page.goForward();
+  await expect(page.locator(".gitCommitDetails")).toBeVisible();
+  await expect(page.locator(".gitPatchFile").first()).toBeVisible();
 });

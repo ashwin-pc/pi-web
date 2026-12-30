@@ -293,6 +293,21 @@ describe("staged Pi branch edits", () => {
   });
 });
 
+describe("extension status inventory", () => {
+  it("publishes only loaded paths through status and reload, independent of settings schemas", async () => {
+    const { service, fixture, cwd } = await fixtureService({ isMock: true });
+    fixture.session.resourceLoader = {
+      getStatus: () => ({ state: "ready", cwd, attempt: 1, timeoutMs: 0, fetchTimeoutMs: 0, extensionCount: 2, errors: [], message: "Ready" }),
+      getExtensions: () => ({ extensions: [{ path: "/extensions/no-settings.ts", resolvedPath: "/private/resolved.ts", sourceInfo: { secret: "not exposed" } }, { path: "/extensions/two-schemas.ts" }], errors: [] }),
+    };
+    fixture.session.reload = vi.fn(async () => {});
+    const expected = [{ path: "/extensions/no-settings.ts" }, { path: "/extensions/two-schemas.ts" }];
+    expect(service.extensionStatus("current").loadedExtensions).toEqual(expected);
+    expect((await service.reloadExtensions("current")).loadedExtensions).toEqual(expected);
+    expect(fixture.session.reload).toHaveBeenCalledOnce();
+  });
+});
+
 describe("model catalog refresh", () => {
   function runtimeFixture() {
     let models = [{ provider: "available", id: "cached", name: "Cached", reasoning: false, contextWindow: 1000, maxTokens: 100 }];
@@ -653,6 +668,37 @@ describe("LocalSessionService contract", () => {
     await service.rename("current", "");
     await service.disposeAll("reset");
     expect((await service.list()).find((info) => info.id === "current")?.name).toBeUndefined();
+  });
+
+  it("titles every listed session with the rule an open session uses", async () => {
+    const modified = new Date("2026-01-02T00:00:00Z");
+    const longPrompt = "word ".repeat(40).trim();
+    const { service, initial, fixture } = await fixtureService({
+      list: async (listedCwd) => [
+        { id: "current", path: join(listedCwd, "current.jsonl"), firstMessage: "What the file says", created: modified, modified, cwd: listedCwd },
+        { id: "named", path: join(listedCwd, "named.jsonl"), name: "Named", firstMessage: "Ignored", created: modified, modified, cwd: listedCwd },
+        { id: "unnamed", path: join(listedCwd, "unnamed.jsonl"), firstMessage: longPrompt, created: modified, modified, cwd: listedCwd },
+        { id: "empty", path: join(listedCwd, "empty.jsonl"), created: modified, modified, cwd: listedCwd },
+      ],
+    });
+    const titles = async () => Object.fromEntries((await service.list()).map((info) => [info.id, info.title]));
+
+    expect(await titles()).toEqual({ current: "Fixture", named: "Named", unnamed: `${longPrompt.slice(0, 79)}…`, empty: "New session" });
+
+    // An open session is titled from the session itself, so the list and its state agree.
+    fixture.session.sessionName = undefined;
+    await fixture.session.prompt("First fixture prompt");
+    expect(service.projectState(fixture.session).sessionTitle).toBe("First fixture prompt");
+    expect((await titles()).current).toBe("First fixture prompt");
+
+    // Once it is closed, the list falls back to what the file says, and a remembered rename still wins.
+    await service.rename(initial.sessionId, "Renamed");
+    await service.disposeAll("reset");
+    expect((await titles()).current).toBe("Renamed");
+    await service.open("current");
+    await service.rename("current", "");
+    await service.disposeAll("reset");
+    expect((await titles()).current).toBe("What the file says");
   });
 
   it("runs the host post-create finalizer before extension-created state publication", async () => {

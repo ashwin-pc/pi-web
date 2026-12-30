@@ -314,6 +314,21 @@ describe("pi-web mock API", () => {
     expect(JSON.stringify(body)).not.toContain("not exposed");
   });
 
+  it("returns loaded extension paths through status and reload without source metadata", async () => {
+    for (const response of [
+      await fetch(`${baseUrl}/api/extensions/status?sessionId=mock-current`),
+      await fetch(`${baseUrl}/api/extensions/reload`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: "mock-current" }) }),
+    ]) {
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.status.loadedExtensions).toEqual([{ path: "/mock/extension.ts" }]);
+      expect(body.status.errors).toEqual([{ path: "/mock/broken.ts", error: "Mock extension error" }]);
+      expect(body.status.extensionCount).toBe(1);
+      expect(JSON.stringify(body)).not.toContain("resolvedPath");
+      expect(JSON.stringify(body)).not.toContain("sourceInfo");
+    }
+  });
+
   it("returns and navigates the conversation tree", async () => {
     const tree = await (await fetch(`${baseUrl}/api/session/tree`)).json();
     expect(tree.sessionId).toBe("mock-current");
@@ -775,7 +790,7 @@ describe("pi-web mock API", () => {
       ...(lane ? [{ sessionId: previous.sessionId, lane, since }] : []),
       { sessionId: "mock-current", lane: "pinned", since },
     ];
-    const patch = await fetch(`${baseUrl}/api/session-ui-state`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ expectedRevision: current.revision, laneSchemaVersion: 4, laneDefinitions: [...current.laneDefinitions.filter((item: { id: string }) => !item.id.startsWith("lane-")), { id: "lane-12345678-1234-4123-8123-123456789abc", name: "Work" }], lanes }) });
+    const patch = await fetch(`${baseUrl}/api/session-ui-state`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ expectedRevision: current.revision, laneSchemaVersion: 5, laneDefinitions: [...current.laneDefinitions.filter((item: { id: string }) => !item.id.startsWith("lane-")), { id: "lane-12345678-1234-4123-8123-123456789abc", name: "Work" }], lanes }) });
     expect(patch.status).toBe(200);
     const replacement = await (await post("/api/session/cwd", { sessionId: previous.sessionId, cwd: previous.cwd })).json();
     expect(replacement.sessionId).not.toBe(previous.sessionId);

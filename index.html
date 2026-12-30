@@ -5,15 +5,141 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
     <title>pi web</title>
     <meta name="theme-color" content="#1a1a1a" />
-    <link rel="manifest" href="/manifest.webmanifest" />
+    <!-- A browser fetches the manifest without cookies unless told otherwise, and a
+         sign-in proxy in front of pi-web then refuses it: the app installs without
+         a manifest and never gets its name, icon or title bar. -->
+    <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="pi" />
     <link rel="apple-touch-icon" href="/identity/icon.png" />
     <link rel="icon" type="image/png" href="/identity/icon.png" />
     <link rel="stylesheet" href="/new-chat-animation.css" />
+    <style>
+      /* Anti-FOUC boot splash: if the app stylesheet is missing or stale (e.g.
+         a load races a rebuild and the hashed CSS 404s), hide the unstyled
+         shell and show gold embers rising from a warm glow instead of flashing
+         white native form widgets. Everything here must stay inline (no
+         external assets — they could be just as stale as the CSS).
+         src/styles/base.css hides #bootSplash and reveals the app the moment
+         the real stylesheet applies. */
+      html { background: #1a1a1a; color-scheme: dark; }
+      body > * { visibility: hidden; }
+      /* A dev-server compile error means the app stylesheet never arrives.
+         Vite reports it in this element, which must stay readable. */
+      body > vite-error-overlay { visibility: visible; }
+      #bootSplash {
+        visibility: visible;
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        overflow: hidden;
+        background:
+          radial-gradient(circle at 50% -12rem, rgba(54, 54, 54, .38) 0, transparent 28rem),
+          linear-gradient(180deg, #0a0a0a, #010101);
+      }
+      #bootSplash .bootGlow {
+        position: absolute;
+        left: 50%;
+        bottom: -3rem;
+        width: 22rem;
+        height: 8rem;
+        transform: translateX(-50%);
+        background: radial-gradient(ellipse at center, rgba(226, 140, 60, .26), transparent 70%);
+        animation: bootGlowPulse 2.8s ease-in-out infinite;
+      }
+      #bootSplash i {
+        position: absolute;
+        bottom: 2.5rem;
+        width: 4px;
+        height: 4px;
+        border-radius: 50%;
+        background: #e2b15f;
+        box-shadow: 0 0 8px 2px rgba(226, 177, 95, .5);
+        opacity: 0;
+        animation: bootEmberRise 3s ease-out infinite;
+      }
+      #bootSplash .bootHint {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 12rem;
+        text-align: center;
+        font: 12px ui-monospace, SFMono-Regular, Menlo, monospace;
+        color: #5a5a5a;
+        opacity: 0;
+        animation: bootHintIn .6s ease 2.5s forwards;
+      }
+      @keyframes bootEmberRise {
+        0% { transform: translate(0, 0); opacity: 0; }
+        12% { opacity: .95; }
+        55% { transform: translate(9px, -11rem); }
+        100% { transform: translate(-7px, -20rem); opacity: 0; }
+      }
+      @keyframes bootGlowPulse {
+        0%, 100% { opacity: .7; }
+        50% { opacity: 1; }
+      }
+      @keyframes bootHintIn { to { opacity: 1; } }
+      @media (prefers-reduced-motion: reduce) {
+        #bootSplash i { display: none; }
+        #bootSplash .bootGlow { animation: none; }
+        #bootSplash .bootHint { animation: none; opacity: 1; }
+      }
+    </style>
+    <script>
+      // One-shot heal: a stylesheet that fails while the page boots means this
+      // HTML references stale hashed assets (typically a load racing a
+      // rebuild). Reload once to pick up the fresh build instead of sitting on
+      // a hidden, unstyled shell.
+      (() => {
+        const retryKey = "pi-web-css-retry";
+        let cssFailed = false;
+        const onError = (event) => {
+          const target = event.target;
+          if (!(target instanceof HTMLLinkElement) || target.rel !== "stylesheet") return;
+          cssFailed = true;
+          // Reload only when the marker was written. Without it (storage
+          // blocked or full) a persistent failure would reload forever.
+          let canRetry = false;
+          try {
+            if (sessionStorage.getItem(retryKey) !== "1") {
+              sessionStorage.setItem(retryKey, "1");
+              canRetry = true;
+            }
+          } catch {}
+          if (canRetry) setTimeout(() => location.reload(), 600);
+        };
+        addEventListener("error", onError, true);
+        addEventListener("load", () => {
+          // Boot is over: a stylesheet that fails later in a working session
+          // must not reload it.
+          removeEventListener("error", onError, true);
+          if (cssFailed) return;
+          try { sessionStorage.removeItem(retryKey); } catch {}
+        });
+      })();
+    </script>
   </head>
   <body>
+    <div id="bootSplash" aria-hidden="true">
+      <div class="bootGlow"></div>
+      <i style="left: calc(50% - 3.5rem); animation-duration: 2.6s"></i>
+      <i style="left: calc(50% - 1.5rem); width: 3px; height: 3px; animation-duration: 3.4s; animation-delay: .6s"></i>
+      <i style="left: calc(50% - .25rem); width: 2px; height: 2px; animation-duration: 3s; animation-delay: 1.2s"></i>
+      <i style="left: calc(50% + 1.25rem); width: 2px; height: 2px; animation-duration: 2.4s; animation-delay: 1.7s"></i>
+      <i style="left: calc(50% + 2.5rem); animation-duration: 3.8s; animation-delay: 2.1s"></i>
+      <i style="left: calc(50% + 4rem); width: 2px; height: 2px; animation-duration: 3.2s; animation-delay: 2.6s"></i>
+      <span class="bootHint">restoring interface…</span>
+    </div>
+    <!-- The installed desktop app's title bar, shown only while pi-web draws it
+         (Window Controls Overlay). Extensions fill its three regions through
+         the title-bar slot. -->
+    <header id="titleBar" class="titleBar" role="toolbar" aria-label="Title bar">
+      <div id="titleBarLeft" class="titleBarRegion titleBarRegion--left"></div>
+      <div id="titleBarCentre" class="titleBarRegion titleBarRegion--centre"></div>
+      <div id="titleBarRight" class="titleBarRegion titleBarRegion--right"></div>
+    </header>
     <main class="app">
       <div id="statusBar" class="statusBar">
         <button id="sessionButton" class="iconButton statusBarButton" type="button" aria-label="Sessions" title="Sessions">
@@ -36,15 +162,13 @@
         <button id="conversationTreeButton" class="iconButton statusBarButton" type="button" aria-label="Conversation tree" title="Conversation tree">
           <span data-icon="git-fork"></span>
         </button>
-        <button id="gitButton" class="iconButton statusBarButton headerGitButton" type="button" aria-label="Git" title="Git" hidden>
-          <span data-icon="git-branch"></span>
-        </button>
         <button id="currentSessionBucketButton" class="iconButton statusBarButton sessionBucketButton" type="button" aria-label="Set session bucket" title="Set session bucket" aria-haspopup="menu" hidden>
           <span data-icon="flag"></span>
         </button>
         <button id="settingsButton" class="iconButton statusBarButton" type="button" aria-label="Preferences" title="Preferences">
           <span data-icon="settings"></span>
         </button>
+        <button id="zenButton" class="iconButton statusBarButton" type="button" aria-label="Zen mode" title="Zen mode" aria-pressed="false"></button>
       </div>
 
       <section id="workspaceExtensionTrustNotice" class="workspaceTrustNotice" role="region" aria-labelledby="workspaceExtensionTrustTitle" hidden>
@@ -59,113 +183,82 @@
         </div>
       </section>
 
-      <aside id="filesPanel" class="filesPanel" aria-label="Workspace files" data-mobile-view="tree" hidden>
-        <div class="filesPanelHeader">
-          <button id="fileBackButton" class="fileHeaderBackButton" type="button" aria-label="Back to files" title="Back to files">‹</button>
-          <div class="filesPanelHeading">
-            <span class="filesPanelHeadingIcon" aria-hidden="true">
-              <svg class="filesPanelHeadingIconWorkspace" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h6l2 2h10v10H3z"/><path d="M8 12v4m0-2h5m0-2v4m0-2h3"/></svg>
-              <svg class="filesPanelHeadingIconArtifact" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m12 3 1.35 3.65L17 8l-3.65 1.35L12 13l-1.35-3.65L7 8l3.65-1.35L12 3Z"/><path d="m18 13 .85 2.15L21 16l-2.15.85L18 19l-.85-2.15L15 16l2.15-.85L18 13Z"/></svg>
-            </span>
-            <h2 id="filesPanelHeadingLabel">Explorer</h2>
-          </div>
-          <span id="fileStatus" class="fileStatus" aria-live="polite"></span>
-          <button id="fileSaveButton" class="fileHeaderSaveButton" type="button" disabled>Save</button>
-          <button id="filesRefreshButton" class="iconButton" type="button" aria-label="Refresh files" title="Refresh files">↻</button>
-          <button id="filesCloseButton" class="iconButton" type="button" aria-label="Close files" title="Close files">×</button>
+      <aside id="filesPanel" class="filesPanel" aria-label="Files" hidden>
+        <div class="filesLenses" role="group" aria-label="Files to show">
+          <button id="filesSessionLens" type="button" aria-pressed="true"><span>Session</span><span class="filesLensCount"></span></button>
+          <button id="filesBrowseLens" type="button" aria-pressed="false"><span>Browse</span><span class="filesLensCount"></span></button>
+          <button id="filesChangesLens" type="button" aria-pressed="false"><span>Changes</span><span class="filesLensCount"></span></button>
         </div>
-        <div class="filesPanelBody">
-          <nav class="filesExplorer" aria-label="File tree">
-            <div class="filesExplorerScopeBar">
-              <div class="filesExplorerScope" role="group" aria-label="Explorer location">
-                <button id="filesWorkspaceScope" class="fileExplorerScopeButton" type="button" aria-pressed="true" title="Browse workspace files">
-                  <span class="fileExplorerScopeIcon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 6h6l2 2h10v10H3z"/></svg></span>
-                  <span>Workspace</span>
-                </button>
-                <button id="filesArtifactsScope" class="fileExplorerScopeButton fileExplorerScopeButton--artifacts" type="button" aria-pressed="false" title="Browse generated artifacts">
-                  <span class="fileExplorerScopeIcon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="m12 3 1.35 3.65L17 8l-3.65 1.35L12 13l-1.35-3.65L7 8l3.65-1.35L12 3Z"/><path d="m18 13 .85 2.15L21 16l-2.15.85L18 19l-.85-2.15L15 16l2.15-.85L18 13Z"/><path d="M5 14v5h8"/></svg></span>
-                  <span>Artifacts</span>
-                </button>
-              </div>
-            </div>
-            <div id="artifactsGalleryToolbar" class="artifactsGalleryToolbar">
-              <button id="artifactsGalleryBack" class="artifactsGalleryBack" type="button" aria-label="Back one artifact folder" title="Back one folder" disabled>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
-              </button>
-              <nav id="artifactsGalleryBreadcrumb" class="artifactsGalleryBreadcrumb" aria-label="Artifact folder"></nav>
-              <span id="artifactsGalleryCount" class="artifactsGalleryCount"></span>
-            </div>
-            <div id="filesTree" class="filesTree"></div>
-            <div id="artifactsTree" class="filesTree artifactGallery"></div>
-          </nav>
-          <div id="filesTreeResize" class="filesTreeResize" role="separator" aria-label="Resize file tree" aria-orientation="vertical" tabindex="0"><button id="filesTreeCollapse" type="button" aria-label="Collapse file tree" title="Collapse file tree">‹</button></div>
-          <section class="fileWorkspace">
-            <div class="fileTabsBar">
-              <div id="fileTabs" class="fileTabs"></div>
-            </div>
-            <div id="fileEditor" class="fileEditor">
-              <div class="fileEditorEmpty"><img src="/file-editor-waiting-v3.png" alt="" /></div>
-            </div>
-            <div class="fileEditorStatusBar" aria-label="Editor controls">
-              <button id="fileWrapToggle" class="fileWrapControl" type="button" aria-pressed="true">Wrap</button>
-              <label class="fileFontControl">
-                <span class="fileFontA" aria-hidden="true">A</span>
-                <input id="fileFontSlider" type="range" min="11" max="22" step="0.5" aria-label="Editor font size" />
-                <output id="fileFontValue" for="fileFontSlider">14px</output>
-              </label>
-            </div>
-          </section>
-          <section id="artifactBrowserPreview" class="artifactBrowserPreview" aria-label="Artifact preview">
-            <header class="artifactBrowserPreviewHeader">
-              <button id="artifactBrowserPreviewBack" class="artifactBrowserPreviewBack" type="button" aria-label="Back to artifact gallery" title="Back to gallery">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
-              </button>
-              <div class="artifactBrowserPreviewIdentity">
-                <span>Artifact</span>
-                <strong id="artifactBrowserPreviewTitle"></strong>
-              </div>
-              <div class="artifactBrowserPreviewActions">
-                <a id="artifactBrowserPreviewOpen" href="#" target="_blank" rel="noopener noreferrer">Open</a>
-                <a id="artifactBrowserPreviewDownload" href="#" download>Download</a>
-              </div>
-            </header>
+        <div id="filesSubBar" class="filesSubBar">
+          <div id="filesScopes" class="filesTabs" role="group" aria-label="Sessions to include">
+            <button type="button" data-scope="session" aria-pressed="true">This session</button>
+            <button type="button" data-scope="folder" aria-pressed="false">All sessions here</button>
+          </div>
+          <div id="filesPlaces" class="filesPlaces" hidden></div>
+          <div id="gitTabs" class="filesTabs gitTabs" role="group" aria-label="Git views" hidden>
+            <button id="gitStatusTab" type="button" class="gitTab active" aria-pressed="true">Files</button>
+            <button id="gitGraphTab" type="button" class="gitTab" aria-pressed="false">History</button>
+          </div>
+          <div class="filesActions">
+            <button id="filesLayoutToggle" class="filesIconButton" type="button" aria-label="Thumbnails"></button>
+            <button id="filesFindButton" class="filesIconButton" type="button" aria-label="Search" title="Search" aria-pressed="false"></button>
+            <button id="filesRefreshButton" class="filesIconButton" type="button" aria-label="Refresh files" title="Refresh files"></button>
+          </div>
+        </div>
+        <nav class="filesExplorer" aria-label="Files from this session">
+          <div id="filesSession" class="filesList"></div>
+          <div id="filesTree" class="filesList" hidden></div>
+          <div id="gitPrimaryPane" class="filesList gitPrimaryPane" hidden></div>
+        </nav>
+        <div id="filesTreeResize" class="filesTreeResize" role="separator" aria-label="Resize the list" aria-orientation="vertical" tabindex="0"></div>
+        <section id="artifactBrowserPreview" class="filesViewer" aria-label="File" tabindex="-1">
+          <header class="filesViewerHeader">
+            <button id="artifactBrowserPreviewBack" class="filesIconButton filesViewerBack" type="button" aria-label="Back" title="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
+            <button id="filesTreeCollapse" class="filesIconButton filesListToggle" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M3 5h18v14H3zM9 5v14M5.5 9h1M5.5 12h1"/></svg></button>
+            <strong id="artifactBrowserPreviewTitle"></strong>
+            <span id="filesViewerNote" class="filesViewerNote" aria-live="polite"></span>
+          </header>
+          <div id="filesViewerFoot" class="filesViewerFoot"></div>
+          <div class="filesViewerTools">
+            <button id="fileSaveButton" class="filesSave" type="button" hidden>Save</button>
+            <div id="filesViewerModes" class="filesTabs" role="group" aria-label="Show as" hidden></div>
+          </div>
+          <div class="filesViewerActions">
+            <button id="filesViewerPrevious" class="filesIconButton" type="button" aria-label="Previous preview" title="Previous" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
+            <button id="filesViewerNext" class="filesIconButton" type="button" aria-label="Next preview" title="Next" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+            <a id="artifactBrowserPreviewOpen" class="filesIconButton" target="_blank" rel="noopener noreferrer" aria-label="Open in a new tab" title="Open in a new tab" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></svg></a>
+            <a id="artifactBrowserPreviewDownload" class="filesIconButton" download aria-label="Download" title="Download" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M4 20h16"/></svg></a>
+          </div>
+          <div class="filesViewerContent">
+            <div id="fileTabs" class="fileTabs" hidden></div>
             <div id="artifactBrowserPreviewBody" class="artifactBrowserPreviewBody"></div>
-          </section>
-        </div>
-      </aside>
-
-      <aside id="gitPanel" class="gitPanel" aria-label="Git" hidden>
-        <div class="gitPanelHeader">
-          <h2>Git</h2>
-          <div class="gitTabs" role="tablist" aria-label="Git views">
-            <button id="gitStatusTab" type="button" class="gitTab active">Status</button>
-            <button id="gitGraphTab" type="button" class="gitTab">Graph</button>
+            <div id="fileEditor" class="fileEditor" hidden></div>
+            <div id="filesEditorControls" class="filesEditorControls" role="group" aria-label="Editor" hidden>
+              <button id="fileWrapToggle" class="filesIconButton" type="button" aria-label="Wrap long lines" title="Wrap long lines" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M4 6h16M4 12h13a3 3 0 0 1 0 6h-4m2-2-2 2 2 2M4 18h5"/></svg></button>
+              <button id="fileFontSmaller" class="filesIconButton filesFont" type="button" aria-label="Smaller text" title="Smaller text">A−</button>
+              <button id="fileFontLarger" class="filesIconButton filesFont" type="button" aria-label="Larger text" title="Larger text">A+</button>
+            </div>
           </div>
-          <button id="gitCloseButton" class="iconButton" type="button" aria-label="Close Git" title="Close Git">×</button>
-        </div>
-        <div class="gitPanelBody">
-          <div id="gitPrimaryPane" class="gitPrimaryPane"></div>
-          <div id="gitDetailPane" class="gitDetailPane"></div>
-        </div>
+        </section>
+        <button id="filesCloseButton" class="filesIconButton filesClose" type="button" aria-label="Close files" title="Close files"></button>
       </aside>
 
-      <div id="sessionScene" aria-hidden="true"></div>
       <section id="messages" class="messages" aria-live="polite"></section>
+      <button id="zenExitButton" class="zenExitButton" type="button" aria-label="Leave zen mode" title="Leave zen mode" hidden>
+        <span class="zenExitHint" aria-hidden="true">Leave zen mode<span class="shortcutKeys"><kbd>Esc</kbd></span></span>
+        <span class="zenExitIcon"></span>
+      </button>
       <div id="emptyCwdChooser" class="emptyCwdChooser" hidden>
         <div id="identityNewSessionMedia" class="newChatLoadingAnimation" aria-hidden="true"></div>
         <div class="emptyCwdInner">
           <span class="emptyCwdLabel">Working directory</span>
-          <select id="harnessSelect" class="emptyHarnessSelect" aria-label="Session agent" title="Choose agent before the first prompt" hidden><option value="pi">Pi</option></select>
           <div class="emptyWorkspaceControls">
             <button id="emptyCwdButton" type="button" class="emptyCwdButton" aria-label="Change working directory" title="Change working directory">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h6l2 2h10v10H3z"></path></svg>
               <span class="emptyCwdPath"></span>
               <span class="emptyControlChevron" aria-hidden="true">⌄</span>
             </button>
-            <button id="sessionBackground" type="button" aria-label="Background" title="Background">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="4"/><circle cx="15.5" cy="9.5" r="1.5"/><path d="m3 16 5-5 6 6 4-4 3 3"/></svg>
-              <span>Background</span>
-            </button>
+            <select id="harnessSelect" class="emptyHarnessSelect" aria-label="Session agent" title="Choose agent before the first prompt" hidden><option value="pi">Pi</option></select>
           </div>
           <div id="harnessLifetime" role="status" hidden>This conversation can’t be reopened after a server restart.</div>
         </div>
@@ -182,19 +275,20 @@
         <div id="sessionList" class="sessionList" aria-live="polite"></div>
         <div class="sessionDrawerFooter">
           <button id="sessionDrawerSettingsButton" class="sessionDrawerFooterButton" type="button" aria-controls="settingsPanel" aria-expanded="false"><span data-icon="settings" aria-hidden="true"></span><span>Preferences</span></button>
-          <button id="sessionDrawerInfoButton" class="sessionDrawerFooterButton systemStatusButton" type="button" aria-label="System: Disconnected" title="System: Disconnected" aria-controls="settingsPanel" aria-expanded="false" data-status="disconnected"><span class="systemStatusIcon" data-icon="wifi-off" aria-hidden="true"></span><span>System</span></button>
+          <button id="sessionDrawerInfoButton" class="sessionDrawerFooterButton systemStatusButton" type="button" aria-label="System: Disconnected" title="System: Disconnected" aria-controls="systemStatusCard" aria-haspopup="dialog" aria-expanded="false" data-status="disconnected"><span class="systemStatusIcon" aria-hidden="true"></span><span class="systemStatusText">Disconnected</span></button>
         </div>
       </aside>
 
       <div id="settingsBackdrop" class="settingsBackdrop" hidden></div>
-      <aside id="settingsPanel" class="settingsPanel" aria-label="Preferences and system" hidden>
+      <aside id="settingsPanel" class="settingsPanel" aria-label="Preferences" hidden>
         <header class="settingsHeader">
           <div class="settingsHeaderPrimary">
             <button id="settingsBackButton" class="settingsBackButton" type="button" aria-label="Back to settings categories" title="Back to settings categories" hidden>‹</button>
             <div class="settingsHeaderTitles">
-              <h2 class="settingsDesktopTitle">Preferences</h2>
+              <h2 class="settingsDesktopTitle" tabindex="-1">Preferences</h2>
               <h2 id="settingsMobileTitle" class="settingsMobileTitle" tabindex="-1">Preferences</h2>
               <p class="settingsDesktopSubtitle">Personalize pi-web</p>
+              <span class="settingsSwipeHint">Swipe right or tap Back</span>
             </div>
           </div>
           <div class="settingsHeaderActions">
@@ -240,37 +334,29 @@
                   <span class="settingsNavCopy"><span class="settingsNavTitle">New sessions</span><span class="settingsNavSummary">Model and bucket defaults</span></span>
                   <span class="settingsNavChevron" aria-hidden="true">›</span>
                 </button>
+                <button id="settingsNavHelperModel" class="settingsNavButton" type="button" data-settings-page-target="helper-model" data-settings-search="helper model extensions explain suggested reply side tasks quick small model reasoning" aria-controls="settingsPageHelperModel">
+                  <span class="settingsNavIcon" data-settings-icon="sparkles" aria-hidden="true"></span>
+                  <span class="settingsNavCopy"><span class="settingsNavTitle">Helper model</span><span class="settingsNavSummary">Each session's own model</span></span>
+                  <span class="settingsNavChevron" aria-hidden="true">›</span>
+                </button>
               </section>
               <section class="settingsNavGroup" data-settings-nav-group data-settings-scope="preferences">
-                <h3>Extensions</h3>
-                <button id="settingsNavExtensions" class="settingsNavButton" type="button" data-settings-page-target="extensions" data-settings-search="extensions plugins configuration contributed settings" aria-controls="settingsPageExtensions">
-                  <span class="settingsNavIcon" data-settings-icon="settings" aria-hidden="true"></span>
-                  <span class="settingsNavCopy"><span class="settingsNavTitle">Extensions</span><span class="settingsNavSummary">Contributed configuration</span></span>
-                  <span class="settingsNavBadge" data-tone="neutral" hidden></span>
-                  <span class="settingsNavChevron" aria-hidden="true">›</span>
-                </button>
+                <h3>Workspace</h3>
+                <button id="settingsNavWorkspaceTrust" class="settingsNavButton" type="button" data-settings-page-target="workspace-trust" data-settings-search="workspace extension project trust revoke permissions" aria-controls="settingsPageWorkspaceTrust"><span class="settingsNavIcon" data-settings-icon="key-round" aria-hidden="true"></span><span class="settingsNavCopy"><span class="settingsNavTitle">Workspace trust</span><span class="settingsNavSummary">Project extension permissions</span></span><span class="settingsNavChevron" aria-hidden="true">›</span></button>
               </section>
-              <section class="settingsNavGroup" data-settings-nav-group data-settings-scope="system">
-                <h3>System</h3>
-                <button id="settingsNavOverview" class="settingsNavButton" type="button" data-settings-page-target="overview" data-settings-search="system information version runtime status" aria-controls="settingsPageOverview"><span class="settingsNavIcon" data-settings-icon="server" aria-hidden="true"></span><span class="settingsNavCopy"><span class="settingsNavTitle">Overview</span><span class="settingsNavSummary">Runtime information</span></span><span class="settingsNavChevron" aria-hidden="true">›</span></button>
-                <button id="settingsNavServer" class="settingsNavButton" type="button" data-settings-page-target="server" data-settings-search="server restart supervisor reconnect sessions" aria-controls="settingsPageServer" hidden>
-                  <span class="settingsNavIcon" data-settings-icon="server" aria-hidden="true"></span>
-                  <span class="settingsNavCopy"><span class="settingsNavTitle">Server</span><span class="settingsNavSummary">Supervised restart</span></span>
-                  <span class="settingsNavChevron" aria-hidden="true">›</span>
-                </button>
-                <button id="settingsNavExtensionHealth" class="settingsNavButton" type="button" data-settings-page-target="extension-health" data-settings-search="extensions plugins runtime health retry recovery errors" aria-controls="settingsPageExtensionHealth"><span class="settingsNavIcon" data-settings-icon="triangle-alert" aria-hidden="true"></span><span class="settingsNavCopy"><span class="settingsNavTitle">Extension health</span><span class="settingsNavSummary">Runtime and recovery</span></span><span class="settingsNavBadge" data-tone="neutral" hidden></span><span class="settingsNavChevron" aria-hidden="true">›</span></button>
+              <section id="extensionSettingsNavigation" class="settingsNavGroup" data-settings-nav-group data-settings-scope="preferences" hidden>
+                <h3>Extension settings</h3>
+              </section>
+              <section class="settingsNavGroup" data-settings-nav-group data-settings-scope="preferences">
+                <h3>Security</h3>
                 <button id="settingsNavAccess" class="settingsNavButton" type="button" data-settings-page-target="access" data-settings-search="security authentication passkey sessions devices api token grant qr identity mode" aria-controls="settingsPageAccess">
                   <span class="settingsNavIcon" data-settings-icon="key-round" aria-hidden="true"></span>
                   <span class="settingsNavCopy"><span class="settingsNavTitle">Security</span><span class="settingsNavSummary">Credentials and devices</span></span>
                   <span class="settingsNavChevron" aria-hidden="true">›</span>
                 </button>
-                <button id="settingsNavDiagnostics" class="settingsNavButton" type="button" data-settings-page-target="diagnostics" data-settings-search="diagnostics debug report troubleshooting lifecycle attachments mobile reload" aria-controls="settingsPageDiagnostics">
-                  <span class="settingsNavIcon" data-settings-icon="scroll-text" aria-hidden="true"></span>
-                  <span class="settingsNavCopy"><span class="settingsNavTitle">Diagnostics</span><span class="settingsNavSummary">Debugging tools</span></span>
-                  <span class="settingsNavChevron" aria-hidden="true">›</span>
-                </button>
               </section>
             </div>
+            <div id="settingsSearchResults" class="settingsSearchResults" aria-label="Search results" hidden></div>
             <p id="settingsSearchEmpty" class="settingsSearchEmpty" hidden>No settings match your search.</p>
           </nav>
           <div id="settingsContent" class="settingsContent" tabindex="-1">
@@ -302,7 +388,7 @@
               </section>
               <section class="settingsSection">
                 <h4>Color</h4>
-          <div class="settingsField settingsAccentField">
+          <div class="settingsField settingsAccentField" data-settings-search-terms="custom hex signature accents theme">
             <span>Accent color</span>
             <div class="settingsAccentPicker">
               <button id="settingAccentMenuButton" class="settingsAccentMenuButton" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="settingAccentPopover">
@@ -432,15 +518,30 @@
           </label>
           <label class="settingsCheckbox">
             <input id="settingPinNewSessionsCheckbox" type="checkbox" />
-            <span>Pin new sessions by default</span>
+            <span>Keep new sessions in the window</span>
           </label>
-          <p class="settingsHint">When enabled, new tabs stay pinned until you close or unpin them. New session reuses an empty tab in the same folder; drafts count as work.</p>
+          <p class="settingsHint">When enabled, a new session stays in the window in front until you remove it. Otherwise it opens as a loose tab. New session reuses an empty tab of that window in the same folder; drafts count as work.</p>
           <p class="settingsHint">Choose a bucket color and saved model defaults for sessions you start from now on. Existing sessions are unchanged.</p>
-          <div class="settingsValue" id="settingModelDefaultsValue">No default model saved</div>
+          <div class="settingsValue" id="settingModelDefaultsValue" data-settings-search-label="Default model and thinking level">No default model saved</div>
           <div class="settingsActions">
             <button id="settingSaveModelDefaultsButton" type="button">Use current model</button>
             <button id="settingClearModelDefaultsButton" type="button">Clear model</button>
           </div>
+              </section>
+            </section>
+            <section id="settingsPageHelperModel" class="settingsPage" data-settings-page="helper-model" aria-labelledby="settingsPageHelperModelTitle" hidden>
+              <header class="settingsPageHeader">
+                <span>Workflow</span>
+                <h3 id="settingsPageHelperModelTitle" class="settingsPageTitle" tabindex="-1">Helper model</h3>
+                <p>One model for quick side tasks in every session.</p>
+              </header>
+              <section class="settingsSection">
+                <h4>Model</h4>
+          <label class="settingsField">
+            <span>Helper model</span>
+            <select id="settingHelperModelSelect" aria-label="Helper model" aria-describedby="settingHelperModelHint" data-settings-search-label="Helper model" data-settings-search-terms="extensions explain suggested reply side tasks quick small model"></select>
+          </label>
+          <p id="settingHelperModelHint" class="settingsHint">pi-web and its extensions ask this model for quick side tasks, such as explaining a command or suggesting a reply. A change applies to every session at once, including the ones already open. Leave it on "Each session's own model" to use whatever model a session is running. A small, fast model suits it best. A large one may need longer than the 30 seconds a helper call is given.</p>
               </section>
             </section>
             <section id="settingsPageBuckets" class="settingsPage" data-settings-page="buckets" aria-labelledby="settingsPageBucketsTitle" hidden>
@@ -451,72 +552,21 @@
               </header>
               <section class="settingsSection">
                 <h4>Session organization</h4>
-                <div class="settingsBucketNamesField">
+                <div class="settingsBucketNamesField" data-settings-search-label="Bucket names and order" data-settings-search-terms="global sessions organization">
                   <span class="settingsBucketNamesTitle">Bucket names and order</span>
                   <p class="settingsHint">Changes apply throughout pi-web. Clear a name to restore its color name.</p>
                   <div id="settingBucketNames" class="settingsBucketNames" role="group" aria-label="Bucket names and display order"></div>
                 </div>
               </section>
             </section>
-            <section id="settingsPageOverview" class="settingsPage" data-settings-page="overview" aria-labelledby="settingsPageOverviewTitle" hidden>
-              <header class="settingsPageHeader"><span>System</span><h3 id="settingsPageOverviewTitle" class="settingsPageTitle" tabindex="-1">Overview</h3><p>Connection, pi-web, pi, host runtime, and extension information.</p></header>
-              <div id="systemInfoInline"></div>
+            <section id="settingsPageWorkspaceTrust" class="settingsPage" data-settings-page="workspace-trust" aria-labelledby="settingsPageWorkspaceTrustTitle" hidden>
+              <header class="settingsPageHeader"><span>Preferences</span><h3 id="settingsPageWorkspaceTrustTitle" class="settingsPageTitle" tabindex="-1">Workspace trust</h3><p>Review project extension permissions.</p></header>
+              <section id="workspaceExtensionTrustSettings" class="workspaceExtensionTrustSettings" aria-label="Workspace extension trust" data-settings-search-label="Workspace trust" data-settings-search-terms="trusted workspaces project extension permissions revoke"></section>
             </section>
-            <section id="settingsPageServer" class="settingsPage" data-settings-page="server" aria-labelledby="settingsPageServerTitle" hidden>
-              <header class="settingsPageHeader">
-                <span>System</span>
-                <h3 id="settingsPageServerTitle" class="settingsPageTitle" tabindex="-1">Server</h3>
-                <p>Manage this supervised pi-web server.</p>
-              </header>
-              <section class="settingsSection">
-                <h4>Restart server</h4>
-                <p class="settingsHint">Restarts pi-web for everyone. All sessions may be interrupted while browsers reconnect.</p>
-                <p id="restartServerState" class="settingsHint" aria-live="polite">Checking restart availability…</p>
-                <div class="settingsActions">
-                  <button id="restartServerButton" class="settingsDangerButton" type="button">Restart server…</button>
-                </div>
-              </section>
-            </section>
-            <section id="settingsPageDiagnostics" class="settingsPage" data-settings-page="diagnostics" aria-labelledby="settingsPageDiagnosticsTitle" hidden>
-              <header class="settingsPageHeader">
-                <span>System</span>
-                <h3 id="settingsPageDiagnosticsTitle" class="settingsPageTitle" tabindex="-1">Diagnostics</h3>
-                <p>Inspect durable browser events when something goes wrong.</p>
-              </header>
-              <section class="settingsSection">
-                <h4>Debug report</h4>
-          <p class="settingsHint">Capture durable browser lifecycle and attachment events for troubleshooting mobile reloads.</p>
-          <div class="settingsActions">
-            <button id="openDebugDiagnosticsButton" type="button">Open debug report</button>
-          </div>
-              </section>
-            </section>
-            <section id="settingsPageExtensions" class="settingsPage" data-settings-page="extensions" aria-labelledby="settingsPageExtensionsTitle" hidden>
-              <header class="settingsPageHeader">
-                <span>Preferences</span>
-                <h3 id="settingsPageExtensionsTitle" class="settingsPageTitle" tabindex="-1">Extensions</h3>
-                <p>Configure settings contributed by extensions.</p>
-              </header>
-
-              <section id="workspaceExtensionTrustSettings" class="workspaceExtensionTrustSettings" aria-label="Workspace extension trust"></section>
-              <div id="extensionSettingsContainer" class="extensionSettings"></div>
-            </section>
-            <section id="settingsPageExtensionHealth" class="settingsPage" data-settings-page="extension-health" aria-labelledby="settingsPageExtensionHealthTitle" hidden><header class="settingsPageHeader"><span>System</span><h3 id="settingsPageExtensionHealthTitle" class="settingsPageTitle" tabindex="-1">Extension health</h3><p>Review runtime failures and retry extension loading.</p></header>
-              <section class="settingsSection settingsExtensions">
-          <div class="settingsExtensionHeader">
-            <h4>Runtime</h4>
-            <span id="extensionStatusBadge" class="extensionStatusBadge loading">Checking…</span>
-          </div>
-          <p id="extensionStatusMessage" class="settingsHint">Checking extension status…</p>
-          <div id="extensionStatusDetails" class="extensionStatusDetails" hidden></div>
-          <div class="settingsActions">
-            <button id="extensionReloadButton" type="button">Retry extensions</button>
-          </div>
-              </section>
-            </section>
+            <div id="extensionSettingsContainer" class="extensionSettingsPages"></div>
             <section id="settingsPageAccess" class="settingsPage" data-settings-page="access" aria-labelledby="settingsPageAccessTitle" hidden>
               <header class="settingsPageHeader">
-                <span>System</span>
+                <span>Preferences</span>
                 <h3 id="settingsPageAccessTitle" class="settingsPageTitle" tabindex="-1">Security</h3>
                 <p>Manage authentication, trusted devices, passkeys, and automation credentials.</p>
               </header>
@@ -585,5 +635,16 @@
       <div id="sessionBar" class="sessionBar" hidden></div>
     </main>
     <script type="module" src="/src/main.ts"></script>
-  </body>
+  <dialog id="systemStatusCard" class="systemStatusCard" aria-labelledby="systemStatusTitle">
+    <header class="systemStatusHeader"><div><h2 id="systemStatusTitle" tabindex="-1">System status</h2><span id="systemStatusSummary">Checking</span></div><button id="systemStatusClose" type="button" aria-label="Close System status">×</button><small>Drag down to close</small></header>
+    <div class="systemStatusBody">
+      <details data-status-item="connection"><summary><span>Connection</span><span data-status-value="connection">Checking</span></summary><div class="systemStatusDetail"><p id="systemStatusConnection">Checking connection…</p></div></details>
+      <details data-status-item="server"><summary><span>Server</span><span data-status-value="server">Version and runtime</span></summary><div class="systemStatusDetail"><div id="systemInfoInline"></div><section id="systemStatusRestart" hidden><p id="restartServerState" class="settingsHint" aria-live="polite">Checking restart availability…</p><button id="restartServerButton" class="settingsDangerButton" type="button">Restart server…</button></section></div></details>
+      <details data-status-item="extensions"><summary><span>Extensions</span><span data-status-value="extensions">Checking</span></summary><div class="systemStatusDetail"><div class="settingsExtensionHeader"><strong>Aggregate health</strong><span id="extensionStatusBadge" class="extensionStatusBadge loading">Checking…</span></div><p id="extensionStatusMessage" class="settingsHint">Checking extension status…</p><div id="extensionStatusDetails" class="extensionStatusDetails" hidden></div><strong>Extensions</strong><p id="systemStatusExtensionInventoryHint" class="settingsHint">Checking loaded extensions…</p><ul id="systemStatusExtensionInventory" class="systemStatusLinks"></ul><strong>Settings</strong><ul id="systemStatusExtensionLinks" class="systemStatusLinks"></ul><button id="extensionReloadButton" type="button">Reload extensions</button></div></details>
+      <details data-status-item="devices"><summary><span>Devices</span><span data-status-value="devices">Checking</span></summary><div class="systemStatusDetail"><ul id="systemStatusDevices" class="systemStatusLinks"></ul><button type="button" data-security>Preferences › Security</button></div></details>
+      <details data-status-item="diagnostics"><summary><span>Diagnostics</span><span data-status-value="diagnostics">Debug report</span></summary><div class="systemStatusDetail"><p class="settingsHint">Capture durable browser lifecycle and attachment events for troubleshooting.</p><button id="openDebugDiagnosticsButton" type="button">Open debug report</button></div></details>
+    </div>
+    <footer>Settings live in <button type="button" data-preferences>Preferences ›</button></footer>
+</dialog>
+</body>
 </html>

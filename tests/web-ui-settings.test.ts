@@ -82,6 +82,31 @@ describe("extension settings registry", () => {
     expect(good.registered).toBe(true);
   });
 
+  it("publishes normalized placement and preserves the first valid placement", async () => {
+    const { bridge } = await makeBridge();
+    expect((await register(bridge, makeSession("s1"), schemaFor("placement.valid", { placement: { page: "composer" } }))).registered).toBe(true);
+    expect(bridge.settingsSchemas()[0].placement).toEqual({ page: "composer" });
+    const changed = await register(bridge, makeSession("s2"), schemaFor("placement.valid", { placement: { page: "buckets" } }));
+    expect(changed.registered).toBe(false);
+    expect(changed.error).toMatch(/different schema/);
+  });
+
+  it("accepts malformed and unknown placement as unplaced, with a warning", async () => {
+    const { bridge } = await makeBridge();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      for (const [index, placement] of [null, "composer", {}, { page: "future" }, { page: 1 }].entries()) {
+        const id = `placement.invalid${index}`;
+        const result = await register(bridge, makeSession(`s${index}`), schemaFor(id, { placement: placement as any }));
+        expect(result.registered).toBe(true);
+        expect(bridge.settingsSchemas().find(schema => schema.id === id)?.placement).toBeUndefined();
+        expect((await register(bridge, makeSession(`join${index}`), schemaFor(id))).registered).toBe(true);
+      }
+      expect(warn).toHaveBeenCalledTimes(5);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("own Preferences entry"));
+    } finally { warn.mockRestore(); }
+  });
+
   it("rejects nested list fields that the client cannot render", async () => {
     // Removing the server-side nested-list guard makes this registration
     // succeed and exposes values the client cannot safely edit.

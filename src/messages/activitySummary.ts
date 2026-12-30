@@ -2,6 +2,8 @@ import { minimalActivityLabel, planMinimalActivity, type MinimalActivityItem } f
 import { isMinimalDensity } from "../app/appearance.js";
 import { iconElement } from "../app/icons.js";
 import { createSessionRefChip, createSessionRefPresentation, maxSessionRefs, type SessionRef } from "../app/sessionRefs.js";
+import { appTop } from "../app/elements.js";
+import { dropActivityActions, refreshActivityActions } from "./activityActions.js";
 
 /** Explicit render metadata, not a parser for tool output or referenced-session state. */
 export type ActivityCardMetadata = { key?: string; refs?: readonly SessionRef[] };
@@ -144,7 +146,7 @@ export function createActivitySummaries(options: {
     group.menu.style.left = `${Math.max(12, Math.min(anchor.right - width, window.innerWidth - width - 12))}px`;
     const height = group.menu.getBoundingClientRect().height;
     const top = anchor.bottom + 4 + height <= window.innerHeight - 12 ? anchor.bottom + 4 : anchor.top - height - 4;
-    group.menu.style.top = `${Math.max(12, top)}px`;
+    group.menu.style.top = `${Math.max(appTop() + 12, top)}px`;
   }
 
   function sessionLink(ref: SessionRef) {
@@ -200,7 +202,8 @@ export function createActivitySummaries(options: {
     if (!links.length || !group.more) return;
     // Bound the nav, not the timestamp/user message. Leave counts readable at zoom.
     const style = getComputedStyle(group.header);
-    const capacity = Math.max(0, group.header.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - group.toggle.getBoundingClientRect().width - 10);
+    const actions = group.header.querySelector(":scope > .toolCardActions")?.getBoundingClientRect().width ?? 0;
+    const capacity = Math.max(0, group.header.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - group.toggle.getBoundingClientRect().width - 10 - (actions ? actions + 10 : 0));
     const widths = links.map(link => {
       if (!link.hidden) linkWidths.set(link, link.getBoundingClientRect().width);
       return Math.min(120, linkWidths.get(link) || 100) + 8;
@@ -299,6 +302,7 @@ export function createActivitySummaries(options: {
     for (const group of [...groups]) {
       if (activeGroups.has(group)) continue;
       if (openMenu === group) closeMenu();
+      dropActivityActions(group.element);
       group.element.replaceWith(...Array.from(group.body.children));
       groups.delete(group);
     }
@@ -308,6 +312,8 @@ export function createActivitySummaries(options: {
       if (node === cursor) cursor = cursor.nextElementSibling;
       else messagesEl.insertBefore(node, cursor);
     }
+    // After the cards are in place: an action is asked about the calls the run now holds.
+    for (const group of activeGroups) refreshActivityActions(group.element);
     for (const group of activeGroups) fitSessionRefs(group);
   }
 

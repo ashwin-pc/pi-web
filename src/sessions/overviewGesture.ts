@@ -122,7 +122,7 @@ function installSharedObservers() {
  * no reliable device ID; observed physical Control is native, but a key pressed
  * outside the page is unobservable. visualViewport.scale is pinch scale, not
  * desktop browser-menu zoom. Browser menu/key zoom remains available. */
-export function installOverviewGesture(surface: HTMLElement, action: () => void, direction: "in" | "out" = "in") {
+export function installOverviewGesture(surface: HTMLElement, action: () => void, direction: "in" | "out" = "in", onProgress?: (fraction: number) => void) {
   const controller = new AbortController(); const signal = controller.signal;
   surfaces.set(controller, { surface, direction }); installSharedObservers();
   surface.addEventListener("touchstart", event => {
@@ -138,8 +138,11 @@ export function installOverviewGesture(surface: HTMLElement, action: () => void,
     // Keep a jitter floor and proportional travel for widely spaced contacts,
     // but require half as much outward travel; inward admission is unchanged.
     const threshold = direction === "out" ? Math.max(12, initial * .1) : Math.max(24, initial * .2);
+    // How far the fingers have come toward the threshold, for a caller that shows it; 0 again once it fires or the fingers lift.
+    if (touchSequence.eligible && !touchSequence.fired) onProgress?.(delta >= threshold ? 0 : Math.max(0, delta / threshold));
     if (touchSequence.eligible && !touchSequence.fired && delta >= threshold) { touchSequence.fired = true; action(); }
   }, { passive: false, signal });
+  if (onProgress) for (const kind of ["touchend", "touchcancel"] as const) surface.addEventListener(kind, () => onProgress(0), { passive: true, signal });
   surface.addEventListener("wheel", event => {
     observeWheel(event);
     const burst = wheelBurst;

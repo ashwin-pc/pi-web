@@ -66,7 +66,9 @@ export class SavedReceiptReader {
       throw error;
     }
     const identity = `${before.dev}:${before.ino}`;
-    if ((this.identity && this.identity !== identity) || before.size < this.size) this.uncertainIdentity = true;
+    // An unlinked inode can be reused immediately, even for a directory. Never
+    // treat a non-regular replacement as transcript bytes or cached absence.
+    if (!before.isFile() || (this.identity && this.identity !== identity) || before.size < this.size) this.uncertainIdentity = true;
     this.identity = identity; this.size = before.size;
     if (this.uncertainIdentity) return { state: "pending", reason: "Parent file replaced or truncated; saved evidence uncertain" };
     const requested = JSON.stringify([parent.sessionId, input.deliveryId, signature(input.message)]);

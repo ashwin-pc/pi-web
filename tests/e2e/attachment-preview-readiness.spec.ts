@@ -1,3 +1,4 @@
+import { leaveViewer } from "./helpers/filesPanel.js";
 import { expect, test } from "@playwright/test";
 
 const VALID_PNG = Buffer.from(
@@ -71,7 +72,7 @@ for (const activation of ["click", "Enter", "Space"] as const) {
       const screenshot = testInfo.outputPath(`attachment-preview-ready-${activation.toLowerCase()}.png`);
       await page.screenshot({ path: screenshot });
       await testInfo.attach(`Ready blob preview (${activation})`, { path: screenshot, contentType: "image/png" });
-      await page.locator("#artifactBrowserPreviewBack").click();
+      await leaveViewer(page);
       await expect(page.locator("#filesPanel")).toBeHidden();
       await expect(chip).toBeFocused();
     } finally {

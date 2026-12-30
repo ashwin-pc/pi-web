@@ -1,3 +1,4 @@
+import { browseToArtifact } from "./helpers/filesPanel.js";
 import { test, expect } from '@playwright/test';
 import { mkdtemp, mkdir, writeFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -44,7 +45,7 @@ test('real authenticated STL extension derives true cube edges on demand, surviv
   await expect.poll(()=>identity!.evaluate(el=>el===document.querySelector('.artifactPreview iframe'))).toBe(true);
   for(const width of [393,1440]){await page.setViewportSize({width,height:1000});await expect(inlineFrame.getByRole('checkbox',{name:'Feature outlines'})).toBeChecked();await page.screenshot({path:`.pi/web/artifacts/stl-feature-outlines/inline-${width}.png`});}
   await inline.locator('.artifactPreviewShield').click();await inlineFrame.getByRole('checkbox',{name:'Feature outlines'}).uncheck();await inlineFrame.getByRole('checkbox',{name:'Feature outlines'}).check();expect(fullSources).toBe(1);expect(derivatives).toBe(1);
-  await page.getByRole('button',{name:'Open session actions'}).click();await page.getByRole('menuitem',{name:'File explorer'}).click();await page.getByRole('button',{name:'Artifacts',exact:true}).click();await page.getByRole('button',{name:'Preview cube.stl'}).click();
+  await page.getByRole('button',{name:'Open session actions'}).click();await page.getByRole('menuitem',{name:'Files'}).click();await browseToArtifact(page,'cube.stl');
   const panel=page.locator('#artifactBrowserPreviewBody'),frame=panel.locator('iframe').contentFrame();await frame.getByRole('button',{name:'Load 3D preview',exact:true}).click();await expect(frame.locator('#status')).toHaveText('Full detail · 12 triangles');expect(derivatives).toBe(1);expect(fullSources).toBe(2);
   const before=await frame.locator('canvas').screenshot();await frame.getByRole('checkbox',{name:'Feature outlines'}).check();await expect(frame.locator('#edge-status')).toHaveText('12 true feature edges · 35° source-face crease threshold');expect(derivatives).toBe(2);await expect(frame.locator('#info-count')).toHaveText('12 source triangles · 100% retained');expect(await frame.locator('canvas').screenshot()).not.toEqual(before);await page.screenshot({path:'.pi/web/artifacts/stl-feature-outlines/real-cube-desktop.png'});
   await frame.getByRole('checkbox',{name:'Feature outlines'}).uncheck();await frame.getByRole('checkbox',{name:'Feature outlines'}).check();expect(derivatives).toBe(2);expect(fullSources).toBe(2);

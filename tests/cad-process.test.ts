@@ -1,12 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+vi.mock("node:child_process", async importOriginal => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  return { ...actual, spawn: vi.fn(actual.spawn) };
+});
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execLocal, runOwnedProcess } from "../examples/pi-web-extensions/3d-modeling/cad/process.js";
 import { discover, executeModeling, loadConfig } from "../examples/pi-web-extensions/3d-modeling/cad/runtime.js";
 
 const dirs: string[] = [];
-afterEach(async () => { vi.unstubAllEnvs(); await Promise.all(dirs.splice(0).map(p => rm(p, { recursive: true, force: true }))); });
+afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); await Promise.all(dirs.splice(0).map(p => rm(p, { recursive: true, force: true }))); });
 async function fixture() {
   const cwd = await mkdtemp(join(tmpdir(), "cad-owned-")); dirs.push(cwd);
   const root = join(cwd, ".pi/web/artifacts"); await mkdir(root, { recursive: true });
@@ -62,17 +67,22 @@ describe("canonical owned process lifecycle", () => {
 
   it("bounds logs, retains failure/redaction evidence, and releases admission", async () => {
     const f = await fixture(); vi.stubEnv("TEST_API_TOKEN", "private-secret-12345");
+    vi.mocked(spawn).mockClear();
     const helperPath = "/opt/homebrew/bin:/user/helper/bin:/usr/bin";
     vi.stubEnv("PATH", helperPath); vi.stubEnv("TMPDIR", f.cwd);
     await writeFile(join(f.root, "script.mjs"), `console.log('private-secret-12345'); console.log(JSON.stringify(process.env)); console.log('x'.repeat(300000)); process.exitCode = 7;`);
     const result = await executeModeling(f.cwd, { runtime: "node", script: "script.mjs", acknowledgeUnsandboxed: true }, undefined, f.config);
     expect(result.status).toBe("failed"); expect(result.exitCode).toBe(7); expect(result.truncated).toBe(true);
+    const launchedEnvironment = vi.mocked(spawn).mock.calls.find(([command]) => command === f.descriptor.executable)?.[2]?.env;
     const log = await readFile(join(f.cwd, ".pi/web/artifacts", result.log.replace("/api/artifacts/", "")), "utf8");
     expect(log).toContain("[REDACTED]"); expect(log).not.toContain("TEST_API_TOKEN"); expect(log.length).toBeLessThanOrEqual(256 * 1024);
     const environment = JSON.parse(log.split("\n").find(line => line.startsWith("{"))!);
     expect(environment.PATH).toBe(helperPath); expect(environment.TMPDIR).toBe(f.cwd);
-    // macOS may inject its text-encoding marker when launching an executable.
-    expect(Object.keys(environment).filter(key => key !== "__CF_USER_TEXT_ENCODING").sort()).toEqual(["HOME", "LANG", "PATH", "TMPDIR"]);
+    // Check the allowlist at our launch boundary. Executable wrappers can add
+    // variables later (AL2 Node adds LD_LIBRARY_PATH, PWD and SHLVL; macOS can
+    // inject __CF_USER_TEXT_ENCODING). Those are not forwarded host variables.
+    expect(Object.keys(launchedEnvironment!).sort()).toEqual(["HOME", "LANG", "PATH", "TMPDIR"]);
+    expect(launchedEnvironment).toMatchObject({ PATH: helperPath, TMPDIR: f.cwd });
     expect(result.reproducibility.script.sha256).toMatch(/^[a-f0-9]{64}$/);
     expect((await discover(f.config)).runtimes[0].busy).toBe("unknown");
     const out = await execLocal(process.execPath, ["-e", "process.stdout.write('a'.repeat(70000)+'end')"]);

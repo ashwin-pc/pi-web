@@ -123,11 +123,10 @@ describe("assembly schema and source authority",()=>{
     await rm(file); await promisify(execFile)("mkfifo",[file]);
     const controller=new AbortController();
     const work=deriveAssembly(f.cwd,f.source,f.destination,controller.signal);
-    const abort=setTimeout(()=>controller.abort(),25);
-    try {
-      // No FIFO writer is ever opened: the preflight must reject promptly.
-      await expect(work).rejects.toThrow("regular file");
-    } finally { clearTimeout(abort); }
+    // No FIFO writer is ever opened: the existing 1s test budget bounds a hung
+    // open. Do not race the expected preflight error with a 25ms cancellation;
+    // ordinary filesystem work can lose that race under full-suite contention.
+    await expect(work).rejects.toThrow("regular file");
     controller.abort();
     await expect(deriveAssembly(f.cwd,f.source,f.destination,controller.signal)).rejects.toThrow();
   },1000);

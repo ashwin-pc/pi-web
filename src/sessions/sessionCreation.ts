@@ -54,7 +54,7 @@ export function createSessionCreation(options: {
   if (!workspace || rail) return;
   rail = document.createElement('div'); rail.id = 'sessionAgents';
   rail.setAttribute('role', 'group'); rail.setAttribute('aria-label', 'Session agent');
-  workspace.before(rail);
+  workspace.before(rail, select);
   // Options and buttons are two presentations of the same catalog and change event.
   // The select remains the canonical value and the only configuration handler.
   for (const harness of harnesses) {

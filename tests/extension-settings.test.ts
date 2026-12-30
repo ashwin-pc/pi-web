@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   canonicalSchemaKey,
+  normalizeSettingsPlacement,
   defaultSettingsValues,
   validateSettingsValues,
   type SettingsSchema,
@@ -43,6 +44,17 @@ describe("extension settings descriptors", () => {
     // Functions are not part of schema identity (R2.4).
     expect(canonicalSchemaKey({ ...schema, migrate: () => ({}), onChange: () => undefined } as SettingsSchema)).toBe(key);
     expect(canonicalSchemaKey({ ...schema, schemaVersion: 2 })).not.toBe(key);
+  });
+
+  it("normalizes only supported placement hints without rejecting descriptors", () => {
+    for (const page of ["appearance", "composer", "notifications", "new-sessions", "buckets"]) {
+      expect(normalizeSettingsPlacement({ page, ignored: true })).toEqual({ page });
+    }
+    for (const placement of [undefined, null, [], "composer", {}, { page: 12 }, { page: "access" }, { page: "future-page" }]) {
+      expect(normalizeSettingsPlacement(placement)).toBeUndefined();
+    }
+    expect(canonicalSchemaKey({ ...schema, placement: { page: "composer" } })).not.toBe(canonicalSchemaKey(schema));
+    expect(canonicalSchemaKey({ ...schema, placement: { page: "buckets" } })).not.toBe(canonicalSchemaKey({ ...schema, placement: { page: "composer" } }));
   });
 
   it("derives defaults per field type", () => {

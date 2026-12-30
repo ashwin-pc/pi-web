@@ -4,14 +4,14 @@ import { responseErrorMessage } from "./app/apiErrors.js";
 import "./components/diff.css";
 import "./git/git.css";
 import "./files/files.css";
-import "./files/artifacts.css";
 import "./styles/appLayout.css";
 import "./styles/debugDiagnostics.css";
 import "highlight.js/styles/github-dark.css";
 import { createApiClient } from "./app/api.js";
 import { captureConversationNavigation, unappliedServerNavigation, type ConversationNavigationScope } from "./app/conversationNavigation.js";
-import { getAppElements, initAppHeightSync } from "./app/elements.js";
+import { getAppElements, initAppHeightSync, syncAppHeight } from "./app/elements.js";
 import { initSwAutoReload } from "./app/sw-update.js";
+import { commandBarPlacement, initWindowControlsOverlay } from "./app/windowControlsOverlay.js";
 import { initDebugDiagnostics } from "./app/debugDiagnostics.js";
 import { iconElement, setIcon } from "./app/icons.js";
 import { createCommandPalette, type CommandPaletteController } from "./app/commandPalette.js";
@@ -19,7 +19,8 @@ import { createExtensionShortcuts, type ContributedCapture, type ContributedPane
 import { createKeyboardActions, paletteKey, shortcutGroups } from "./app/keyboardActions.js";
 import { installShortcutDiscovery, paletteActions, paletteSessions } from "./app/shortcutDiscovery.js";
 import { createShortcutHelp, createSingleKeyPreference, type ShortcutHelpController } from "./app/shortcutHelp.js";
-import { initKeyboardShortcuts } from "./app/shortcuts.js";
+import { initKeyboardShortcuts, shortcutKeys } from "./app/shortcuts.js";
+import { createZenMode } from "./app/zenMode.js";
 import { createRightPanelManager } from "./layout/rightPanel.js";
 import {
   absoluteSessionCitationHref,
@@ -58,12 +59,14 @@ import { createComposer, type ComposerController } from "./composer/composer.js"
 import { initActionLauncher, type ActionLauncherController } from "./app/actionLauncher.js";
 import { createContextMeter, type ContextMeterController } from "./composer/contextMeter.js";
 import { createActiveWorkerDock, type ActiveWorkerDockController } from "./composer/activeWorkerDock.js";
+import { createBarActions } from "./extensions/barActions.js";
+import { createBarPopover } from "./extensions/barPopover.js";
 import { createWebHeaderActions } from "./extensions/webHeaderActions.js";
+import { createWebTitleBar } from "./extensions/webTitleBar.js";
 import { renderWebFooters } from "./extensions/webFooter.js";
 import { createWebPanels, type WebPanelsController } from "./extensions/webPanels.js";
 import { createWorkspaceTrust, type WorkspaceTrustController } from "./extensions/workspaceTrust.js";
 import { configureArtifactPreviews, setArtifactPreviews } from "./extensions/artifactPreviews.js";
-import { initGitPanel, type GitPanelController } from "./git/panel.js";
 import { initFilesPanel, type FilesPanelController } from "./files/panel.js";
 import { configureArtifactPanelOpener, configureArtifactPreviewActions, createMarkdownRenderer, setArtifactPreviewActions } from "./markdown/render.js";
 import { configureImagePreviewOpener } from "./components/imageActions.js";
@@ -73,13 +76,14 @@ import { createSessionDraftStore } from "./drafts/sessionDraftStore.js";
 import { createModelSettings, modelKey, modelLabel, type ModelSettings } from "./models/modelSettings.js";
 import { createRealtime, type RealtimeController } from "./realtime/realtime.js";
 import { createSessions, type SessionsController } from "./sessions/sessionDrawer.js";
-import { createNewSessionView } from "./sessions/stillwater/index.js";
 import { createSettlementDependencyStore } from "./sessions/settlementDependencies.js";
 import { createSettings, type SettingsController } from "./settings/settings.js";
 import { createSystemInfo, type SystemInfoController } from "./systemInfo/systemInfo.js";
 import { createStatusBar, type StatusBar } from "./status/statusBar.js";
 import { createSessionInfo, type SessionInfoController } from "./sessionInfo/sessionInfo.js";
 import { createToolCards } from "./tools/toolCards.js";
+import { setActivityActions } from "./messages/activityActions.js";
+import { setToolActions } from "./tools/toolActions.js";
 import { createConversationTree, type ConversationTreeController } from "./tree/conversationTree.js";
 
 try {
@@ -89,6 +93,7 @@ try {
 }
 
 initAppHeightSync();
+initWindowControlsOverlay(window, syncAppHeight);
 initSwAutoReload();
 
 const elements = getAppElements();
@@ -115,6 +120,7 @@ const settlementDependencies = createSettlementDependencyStore(state.settlementD
 const sessionDrafts = createSessionDraftStore();
 initDebugDiagnostics(state);
 const rightPanels = createRightPanelManager();
+const zenMode = createZenMode({ elements, rightPanels });
 const api = createApiClient(state);
 configureArtifactPreviewActions({ headers: api.headers, getSessionId: panelSessionReference });
 configureArtifactPreviews({ headers: api.headers, getSessionId: panelSessionReference });
@@ -152,7 +158,6 @@ let systemInfo: SystemInfoController;
 let sessionInfo: SessionInfoController;
 let statusBar: StatusBar;
 let conversationTree: ConversationTreeController;
-let gitPanel: GitPanelController;
 let filesPanel: FilesPanelController;
 const webPanels: WebPanelsController = createWebPanels({ rightPanels, apiHeaders: api.headers, getSessionId: panelSessionReference });
 let actionLauncher: ActionLauncherController;
@@ -418,11 +423,31 @@ messages = createMessageList({
 });
 const tools = createToolCards(elements.messagesEl, messages.scrollToBottom, api.headers, (sessionId) => void sessions.openSessionById(sessionId), messages.reconcileActivity, () => state.currentSessionId);
 
-const webHeaderActions = createWebHeaderActions({
-  container: elements.headerActionsEl,
+// Status bar actions and title bar items are both bar actions: one popover,
+// and one way of calling their extension and showing its answer.
+const barPopover = createBarPopover(markdown);
+const barActions = createBarActions({
+  popover: barPopover,
   headers: api.headers,
   getSessionId: () => state.currentSessionId,
-  markdown,
+  openPanel: (key) => webPanels?.open(key),
+  openCommandPalette: () => commandPalette.open(true),
+});
+const webHeaderActions = createWebHeaderActions({
+  container: elements.headerActionsEl,
+  popover: barPopover,
+  actions: barActions,
+  getSessionId: () => state.currentSessionId,
+});
+const webTitleBar = createWebTitleBar({
+  bar: elements.titleBarEl,
+  left: elements.titleBarLeftEl,
+  centre: elements.titleBarCentreEl,
+  right: elements.titleBarRightEl,
+  popover: barPopover,
+  actions: barActions,
+  paletteKeys: shortcutKeys(paletteKey),
+  openCommandPalette: () => commandPalette.open(true),
   openPanel: (key) => webPanels?.open(key),
 });
 
@@ -474,6 +499,7 @@ function renderActiveSessionRuntime(
   renderRuntimeActivity(runtime, previous, activity);
   activeWorkerDock?.refresh();
   composerSuggestions?.running(runtime.isRunning || runtime.isRetrying || runtime.isCompacting);
+  if (previous?.isRunning && !runtime.isRunning) filesPanel?.workFinished();
 }
 
 function renderActiveSessionMetadata() {
@@ -496,9 +522,13 @@ function renderActiveSessionMetadata() {
   composerSuggestions?.contributions(inSlot("composer-suggestion").filter(entry => entry.kind === "rendered" && typeof entry.key === "string") as { key: string }[]);
   renderWebFooters(elements.extensionFooterEl, inSlot("footer").map(({ key, view: footer }) => ({ key, footer })));
   webHeaderActions.render(inSlot("header-action"));
+  webTitleBar.render(inSlot("title-bar"));
   setArtifactPreviewActions(inSlot("artifact-action").map((entry) => ({ ...entry, ...entry.match })));
   setArtifactPreviews(inSlot("artifact-preview"));
-  gitPanel?.setExtensionTabs(inSlot("git-tab"));
+  const actionHost = { headers: api.headers, getSessionId: () => state.currentSessionId, markdown };
+  setToolActions(inSlot("tool-action"), actionHost);
+  setActivityActions(inSlot("activity-action"), actionHost);
+  filesPanel?.setExtensionTabs(inSlot("git-tab"));
   webPanels?.setPanels(inSlot("panel"), state.currentSessionId);
   contributedCaptures = inSlot("composer-input").filter((entry): entry is ContributedCapture =>
     entry.kind === "capture" && entry.capture?.media === "audio" && typeof entry.capture.registrationId === "string" && typeof entry.key === "string",
@@ -508,7 +538,7 @@ function renderActiveSessionMetadata() {
   // Panels are read back from the panel host, so both see the same keys and labels.
   contributedPanels = webPanels?.entries() || [];
   applyContributedShortcuts();
-  statusBar?.setStatusTitle(view?.name?.trim() || view?.title?.trim() || "New session");
+  statusBar?.setStatusTitle(view?.title || "New session");
   elements.statusPathEl.textContent = state.currentCwd;
   sessionInfo?.update();
   modelSettings?.updateSummary();
@@ -577,6 +607,7 @@ function applySessionSnapshot(value: unknown, options: ApplySessionSnapshotOptio
   const data = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
   const requestedId = typeof data?.sessionId === "string" && data.sessionId.trim() ? data.sessionId : snapshotRequestOwner(options.request) || state.currentSessionId;
   const previous = requestedId ? sessionRuntime(state, requestedId) : undefined;
+  const previousTitle = requestedId ? state.sessionsById[requestedId]?.title : undefined;
   const view = reduceSessionSnapshot(state, value, state.currentSessionId, options.request);
   if (!view) return undefined;
 
@@ -592,6 +623,7 @@ function applySessionSnapshot(value: unknown, options: ApplySessionSnapshotOptio
   if (includesRuntime && previous && view.runtime && runtimePresentationChanged(previous, view.runtime)) {
     sessions?.updateSessionRuntime(view.id, view.runtime);
   }
+  if (view.title !== previousTitle) sessions?.renderSessionTitles();
   if (view.id !== state.currentSessionId) return view;
 
   const includesRuntimeView = Boolean(data && ["runtime", "isStreaming", "isRetrying", "isCompacting", "stats", "queue"].some((key) => key in data));
@@ -774,7 +806,6 @@ function initStaticIcons() {
   setIcon(elements.attachButton, "paperclip");
   setIcon(elements.primaryButton, "send-horizontal");
   setIcon(elements.expandButton, "maximize-2");
-  setIcon(elements.gitButton, "git-branch");
   setIcon(elements.currentSessionBucketButton, "flag");
   setIcon(elements.settingsButton, "settings");
   setIcon(elements.stopButton, "square");
@@ -858,12 +889,19 @@ sessions = createSessions({
     return completeConversationHydration(hydration);
   },
   onUiStateUnavailable: handleSessionUiStateWarning,
+  // Pinching in steps back one level: out of zen mode first, then to the overview.
+  interceptOverviewPinch: () => {
+    if (!zenMode.isActive()) return false;
+    zenMode.set(false);
+    return true;
+  },
+  onOverviewPinchProgress: (fraction) => zenMode.showPinchProgress(fraction),
   onDerivedSessionStateChanged: () => {
     workspaceTrust.settle(state.currentSessionId);
-    // Rehydrate inactive pinned parents too. Realtime dependency declarations
-    // are not replayed after a browser reconnect, while pinned indicators must
-    // remain correct without opening each parent first.
-    for (const sessionId of new Set([state.currentSessionId, ...state.pinnedSessions.map((item) => item.id)])) {
+    // Rehydrate the other tabs of the window in front too. Realtime dependency
+    // declarations are not replayed after a browser reconnect, while a tab's
+    // indicator must remain correct without opening each parent first.
+    for (const sessionId of new Set([state.currentSessionId, ...state.frontWindowSessions.map((item) => item.id)])) {
       refreshSettlementDependencies(sessionId);
     }
     activeWorkerDock?.refresh();
@@ -885,7 +923,6 @@ sessions = createSessions({
   },
   addMessage: messages.addMessage,
   hasSessionDraft: (sessionId) => composer?.hasSessionDraft(sessionId) ?? false,
-  onEmptySessionChange: createNewSessionView(elements, () => composer?.syncCompactState()),
   copySessionDraft: (sourceId, targetId) => {
     sessionDrafts.flush();
     const target = sessionDrafts.get(targetId);
@@ -895,6 +932,15 @@ sessions = createSessions({
     const { pendingSubmission: _recovery, ...draft } = source;
     sessionDrafts.update(targetId, draft, true);
   },
+});
+
+// Typing in the open session never changes the bar: its draft is in the composer, not on its tab.
+// Rendering waits for the current task, because switching sessions saves drafts midway.
+let draftRenderQueued = false;
+sessionDrafts.onChange((sessionId) => {
+  if (draftRenderQueued || (sessionId && sessionId === state.currentSessionId)) return;
+  draftRenderQueued = true;
+  queueMicrotask(() => { draftRenderQueued = false; sessions.renderSessionBar(); });
 });
 
 activeWorkerDock = createActiveWorkerDock({
@@ -909,7 +955,7 @@ sessionInfo = createSessionInfo({
   rightPanels,
   apiHeaders: api.headers,
   refreshSessions: () => sessions.refreshSessions(),
-  openGit: () => elements.gitButton.click(),
+  openGit: () => filesPanel.openLens("changes"),
 });
 
 composer = createComposer({
@@ -923,6 +969,7 @@ composer = createComposer({
   refreshModels: () => modelSettings.refreshModels(),
   refreshMessages,
   refreshState,
+  onReveal: () => zenMode.set(false),
   startNewSession: () => sessions.startNewSession(),
   onSessionUiStateWarning: handleSessionUiStateWarning,
   beginTranscriptLoading: () => sessions.beginTranscriptLoading(),
@@ -968,7 +1015,7 @@ realtime = createRealtime({
   updateWebContribution: (key) => {
     composerSuggestions?.update(key);
     webPanels?.update(key);
-    gitPanel?.updateExtensionTab(key);
+    filesPanel?.updateExtensionTab(key);
   },
   addMessage: messages.addMessage,
 });
@@ -994,10 +1041,11 @@ const singleKeys = createSingleKeyPreference();
 let shortcutHelp: ShortcutHelpController;
 let commandPalette: CommandPaletteController;
 const keyboardActions = createKeyboardActions({
-  state, elements, composer, quoteReplies, sessions, sessionInfo, conversationTree, rightPanels, singleKeys,
+  state, elements, composer, quoteReplies, sessions, sessionInfo, conversationTree, rightPanels, zenMode, singleKeys,
   commandPalette: () => commandPalette,
   shortcutHelp: () => shortcutHelp,
   hasCaptures: () => Boolean(extensionShortcuts?.hasCaptures()),
+  toggleChanges: () => filesPanel.toggleLens("changes"),
   onError: showSystemError,
 });
 extensionShortcuts = createExtensionShortcuts({
@@ -1012,11 +1060,14 @@ extensionShortcuts = createExtensionShortcuts({
 /** Core's shortcuts first, so a core key can never be taken over. */
 const allShortcuts = () => [...keyboardActions.shortcuts, ...extensionShortcuts!.shortcuts()];
 commandPalette = createCommandPalette({
-  getActions: () => paletteActions(allShortcuts(), keyboardActions.environment),
+  getActions: () => [...paletteActions(allShortcuts(), keyboardActions.environment), ...webTitleBar.paletteItems()],
   getSearchItems: () => paletteSessions(sessions.sessionChoices(), (sessionId) => void sessions.openSessionById(sessionId)),
   // The session list is only fetched when something needs it; the palette does.
   refreshSearchItems: () => sessions.refreshSessions(),
   touchHint: "Tip: press and hold the launcher to open this search.",
+  // With a search box in the title bar, the palette opens in its place.
+  placement: (reposition) => commandBarPlacement(webTitleBar.paletteField(), reposition),
+  onOpenChange: (open) => webTitleBar.paletteField()?.setAttribute("aria-expanded", String(open)),
 });
 shortcutHelp = createShortcutHelp(allShortcuts, {
   references: keyboardActions.references,
@@ -1043,20 +1094,14 @@ filesPanel = initFilesPanel({
   apiHeaders: api.headers,
   getSessionId: panelSessionReference,
   onError: showSystemError,
+  onShowMessage: ({ sessionId, entryId }) => void openCitation({ sessionId, entryId }),
+  onComposerContext: (context) => composer.addContextAttachment(context),
 });
 configureArtifactPanelOpener((url, opener) => filesPanel.openArtifact(url, opener));
 configureImagePreviewOpener((source, name, opener) => {
   const pathname = new URL(source, location.href).pathname;
   if (new URL(source, location.href).origin === location.origin && /^\/api\/(?:session-)?artifacts\//.test(pathname)) filesPanel.openArtifact(source, opener);
   else filesPanel.openImage(source, name, opener);
-});
-gitPanel = initGitPanel({
-  button: elements.gitButton,
-  panel: elements.gitPanel,
-  rightPanels,
-  apiHeaders: api.headers,
-  getSessionId: panelSessionReference,
-  onComposerContext: (context) => composer.addContextAttachment(context),
 });
 window.addEventListener("popstate", (event) => {
   citationSerial++;

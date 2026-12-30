@@ -5,7 +5,6 @@
 #statusBar > #newSessionHeaderButton,
 #statusBar > #filesButton,
 #statusBar > #conversationTreeButton,
-#statusBar > #gitButton,
 #statusBar > #settingsButton { display: none; }
 
 .actionLauncher {
@@ -48,21 +47,6 @@
   pointer-events: none;
   transition: transform .56s cubic-bezier(.16, 1.22, .3, 1);
 }
-/* Keep one avatar on the landing screen; the launcher never moves to a new control. */
-.actionLauncherToggle > svg { display: none; }
-.emptyCwdChooser:not([hidden]) ~ .composer .actionLauncherToggle img { opacity: 0; }
-.emptyCwdChooser:not([hidden]) ~ .composer .actionLauncherToggle > svg {
-  display: block;
-  width: 37px;
-  height: 37px;
-  padding: 8px;
-  border-radius: 50%;
-  border: 1px solid #ffffff23;
-  background: #181716;
-  color: #e8c695;
-}
-.actionLauncherToggle:is(:hover, :focus-visible, [aria-expanded=true]) > svg { border-color: var(--accent); }
-.actionLauncher.held .actionLauncherToggle > svg { box-shadow: 0 0 19px var(--accent); }
 .actionLauncherToggle img {
   position: absolute;
   top: 50%;

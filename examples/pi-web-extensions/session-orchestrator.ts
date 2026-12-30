@@ -830,6 +830,7 @@ export default function sessionOrchestrator(pi: PiWebExtensionAPI) {
         await registerTools(ctx);
         const result = await web.registerSettings({
           ...SETTINGS_SCHEMA,
+          placement: { page: "new-sessions" },
           onChange: () => {
             // Category config changed: rebuild tool to update description.
             void registerTools(ctx);

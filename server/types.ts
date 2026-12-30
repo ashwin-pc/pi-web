@@ -1,4 +1,5 @@
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
+import type { ExtensionLoadStatus } from "./extensions/resilientLoader.js";
 
 export interface PiWebModel {
   provider: string;
@@ -35,6 +36,8 @@ export interface PiWebSession {
     getSessionDir?(): string;
     getLeafId?(): string | null;
     getEntry?(id: string): unknown;
+    /** Every entry in the order the session file stores it. */
+    getEntries?(): unknown[];
     getBranch?(fromId?: string): unknown[];
     getTree?(): unknown[];
     getLabel?(id: string): string | undefined;
@@ -60,7 +63,7 @@ export interface PiWebSession {
     getSystemPromptSource?(): { path: string } | undefined;
     getAppendSystemPrompt?(): string[];
     getAppendSystemPromptSources?(): Array<{ path: string }>;
-    getStatus?(): { errors?: unknown[] };
+    getStatus?(): Pick<ExtensionLoadStatus, "state" | "attempt" | "durationMs" | "extensionCount" | "errors" | "message">;
   };
   getActiveToolNames?(): string[];
   getAllTools?(): Array<{ name?: string; description?: string; promptGuidelines?: string[]; sourceInfo?: unknown; definition?: { name?: string; description?: string; promptGuidelines?: string[] } }>;

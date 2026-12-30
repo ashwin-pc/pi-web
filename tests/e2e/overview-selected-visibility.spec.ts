@@ -18,7 +18,7 @@ for (const mode of ["Cards", "List"]) test(`${mode}: inactive return target bypa
   await expect(page.locator(".sessionLaneDrawerCard.current,.sessionBarTab.active")).toHaveCount(0);
   await read.click(); await expect(previous).toBeVisible(); await expect(older).toBeVisible();
   await expect(previous.locator(".sessionLaneDrawerStatus")).toHaveText("Read");
-  const search = page.getByRole("searchbox", { name: "Search lanes" });
+  const search = page.getByRole("searchbox", { name: "Search this window" });
   await search.fill("does not match any session"); await expect(previous).toBeHidden(); await search.fill(""); await expect(previous).toBeVisible();
   await page.getByRole("tab", { name: "Parked", exact: true }).click(); await expect(previous).toBeHidden();
   await page.getByRole("tab", { name: "Pinned", exact: true }).click(); await expect(previous).toBeVisible();
