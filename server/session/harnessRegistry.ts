@@ -9,7 +9,7 @@ import { ApprovalModes, applyApprovalMode } from './approvalModes.js';
 import { PreparedDrafts, type PreparedDraft } from './preparedDrafts.js';
 import { PromptNotSubmittedError } from './promptNotSubmitted.js';
 import { editFingerprint, editTargets, planEdit } from './historyEdit.js';
-import { createForAdmission, releaseRefusedAdmission } from './nativeAdmission.js';
+import { createForAdmission, NativeAdmission, releaseRefusedAdmission } from './nativeAdmission.js';
 import { NativePromptRejectedError, type SessionAdapter, type SessionHandle } from './native/adapter.js';
 import type { NativeSessionRefDto, SessionSnapshotDto } from './native/dto.js';
 import type { BaseSessionStateDto, InteractionResponseDto, JsonValue, MessageDto, SessionInfoDto, SessionServiceEvent } from './dto.js';
@@ -23,6 +23,7 @@ export class HarnessRegistry {
  private landing?: { id: string; harnessId: string; cwd: string };
  get landingId() { return this.landing?.id; }
  private readonly live = new Map<string, SessionHandle>();
+ private readonly dispatches = new WeakMap<SessionHandle, NativeAdmission>();
  private readonly subscriptions = new Map<string, () => void>();
  private closing = false;
  private readonly queues = new Map<string, Promise<unknown>>();
@@ -86,6 +87,15 @@ export class HarnessRegistry {
   this.subscriptions.set(handle.sessionId, handle.subscribe(event => {
    if (this.closing || this.live.get(handle.sessionId) !== handle) return;
    const id = handle.sessionId, queue = this.followUps.get(id);
+   const dispatch = this.dispatches.get(handle);
+   if (dispatch?.observe(event)) {
+    void this.serial(id, async () => {
+     if (this.live.get(id) !== handle || this.dispatches.get(handle) !== dispatch || !dispatch.proven()) return;
+     await this.confirmAdmission(handle, dispatch);
+    }).catch(() => {
+     if (!this.closing) this.emit({ type: 'error', sessionId: id, error: 'Could not save native completion. Check the conversation; do not resubmit.' });
+    });
+   }
    if (event.type === 'execution_terminal') {
     if (this.stopping.get(id) === event.terminal.executionId) this.stopping.delete(id);
     if (queue?.after === event.terminal.executionId) {
@@ -478,40 +488,57 @@ export class HarnessRegistry {
     }
    }
    // A deferred first send already reserved its ID before creating the owner.
-   // Keep even a legacy id-less dispatch fenced while the outcome is unknown.
-   const checkpoint = receiptId ?? executionId;
+   // Direct-created legacy sessions may lack a caller ID. Give the driver a
+   // real correlation ID too, separate from the stale-execution guard.
+   const checkpoint = receiptId ?? randomUUID();
    if (b.admissions?.[checkpoint] !== 'pending') await this.persist(rows => {
     const row = rows.get(id)!;
     if (edit?.replacesFirst) delete row.firstMessage;
     row.admissions = { ...row.admissions, [checkpoint]: 'pending' };
    });
+   const dispatch = new NativeAdmission(id, executionId, checkpoint, !!receiptId, input.message.slice(0, 240), fingerprint);
+   this.dispatches.set(h, dispatch);
    let receipt;
    try {
-    receipt = await h.prompt({ message: input.message, mode: 'prompt', attachments: [], executionId, clientMessageId: receiptId, sourceClientId: input.sourceClientId });
+    receipt = await h.prompt({ message: input.message, mode: 'prompt', attachments: [], executionId, clientMessageId: checkpoint, sourceClientId: input.sourceClientId });
    } catch (error) {
-    if (!NativePromptRejectedError.is(error)) throw error;
+    if (!NativePromptRejectedError.is(error)) {
+     if (dispatch.defer()) return this.confirmAdmission(h, dispatch);
+     await this.publish(h);
+     throw error;
+    }
+    this.dispatches.delete(h);
     // No native turn was started. Never discard another receipt, revert a
     // completed rewind, or turn an already-created thread back into a draft.
     await this.persist(rows => releaseRefusedAdmission(rows.get(id)!, checkpoint));
     await this.publish(h);
     throw new PromptNotSubmittedError(edit ? `The history changed but the replacement was refused. Check the conversation. ${error.message}` : error.message);
    }
-   if (receipt?.sessionId !== id || receipt.executionId !== executionId ||
-       (receipt.acknowledgement !== 'accepted' && receipt.acknowledgement !== 'not-exposed')) {
+   const correlated = receipt?.sessionId === id && receipt.executionId === executionId;
+   const confirmed = correlated && (receipt.acknowledgement === 'accepted' || receipt.acknowledgement === 'not-exposed');
+   const pending = correlated && receipt.acknowledgement === 'pending';
+   if (!confirmed && !(pending && dispatch.defer(receipt.nativeExecutionId))) {
+    if (!pending) this.dispatches.delete(h);
     // A 2xx response would discard the composer's recovery copy. Leave the
     // checkpoint pending across reopen and do not infer success from activity.
     await this.publish(h);
     throw new SessionServiceError('Native prompt acceptance is uncertain. Check the conversation; do not resubmit.', 409);
    }
+   return this.confirmAdmission(h, dispatch);
+ }
+ private async confirmAdmission(h: SessionHandle, dispatch: NativeAdmission) {
+   const { sessionId: id, checkpoint, firstMessage, fingerprint } = dispatch;
+   this.dispatches.delete(h);
    try {
     await this.persist(rows => {
      const b = rows.get(id)!;
+     if (b.admissions?.[checkpoint] !== 'pending') throw new Error('Missing native admission checkpoint');
      b.modified = new Date().toISOString();
-     b.firstMessage ??= input.message.slice(0, 240);
+     b.firstMessage ??= firstMessage;
      b.nativeSession = structuredClone(validateHandle(h, this.expected(b)).nativeSession);
-     if (receiptId) b.admissions = { ...b.admissions, [receiptId]: 'accepted' };
-     else delete b.admissions![checkpoint];
-     if (fingerprint && receiptId) b.editReceipts = { ...b.editReceipts, [receiptId]: fingerprint };
+     if (dispatch.retainReceipt) b.admissions[checkpoint] = 'accepted';
+     else delete b.admissions[checkpoint];
+     if (fingerprint) b.editReceipts = { ...b.editReceipts, [checkpoint]: fingerprint };
     });
     await this.publish(h); return { sessionId: id, admission: 'confirmed' as const };
    } catch { this.quarantined.add(id); throw new SessionServiceError('Native prompt may have been accepted but metadata persistence failed. Do not resubmit; explicitly reopen to reconcile.', 500); }

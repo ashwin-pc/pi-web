@@ -1,4 +1,5 @@
 import type { AdapterCreateInput, SessionAdapter } from './native/adapter.js';
+import type { SessionServiceEvent } from './native/dto.js';
 import { PromptNotSubmittedError } from './promptNotSubmitted.js';
 
 /** The portion of a binding owned by the admission checkpoint. */
@@ -21,6 +22,59 @@ export function releaseRefusedAdmission(row: AdmissionState, id: string): void {
   }
   if (row.firstSubmissionId === id) delete row.firstSubmissionId;
   delete row.admissions[id];
+}
+
+/** Ephemeral proof for one dispatch on one live handle. Never reconstruct it
+ * from a transcript prefix, a later execution or an idle status. */
+export class NativeAdmission {
+  private echo?: { execution: string; native: string };
+  private terminal?: { native?: string };
+  private pending?: { native?: string };
+  private conflicting = false;
+
+  constructor(
+    readonly sessionId: string,
+    readonly executionId: string,
+    readonly checkpoint: string,
+    readonly retainReceipt: boolean,
+    readonly firstMessage: string,
+    readonly fingerprint?: string,
+  ) {}
+
+  /** Native events can precede the RPC result, even the whole turn. */
+  observe(event: SessionServiceEvent): boolean {
+    if (event.type === 'message_replace' && event.final && event.sessionId === this.sessionId &&
+        event.message.role === 'user' && event.executionId && event.nativeExecutionId && event.clientMessageId) {
+      // A turn that starts after the RPC times out may have its own execution
+      // guard. Link it only by the owner's exact echoed client ID and turn.
+      if (event.clientMessageId === this.checkpoint) {
+        if (this.echo && (this.echo.execution !== event.executionId || this.echo.native !== event.nativeExecutionId)) {
+          this.conflicting = true;
+        }
+        this.echo = { execution: event.executionId, native: event.nativeExecutionId };
+      } else if (event.executionId === this.executionId) {
+        this.conflicting = true;
+      }
+    }
+    if (event.type !== 'execution_terminal') return false;
+    const t = event.terminal;
+    if (t.sessionId !== this.sessionId || !t.executionId || !['succeeded', 'failed', 'interrupted'].includes(t.outcome)) return false;
+    if (t.executionId !== this.executionId && this.echo?.execution !== t.executionId) return false;
+    if (this.echo && (this.echo.execution !== t.executionId || this.echo.native !== t.nativeExecutionId)) return false;
+    if (this.terminal && this.terminal.native !== t.nativeExecutionId) this.conflicting = true;
+    this.terminal = { native: t.nativeExecutionId };
+    return this.proven();
+  }
+
+  defer(nativeExecutionId?: string): boolean {
+    this.pending = { native: nativeExecutionId };
+    return this.proven();
+  }
+
+  proven(): boolean {
+    return !this.conflicting && !!this.pending && !!this.terminal &&
+      (this.pending.native === undefined || this.pending.native === this.terminal.native);
+  }
 }
 
 /** Creation receives no prompt text. Once a handle is registered or returned,
