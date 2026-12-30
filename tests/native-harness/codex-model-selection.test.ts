@@ -2,7 +2,7 @@ import { it, expect } from 'vitest';
 import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { createCodexAdapter } from '../../server/bundled/codex/index.js';
+import { createCodexAdapter } from '../../harnesses/codex/index.js';
 import { HarnessRegistry } from '../../server/session/harnessRegistry.js';
 import { peerForThread, readObserved, controlPeer } from './fixtures/codex-peer-control.js';
 

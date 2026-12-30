@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } fr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HarnessRegistry } from '../../server/session/harnessRegistry.js';
-import { createCodexAdapter } from '../../server/bundled/codex/index.js';
+import { createCodexAdapter } from '../../harnesses/codex/index.js';
 import { controlPeer, peerForThread, readObserved } from './fixtures/codex-peer-control.js';
 
 const cleanup: Array<() => Promise<void>> = [];

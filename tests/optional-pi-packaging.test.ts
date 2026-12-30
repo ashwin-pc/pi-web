@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, expect, it } from "vitest";
+import { installationFiles } from '../server/harnesses/installations.js';
 
 const exec = promisify(execFile);
 const roots: string[] = [];
@@ -19,10 +20,41 @@ it.each(['pi-coding-agent', 'pi-ai'])('keeps the Pi package %s optional in both 
   expect(lock.packages[`node_modules/${key}`].optional).toBe(true);
 });
 
+it('discovers a different package layout from data without loading a driver or searching the workspace', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-layout-'));
+  roots.push(root);
+  await mkdir(join(root, 'server/harnesses'), { recursive: true });
+  await writeFile(join(root, 'package.json'), '{"type":"module"}');
+  for (const file of ['server/harnesses/config.ts', 'server/harnesses/installations.ts']) {
+    await copyFile(file, join(root, file));
+  }
+  for (const name of ['orchard', 'unlisted']) {
+    const directory = join(root, 'harnesses', name);
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, 'install.json'), '{"dependencies":["orchard-sdk"]}');
+    await writeFile(join(directory, 'plugin.ts'), 'throw Error("Unexpected eager import");');
+  }
+  const index = join(root, 'harnesses/installed.json');
+  const load = () => exec(process.execPath, ['--import', resolve('node_modules/tsx/dist/loader.mjs'),
+    '--input-type=module', '-e', `
+      import { installedHarnesses, harnessSpecifiers } from './server/harnesses/config.ts';
+      console.log(JSON.stringify([harnessSpecifiers({}), [...installedHarnesses.keys()], installedHarnesses.get('orchard')?.dependencies]));
+    `], { cwd: root });
+  await writeFile(index, '["harnesses/orchard"]');
+  expect(JSON.parse((await load()).stdout)).toEqual([['orchard'], ['orchard'], ['orchard-sdk']]);
+  await writeFile(index, '["harnesses/orchard", "harnesses/orchard"]');
+  await expect(load()).rejects.toThrow(/Duplicate installed harness/);
+  await writeFile(index, '["../outside"]');
+  await expect(load()).rejects.toThrow(/Invalid harness installation index/);
+  await writeFile(index, '["harnesses/orchard"]');
+  await writeFile(join(root, 'harnesses/orchard/install.json'), '{"instance":{"forwardEnv":[],"seedFiles":["../outside.json"]}}');
+  await expect(load()).rejects.toThrow(/Invalid harness installation metadata/);
+});
+
 it.each(['["codex"]', '["/trusted/adapter.ts"]', '["pi"]', undefined])("CLI only runs Pi onboarding when Pi is selected: %s", async selection => {
   const root = await mkdtemp(join(tmpdir(), "pi-web-cli-"));
   roots.push(root);
-  for (const file of ["bin/pi-web.js", "server/harnesses/config.ts", "server/bundled/manifest.ts"]) {
+  for (const file of ["bin/pi-web.js", "server/harnesses/config.ts", "server/harnesses/installations.ts", ...installationFiles, "server/bundled/pi/onboard.ts"]) {
     await mkdir(dirname(join(root, file)), { recursive: true });
     await copyFile(file, join(root, file));
   }

@@ -7,7 +7,7 @@ import { holdDraftCatalog } from './fixtures/composerReady.js';
 import { antigravityPeerPath, commandAntigravityPeer, readAntigravityPeerJournal, waitAntigravityPeerReady, waitAntigravityPeerJournal } from './fixtures/antigravityPeerControl.js';
 import { physicalTarget } from './fixtures/approvalGeometry.js';
 import { findPeer, readObserved, controlPeer, waitObserved } from './fixtures/codex-peer-control.js';
-import { object } from '../../server/bundled/antigravity/protocol.js';
+import { object } from '../../harnesses/antigravity/protocol.js';
 
 const evidenceDirectory = process.env.PI_WEB_APPROVAL_EVIDENCE_DIR || resolve(import.meta.dirname, '../../.pi/web/artifacts/compact/pill');
 const cleanup: Array<() => Promise<void>> = [];

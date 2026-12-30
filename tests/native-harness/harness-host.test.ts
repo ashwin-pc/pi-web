@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { chromium, expect as browserExpect } from '@playwright/test';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
@@ -16,6 +17,47 @@ registerHooks({ resolve(specifier, context, nextResolve) {
 } });`;
 
 const consumer = process.env.PI_WEB_TEST_INSTALLED_CONSUMER;
+
+if (consumer) {
+  test('the installed CLI can select both packaged drivers without Pi', async () => {
+    const app = await startAntigravityHostApp(
+      { PI_WEB_MOCK: '0', PI_WEB_HARNESSES: '["codex","antigravity"]' }, undefined, { consumer },
+    );
+    try {
+      const catalog = await app.request('/api/harnesses');
+      expect(catalog.body.defaultHarnessId).toBe('codex');
+      expect(catalog.body.harnesses).toMatchObject([
+        { id: 'codex', available: true }, { id: 'antigravity', available: true },
+      ]);
+      expect((await app.request('/api/state')).body).toMatchObject({ harnessId: 'codex', isCreationDraft: true });
+      expect(await readdir(app.peers)).toEqual([]);
+    } finally { await app.stop(); }
+  }, 30_000);
+
+  test('the shipped driver source also registers outside the server package using public exports', async () => {
+    const shipped = join(consumer, 'node_modules/@ashwin-pc/pi-web/harnesses');
+    const copy = join(consumer, 'standalone');
+    for (const dir of ['_shared', 'codex', 'antigravity']) {
+      await cp(join(shipped, dir), join(copy, dir), { recursive: true });
+    }
+    // No ../server, source aliases, or Pi packages in the consumer project.
+    execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '--eval', `
+      import assert from 'node:assert/strict';
+      const env = Object.freeze({ PI_WEB_CODEX_COMMAND: process.execPath, PI_WEB_ANTIGRAVITY_COMMAND: process.execPath });
+      for (const id of ['codex', 'antigravity']) {
+        const { default: plugin } = await import('./standalone/' + id + '/plugin.ts');
+        const receipt = Symbol();
+        let driver;
+        const host = Object.freeze({ env, sessions(value) { assert.ok(!driver); driver = value; return receipt; } });
+        assert.equal(await plugin(host), receipt);
+        assert.equal(driver.harness.id, id);
+        assert.equal(driver.webIdentity, 'host');
+        assert.equal(driver.harness.available, true);
+      }
+    `], { cwd: consumer, env: { HOME: consumer, PATH: '', SystemRoot: process.env.SystemRoot }, stdio: 'inherit' });
+  });
+}
+
 test(`${consumer ? 'npm-installed CLI' : 'source server'} runs an external harness without Pi and cold resumes its workspace history`, async () => {
   const guardRoot = await mkdtemp(join(tmpdir(), 'no-pi-import-'));
   const guard = join(guardRoot, 'deny-pi.mjs'); await writeFile(guard, guardSource);

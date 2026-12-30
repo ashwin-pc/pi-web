@@ -1,4 +1,4 @@
-import { jsonRoundTrip } from '../../session/native/dto.js';
+import { jsonRoundTrip } from '../_shared/jsonRoundTrip.js';
 import type { SessionSnapshotDto, ModelOperations } from '@ashwin-pc/pi-web/harnesses';
 import { AcpError, object, text } from './protocol.js';
 import type { AcpTransport } from './transport.js';

@@ -3,15 +3,16 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
-import { installedHarnesses } from "./bundled/manifest.js";
-import { harnessSpecifiers } from "./harnesses/config.js";
+import { installationFiles } from "./harnesses/installations.js";
+import { harnessSpecifiers, installedHarnesses } from "./harnesses/config.js";
 
 export const manualRuntimeRestartMessage = "Full application restart required; nothing has been stopped. Wait for all active turns to finish, then stop and start pi-web using its original terminal or service manager. A child restart cannot load updated supervisor code.";
 
 /** Loaded supervisor dependencies only; child-only updates remain restartable.
  * Keep this list aligned with supervisor.ts and its transitive runtime imports. */
 export const supervisorDependencyFiles = [
-  "supervisor.ts", "server/runtimePreflight.ts", "src/webHome.ts", "server/harnesses/config.ts", "server/bundled/manifest.ts",
+  "supervisor.ts", "server/runtimePreflight.ts", "src/webHome.ts", "server/harnesses/config.ts",
+  "server/harnesses/installations.ts", ...installationFiles,
   "server/shared/httpProxy.ts", "server/shared/upgradeProxy.ts", "server/shared/webHome.ts",
   "server/tunnelSocket.ts",
   ...["kernel", "config", "admission", "origin", "proxy", "supervisorPeer", "ip", "passwordWork", "storeLock", "hostPolicy"]

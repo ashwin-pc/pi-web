@@ -13,8 +13,8 @@ async function configured(env: NodeJS.ProcessEnv) {
   }, env);
   return registry.adapters;
 }
-import { captureLaunch } from '../../server/bundled/antigravity/launch.js';
-import { permission } from '../../server/bundled/antigravity/permissions.js';
+import { captureLaunch } from '../../harnesses/antigravity/launch.js';
+import { permission } from '../../harnesses/antigravity/permissions.js';
 
 it('selects the ordered sample drivers with no profile or native process on catalog construction', async () => {
  const root = await realpath(await mkdtemp(join(tmpdir(), 'agy-catalog-')));

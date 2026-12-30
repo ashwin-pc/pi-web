@@ -1,7 +1,6 @@
 import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { installedHarnesses } from '../bundled/manifest.js';
-import { harnessSpecifiers } from './config.js';
+import { harnessSpecifiers, installedHarnesses } from './config.js';
 import type { HarnessHost, HarnessPlugin, SessionAdapter, IndexedAdapter } from './index.js';
 import type { Provider } from './provider.js';
 import { WebExtensionPorts, type PlatformOptions } from './platform.js';

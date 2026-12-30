@@ -3,7 +3,7 @@ import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HarnessRegistry } from '../../server/session/harnessRegistry.js';
-import { createCodexAdapter } from '../../server/bundled/codex/index.js';
+import { createCodexAdapter } from '../../harnesses/codex/index.js';
 import { acceptedTurn, controlPeer, peerForThread, readObserved } from './fixtures/codex-peer-control.js';
 import { reusableEmptySession } from '../../src/sessions/newSession.js';
 import type { AppState } from '../../src/app/types.js';

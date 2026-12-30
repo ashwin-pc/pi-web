@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { readdir } from 'node:fs/promises';
 import { startAntigravityHostApp } from './fixtures/antigravityHostApp.js';
 import { antigravityPeerPath, commandAntigravityPeer, readAntigravityPeerJournal, waitAntigravityPeerJournal, waitAntigravityPeerReady } from './fixtures/antigravityPeerControl.js';
-import { object } from '../../server/bundled/antigravity/protocol.js';
+import { object } from '../../harnesses/antigravity/protocol.js';
 import { openLauncherAction } from '../e2e/helpers/actionLauncher.js';
 
 const cleanup:Array<()=>Promise<void>>=[];

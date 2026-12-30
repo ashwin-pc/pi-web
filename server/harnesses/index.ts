@@ -3,7 +3,13 @@
 import type { SessionAdapter } from '../session/native/adapter.js';
 import type { IndexedAdapter } from './indexed.js';
 
-export type { IndexedAdapter } from './indexed.js';
+export type {
+  IndexedAdapter,
+  IndexedSessionStateDto,
+  IndexedSessionInfoDto,
+  IndexedMessageDto,
+  IndexedSessionPromptInput,
+} from './indexed.js';
 export type {
   SessionAdapter,
   SessionHandle,

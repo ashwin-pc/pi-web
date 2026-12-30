@@ -1,7 +1,7 @@
 import {describe,it,expect} from 'vitest';
-import {envelope,initializeResult,stopReason,bounded} from '../../server/bundled/antigravity/protocol.js';
-import {Projection} from '../../server/bundled/antigravity/projection.js';
-import {permission,selection} from '../../server/bundled/antigravity/permissions.js';
+import {envelope,initializeResult,stopReason,bounded} from '../../harnesses/antigravity/protocol.js';
+import {Projection} from '../../harnesses/antigravity/projection.js';
+import {permission,selection} from '../../harnesses/antigravity/permissions.js';
 describe('ACP1 consumed protocol',()=>{
   it.each([{kind:'text'},{kind:'thought'},{kind:'tool'}])('near-ceiling $kind prefix and every supported terminal stay within the unchanged whole-message budget',({kind})=>{
     for(const reason of ['end_turn','max_tokens','max_turn_requests','refusal','cancelled','transport_failure']){

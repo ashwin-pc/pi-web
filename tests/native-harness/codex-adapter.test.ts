@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NativePromptRejectedError, type SessionHandle } from "../../server/session/native/adapter.js";
 import { jsonRoundTrip, type SessionServiceEvent, type ToolCallPartDto } from "../../server/session/native/dto.js";
-import { createCodexAdapter, type CodexAdapterOptions } from "../../server/bundled/codex/index.js";
+import { createCodexAdapter, type CodexAdapterOptions } from "../../harnesses/codex/index.js";
 import { acceptedTurn, controlPeer, peerForThread, readObserved, waitObserved, type CodexPeer } from "./fixtures/codex-peer-control.js";
 import { codexFixturePng, mcpImageEvents } from "./fixtures/codex-native-events.js";
 

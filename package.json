@@ -30,6 +30,7 @@
     "bin/",
     "contexts/",
     "dist/",
+    "harnesses/",
     "scripts/",
     "docs/",
     "examples/",

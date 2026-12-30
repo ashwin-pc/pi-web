@@ -1,4 +1,4 @@
-import { nativeChildEnvironment } from '../../session/native/adapters/nativeEnvironment.js';
+import { nativeChildEnvironment } from '../_shared/nativeEnvironment.js';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import crossSpawn from 'cross-spawn';
 import { StringDecoder } from 'node:string_decoder';

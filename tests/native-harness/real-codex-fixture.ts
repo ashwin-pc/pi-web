@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createCodexAdapter } from '../../server/bundled/codex/index.js';
+import { createCodexAdapter } from '../../harnesses/codex/index.js';
 
 type ModelInputItem = { type?: string; call_id?: string; [key: string]: unknown };
 export type ModelRequest = { input?: ModelInputItem[]; [key: string]: unknown };

@@ -1,5 +1,5 @@
-import { nativeChildEnvironment } from '../../session/native/adapters/nativeEnvironment.js';
-import { findNativeExecutable } from '../../session/native/adapters/nativeExecutable.js';
+import { nativeChildEnvironment } from '../_shared/nativeEnvironment.js';
+import { findNativeExecutable } from '../_shared/nativeExecutable.js';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { resolve, isAbsolute, join, dirname, parse, relative } from 'node:path';

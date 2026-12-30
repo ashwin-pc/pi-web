@@ -3,8 +3,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createCodexAdapter } from '../../server/bundled/codex/index.js';
-import { codexQuestions } from '../../server/bundled/codex/questions.js';
+import { createCodexAdapter } from '../../harnesses/codex/index.js';
+import { codexQuestions } from '../../harnesses/codex/questions.js';
 import { acceptedTurn, controlPeer, peerForThread, waitObserved } from './fixtures/codex-peer-control.js';
 const nativeQuestion = {
   id: 'native-q',

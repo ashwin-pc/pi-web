@@ -50,6 +50,17 @@ export default plugin;
 - **`SessionAdapter`, `webIdentity: 'host'` — recommended for a new integration.** The host supplies durable web IDs, deferred first creation, binding persistence, routing, admission checkpoints and common controls. Implement `create`, `open` and `list`; return one `SessionHandle` per live native session. Preserve the host-supplied web `sessionId` in the handle and snapshot. Put the provider's separate ID in `nativeSession.sessionId`. Honor the supplied workspace. If using `onRegistered`, publish the same handle returned by `create`, never a second session.
 - **`IndexedAdapter`, `webIdentity: 'provider'` — for an existing durable index.** Your index already owns web IDs, admission, history and lifecycle. Implement its full public contract, including read-only `locate(id, cwd?)`: return a positive workspace claim only for an ID actually owned by that index, otherwise `undefined`. Never create a session or probe by opening an arbitrary ID to establish ownership. The selected default is not a fallback owner for an unknown ID. This policy does not receive the host-assigned binding/admission implementation.
 
+Indexed providers can explicitly annotate every required signature using these **type-only** public exports:
+
+| Indexed contract | Public type |
+| --- | --- |
+| `create`, `open`, `state` result | `IndexedSessionStateDto` |
+| `list` rows | `IndexedSessionInfoDto` |
+| `messages` rows | `IndexedMessageDto` |
+| `prompt` input | `IndexedSessionPromptInput` |
+
+Import them from `@ashwin-pc/pi-web/harnesses`, alongside `IndexedAdapter`. These are the indexed/web-view shapes, not the native handle's snapshot, message or prompt shapes. In particular, `MessageDto` remains the native-driver message type; use `IndexedMessageDto` for an indexed provider. No private-path import or Pi dependency is needed. The [independent indexed consumer](../tests/native-harness/fixtures/indexed-consumer.ts) implements the complete interface with explicit annotations and is typechecked against packed declarations by `npm run test:harness-install`; it is a synthetic in-memory fixture, not a provider.
+
 Use a stable registration ID matching `^[a-z][a-z0-9_-]{0,63}$`, a display name, truthful availability, and `capabilities.harness === harness.id`. Installed names remain reserved even when disabled. Do not reuse an ID for a different provider or profile.
 
 ## Implement a host-assigned session
