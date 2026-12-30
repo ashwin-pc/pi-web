@@ -93,6 +93,29 @@ for (const screen of screens) {
   });
 }
 
+test("floating model and action search controls fit a short landscape safe box", async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ ...devices["iPhone 15 Pro landscape"], baseURL, serviceWorkers: "block", extraHTTPHeaders: { "x-pi-web-test-client-intent": "ios-safe-area" } });
+  const page = await context.newPage();
+  const insets = { top: 0, right: 59, bottom: 21, left: 59 };
+  try {
+    await open(page);
+    await emulateInsets(page, insets);
+    await page.locator("#prompt").focus();
+    await page.locator("#modelSettingsButton").click();
+    await inside(page.locator("#modelSettingsPopover"), insets);
+    await page.locator("#modelSettingsButton").click();
+    await page.keyboard.press("Control+k");
+    await inside(page.locator(".commandPalette"), insets);
+    // The hint must remain visible inside the dialog, not be hidden by a clip.
+    const hint = page.locator(".commandPaletteHint");
+    await inside(hint, insets);
+    const hintBox = await hint.boundingBox();
+    const dialogBox = await page.locator(".commandPalette").boundingBox();
+    expect(hintBox!.y + hintBox!.height).toBeLessThanOrEqual(dialogBox!.y + dialogBox!.height);
+    await expect(page.locator(".commandPalette input")).toHaveCSS("font-size", "16px");
+  } finally { await context.close(); }
+});
+
 test("linked quote input and floating editor respect landscape cutouts", async ({ browser, baseURL }) => {
   const context = await browser.newContext({ ...devices["iPhone 15 Pro landscape"], baseURL, serviceWorkers: "block", extraHTTPHeaders: { "x-pi-web-test-client-intent": "ios-safe-area" } });
   const page = await context.newPage();

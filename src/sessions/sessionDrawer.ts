@@ -1267,6 +1267,7 @@ export function createSessions(options: {
     const menuRect = menu.getBoundingClientRect();
     const bounds = safeAreaBounds(8);
     menu.style.maxHeight = `${Math.max(0, bounds.bottom - bounds.top)}px`;
+    menu.style.overflowY = "auto";
     const left = Math.max(bounds.left, Math.min(rect.right - menuRect.width, bounds.right - menuRect.width));
     const below = rect.bottom + 4;
     const top = below + menuRect.height <= bounds.bottom

@@ -12,6 +12,11 @@
     /* Preserve the original 15px × 1.5 line box, including the 38px idle pill. */
     line-height: 22.5px;
   }
+
+  :root .commandPalette:not(.commandPalette--anchored) {
+    /* Its top margin also consumes space on a short, sideways phone. */
+    max-height: calc(100dvh - var(--app-top) - max(var(--safe-top), min(12dvh, 96px)) - max(16px, var(--safe-bottom)));
+  }
 }
 
 .composer.expanded {
