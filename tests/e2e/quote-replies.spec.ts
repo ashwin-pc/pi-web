@@ -240,8 +240,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     await expect(send).toBeEnabled();
     const bounds = await send.boundingBox();
     const shell = await composer.boundingBox();
-    expect(bounds!.width).toBe(38);
-    expect(bounds!.height).toBe(38);
+    expect(bounds!.width).toBe(44);
+    expect(bounds!.height).toBe(44);
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(shell!.x + shell!.width);
     expect(shell!.height).toBeLessThanOrEqual(54);
     await send.click();
