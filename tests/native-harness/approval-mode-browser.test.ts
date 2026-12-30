@@ -5,7 +5,7 @@ import { mkdir } from 'node:fs/promises';
 import { startAntigravityHostApp } from './fixtures/antigravityHostApp.js';
 import { antigravityPeerPath, commandAntigravityPeer, readAntigravityPeerJournal, waitAntigravityPeerReady } from './fixtures/antigravityPeerControl.js';
 import { findPeer, readObserved, controlPeer, waitObserved } from './fixtures/codex-peer-control.js';
-import { object } from '../../server/bundled/antigravity/protocol.js';
+import { object } from '../../harnesses/antigravity/protocol.js';
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const stop of cleanup.splice(0).reverse()) await stop(); });

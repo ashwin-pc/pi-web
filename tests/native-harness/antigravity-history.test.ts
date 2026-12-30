@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
-import { initialSnapshot } from '../../server/bundled/antigravity/capabilities.js';
-import { AntigravityHistory } from '../../server/bundled/antigravity/history.js';
-import type { AcpTransport } from '../../server/bundled/antigravity/transport.js';
+import { initialSnapshot } from '../../harnesses/antigravity/capabilities.js';
+import { AntigravityHistory } from '../../harnesses/antigravity/history.js';
+import type { AcpTransport } from '../../harnesses/antigravity/transport.js';
 
 // These non-restoring paths must not make any transport request.
 const noRpc = new Proxy({} as AcpTransport, {

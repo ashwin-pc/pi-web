@@ -4,30 +4,7 @@ import { homedir } from 'node:os';
 import { createInterface } from 'node:readline/promises';
 import { join } from 'node:path';
 
-export interface InstalledHarness {
-  module: URL;
-  mock?: boolean;
-  dependencies?: readonly string[];
-  onboarding?: (env: NodeJS.ProcessEnv, appDir: string) => Promise<void>;
-  instance?: { forwardEnv: readonly string[]; seedFiles?: readonly string[] };
-}
-
-// Installation composition, not workspace discovery. These identities remain
-// reserved even when the operator selects only other modules.
-export const defaultHarnesses: readonly string[] = ['pi'];
-export const installedHarnesses = new Map<string, InstalledHarness>([
-  ['pi', { module: new URL('./pi/plugin.ts', import.meta.url), mock: true,
-    dependencies: ['@earendil-works/pi-coding-agent'], onboarding: onboardPi,
-    instance: { forwardEnv: [], seedFiles: ['auth.json', 'models.json'] } }],
-  ['codex', { module: new URL('./codex/plugin.ts', import.meta.url),
-    instance: { forwardEnv: ['PI_WEB_CODEX_COMMAND', 'PI_WEB_CODEX_ARGS'] } }],
-  ['antigravity', { module: new URL('./antigravity/plugin.ts', import.meta.url),
-    instance: { forwardEnv: ['PI_WEB_ANTIGRAVITY_COMMAND', 'PI_WEB_ANTIGRAVITY_ARGS',
-      'PI_WEB_ANTIGRAVITY_PROFILE_MODE', 'PI_WEB_ANTIGRAVITY_GEMINI_DIR',
-      'PI_WEB_ANTIGRAVITY_APP_DATA_DIR', 'PI_WEB_ANTIGRAVITY_CLI_DIR_NAME', 'PI_WEB_ANTIGRAVITY_LOG_DIR'] } }],
-]);
-
-async function onboardPi(env: NodeJS.ProcessEnv, appDir: string): Promise<void> {
+export default async function onboardPi(env: NodeJS.ProcessEnv, appDir: string): Promise<void> {
   const providerEnvVars = [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_OAUTH_TOKEN",

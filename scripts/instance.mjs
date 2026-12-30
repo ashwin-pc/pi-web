@@ -32,9 +32,8 @@ async function main() {
   const session = `pi-web-${name}`, target = `=${session}`;
   if (args.includes('--stop')) { await run('tmux', ['kill-session', '-t', target]); return; }
   const { tsImport } = await import('tsx/esm/api');
-  const { harnessSpecifiers } = await tsImport('../server/harnesses/config.ts', import.meta.url);
+  const { harnessSpecifiers, installedHarnesses } = await tsImport('../server/harnesses/config.ts', import.meta.url);
   const selectedHarnesses = harnessSpecifiers(process.env);
-  const { installedHarnesses } = await tsImport('../server/bundled/manifest.ts', import.meta.url);
   // Forward only documented operator startup configuration, never arbitrary
   // PI_WEB_* credentials or another instance's routing/storage overrides.
   const harnessEnvKeys = ['PI_WEB_HARNESSES', ...new Set(

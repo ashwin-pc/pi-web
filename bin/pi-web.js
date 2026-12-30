@@ -23,9 +23,11 @@ env.NODE_ENV = "production";
 
 // Use the same validated selection as the server; custom specifiers need not be loaded here.
 const { tsImport } = await import("tsx/esm/api");
-const { harnessSpecifiers } = await tsImport("./server/harnesses/config.ts", new URL("../", import.meta.url).href);
-const { installedHarnesses } = await tsImport("./server/bundled/manifest.ts", new URL("../", import.meta.url).href);
-for (const name of harnessSpecifiers(env)) await installedHarnesses.get(name)?.onboarding?.(env, appDir);
+const { harnessSpecifiers, installedHarnesses } = await tsImport("../server/harnesses/config.ts", import.meta.url);
+for (const name of harnessSpecifiers(env)) {
+  const onboarding = installedHarnesses.get(name)?.onboarding;
+  if (onboarding) await (await tsImport(onboarding.href, import.meta.url)).default(env, appDir);
+}
 
 const child = spawn(process.execPath, ["--import", "tsx", "supervisor.ts"], {
   cwd: appDir,

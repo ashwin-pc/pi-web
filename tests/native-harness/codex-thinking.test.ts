@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { peerForThread, readObserved } from './fixtures/codex-peer-control.js';
-import { createCodexAdapter } from '../../server/bundled/codex/index.js';
+import { createCodexAdapter } from '../../harnesses/codex/index.js';
 
 it('166 exposes per-model efforts and stages selection without changing observed native settings', async () => {
  const root = await mkdtemp(join(tmpdir(), 'piw-effort-'));

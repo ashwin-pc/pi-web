@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { createAntigravityAdapter } from '../../server/bundled/antigravity/index.js';
+import { createAntigravityAdapter } from '../../harnesses/antigravity/index.js';
 import type { SessionHandle } from '../../server/session/native/adapter.js';
 import type { InteractionRequestDto, SessionServiceEvent } from '../../server/session/native/dto.js';
 import {

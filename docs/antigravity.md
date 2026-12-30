@@ -6,7 +6,7 @@ Antigravity uses ACP **v1**. After a server restart, pi-web can restore [verifie
 
 Tested with **agy 1.5.14**. The adapter negotiates **ACP protocolVersion 1**. An isolated, network-confined ACP metadata probe verified model and reasoning selection without a prompt. A separate test runs the installed agent with a synthetic local Gemini endpoint through a real pi-web restart. Neither test uses a live model or a personal profile.
 
-The [bundled plugin](../server/bundled/antigravity/plugin.ts) registers the driver through `host.sessions`. The empty screen explains the restart restrictions using `lifecycle.coldOpen`, even when no agent picker is needed.
+The [packaged plugin](../harnesses/antigravity/plugin.ts) registers the driver through `host.sessions`. The empty screen explains the restart restrictions using `lifecycle.coldOpen`, even when no agent picker is needed.
 
 Before launching the [normal app](native-harnesses.md), add these trusted settings in the same shell. The parent directory must exist, but do **not** pre-create the managed profile directory:
 

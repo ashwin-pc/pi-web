@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HarnessRegistry } from '../../server/session/harnessRegistry.js';
-import { createCodexAdapter } from '../../server/bundled/codex/index.js';
+import { createCodexAdapter } from '../../harnesses/codex/index.js';
 import { BindingLedger, loadBindings, type Binding } from '../../server/session/bindingLedger.js';
 
 const roots: string[] = [];

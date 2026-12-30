@@ -1,5 +1,5 @@
-import { processGuardian } from '../../session/native/adapters/nativeProcessGuardian.js';
-import { NativeProcessLifecycle } from '../../session/native/adapters/nativeProcessLifecycle.js';
+import { processGuardian } from '../_shared/nativeProcessGuardian.js';
+import { NativeProcessLifecycle } from '../_shared/nativeProcessLifecycle.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { TextDecoder } from 'node:util';
 import { AcpError, envelope, object, type Envelope, type RpcId } from './protocol.js';

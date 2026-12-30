@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { codexApproval, unsupportedControlResponse } from "../../server/bundled/codex/approvals.js";
-import { approvalContext, MAX_APPROVAL_CONTEXT_BYTES } from "../../server/bundled/codex/approval-context.js";
-import type { NativeRequest } from "../../server/bundled/codex/transport.js";
+import { codexApproval, unsupportedControlResponse } from "../../harnesses/codex/approvals.js";
+import { approvalContext, MAX_APPROVAL_CONTEXT_BYTES } from "../../harnesses/codex/approval-context.js";
+import type { NativeRequest } from "../../harnesses/codex/transport.js";
 
 const command = (params: Record<string, unknown> = {}): NativeRequest => ({ id: "approval", method: "item/commandExecution/requestApproval", params: {
   threadId: "native-thread", turnId: "native-turn", itemId: "native-item", kind: "command", command: "printf safe", cwd: "/synthetic/project", ...params,

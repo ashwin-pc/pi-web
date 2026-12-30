@@ -1,7 +1,7 @@
 import { initialize } from './initialize.js';
 import { AntigravityHistory } from './history.js';
 import { AntigravityInteractions } from './interactions.js';
-import { jsonRoundTrip } from '../../session/native/dto.js';
+import { jsonRoundTrip } from '../_shared/jsonRoundTrip.js';
 import { AntigravityConfiguration } from './configuration.js';
 import { randomUUID } from 'node:crypto';
 import type {

@@ -15,7 +15,7 @@ import {
   type SessionServiceEvent,
   type SessionSnapshotDto,
 } from '@ashwin-pc/pi-web/harnesses';
-import { jsonRoundTrip } from '../../session/native/dto.js';
+import { jsonRoundTrip } from '../_shared/jsonRoundTrip.js';
 import { type CodexAdmission } from './admission.js';
 import { CodexNotifications } from './notifications.js';
 import { CodexSessionState } from './session-state.js';

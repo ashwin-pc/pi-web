@@ -1,4 +1,4 @@
-import { findNativeExecutable } from '../../session/native/adapters/nativeExecutable.js';
+import { findNativeExecutable } from '../_shared/nativeExecutable.js';
 import { randomUUID } from 'node:crypto';
 import { type AdapterSessionInfo, type ModelDto, type SessionAdapter } from '@ashwin-pc/pi-web/harnesses';
 import { approvalMode } from './approval-mode.js';

@@ -2,9 +2,9 @@ import { expect, it } from 'vitest';
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { codexProtocolProfile, incompleteHistory, validatePublicThreadEnvelope } from '../../server/bundled/codex/profiles.js';
-import { createCodexAdapter } from '../../server/bundled/codex/index.js';
-import { codexApproval } from '../../server/bundled/codex/approvals.js';
+import { codexProtocolProfile, incompleteHistory, validatePublicThreadEnvelope } from '../../harnesses/codex/profiles.js';
+import { createCodexAdapter } from '../../harnesses/codex/index.js';
+import { codexApproval } from '../../harnesses/codex/approvals.js';
 import { controlPeer, peerForThread, readObserved } from './fixtures/codex-peer-control.js';
 
 it('negotiates only exact tested versions, with required public initialize fields', () => {

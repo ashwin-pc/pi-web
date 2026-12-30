@@ -5,8 +5,8 @@ import { createServer } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { AcpTransport } from '../../server/bundled/antigravity/transport.js';
-import { captureLaunch } from '../../server/bundled/antigravity/launch.js';
+import { AcpTransport } from '../../harnesses/antigravity/transport.js';
+import { captureLaunch } from '../../harnesses/antigravity/launch.js';
 
 const enabled=process.env.PI_WEB_TEST_REAL_ANTIGRAVITY_REPLAY==='1';
 it.skipIf(!enabled)('real agy 1.5.14 replays a persisted offline user turn after process restart without inference',async()=>{
@@ -30,7 +30,7 @@ it.skipIf(!enabled)('real agy 1.5.14 replays a persisted offline user turn after
  const wrapper=join(root,'isolated-agy');
  await writeFile(wrapper,`#!/bin/sh\nexec /usr/bin/env -i PATH=/usr/bin:/bin HOME=${quote(paths.home!)} TMPDIR=${quote(paths.tmp!)} XDG_CONFIG_HOME=${quote(paths.config!)} XDG_DATA_HOME=${quote(paths.data!)} XDG_CACHE_HOME=${quote(paths.cache!)} XDG_STATE_HOME=${quote(paths.state!)} GEMINI_API_KEY=synthetic-loopback-not-a-credential /usr/bin/sandbox-exec -f ${quote(policy)} ${quote(command)} "$@"\n`);await chmod(wrapper,0o700);
  const launch=captureLaunch({command:wrapper,args:['acp','--stdio'],profileMode:'existing',geminiDir:paths.profile!,appDataDir:'probe-app',cliDirName:'probe-cli',logDir:paths.logs!});
- const frames:import('../../server/bundled/antigravity/protocol.js').Envelope[]=[];const evidence:Record<string,unknown>={};
+ const frames:import('../../harnesses/antigravity/protocol.js').Envelope[]=[];const evidence:Record<string,unknown>={};
  // Metadata can arrive after the request ACK; it is not transcript replay.
  const replayFrames=()=>frames.filter(frame=>{const update=(frame.params as {update?:{sessionUpdate?:string}}|undefined)?.update;return !['available_commands_update','usage_update','session_info_update','current_mode_update','config_option_update'].includes(update?.sessionUpdate??'');});
  let rpc:AcpTransport|undefined;

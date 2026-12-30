@@ -1,4 +1,4 @@
-import { commandArgs } from '../launch.js';
+import { commandArgs } from '../_shared/launch.js';
 import type { HarnessPlugin } from '@ashwin-pc/pi-web/harnesses';
 import { createAntigravityAdapter } from './index.js';
 

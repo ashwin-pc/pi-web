@@ -1,7 +1,7 @@
 import {mkdtemp,mkdir,rm,realpath,symlink,stat,chmod,writeFile,readFile,readdir,unlink} from 'node:fs/promises';
 import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {it,expect,vi} from 'vitest';
-import {captureLaunch} from '../../server/bundled/antigravity/launch.js';
+import {captureLaunch} from '../../harnesses/antigravity/launch.js';
 it('regression: unclaimed existing profile root is refused without changing mode or sentinel',async()=>{
   const root=await realpath(await mkdtemp(join(tmpdir(),'ag-unclaimed-')));
   const unrelated=join(root,'unrelated-owned-directory');const cwd=join(root,'workspace');

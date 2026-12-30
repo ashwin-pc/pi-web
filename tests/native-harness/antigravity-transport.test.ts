@@ -1,8 +1,8 @@
 import {mkdtemp,rm,realpath,readFile} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';
 import {afterEach,it,expect,vi} from 'vitest';
-import { AcpError } from '../../server/bundled/antigravity/protocol.js';
-import {AcpTransport} from '../../server/bundled/antigravity/transport.js';
-import {nativeChildEnvironment} from '../../server/session/native/adapters/nativeEnvironment.js';
+import { AcpError } from '../../harnesses/antigravity/protocol.js';
+import {AcpTransport} from '../../harnesses/antigravity/transport.js';
+import {nativeChildEnvironment} from '../../harnesses/_shared/nativeEnvironment.js';
 const cleanups:Array<()=>Promise<void>>=[];afterEach(async()=>{for(const c of cleanups.splice(0).reverse())await c();});
 async function owned(script:string,onMessage:(v:unknown)=>void=()=>{},onClosed:()=>void=()=>{}){
  const root=await realpath(await mkdtemp(join(tmpdir(),'ag-transport-')));let close!:(e:Error)=>void;const closed=new Promise<Error>(resolve=>{close=resolve;});
