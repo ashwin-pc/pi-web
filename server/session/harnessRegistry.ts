@@ -499,13 +499,16 @@ export class HarnessRegistry {
     row.admissions = { ...row.admissions, [checkpoint]: 'pending' };
    });
    const dispatch = new NativeAdmission(id, executionId, checkpoint, !!receiptId, input.message.slice(0, 240), fingerprint);
+   return this.dispatchAdmitted(h, dispatch, input);
+ }
+ private async dispatchAdmitted(h: SessionHandle, dispatch: NativeAdmission, input: NativeInput) {
+   const { sessionId: id, checkpoint } = dispatch;
    this.dispatches.set(h, dispatch);
-   let receipt;
+   let outcome;
    try {
-    receipt = await h.prompt({ message: input.message, mode: 'prompt', attachments: [], executionId, clientMessageId: checkpoint, sourceClientId: input.sourceClientId });
+    outcome = await dispatch.send(h, input.message, input.sourceClientId);
    } catch (error) {
     if (!NativePromptRejectedError.is(error)) {
-     if (dispatch.defer()) return this.confirmAdmission(h, dispatch);
      await this.publish(h);
      throw error;
     }
@@ -514,13 +517,10 @@ export class HarnessRegistry {
     // completed rewind, or turn an already-created thread back into a draft.
     await this.persist(rows => releaseRefusedAdmission(rows.get(id)!, checkpoint));
     await this.publish(h);
-    throw new PromptNotSubmittedError(edit ? `The history changed but the replacement was refused. Check the conversation. ${error.message}` : error.message);
+    throw new PromptNotSubmittedError(input.editTarget ? `The history changed but the replacement was refused. Check the conversation. ${error.message}` : error.message);
    }
-   const correlated = receipt?.sessionId === id && receipt.executionId === executionId;
-   const confirmed = correlated && (receipt.acknowledgement === 'accepted' || receipt.acknowledgement === 'not-exposed');
-   const pending = correlated && receipt.acknowledgement === 'pending';
-   if (!confirmed && !(pending && dispatch.defer(receipt.nativeExecutionId))) {
-    if (!pending) this.dispatches.delete(h);
+   if (outcome !== 'confirmed') {
+    if (outcome === 'invalid') this.dispatches.delete(h);
     // A 2xx response would discard the composer's recovery copy. Leave the
     // checkpoint pending across reopen and do not infer success from activity.
     await this.publish(h);
