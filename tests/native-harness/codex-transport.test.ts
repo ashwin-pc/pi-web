@@ -68,6 +68,24 @@ async function start(transport: CodexTransport, cwd: string) {
 }
 
 describe("Codex native stdio ingress", () => {
+  it.each([
+    { error: { message: "missing code" } },
+    { error: { code: "-32600", message: "string code" } },
+    { error: { code: 1.5, message: "fractional code" } },
+    { error: { code: -32600 } },
+    { error: null, result: {} },
+    { error: { code: -32600, message: "conflict" }, result: {} },
+  ])("rejects malformed RPC response %j as protocol ambiguity, never numeric service refusal", async (response) => {
+    const { transport, peer, root } = await connection();
+    await start(transport, root);
+    await controlPeer(peer, { action: "configure", prompt: "defer" });
+    const pending = transport.request("turn/start", {}).catch((error: unknown) => error);
+    const request = await waitObserved(peer, record => record.direction === "client" && record.message.method === "turn/start");
+    await controlPeer(peer, { action: "emit", message: { id: request.message.id, ...response } });
+    expect(await pending).toMatchObject({ code: "protocol", ambiguous: true });
+    expect(transport.closed).toBe(true);
+  });
+
   it("pins the exact installed schema and native execution/permission preconditions", async () => {
     const directory = new URL("./fixtures/codex-0.155.0-alpha.16/", import.meta.url);
     const [bytes, pinText] = await Promise.all([readFile(new URL("schema.json", directory)), readFile(new URL("pin.json", directory), "utf8")]);

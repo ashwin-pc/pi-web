@@ -168,7 +168,13 @@ export class CodexTransport {
         }
         continue;
       }
-      if (!rpcId(message.id) || (!Object.hasOwn(message, "result") && !object(message.error))) {
+      const hasResult = Object.hasOwn(message, "result");
+      const hasError = Object.hasOwn(message, "error");
+      const error = object(message.error);
+      // Only a well-formed, exclusive service error proves a refusal. Never
+      // manufacture a numeric service code for malformed or conflicting frames.
+      if (!rpcId(message.id) || hasResult === hasError || (hasError &&
+        (!error || !Number.isInteger(error.code) || typeof error.message !== "string"))) {
         return this.invalidFrame(Buffer.byteLength(line));
       }
       const pending = this.pending.get(message.id);
@@ -178,8 +184,7 @@ export class CodexTransport {
       }
       this.pending.delete(message.id);
       clearTimeout(pending.timer);
-      const error = object(message.error);
-      if (error) pending.reject(new CodexRpcError(diagnostic(error.message), typeof error.code === "number" ? error.code : -32603));
+      if (error) pending.reject(new CodexRpcError(diagnostic(error.message), error.code as number));
       else pending.resolve(message.result);
     }
     if (Buffer.byteLength(this.buffer) > this.maxFrameBytes) this.invalidFrame(Buffer.byteLength(this.buffer));

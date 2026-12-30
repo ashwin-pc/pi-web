@@ -10,7 +10,7 @@ import { validQuestionResponse } from './native/questions.js';
 import { PreparedDrafts, type PreparedDraft } from './preparedDrafts.js';
 import { PromptNotSubmittedError } from './promptNotSubmitted.js';
 import { editFingerprint, editTargets, planEdit } from './historyEdit.js';
-import type { SessionAdapter, SessionHandle } from './native/adapter.js';
+import { NativePromptRejectedError, type SessionAdapter, type SessionHandle } from './native/adapter.js';
 import type { NativeSessionRefDto, SessionSnapshotDto } from './native/dto.js';
 import type { BaseSessionStateDto, InteractionResponseDto, JsonValue, MessageDto, SessionInfoDto, SessionServiceEvent } from './dto.js';
 
@@ -471,19 +471,44 @@ export class HarnessRegistry {
      throw new PromptNotSubmittedError('Could not verify the history change. The replacement was not sent. Reopen the conversation to check its history.');
     }
    }
-   if (receiptId && (edit || b.admissions && b.admissions[receiptId] !== 'pending')) await this.persist(rows => {
+   // A deferred first send already reserved its ID before creating the owner.
+   // Keep even a legacy id-less dispatch fenced while the outcome is unknown.
+   const checkpoint = receiptId ?? executionId;
+   if (b.admissions?.[checkpoint] !== 'pending') await this.persist(rows => {
     const row = rows.get(id)!;
     if (edit?.replacesFirst) delete row.firstMessage;
-    row.admissions = { ...row.admissions, [receiptId]: 'pending' };
+    row.admissions = { ...row.admissions, [checkpoint]: 'pending' };
    });
-   await h.prompt({ message: input.message, mode: 'prompt', attachments: [], executionId, clientMessageId: input.clientMessageId, sourceClientId: input.sourceClientId });
+   let receipt;
+   try {
+    receipt = await h.prompt({ message: input.message, mode: 'prompt', attachments: [], executionId, clientMessageId: receiptId, sourceClientId: input.sourceClientId });
+   } catch (error) {
+    if (!NativePromptRejectedError.is(error)) throw error;
+    // No native turn was started. Never discard another receipt, revert a
+    // completed rewind, or turn an already-created thread back into a draft.
+    await this.persist(rows => {
+     const row = rows.get(id)!;
+     delete row.admissions![checkpoint];
+     if (row.firstSubmissionId === checkpoint) delete row.firstSubmissionId;
+    });
+    await this.publish(h);
+    throw new PromptNotSubmittedError(edit ? `The history changed but the replacement was refused. Check the conversation. ${error.message}` : error.message);
+   }
+   if (receipt?.sessionId !== id || receipt.executionId !== executionId ||
+       (receipt.acknowledgement !== 'accepted' && receipt.acknowledgement !== 'not-exposed')) {
+    // A 2xx response would discard the composer's recovery copy. Leave the
+    // checkpoint pending across reopen and do not infer success from activity.
+    await this.publish(h);
+    throw new SessionServiceError('Native prompt acceptance is uncertain. Check the conversation; do not resubmit.', 409);
+   }
    try {
     await this.persist(rows => {
      const b = rows.get(id)!;
      b.modified = new Date().toISOString();
      b.firstMessage ??= input.message.slice(0, 240);
      b.nativeSession = structuredClone(validateHandle(h, this.expected(b)).nativeSession);
-     if (b.admissions && receiptId) b.admissions = { ...b.admissions, [receiptId]: 'accepted' };
+     if (receiptId) b.admissions = { ...b.admissions, [receiptId]: 'accepted' };
+     else delete b.admissions![checkpoint];
      if (fingerprint && receiptId) b.editReceipts = { ...b.editReceipts, [receiptId]: fingerprint };
     });
     await this.publish(h); return { sessionId: id, admission: 'confirmed' as const };
