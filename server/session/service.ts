@@ -82,7 +82,7 @@ export interface SessionDefaults {
 /** Only box-external configuration is injected; lifecycle and operations live here. */
 export interface LocalSessionConfiguration {
   /** The host owns its settings regardless of which harness is the default. */
-  settingsStore?: ReturnType<typeof createSettingsStore>;
+  settingsStore?: Pick<ReturnType<typeof createSettingsStore>, 'read' | 'patchExtension'>;
   defaultsFor(cwd: string): Promise<SessionDefaults>;
   finalizeCreatedSession(sessionId: string): Promise<unknown>;
 }
@@ -327,7 +327,7 @@ export class LocalSessionService implements SessionService {
   private readonly knownSessionCwds = new Set<string>();
   private readonly protectedSessionIds = new Set<string>();
   private nextWorkLeaseId = 1;
-  readonly settingsStore: ReturnType<typeof createSettingsStore>;
+  private readonly settingsStore: NonNullable<LocalSessionConfiguration['settingsStore']>;
   private readonly noSession = process.env.PI_WEB_NO_SESSION === "1";
   private readonly idleGraceMs = envMs("PI_WEB_SESSION_IDLE_GRACE_MS", 24 * 60 * 60 * 1000);
   private readonly viewerGraceMs = envMs("PI_WEB_VIEWER_LEASE_GRACE_MS", Math.min(30_000, this.idleGraceMs));

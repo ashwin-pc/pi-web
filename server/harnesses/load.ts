@@ -4,7 +4,7 @@ import { installedHarnesses } from '../bundled/manifest.js';
 import { harnessSpecifiers } from './config.js';
 import type { HarnessHost, HarnessPlugin, SessionAdapter, IndexedAdapter } from './index.js';
 import type { Provider } from './provider.js';
-import { WebExtensionPlatform, type PlatformOptions } from './platform.js';
+import { WebExtensionPorts, type PlatformOptions } from './platform.js';
 import { bindDriver } from './bindDriver.js';
 import { HarnessRegistry } from '../session/harnessRegistry.js';
 
@@ -71,7 +71,6 @@ export async function loadHarnesses(deps: HostDependencies, env = process.env) {
     globalCwd: deps.globalCwd,
     appDir: deps.appDir,
     agentDir: deps.agentDir,
-    extensions: Object.freeze(new WebExtensionPlatform(deps)),
   };
   for (const specifier of harnessSpecifiers(env)) {
     const driver = await register(specifier, context);
@@ -86,6 +85,10 @@ export async function loadHarnesses(deps: HostDependencies, env = process.env) {
   const first = harnesses.values().next().value;
   if (!first?.harness.enabled || !first.harness.available)
     throw new Error(first?.harness.unavailableReason || 'Default harness unavailable');
+  for (const provider of harnesses.values()) {
+    if (provider.harness.available && provider.harness.enabled && provider.web?.ports)
+      WebExtensionPorts.attach(provider.web.ports, deps);
+  }
   return {
     registry,
     harnesses,

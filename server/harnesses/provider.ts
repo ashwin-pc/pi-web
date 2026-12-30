@@ -1,4 +1,5 @@
 import type { IndexedAdapter } from './indexed.js';
+import type { WebExtensionPorts } from './platform.js';
 import type { SessionService, SessionServiceEvent } from '../session/dto.js';
 import type { LocalSessionService } from '../session/service.js';
 import type { WorkspaceExtensionTrust } from '../extensions/workspaceTrust.js';
@@ -60,7 +61,7 @@ export type WebFeatures = Pick<
   | 'sendAgentMessage'
   | 'retry'
   | 'abortCompaction'
-> & { trust: WorkspaceExtensionTrust };
+> & { trust: WorkspaceExtensionTrust; ports?: WebExtensionPorts };
 
 /** The router sees one contract, irrespective of where the ID was assigned. */
 export interface Provider
