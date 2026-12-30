@@ -143,7 +143,7 @@ export function openAnchoredMenu(control: HTMLElement, entries: MenuEntry[], opt
     if (!anchor.isConnected || !anchor.getClientRects().length) return close();
     // From a control in the title bar, the menu hangs from the bar's edge.
     const bounds = safeAreaBounds(EDGE);
-    const top = Math.max(bounds.top, Math.round((anchor.closest(".titleBar") ?? anchor).getBoundingClientRect().bottom + 4));
+    const top = Math.max(safeAreaBounds().top, Math.round((anchor.closest(".titleBar") ?? anchor).getBoundingClientRect().bottom + 4));
     menu.style.maxWidth = `${Math.max(0, bounds.right - bounds.left)}px`;
     menu.style.top = `${top}px`;
     menu.style.left = `${leftUnder(anchor, menu.offsetWidth)}px`;

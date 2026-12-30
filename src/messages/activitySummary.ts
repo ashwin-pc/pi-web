@@ -143,7 +143,7 @@ export function createActivitySummaries(options: {
     const anchor = group.more.getBoundingClientRect();
     const bounds = safeAreaBounds(12);
     const width = Math.min(260, bounds.right - bounds.left);
-    group.menu.style.maxHeight = `${Math.max(0, bounds.bottom - bounds.top)}px`;
+    group.menu.style.maxHeight = `${Math.max(0, Math.min(360, window.innerHeight * .65, bounds.bottom - bounds.top))}px`;
     group.menu.style.width = `${width}px`;
     group.menu.style.left = `${Math.max(bounds.left, Math.min(anchor.right - width, bounds.right - width))}px`;
     const height = group.menu.getBoundingClientRect().height;

@@ -100,7 +100,7 @@ export function createBarPopover(markdown: MarkdownRenderer): BarPopover {
     const width = Math.min(WIDTH, bounds.right - bounds.left);
     popover.style.width = `${width}px`;
     // From a control in the title bar, the popover hangs from the bar's edge.
-    const top = Math.max(bounds.top, Math.round((control.closest(".titleBar") ?? control).getBoundingClientRect().bottom + 4));
+    const top = Math.max(safeAreaBounds().top, Math.round((control.closest(".titleBar") ?? control).getBoundingClientRect().bottom + 4));
     popover.style.top = `${top}px`;
     popover.style.left = `${leftUnder(control, width)}px`;
     popover.style.right = "auto";

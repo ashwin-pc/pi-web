@@ -23,6 +23,12 @@
   inset: calc(var(--app-top) + max(16px, var(--safe-top))) max(16px, var(--safe-right)) max(16px, var(--safe-bottom)) max(16px, var(--safe-left));
 }
 
+/* Keyboard overlay lift (#368) and the home-indicator gutter are independent.
+   Match its expanded-editor selector without changing normal-flow geometry. */
+:root .app > .composer.expanded {
+  bottom: calc(max(16px, var(--safe-bottom)) + var(--chat-lift, 0px));
+}
+
 /* Overview is inside the already padded app. It must not reserve the home bar twice. */
 .sessionLaneDrawer { padding-bottom: 0; }
 
