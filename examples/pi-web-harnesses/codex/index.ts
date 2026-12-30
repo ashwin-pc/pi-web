@@ -384,6 +384,12 @@ class CodexHandle implements SessionHandle {
       return { sessionId: this.sessionId, executionId: input.executionId, acknowledgement: "accepted", nativeExecutionId: turnId };
     } catch (error) {
       if (error instanceof CodexRpcError && error.ambiguous && !rpc.closed) {
+        // A missing start reply must not overwrite an already observed terminal
+        // (including its idle/settling status and any native failure details).
+        const completed = [...this.turns].find(([, turn]) => turn.executionId === input.executionId && turn.status !== 'inProgress');
+        if (completed) {
+          return { sessionId: this.sessionId, executionId: input.executionId, nativeExecutionId: completed[0], acknowledgement: 'pending' };
+        }
         // The request may have executed. Keep observed native state; never retry it automatically.
         if (!this.activeTurnId) {
           this.snapshot.phase = "error";

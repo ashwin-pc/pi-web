@@ -155,9 +155,12 @@ it.each(['accepted', 'blocked'])('reload during first admission retains text/rec
  await page.reload();
  if (outcome === 'blocked') {
   await expect.poll(() => page.locator('#prompt').inputValue()).toBe(text);
-  expect((await app.request(`/api/state?sessionId=${id}`)).body.creationLocked).toBe(true);
-  expect(await page.locator('#primaryButton').isDisabled()).toBe(true);
+  await browserExpect(page.locator('#primaryButton')).toBeEnabled();
+  const draft = (await app.request(`/api/state?sessionId=${id}`)).body;
+  expect(draft).toMatchObject({ creationLocked: false, isCreationDraft: true, creationRevision: 1 });
+  expect(draft.creationSubmission).toBeUndefined();
   await page.reload(); await expect.poll(() => page.locator('#prompt').inputValue()).toBe(text);
+  await browserExpect(page.locator('#primaryButton')).toBeEnabled();
  } else {
   await expect.poll(async () => (await app.request(`/api/state?sessionId=${id}`)).body.creationSubmission?.status, { timeout: 6000 }).toBe('accepted');
   await expect.poll(() => page.locator('#prompt').inputValue()).toBe('');
