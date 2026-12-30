@@ -42,9 +42,9 @@ it('normal authenticated app selects mixed sessions, streams native output, guar
  const context = await browser.newContext({ extraHTTPHeaders: { 'x-native-fixture-user': 'synthetic-owner' }, serviceWorkers: 'block' }); const page = await context.newPage();
  await page.goto(app.origin + '/?sessionId=' + pi.sessionId);
  await openLauncherAction(page, 'New session');
- await page.locator('#sessionAgents').waitFor({ state: 'visible' });
+ await page.locator('#harnessSelect').waitFor({ state: 'visible' });
  const emptyPiId = new URL(page.url()).searchParams.get('sessionId');
- await page.locator('[data-agent="codex"]').click();
+ await page.selectOption('#harnessSelect', 'codex');
  await expect.poll(async () => new URL(page.url()).searchParams.get('sessionId')).not.toBe(emptyPiId);
  const nativeId = new URL(page.url()).searchParams.get('sessionId')!;
  await expect.poll(async () => (await json(app.origin, `/api/state?sessionId=${nativeId}`)).capabilities.harness).toBe('codex');
@@ -92,9 +92,9 @@ it('normal authenticated app selects mixed sessions, streams native output, guar
  await expect.poll(() => page.locator('#messages').innerText()).toContain('persisted controlled assistant');
  // Normal picker routes back to Pi without changing native identity or falling back.
  await openLauncherAction(page, 'New session');
- await page.locator('#sessionAgents').waitFor({ state: 'visible' });
+ await page.locator('#harnessSelect').waitFor({ state: 'visible' });
  const nativeDraftId = new URL(page.url()).searchParams.get('sessionId');
- await page.locator('[data-agent="pi"]').click();
+ await page.selectOption('#harnessSelect', 'pi');
  await expect.poll(async () => new URL(page.url()).searchParams.get('sessionId')).not.toBe(nativeDraftId);
  const piAgain = new URL(page.url()).searchParams.get('sessionId')!;
  expect((await json(app.origin, `/api/state?sessionId=${piAgain}`)).capabilities.harness).toBe('pi');

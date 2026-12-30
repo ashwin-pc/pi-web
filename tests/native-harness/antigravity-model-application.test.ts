@@ -22,9 +22,9 @@ for(const mobile of [false,true])it(`${mobile?'mobile':'desktop'} normal compose
  const page=await browser.newPage({extraHTTPHeaders:{'x-ag-fixture-user':'synthetic-owner'},serviceWorkers:'block',viewport:mobile?{width:390,height:844}:{width:1280,height:800},isMobile:mobile,hasTouch:mobile});
  await page.goto(`${app.origin}/?sessionId=${initial.sessionId}`);
  await openLauncherAction(page,'New session');
- await page.locator('#sessionAgents').waitFor({state:'visible'});
+ await page.locator('#harnessSelect').waitFor({state:'visible'});
  const emptyId=new URL(page.url()).searchParams.get('sessionId');
- await page.locator('[data-agent="antigravity"]').click();
+ await page.selectOption('#harnessSelect','antigravity');
  await expect.poll(()=>new URL(page.url()).searchParams.get('sessionId')).not.toBe(emptyId);
  const first=new URL(page.url()).searchParams.get('sessionId')!;
  await browserExpect(page.locator('#modelSettingsButton')).toBeEnabled();
@@ -135,8 +135,8 @@ it('changing the harness from the regular empty screen cancels retained preparat
  await page.goto(`${app.origin}/?sessionId=${draft.sessionId}`);await page.locator('#modelSettingsButton').click();
  await browserExpect(page.locator('.modelPickerChoice[data-model-key="antigravity/synthetic-model-b"]')).toBeVisible();
  const peer=await waitAntigravityPeerReady(app.peers);await page.keyboard.press('Escape');
- await browserExpect(page.locator('#modelSettingsPopover')).toBeHidden();await browserExpect(page.locator('[data-agent="pi"]')).toBeEnabled();
- await page.locator('[data-agent="pi"]').click();
+ await browserExpect(page.locator('#modelSettingsPopover')).toBeHidden();await browserExpect(page.locator('#harnessSelect')).toBeEnabled();
+ await page.selectOption('#harnessSelect','pi');
  await browserExpect.poll(()=>new URL(page.url()).searchParams.get('sessionId')).not.toBe(draft.sessionId);
  await waitAntigravityPeerJournal(peer.directory,row=>row.event==='session_closed');
  await expect.poll(()=>{try{process.kill(peer.pid,0);return true;}catch(error){if((error as NodeJS.ErrnoException).code==='ESRCH')return false;throw error;}}).toBe(false);

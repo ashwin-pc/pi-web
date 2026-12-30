@@ -294,14 +294,6 @@ textarea:focus { border-bottom-color: var(--accent); }
   display: flex;
   flex-direction: column;
 }
-/* Give only the first prompt more room. Preserve the normal expanded editor and follow-ups. */
-.emptyCwdChooser:not([hidden]) ~ .composer:not(.expanded) > #prompt {
-  height: clamp(84px, calc(var(--app-height) * .145), 148px);
-}
-@media (max-height: 430px) {
-  .emptyCwdChooser:not([hidden]) ~ .composer:not(.expanded) > #prompt { height: 68px; }
-}
-
 .composer.expanded textarea {
   flex: 1;
   max-height: none;

@@ -170,7 +170,7 @@ export function initActionLauncher(
   const mascot = document.createElement("img");
   // The saved identity is asynchronous; do not request/display Pi before it arrives.
   mascot.alt = "";
-  toggle.append(mascot, iconElement("layout-grid"));
+  toggle.append(mascot);
 
   // Keep the launcher from putting the composer into its focus-within state.
   // Keyboard activation still works; focus is returned to the page after toggling.

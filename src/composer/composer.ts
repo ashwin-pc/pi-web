@@ -249,8 +249,7 @@ export function createComposer(options: {
   }
 
   function applyCompactInactive(compact: boolean) {
-    // The same input stays open for the first prompt, even before touch focus.
-    elements.formEl.classList.toggle("compactInactive", compact && elements.emptyCwdChooserEl.hidden);
+    elements.formEl.classList.toggle("compactInactive", compact);
   }
 
   function updateCompactInactive() {

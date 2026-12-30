@@ -465,8 +465,7 @@ test.describe("session quick bar", () => {
     await expect.poll(() => animation.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
 
     const folderButton = emptyState.getByRole("button", { name: "Change working directory" });
-    await expect(folderButton).toHaveAccessibleDescription(currentCwd);
-    await expect(folderButton.locator(".emptyCwdPath")).toHaveText(currentCwd.split(/[\\/]/).at(-1)!);
+    await expect(folderButton.locator(".emptyCwdPath")).toHaveText(currentCwd);
     await folderButton.click();
     await expect(page.getByRole("dialog", { name: "Folder" })).toBeVisible();
     const savedFolderSearch = page.getByRole("searchbox", { name: "Search saved folders" });

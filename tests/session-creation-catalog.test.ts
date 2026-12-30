@@ -17,6 +17,7 @@ it('honors the configured default independently of catalog order', async () => {
  creation.initialize();
  expect(await creation.selectedHarness()).toBe('codex');
  expect(creation.creationRequest('codex')).toEqual({ harnessId: 'codex', deferred: true });
+ // Explicit Pi selection must not silently route to the server's Codex default.
  expect(creation.creationRequest('pi')).toEqual({ harnessId: 'pi' });
 });
 
@@ -39,136 +40,22 @@ it.each(['pi', 'removed', 'disabled'])('validates remembered %s against the conf
  expect(creation.creationRequest(selected)).toEqual(remembered === 'pi' ? { harnessId: 'pi' } : { harnessId: 'codex', deferred: true });
 });
 
-// A small DOM double keeps controller tests independent of a browser or a DOM package.
-function pickerDom() {
- class Element {
-  id = ''; hidden = false; disabled = false; value = ''; textContent = ''; title = ''; type = ''; inert = false;
-  placeholder = ''; dataset: Record<string, string> = {}; children: Element[] = []; parent?: Element;
-  attributes = new Map<string, string>(); onclick?: (event: { detail: number }) => void; onchange?: () => void;
-  className = ''; focus = vi.fn();
-  dispatchEvent(_event: Event) { this.onchange?.(); return true; }
-  setAttribute(name: string, value: string) { this.attributes.set(name, value); }
-  getAttribute(name: string) { return this.attributes.get(name) ?? null; }
-  removeAttribute(name: string) { this.attributes.delete(name); }
-  append(...nodes: Element[]) { for (const node of nodes) { node.parent = this; this.children.push(node); } }
-  replaceChildren(...nodes: Element[]) { this.children = []; this.append(...nodes); }
-  before(node: Element) { const parent = this.parent!; node.parent = parent; parent.children.splice(parent.children.indexOf(this), 0, node); }
-  contains(node: Element) { return this === node || this.children.some(child => child.contains(node)); }
-  querySelector(selector: string): Element | undefined { return this.children.find(child => selector === '.emptyWorkspaceControls' ? child.className === 'emptyWorkspaceControls' : child.id === selector.slice(1)) ?? this.children.map(child => child.querySelector(selector)).find(Boolean); }
- }
- const body = new Element(), chooser = new Element(), inner = new Element(), workspace = new Element(), select = new Element(), prompt = new Element(), form = new Element(), notice = new Element();
- chooser.id = 'emptyCwdChooser'; inner.className = 'emptyCwdInner'; workspace.className = 'emptyWorkspaceControls'; select.id = 'harnessSelect'; prompt.id = 'prompt'; form.id = 'promptForm'; notice.id = 'harnessLifetime';
- body.append(chooser, form); chooser.append(inner); inner.append(workspace, notice); workspace.append(select); form.append(prompt);
- const document = { body, activeElement: body, getElementById: (id: string) => body.querySelector(`#${id}`), createElement: () => new Element(), createElementNS: () => new Element() };
- vi.stubGlobal('document', document);
- vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() });
- vi.stubGlobal('window', { matchMedia: () => ({ matches: true }) });
- vi.stubGlobal('navigator', { maxTouchPoints: 1 });
- vi.stubGlobal('HTMLElement', Element);
- vi.stubGlobal('HTMLInputElement', class extends Element {});
- vi.stubGlobal('HTMLTextAreaElement', Element);
- vi.stubGlobal('HTMLSelectElement', Element);
- return { document, chooser, inner, workspace, select, prompt, form, notice, rail: () => document.getElementById('sessionAgents') };
-}
-async function setupPicker(catalog: any[] = [pi, codex]) {
- const dom = pickerDom();
- vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ defaultHarnessId: 'pi', harnesses: catalog }) })));
- const view: any = { harnessId: 'pi', cwd: '/workspace', isCreationDraft: true, stats: { conversationMessages: 0 }, runtime: {} };
- const configure = vi.fn(async (id: string) => { view.harnessId = id; });
- const onError = vi.fn();
- const creation = createSessionCreation({ api: { headers: () => ({}) } as any, view: () => view, configure, onError });
- creation.initialize(); await creation.selectedHarness();
- return { ...dom, view, configure, onError, creation };
-}
-
 it.each([
- { name: 'one harness', catalog: [pi], hidden: true, segmented: false },
- { name: 'two harnesses', catalog: [pi, codex], hidden: false, segmented: true },
- { name: 'three harnesses', catalog: [pi, codex, { ...codex, id: 'external' }], hidden: false, segmented: true },
- { name: 'four harnesses', catalog: [pi, codex, { ...codex, id: 'external' }, { ...codex, id: 'fourth' }], hidden: false, segmented: false },
- { name: 'unavailable second harness', catalog: [pi, { ...codex, available: false }], hidden: true, segmented: false },
- { name: 'disabled second harness', catalog: [pi, { ...codex, enabled: false }], hidden: true, segmented: false },
-])('uses a single visible picker for $name', async ({ catalog, hidden, segmented }) => {
- const { rail, select, inner, workspace, creation, view } = await setupPicker(catalog);
- expect(rail()).toBeDefined();
- expect(inner.children.indexOf(rail()!)).toBeLessThan(inner.children.indexOf(workspace));
- expect(rail()!.hidden).toBe(!segmented);
- expect(select.hidden).toBe(hidden || segmented);
- expect(select.value).toBe('pi');
+ { name: 'one harness', catalog: [codex], hidden: true },
+ { name: 'two harnesses', catalog: [codex, pi], hidden: false },
+ { name: 'unavailable second harness', catalog: [codex, { ...pi, available: false }], hidden: true },
+ { name: 'disabled second harness', catalog: [codex, { ...pi, enabled: false }], hidden: true },
+])('only shows a picker for multiple selectable harnesses ($name)', async ({ catalog, hidden }) => {
+ const select = { hidden: true, disabled: false, value: '', replaceChildren: vi.fn() };
+ vi.stubGlobal('document', { getElementById: (id: string) => id === 'harnessSelect' ? select : undefined, createElement: () => ({}) });
+ vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ defaultHarnessId: 'codex', harnesses: catalog }) })));
+ const view: any = { harnessId: 'codex', isCreationDraft: true, stats: { conversationMessages: 0 }, runtime: {} };
+ const creation = createSessionCreation({ api: { headers: () => ({}) } as any, view: () => view, configure: async () => {}, onError: () => {} });
+ creation.initialize(); await creation.selectedHarness();
+ expect(select.hidden).toBe(hidden);
+ expect(select.value).toBe('codex');
  view.creationLocked = true; creation.refresh();
- expect(rail()!.hidden).toBe(true); expect(select.hidden).toBe(true); expect(select.disabled).toBe(true);
-});
-
-it('configures once through the canonical select and preserves draft/cwd while busy', async () => {
- const { rail, prompt, form, select, view, configure, creation } = await setupPicker();
- prompt.value = 'Keep my draft';
- let finish!: () => void;
- configure.mockImplementationOnce(async id => { await new Promise<void>(resolve => { finish = resolve; }); view.harnessId = id; });
- const buttons = rail()!.children;
- expect(buttons[0].getAttribute('aria-pressed')).toBe('true');
- buttons[1].onclick!({ detail: 1 });
- expect(configure).toHaveBeenCalledExactlyOnceWith('codex', '/workspace');
- expect(select.disabled).toBe(true); expect(form.inert).toBe(true);
- expect(buttons.every(button => button.disabled)).toBe(true);
- buttons[0].onclick!({ detail: 1 }); expect(configure).toHaveBeenCalledTimes(1);
- finish(); await vi.waitFor(() => expect(form.inert).toBe(false));
- expect(select.value).toBe('codex'); expect(buttons[1].getAttribute('aria-pressed')).toBe('true');
- expect(prompt.value).toBe('Keep my draft'); expect(view.cwd).toBe('/workspace'); expect(prompt.focus).not.toHaveBeenCalled();
- view.runtime.isRunning = true; creation.refresh();
- expect(rail()!.hidden).toBe(true); expect(select.disabled).toBe(true);
- view.runtime.isRunning = false; view.runtime.isStreaming = true; creation.refresh();
- expect(rail()!.hidden).toBe(true); expect(select.disabled).toBe(true);
-});
-
-it('keeps unavailable choices discoverable and rejects locked, same-agent and unavailable clicks', async () => {
- const { rail, configure, creation, view } = await setupPicker([pi, codex, { id: 'external', name: 'External', available: false, unavailableReason: 'Install External first' }]);
- const [selected, , unavailable] = rail()!.children;
- expect(unavailable.disabled).toBe(true); expect(unavailable.title).toBe('Install External first');
- selected.onclick!({ detail: 0 }); unavailable.onclick!({ detail: 0 });
- expect(configure).not.toHaveBeenCalled();
- view.creationLocked = true; creation.refresh(); rail()!.children[1].onclick!({ detail: 0 });
- expect(configure).not.toHaveBeenCalled();
-});
-
-it.each(['deferred', 'supported', 'unsupported'] as const)('only warns accessibly for unsupported recovery (%s)', async status => {
- const reason = 'This agent cannot reopen conversations.';
- const { rail, notice, select } = await setupPicker([{ ...pi, capabilities: { lifecycle: { coldOpen: { status, reason } } } }, codex]);
- expect(notice.hidden).toBe(status !== 'unsupported');
- expect(select.getAttribute('aria-describedby')).toBe(status === 'unsupported' ? 'harnessLifetime' : null);
- expect(rail()!.children[0].getAttribute('aria-describedby')).toBe(status === 'unsupported' ? 'harnessLifetime' : null);
- if (status === 'unsupported') expect(notice.textContent).toBe(reason);
-});
-
-it('uses the same configuration handler for the generic four-agent select', async () => {
- const { select, rail, configure, view, creation } = await setupPicker([pi, codex, { ...codex, id: 'research', name: 'Research' }, { ...codex, id: 'workshop', name: 'Workshop' }]);
- expect(select.hidden).toBe(false); expect(rail()!.hidden).toBe(true);
- expect(select.children.map(option => option.value)).toEqual(['pi', 'codex', 'research', 'workshop']);
- select.value = 'research'; select.onchange!();
- await vi.waitFor(() => expect(select.disabled).toBe(false));
- expect(configure).toHaveBeenCalledExactlyOnceWith('research', '/workspace');
- expect(select.value).toBe('research');
- view.creationLocked = true; creation.refresh(); select.value = 'pi'; select.onchange!();
- expect(configure).toHaveBeenCalledTimes(1); expect(select.value).toBe('research');
-});
-
-it('reports failed configuration, unlocks both controls and retains the prompt', async () => {
- const { rail, select, prompt, form, configure, onError } = await setupPicker();
- prompt.value = 'Keep even on error'; configure.mockRejectedValueOnce(new Error('Agent unavailable now'));
- rail()!.children[1].onclick!({ detail: 1 });
- await vi.waitFor(() => expect(form.inert).toBe(false));
- expect(onError).toHaveBeenCalledExactlyOnceWith('Agent unavailable now');
- expect(select.value).toBe('pi'); expect(rail()!.children[0].getAttribute('aria-pressed')).toBe('true');
- expect(prompt.value).toBe('Keep even on error'); expect(select.disabled).toBe(false);
-});
-
-it.each([0, 1])('returns desktop prompt focus only after pointer activation (detail %s)', async detail => {
- const { document, rail, prompt, select } = await setupPicker();
- vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) });
- vi.stubGlobal('navigator', { maxTouchPoints: 0 });
- document.activeElement = rail()!.children[1];
- rail()!.children[1].onclick!({ detail });
- await vi.waitFor(() => expect(select.disabled).toBe(false));
- expect(prompt.focus).toHaveBeenCalledTimes(detail);
+ expect(select.hidden).toBe(true); expect(select.disabled).toBe(true);
 });
 
 it('preserves the legacy Pi-default new-session wire shape', async () => {

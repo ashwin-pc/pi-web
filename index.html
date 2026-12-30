@@ -149,23 +149,18 @@
         </div>
       </aside>
 
-      <div id="sessionScene" aria-hidden="true"></div>
       <section id="messages" class="messages" aria-live="polite"></section>
       <div id="emptyCwdChooser" class="emptyCwdChooser" hidden>
         <div id="identityNewSessionMedia" class="newChatLoadingAnimation" aria-hidden="true"></div>
         <div class="emptyCwdInner">
           <span class="emptyCwdLabel">Working directory</span>
-          <select id="harnessSelect" class="emptyHarnessSelect" aria-label="Session agent" title="Choose agent before the first prompt" hidden><option value="pi">Pi</option></select>
           <div class="emptyWorkspaceControls">
             <button id="emptyCwdButton" type="button" class="emptyCwdButton" aria-label="Change working directory" title="Change working directory">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h6l2 2h10v10H3z"></path></svg>
               <span class="emptyCwdPath"></span>
               <span class="emptyControlChevron" aria-hidden="true">⌄</span>
             </button>
-            <button id="sessionBackground" type="button" aria-label="Background" title="Background">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="4"/><circle cx="15.5" cy="9.5" r="1.5"/><path d="m3 16 5-5 6 6 4-4 3 3"/></svg>
-              <span>Background</span>
-            </button>
+            <select id="harnessSelect" class="emptyHarnessSelect" aria-label="Session agent" title="Choose agent before the first prompt" hidden><option value="pi">Pi</option></select>
           </div>
           <div id="harnessLifetime" role="status" hidden>This conversation can’t be reopened after a server restart.</div>
         </div>

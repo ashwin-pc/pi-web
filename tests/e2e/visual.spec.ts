@@ -22,19 +22,6 @@ async function scrollMessagesToBottom(page: import("@playwright/test").Page) {
   });
 }
 
-async function expectStillwater(page: import("@playwright/test").Page) {
-  // The artwork and native avatar load independently of transcript hydration.
-  const land = page.locator("#sessionScene .swLand");
-  await expect(land).toBeVisible();
-  // A canvas painted with only stars, before the landscape finishes loading,
-  // has the right size but transparent water. Never accept it as a baseline.
-  expect(await land.evaluate((canvas: HTMLCanvasElement) =>
-    canvas.getContext("2d")!.getImageData(canvas.width / 2, canvas.height * .75, 1, 1).data[3],
-  )).toBe(255);
-  await expect(page.locator("#sessionScene .swLight")).toBeVisible();
-  await expect(page.locator("#stillwaterLake")).toBeHidden();
-}
-
 async function startEmptySession(page: import("@playwright/test").Page) {
   await page.locator("#sessionButton").click();
   const created = page.waitForResponse((response) => response.url().endsWith("/api/sessions/new") && response.request().method() === "POST");
@@ -52,7 +39,6 @@ async function startEmptySession(page: import("@playwright/test").Page) {
   if (await page.locator("#sessionDrawer").isVisible()) {
     await page.locator("#sessionCloseButton").evaluate((button: HTMLButtonElement) => button.click());
   }
-  await expectStillwater(page);
   return sessionId as string;
 }
 
@@ -461,7 +447,6 @@ test.describe("visual regression", () => {
     await expect(page.locator(".attachmentChip")).toHaveCount(2);
     await expect(page.locator("#prompt")).toHaveValue("");
     await expect(page.locator("#primaryButton")).toBeEnabled();
-    await expectStillwater(page);
     await expect(page).toHaveScreenshot(`capability-attachments-${testInfo.project.name}.png`, { fullPage: true, animations: "disabled", scale: testInfo.project.name === "mobile" ? "device" : "css" });
   });
 
