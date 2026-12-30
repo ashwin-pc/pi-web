@@ -48,7 +48,10 @@ export class HarnessSessionService {
     return () => { unsubscribe?.(); managed(); };
   }
   async disposeAll(reason: 'reset' | 'idle' = 'reset') { await this.registry.dispose(); await this.store?.disposeAll(reason); }
-  async cwdForSessionId(id: string) { return (await this.identity(id)).cwd; }
+  async cwdForSessionId(id: string) {
+    this.owner(id);
+    return this.isManaged(id) ? this.registry.identity(id).cwd : this.features(id).cwdForSessionId(id);
+  }
   async state(id: string) { return this.owner(id).state(id); }
   async view(id: string) { return this.isManaged(id) ? this.registry.view(id) : this.state(id); }
   async messages(id: string, scope?: 'branch') { return this.owner(id).messages(id, scope); }
