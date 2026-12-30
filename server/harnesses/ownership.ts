@@ -3,7 +3,7 @@ import type { Provider } from './provider.js';
 import { SessionServiceError } from '../session/errors.js';
 import type { SessionInfoDto } from '../session/views.js';
 
-const missing = () => new SessionServiceError('Session not found in the configured harnesses', 404);
+const missing = () => new SessionServiceError('Session not found', 404);
 const conflict = () => new SessionServiceError('Ambiguous session ownership; no fallback was attempted', 409);
 
 /** Bindings (including disabled owners) and namespace reservations take priority
