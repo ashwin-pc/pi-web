@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { elicitation, elicitationAnswer } from '../../examples/pi-web-harnesses/antigravity/elicitation.js';
+import { elicitation, elicitationAnswer } from '../../server/bundled/antigravity/elicitation.js';
 // Expiry must be authoritative even before the timer callback gets a turn.
 it('rejects an answer after expiresAt even when its pending entry still exists', () => {
   const c = elicitation(

@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createCodexAdapter } from '../../examples/pi-web-harnesses/codex/index.js';
+import { createCodexAdapter } from '../../server/bundled/codex/index.js';
 import { acceptedTurn, controlPeer, peerForThread, readObserved, waitObserved } from './fixtures/codex-peer-control.js';
 
 for (const scenario of [

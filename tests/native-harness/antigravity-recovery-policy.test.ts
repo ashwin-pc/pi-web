@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { InterruptedRecoveryEvidence, MessageDto } from '../../server/harnesses/index.js';
-import { canRecoverInterrupted, verifyRecoveredMessages } from '../../examples/pi-web-harnesses/antigravity/recovery.js';
+import { canRecoverInterrupted, verifyRecoveredMessages } from '../../server/bundled/antigravity/recovery.js';
 
 const eligible: InterruptedRecoveryEvidence = {
  coldOpenStatus: 'deferred', nativeStatus: 'unavailable', persistence: 'persistent',

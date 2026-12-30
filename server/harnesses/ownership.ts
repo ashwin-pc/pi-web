@@ -1,0 +1,68 @@
+import type { LoadedHarnesses } from './load.js';
+import type { Provider } from './provider.js';
+import { SessionServiceError } from '../session/errors.js';
+import type { SessionInfoDto } from '../session/views.js';
+
+const missing = () => new SessionServiceError('Session not found in the configured harnesses', 404);
+const conflict = () => new SessionServiceError('Ambiguous session ownership; no fallback was attempted', 409);
+
+/** Bindings (including disabled owners) and namespace reservations take priority
+ * over every index. Never consult a default, infer a claim from a path, or ask
+ * a provider to open the session to find out whether it exists. */
+export class Ownership {
+  readonly indexed: Provider[];
+  constructor(private readonly host: LoadedHarnesses) {
+    this.indexed = [...host.harnesses.values()].filter((provider) => provider.locate);
+  }
+  selected(id: string) {
+    const provider = this.host.harnesses.get(id);
+    if (!provider?.descriptor.enabled || !provider.descriptor.available) {
+      throw new SessionServiceError('Session harness is unavailable; no fallback was attempted', 409);
+    }
+    return provider;
+  }
+  bound(id: string) {
+    if (!this.host.registry.owns(id)) return;
+    const key = this.host.registry.owner(id);
+    if (!key) throw missing();
+    const owner = this.selected(key);
+    if (owner.locate) throw conflict();
+    return owner;
+  }
+  async resolve(id: string, cwd?: string) {
+    if (!id) throw missing();
+    const bound = this.bound(id);
+    if (bound) return { owner: bound, cwd: this.host.registry.identity(id).cwd };
+    const claims = await Promise.all(
+      this.indexed.map(async (owner) => ({ owner, location: await owner.locate!(id, cwd) })),
+    );
+    const matches = claims.filter((claim) => claim.location !== undefined);
+    if (matches.length > 1 || this.host.registry.owns(id)) throw conflict();
+    const match = matches[0];
+    if (!match?.location || !match.location.cwd) throw missing();
+    return { owner: this.selected(match.owner.descriptor.id), cwd: match.location.cwd };
+  }
+  async owner(id: string, cwd?: string) {
+    return (await this.resolve(id, cwd)).owner;
+  }
+  async list(cwds: string[]) {
+    const rows = new Map<string, SessionInfoDto>();
+    const conflicts = new Set<string>();
+    for (const provider of this.indexed) {
+      if (!provider.descriptor.available || !provider.descriptor.enabled) continue;
+      for (const row of await provider.list(cwds)) {
+        const id = row.id;
+        if (this.host.registry.owns(id) || conflicts.has(id)) continue;
+        const prev = rows.get(id);
+        if (prev && (prev.harnessId !== provider.descriptor.id || prev.path !== row.path)) {
+          rows.delete(id);
+          conflicts.add(id);
+        } else rows.set(id, { ...row, harnessId: provider.descriptor.id });
+      }
+    }
+    // Preserve disabled bindings for diagnosis without launching their providers.
+    return [...rows.values(), ...this.host.registry.list()].sort(
+      (a, b) => Date.parse(b.modified) - Date.parse(a.modified),
+    );
+  }
+}

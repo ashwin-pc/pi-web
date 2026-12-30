@@ -37,43 +37,79 @@ export async function loadBindings(file: string): Promise<Map<string, Binding>> 
     throw error;
   }
   const data = value as { version?: unknown; bindings?: unknown; drafts?: unknown };
-  if ((data?.version !== 1 && data?.version !== 2) || !Array.isArray(data.bindings) ||
-      (data.drafts !== undefined && !Array.isArray(data.drafts))) {
+  if (
+    (data?.version !== 1 && data?.version !== 2) ||
+    !Array.isArray(data.bindings) ||
+    (data.drafts !== undefined && !Array.isArray(data.drafts))
+  ) {
     throw new Error('Invalid native harness bindings');
   }
   for (const row of [...data.bindings, ...(Array.isArray(data.drafts) ? data.drafts : [])]) {
-    if (!row || typeof row !== 'object' || typeof row.id !== 'string' || !/^[a-f0-9-]{36}$/.test(row.id) ||
-        typeof row.harnessId !== 'string' || !row.harnessId || typeof row.cwd !== 'string' ||
-        typeof row.created !== 'string' || typeof row.modified !== 'string' ||
-        row.nativeSession?.harnessId !== row.harnessId ||
-        (!row.draft && typeof row.nativeSession.sessionId !== 'string') || bindings.has(row.id)) {
+    if (
+      !row ||
+      typeof row !== 'object' ||
+      typeof row.id !== 'string' ||
+      !/^[a-f0-9-]{36}$/.test(row.id) ||
+      typeof row.harnessId !== 'string' ||
+      !row.harnessId ||
+      typeof row.cwd !== 'string' ||
+      typeof row.created !== 'string' ||
+      typeof row.modified !== 'string' ||
+      row.nativeSession?.harnessId !== row.harnessId ||
+      (!row.draft && typeof row.nativeSession.sessionId !== 'string') ||
+      bindings.has(row.id)
+    ) {
       throw new Error('Invalid native harness binding');
     }
     if (row.landing !== undefined && row.landing !== true) throw new Error('Invalid startup draft metadata');
-    if ((row.draft !== undefined && typeof row.draft !== 'boolean') ||
-        (row.retired !== undefined && typeof row.retired !== 'boolean') ||
-        (row.materializing !== undefined && typeof row.materializing !== 'boolean') ||
-        (row.draft && (!Number.isSafeInteger(row.revision) || row.revision < 0 || !row.admissions))) {
+    if (
+      (row.draft !== undefined && typeof row.draft !== 'boolean') ||
+      (row.retired !== undefined && typeof row.retired !== 'boolean') ||
+      (row.materializing !== undefined && typeof row.materializing !== 'boolean') ||
+      (row.draft && (!Number.isSafeInteger(row.revision) || row.revision < 0 || !row.admissions))
+    ) {
       throw new Error('Invalid deferred session metadata');
     }
-    if (row.admissions !== undefined && (!row.admissions || typeof row.admissions !== 'object' ||
-        Array.isArray(row.admissions) || Object.keys(row.admissions).length > 4096 ||
-        Object.entries(row.admissions).some(([key, status]) => !key || key.length > 128 ||
-          !['pending', 'accepted'].includes(String(status))))) {
+    if (
+      row.admissions !== undefined &&
+      (!row.admissions ||
+        typeof row.admissions !== 'object' ||
+        Array.isArray(row.admissions) ||
+        Object.keys(row.admissions).length > 4096 ||
+        Object.entries(row.admissions).some(
+          ([key, status]) => !key || key.length > 128 || !['pending', 'accepted'].includes(String(status)),
+        ))
+    ) {
       throw new Error('Invalid durable session admission ledger');
     }
-    if (row.editReceipts !== undefined && (!row.editReceipts || typeof row.editReceipts !== 'object' ||
-        Array.isArray(row.editReceipts) || Object.entries(row.editReceipts).some(([key, hash]) =>
-          row.admissions?.[key] !== 'accepted' || typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)))) {
-      throw new Error('Invalid edit receipt');
+    if (
+      row.editReceipts !== undefined &&
+      (!row.editReceipts ||
+        typeof row.editReceipts !== 'object' ||
+        Array.isArray(row.editReceipts) ||
+        Object.entries(row.editReceipts).some(
+          ([key, hash]) =>
+            row.admissions?.[key] !== 'accepted' || typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash),
+        ))
+    ) {
+      throw new Error('Invalid legacy edit receipt');
     }
-    if (row.firstSubmissionId !== undefined && (typeof row.firstSubmissionId !== 'string' ||
-        !row.firstSubmissionId || row.firstSubmissionId.length > 128 ||
-        !Object.prototype.hasOwnProperty.call(row.admissions || {}, row.firstSubmissionId))) {
+    if (
+      row.firstSubmissionId !== undefined &&
+      (typeof row.firstSubmissionId !== 'string' ||
+        !row.firstSubmissionId ||
+        row.firstSubmissionId.length > 128 ||
+        !Object.prototype.hasOwnProperty.call(row.admissions || {}, row.firstSubmissionId))
+    ) {
       throw new Error('Invalid first-admission receipt');
     }
-    if (row.selectedThinkingLevel !== undefined && (!row.selectedModel ||
-        typeof row.selectedThinkingLevel !== 'string' || !row.selectedThinkingLevel || row.selectedThinkingLevel.length > 128)) {
+    if (
+      row.selectedThinkingLevel !== undefined &&
+      (!row.selectedModel ||
+        typeof row.selectedThinkingLevel !== 'string' ||
+        !row.selectedThinkingLevel ||
+        row.selectedThinkingLevel.length > 128)
+    ) {
       throw new Error('Invalid saved reasoning level');
     }
     bindings.set(row.id, structuredClone(row));
@@ -87,7 +123,9 @@ export class BindingLedger {
 
   constructor(private readonly file: string) {}
 
-  settled() { return this.writing; }
+  settled() {
+    return this.writing;
+  }
 
   commit(
     current: () => Map<string, Binding>,
@@ -101,11 +139,15 @@ export class BindingLedger {
       await mkdir(dirname(this.file), { recursive: true, mode: 0o700 });
       const tmp = `${this.file}.${randomUUID()}.tmp`;
       const all = [...rows.values()];
-      const drafts = all.filter(b => b.draft);
+      const drafts = all.filter((b) => b.draft);
       // v1 readers ignore unknown fields and cannot honor namespace claims. A
       // version bump deliberately rejects those binaries on rollback, rather
       // than allowing their unknown-ID fallback to claim a compacted draft.
-      const data = { version: 2, bindings: all.filter(b => !b.draft), ...(drafts.length ? { drafts } : {}) };
+      const data = {
+        version: 2,
+        bindings: all.filter((b) => !b.draft),
+        ...(drafts.length ? { drafts } : {}),
+      };
       await writeFile(tmp, JSON.stringify(data), { mode: 0o600 });
       await rename(tmp, this.file);
       publish(rows);

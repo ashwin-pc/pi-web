@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { CodexRpcError, CodexTransport, diagnostic, type NativeNotification, type NativeRequest } from "../../examples/pi-web-harnesses/codex/transport.js";
+import { CodexRpcError, CodexTransport, diagnostic, type NativeNotification, type NativeRequest } from "../../server/bundled/codex/transport.js";
 import { controlPeer, findPeer, readObserved, waitObserved } from "./fixtures/codex-peer-control.js";
 
 const cleanups: Array<() => Promise<void>> = [];

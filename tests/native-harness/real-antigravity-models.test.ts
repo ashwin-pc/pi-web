@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { createAntigravityAdapter } from '../../examples/pi-web-harnesses/antigravity/index.js';
+import { createAntigravityAdapter } from '../../server/bundled/antigravity/index.js';
 
 const enabled=process.env.PI_WEB_TEST_REAL_ANTIGRAVITY_MODELS==='1';
 it.skipIf(!enabled)('real agy 1.5.14 advertises and acknowledges ACP model config without inference or existing accounts',async()=>{

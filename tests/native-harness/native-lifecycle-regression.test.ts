@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HarnessRegistry } from '../../server/session/harnessRegistry.js';
-import { createCodexAdapter } from '../../examples/pi-web-harnesses/codex/index.js';
+import { createCodexAdapter } from '../../server/bundled/codex/index.js';
 import type { SessionHandle } from '../../server/session/native/adapter.js';
 import { assistantParts, transcriptRuntimeState } from '../../server/shared/transcriptPresentation.js';
 import { toolErrorPresentation } from '../../server/shared/errorPresentation.js';

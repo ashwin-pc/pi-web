@@ -440,10 +440,13 @@ export class LocalSessionService implements SessionService {
   hasActiveRetryForPath(path: string) { return Array.from(this.liveSessions.get(path)?.workLeases.values() || []).some((lease) => lease.kind === "retry"); }
   sessionForId(id: string) { return this.liveById.get(id); }
   cwdForSession(value: PiWebSession) { return this.sessionCwd(value); }
-  async cwdForSessionId(id: string) {
+  async locate(id: string, cwd?: string) {
     const live = this.liveById.get(id);
-    if (live) return this.sessionCwd(live);
-    const info = await this.findSessionLocationById(id);
+    if (live) return { cwd: this.sessionCwd(live) };
+    return this.findSessionLocationById(id, cwd);
+  }
+  async cwdForSessionId(id: string) {
+    const info = await this.locate(id);
     if (!info) throw new SessionServiceError("Session not found", 404);
     return info.cwd || this.deps.globalCwd();
   }

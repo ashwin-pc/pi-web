@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
 import { resolveAgentDir } from './src/webHome.js';
 import { harnessSpecifiers } from './server/harnesses/config.js';
+import { installedHarnesses } from './server/bundled/manifest.js';
+import { handleHarnessRoute } from './server/session/harnessRoutes.js';
 import { handleArtifactDerivedRoute, mintArtifactDerivedSelection } from "./server/extensions/artifactDerivedRoute.js";
 import { ArtifactDerivations } from "./server/extensions/artifactDerived.js";
 import { ArtifactBridges } from "./server/extensions/artifactBridge.js";
@@ -30,9 +32,9 @@ import { artifactHeaders } from "./server/files/headers.js";
 import { handleFilesRoute } from "./server/files/routes.js";
 import { gitCommitDetails, gitCwdForReading, gitCwdFromRepoParam, gitDiff, gitLog, gitStatus, gitSync, isGitRepo, listGitRepos, readGitImage } from "./server/shared/git.js";
 import type { PiWebSession } from "./server/types.js";
-import type { BaseSessionStateDto, InteractionResponseDto, SessionInfoDto } from "./server/session/dto.js";
+import type { BaseSessionStateDto, SessionInfoDto } from "./server/session/dto.js";
 import { SessionActivity } from "./server/session/activity.js";
-import { createHostSessionEventHandler, decorateHostMessages, decorateHostSessionState, resolveWebSocketHelloSession, type DecoratedSessionState, type WireSessionState } from "./server/session/hostEvents.js";
+import { createHostSessionEventHandler, decorateHostMessages, decorateHostSessionState, type DecoratedSessionState, type WireSessionState } from "./server/session/hostEvents.js";
 import { SessionSettlementTracker } from "./server/session/settlement.js";
 import { RealtimeHub, SessionUnreadTracker } from "./server/realtime.js";
 import { ConnectedClients } from "./server/connectedClients.js";
@@ -95,7 +97,7 @@ if (setupLink) console.log(`First-install setup (single use, expires in 10 minut
 let piCwd = resolve(process.env.PI_WEB_CWD || process.cwd());
 const knownCwds = new Set<string>([piCwd]);
 
-const mockMode = process.env.PI_WEB_MOCK === '1' && harnessSpecifiers().includes('pi');
+const mockMode = process.env.PI_WEB_MOCK === '1' && harnessSpecifiers().some(id => installedHarnesses.get(id)?.mock);
 const systemInfoSnapshot = createSystemInfoProvider({
   appDir,
   agentDir,
@@ -327,18 +329,17 @@ function applySessionUnreadState<T extends { id: string }>(sessions: T[], sessio
 }
 
 function decorateState(baseState: BaseSessionStateDto, targetSession: PiWebSession, includeThinkingLevels = false): WireSessionState {
-  const state = decorateHostSessionState(baseState, targetSession, sessionActivity, (value) => sessionService.features(value.sessionId).webUiEntries(value), includeThinkingLevels);
+  const state = decorateHostSessionState(baseState, targetSession, sessionActivity, (value) => sessionService.web.requireLive(value.sessionId).webUiEntries(value), includeThinkingLevels);
   return (mockMode ? { ...state, ...mockStateOverrides } : state) as WireSessionState;
 }
 
-function currentState(targetSession = sessionService.store?.sessionForId(sessionService.landingId)) {
+function currentState(targetSession = sessionService.web.sessionForId(sessionService.landingId)) {
   if (!targetSession) throw new SessionServiceError('No current SDK session', 404);
-  return decorateState(sessionService.features(targetSession.sessionId).projectState(targetSession), targetSession);
+  return decorateState(sessionService.web.requireLive(targetSession.sessionId).projectState(targetSession), targetSession);
 }
 
 async function decorateServiceState(baseState: BaseSessionStateDto, includeThinkingLevels = true): Promise<DecoratedSessionState> {
-  if (sessionService.isManaged(baseState.sessionId)) return { ...baseState, runtime: { loaded: true, isRunning: baseState.isStreaming, isStreaming: baseState.isStreaming, isRetrying: false, isCompacting: false, pendingMessageCount: baseState.queue?.followUp.length ?? 0, startedAt: undefined, lastActivityAt: undefined, model: baseState.model }, webContributions: [] };
-  return decorateState(baseState, await sessionService.features(baseState.sessionId).require(baseState.sessionId), includeThinkingLevels) as DecoratedSessionState;
+  return sessionService.web.decorate(baseState, sessionActivity, includeThinkingLevels, mockMode ? mockStateOverrides : undefined);
 }
 
 const decorateMessages = (messages: Parameters<typeof decorateHostMessages>[0], sessionFile: string) =>
@@ -361,23 +362,13 @@ const pushNotifications = createPushNotificationService(
 );
 let sessionService: HarnessSessionService;
 const sessionActivity = new SessionActivity(
-  (path) => sessionService?.store?.sessionForPath(path),
-  (path) => sessionService?.store?.hasActiveWorkForPath(path) ?? false,
-  (path) => sessionService?.store?.hasActiveRetryForPath(path) ?? false,
+  (path) => sessionService?.web.sessionForPath(path),
+  (path) => sessionService?.web.all.some(web => web.hasActiveWorkForPath(path)) ?? false,
+  (path) => sessionService?.web.all.some(web => web.hasActiveRetryForPath(path)) ?? false,
 );
 
 const settlementTracker = new SessionSettlementTracker(
-  async (sessionId) => {
-    if (sessionService?.isManaged(sessionId)) return sessionService.settlementRuntime(sessionId);
-    const target = await sessionService?.store?.find(sessionId);
-    if (!target) return undefined;
-    const runtime = sessionActivity.runtimeForPath(target.sessionFile);
-    return {
-      sessionId: target.sessionId,
-      isRunning: runtime.isRunning,
-      pendingMessageCount: runtime.pendingMessageCount,
-    };
-  },
+  sessionId => sessionService.settlementRuntime(sessionId, sessionActivity),
   (event) => broadcast(event),
 );
 
@@ -397,7 +388,7 @@ realtimeHub = new RealtimeHub(
 const artifactBridges = new ArtifactBridges(
   artifactDerivations,
   (id, owner) => realtimeHub.target(id, owner),
-  (id, selected, options) => sessionService.features(id).connectArtifactPreview(id, selected, options),
+  async (id, selected, options) => (await sessionService.web.forSession(id)).connectArtifactPreview(id, selected, options),
 );
 
 const mockPromptCorrelations = new Map<string, Array<{ clientMessageId: string; sourceClientId: string }>>();
@@ -447,14 +438,13 @@ function parseViewerSeq(value: unknown): number | undefined {
 }
 
 function noteViewerLeaseFromRequest(req: IncomingMessage, value: { sessionId: string }, fallbackClientId?: unknown) {
-  if (sessionService.isManaged(value.sessionId)) return;
   const clientId = clientIdFromRequest(req, fallbackClientId);
-  if (clientId) sessionService.store?.acquireViewer(value.sessionId, clientId, parseViewerSeq(req.headers["x-pi-web-viewer-seq"]));
+  if (clientId) sessionService.web.live(value.sessionId)?.acquireViewer(value.sessionId, clientId, parseViewerSeq(req.headers["x-pi-web-viewer-seq"]));
 }
 
-function bindViewerSocket(clientId: string, ws: WebSocket) {
-  const connection = sessionService.store?.connectViewer(clientId);
-  if (connection) ws.on("close", () => sessionService.store?.disconnectViewer(connection));
+function bindViewerSocket(id: string, clientId: string, ws: WebSocket) {
+  const disconnect = sessionService.web.connectViewer(id, clientId);
+  if (disconnect) ws.on('close', disconnect);
 }
 
 const createdSessionUiWarnings = new Map<string, string>();
@@ -469,7 +459,7 @@ function takeCreatedSessionUiWarning(sessionId: string): string | undefined {
 const mockHarness = mockMode ? (await import('./server/mock.js')).createMockHarness({
   piCwd,
   broadcast,
-  isCurrentSession: (value: PiWebSession) => value === sessionService?.store?.sessionForId(sessionService.landingId),
+  isCurrentSession: (value: PiWebSession) => value === sessionService?.web.sessionForId(sessionService.landingId),
   currentState,
 }) : undefined;
 
@@ -517,16 +507,16 @@ async function applyDefaultSessionBucket(sessionId: string) {
 }
 
 const handleSessionServiceEvent = createHostSessionEventHandler({
-  sessionForId: (id) => sessionService.store?.sessionForId(id),
-  projectState: (value) => sessionService.features(value.sessionId).projectState(value),
-  webUiEntries: (value) => sessionService.features(value.sessionId).webUiEntries(value),
+  sessionForId: (id) => sessionService.web.sessionForId(id),
+  projectState: (value) => sessionService.web.requireLive(value.sessionId).projectState(value),
+  webUiEntries: (value) => sessionService.web.requireLive(value.sessionId).webUiEntries(value),
   sessionActivity,
   broadcast,
   markSessionUnreadCompleted,
   notifySessionCompleted: (sessionId) => {
-    const target = sessionService.store?.sessionForId(sessionId);
+    const target = sessionService.web.sessionForId(sessionId);
     if (!target) return;
-    const state = sessionService.features(sessionId).projectState(target);
+    const state = sessionService.web.requireLive(sessionId).projectState(target);
     void pushNotifications.notifyRunCompleted({
       sessionId,
       title: state.sessionName?.trim() || state.sessionTitle?.trim() || "Session",
@@ -745,15 +735,17 @@ const server = createServer(withAccessLog(async (req, res, url) => {
       }
       if (method === "POST" && url.pathname === "/api/auth/authorize") return sendJson(res, 200, { ok: true });
       if (await handleSecurityRoute(req, res, url, auth, authKernel, authStore, passkeyConfig)) return;
-      if (loadedHarnesses.store && await handleWorkspaceExtensionTrustRoute(req, res, url, auth, {
-        trust: loadedHarnesses.store.trust,
-        sessions: loadedHarnesses.store.sessions,
+      if (await handleWorkspaceExtensionTrustRoute(req, res, url, auth, {
+        resolve: async id => {
+          const sessions = await sessionService.web.forSession(resolveSessionId(id));
+          return { trust: sessions.trust, sessions };
+        },
         readBody,
         broadcast,
       })) return;
       if (method === "POST" && url.pathname === "/api/ws-ticket") return sendJson(res, 201, { ticket: authKernel.mintWsTicket(auth), expiresIn: 30 });
       if (method === "GET" && url.pathname === "/api/connected-clients") {
-        return sendJson(res, 200, { ok: true, clients: connectedClients.snapshot(clientIdFromRequest(req), id => sessionService.store?.viewerSession(id) ?? null) });
+        return sendJson(res, 200, { ok: true, clients: connectedClients.snapshot(clientIdFromRequest(req), id => sessionService.web.viewerSession(id)) });
       }
 
       if (method === "GET" && url.pathname.startsWith("/api/session-artifacts/")) {
@@ -939,8 +931,10 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         return sendJson(res, 200, { ok: true, system: systemInfoSnapshot() });
       }
 
-      if (method === 'GET' && url.pathname === '/api/harnesses') return sendJson(res, 200, { ok: true, ...sessionService.catalog() });
-      if (method === 'GET' && url.pathname === '/api/interactions') return sendJson(res, 200, { ok: true, interactions: await sessionService.interactions(resolveSessionId(url.searchParams.get('sessionId'))) });
+      if (await handleHarnessRoute(req, res, url, {
+        sessionService, sendJson, readBody, resolveSessionId, decorateServiceState,
+        broadcast, noteViewerLeaseFromRequest, transferCurrentTabUiState,
+      })) return;
 
       const sessionStatusMatch = method === "GET" ? url.pathname.match(/^\/api\/sessions\/([^/]+)\/status$/) : null;
       if (sessionStatusMatch) {
@@ -975,7 +969,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
           // The service applies the contribution-specific limit again after this
           // coarse global request bound.
           const bytes = await readBytes(req, 25_000_000, upload.add);
-          const capture = await sessionService.features(sessionId).storeCapture(sessionId, key, registrationId, { durationMs, mimeType, bytes });
+          const capture = await (await sessionService.web.forSession(sessionId)).storeCapture(sessionId, key, registrationId, { durationMs, mimeType, bytes });
           return sendJson(res, 201, { ok: true, captureId: capture.id, expiresAt: capture.expiresAt });
         } finally {
           upload.release();
@@ -984,7 +978,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
 
       if (await handleArtifactDerivedRoute(req, res, url, {
         derivations: artifactDerivations, readBody, resolveSessionId,
-        invoke: (sessionId, selection, options) => sessionService.features(sessionId).deriveArtifactPreview(sessionId, selection, options),
+        invoke: async (sessionId, selection, options) => (await sessionService.web.forSession(sessionId)).deriveArtifactPreview(sessionId, selection, options),
       })) return;
 
       if (method === "POST" && url.pathname === "/api/web-contributions/invoke") {
@@ -999,7 +993,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
           const sessionId = resolveSessionId(body.sessionId);
           const preview = invokeArtifactBridge(artifactBridges, auth.identity.id, sessionId, body, controller.signal);
           if (preview) return sendJson(res, 200, { ok: true, ...await preview });
-          const result = await sessionService.features(sessionId).invokeContribution(sessionId, body, controller.signal) as Record<string, unknown>;
+          const result = await (await sessionService.web.forSession(sessionId)).invokeContribution(sessionId, body, controller.signal) as Record<string, unknown>;
           mintArtifactDerivedSelection(artifactDerivations, sessionId, body, result, auth.identity.id);
           return sendJson(res, 200, { ok: true, ...result });
         } catch (error) {
@@ -1019,7 +1013,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         const body = await readBody(req) as { sessionId?: unknown; key?: unknown };
         try {
           const id = resolveSessionId(body.sessionId);
-          return sendJson(res, 200, { ok: true, ...await sessionService.features(id).invokeHeaderAction(id, body.key) });
+          return sendJson(res, 200, { ok: true, ...await (await sessionService.web.forSession(id)).invokeHeaderAction(id, body.key) });
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           const status = error instanceof SessionServiceError ? error.status
@@ -1034,7 +1028,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         const body = await readBody(req) as { sessionId?: unknown } & Record<string, unknown>;
         try {
           const id = resolveSessionId(body.sessionId);
-          return sendJson(res, 200, { ok: true, ...await sessionService.features(id).invokeArtifactAction(id, body) });
+          return sendJson(res, 200, { ok: true, ...await (await sessionService.web.forSession(id)).invokeArtifactAction(id, body) });
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           const status = error instanceof SessionServiceError ? error.status : message === "Artifact action not found" ? 404 : message === "Invalid artifact context" || message === "Artifact action does not match this artifact" || message === "key is required" || message === "Artifact action returned no result" ? 400 : 500;
@@ -1046,7 +1040,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         const body = await readBody(req) as { sessionId?: unknown; key?: unknown; action?: unknown; payload?: unknown; repo?: unknown };
         try {
           const id = resolveSessionId(body.sessionId);
-          return sendJson(res, 200, { ok: true, ...await sessionService.features(id).invokeGitTab(id, body) });
+          return sendJson(res, 200, { ok: true, ...await (await sessionService.web.forSession(id)).invokeGitTab(id, body) });
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           const status = error instanceof SessionServiceError ? error.status : message === "key is required" || message === "Git tab returned no HTML or composer context" ? 400 : message === "Git tab not found" ? 404 : 500;
@@ -1058,7 +1052,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         const body = await readBody(req) as { sessionId?: unknown; key?: unknown; action?: unknown; payload?: unknown; fields?: unknown };
         try {
           const id = resolveSessionId(body.sessionId);
-          return sendJson(res, 200, { ok: true, ...await sessionService.features(id).invokePanel(id, body) });
+          return sendJson(res, 200, { ok: true, ...await (await sessionService.web.forSession(id)).invokePanel(id, body) });
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           const status = error instanceof SessionServiceError ? error.status : message === "key is required" || message === "Panel returned no HTML" ? 400 : message === "Panel not found" ? 404 : 500;
@@ -1076,18 +1070,18 @@ const server = createServer(withAccessLog(async (req, res, url) => {
 
       if (method === "GET" && url.pathname === "/api/session/context") {
         const id = resolveSessionId(url.searchParams.get('sessionId'));
-        return sendJson(res, 200, { ok: true, ...await sessionService.features(id).context(id) });
+        return sendJson(res, 200, { ok: true, ...await (await sessionService.web.forSession(id)).context(id) });
       }
 
       if (method === "GET" && url.pathname === "/api/session/tree") {
         const id = resolveSessionId(url.searchParams.get('sessionId'));
-        return sendJson(res, 200, await sessionService.features(id).tree(id));
+        return sendJson(res, 200, await (await sessionService.web.forSession(id)).tree(id));
       }
 
       if (method === "POST" && url.pathname === "/api/session/tree/navigate") {
         const body = await readBody(req) as { sessionId?: unknown; targetId?: unknown; summarize?: unknown; customInstructions?: unknown; replaceInstructions?: unknown; label?: unknown };
         const requestedSessionId = resolveSessionId(body.sessionId);
-        await sessionService.features(requestedSessionId).require(requestedSessionId);
+        await (await sessionService.web.forSession(requestedSessionId)).require(requestedSessionId);
         const targetId = String(body.targetId || "").trim();
         if (!targetId) return sendJson(res, 400, { ok: false, error: "targetId is required" });
         const { state: baseState, ...result } = await sessionService.navigate(requestedSessionId, targetId, {
@@ -1103,7 +1097,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
       if (method === "POST" && url.pathname === "/api/session/tree/abort-summary") {
         const body = await readBody(req) as { sessionId?: unknown };
         const id = resolveSessionId(body.sessionId);
-        return sendJson(res, 202, { ok: true, ...await sessionService.features(id).abortBranchSummary(id) });
+        return sendJson(res, 202, { ok: true, ...await (await sessionService.web.forSession(id)).abortBranchSummary(id) });
       }
 
       if (method === "GET" && url.pathname === "/api/messages") {
@@ -1124,14 +1118,14 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         const body = await readBody(req) as { sessionId?: unknown; id?: unknown };
         if (typeof body.id !== "string" || !body.id) return sendJson(res, 400, { ok: false, error: "id is required" });
         const id = resolveSessionId(body.sessionId);
-        return sendJson(res, 200, { ok: true, ...await sessionService.features(id).dismissNotice(id, body.id) });
+        return sendJson(res, 200, { ok: true, ...await (await sessionService.web.forSession(id)).dismissNotice(id, body.id) });
       }
 
       if (method === "GET" && url.pathname === "/api/messages/image") {
         const sessionId = url.searchParams.get("sessionId")?.trim();
         const imageId = url.searchParams.get("imageId") || "";
         if (!sessionId || !imageId) return sendJson(res, 400, { ok: false, error: "sessionId and imageId are required" });
-        const image = await sessionService.features(sessionId).transcriptImage(sessionId, imageId);
+        const image = await (await sessionService.web.forSession(sessionId)).transcriptImage(sessionId, imageId);
         if (!image) return sendJson(res, 404, { ok: false, error: "Transcript image not found" });
         res.writeHead(200, {
           "content-type": image.mimeType,
@@ -1152,7 +1146,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         if (!sessionId || (!entryId && tailText === null)) return sendJson(res, 400, { ok: false, error: "sessionId and entryId or tail are required" });
         const tail = entryId ? 1 : parseReferenceTail(tailText);
         if (tail === undefined) return sendJson(res, 400, { ok: false, error: `tail must be a whole number from 1 to ${maxReferenceTail}` });
-        return sendJson(res, 200, { ok: true, ...await sessionService.features(sessionId).readSession(entryId ? { sessionId, entryId } : { sessionId }, tail) });
+        return sendJson(res, 200, { ok: true, ...await (await sessionService.web.forSession(sessionId)).readSession(entryId ? { sessionId, entryId } : { sessionId }, tail) });
       }
 
       if (method === "GET" && url.pathname === "/api/sessions/response-previews") {
@@ -1160,7 +1154,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         const controller = new AbortController();
         const abort = () => controller.abort(); res.once("close", abort);
         try {
-          const seeds = await sessionService.store?.responsePreviews.read(url.searchParams.getAll("id"), {
+          const seeds = await sessionService.web.previews(url.searchParams.getAll("id"), {
             latest: () => realtimeHub.latestSeq,
             interval: (id, start) => realtimeHub.sessionUnchangedSince(id, start),
             context: value => {
@@ -1285,7 +1279,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         });
       }
       if (method === "GET" && url.pathname === "/api/settings") {
-        return sendJson(res, 200, { ok: true, settings: await settingsStore.read(), webSettingsSchemas: sessionService.store?.settingsSchemas() ?? [] });
+        return sendJson(res, 200, { ok: true, settings: await settingsStore.read(), webSettingsSchemas: sessionService.web.all.flatMap(web => web.settingsSchemas()) });
       }
 
       if (method === "PATCH" && url.pathname === "/api/settings") {
@@ -1304,13 +1298,13 @@ const server = createServer(withAccessLog(async (req, res, url) => {
 
       if (method === "GET" && url.pathname === "/api/extensions/status") {
         const id = resolveSessionId(url.searchParams.get('sessionId'));
-        return sendJson(res, 200, { ok: true, status: sessionService.features(id).extensionStatus(id) });
+        return sendJson(res, 200, { ok: true, status: (await sessionService.web.forSession(id)).extensionStatus(id) });
       }
 
       if (method === "POST" && url.pathname === "/api/extensions/reload") {
         const body = await readBody(req) as { sessionId?: unknown };
         const id = resolveSessionId(body.sessionId);
-        return sendJson(res, 200, { ok: true, status: await sessionService.features(id).reloadExtensions(id) });
+        return sendJson(res, 200, { ok: true, status: await (await sessionService.web.forSession(id)).reloadExtensions(id) });
       }
 
       if (url.pathname.startsWith("/api/settings/extensions/")) {
@@ -1322,7 +1316,8 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         } catch {
           return sendJson(res, 400, { ok: false, error: "malformed owner id" });
         }
-        const entry = sessionService.store?.settingsSchemaEntry(ownerId);
+        const settingsOwner = sessionService.web.settingsOwner(ownerId);
+        const entry = settingsOwner?.settingsSchemaEntry(ownerId);
         // Reset only needs stored data, not a live schema, so configuration for
         // an unloaded extension can still be cleared. Editing needs the schema.
         const storedOwner = (await settingsStore.read()).extensions?.[ownerId];
@@ -1338,7 +1333,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
           try {
             const settings = await settingsStore.resetExtension(ownerId, body.expectedRevision);
             broadcast({ type: "settings_updated", settings });
-            if (entry) sessionService.store?.notifySettingsChanged(ownerId, defaultSettingsValues(entry.schema));
+            if (entry) settingsOwner?.notifySettingsChanged(ownerId, defaultSettingsValues(entry.schema));
             return sendJson(res, 200, { ok: true, settings });
           } catch (error) {
             if (error instanceof ExtensionRevisionConflictError) {
@@ -1354,7 +1349,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
           if (typeof body?.expectedRevision !== "number" || !Number.isInteger(body.expectedRevision) || body.expectedRevision < 0) {
             return sendJson(res, 400, { ok: false, error: "expectedRevision must be a non-negative integer" });
           }
-          const { values, errors } = validateSettingsValues(entry.schema, body?.values, { modelOptions: sessionService.features().modelOptionTokens() });
+          const { values, errors } = validateSettingsValues(entry.schema, body?.values, { modelOptions: settingsOwner!.modelOptionTokens() });
           if (errors.length) return sendJson(res, 422, { ok: false, errors });
           try {
             const settings = await settingsStore.patchExtension(ownerId, values, {
@@ -1362,7 +1357,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
               expectedRevision: body.expectedRevision,
             });
             broadcast({ type: "settings_updated", settings });
-            sessionService.store?.notifySettingsChanged(ownerId, values);
+            settingsOwner?.notifySettingsChanged(ownerId, values);
             return sendJson(res, 200, { ok: true, settings, revision: settings.extensions?.[ownerId]?.revision ?? 0 });
           } catch (error) {
             if (error instanceof ExtensionRevisionConflictError) {
@@ -1389,23 +1384,6 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         }) });
       }
 
-      if (method === 'POST' && url.pathname === '/api/session/approval-mode') {
-        const body = await readBody(req) as Record<string, unknown>;
-        if (!body || typeof body.sessionId !== 'string' || !body.sessionId.trim() || typeof body.revision !== 'string' || !body.revision || body.revision.length > 128 ||
-            typeof body.mode !== 'string' || !body.mode || body.mode.length > 128 || Object.keys(body).some(k => !['sessionId', 'revision', 'mode'].includes(k))) throw new SessionServiceError('A session, current revision and advertised approval mode are required', 400);
-        const state = await decorateServiceState(await sessionService.setApprovalMode(body.sessionId, body.revision, body.mode));
-        broadcast({ type: 'state_changed', ...state });
-        return sendJson(res, 200, { ok: true, ...state });
-      }
-
-      if (method === 'POST' && url.pathname === '/api/session/prepare-models') {
-        const body = await readBody(req) as { sessionId?: unknown; creationRevision?: unknown; cancel?: unknown };
-        if (!Number.isSafeInteger(body.creationRevision) || Number(body.creationRevision) < 0 || (body.cancel !== undefined && typeof body.cancel !== 'boolean')) throw new SessionServiceError('A current draft revision is required', 400);
-        const state = await decorateServiceState(await sessionService.prepareModels(resolveSessionId(body.sessionId), Number(body.creationRevision), body.cancel === true));
-        broadcast({ type: 'state_changed', ...state });
-        return sendJson(res, 200, { ok: true, ...state });
-      }
-
       if (method === "POST" && url.pathname === "/api/model") {
         const body = await readBody(req) as { sessionId?: unknown; provider?: unknown; id?: unknown; thinkingLevel?: unknown; creationRevision?: unknown };
         const provider = String(body.provider || "").trim();
@@ -1422,8 +1400,8 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         if (!command.startsWith("/")) return sendJson(res, 400, { ok: false, error: "Slash command is required" });
 
         const id = resolveSessionId(body.sessionId);
-        const target = await sessionService.features(id).require(id);
-        const result = await sessionService.features(id).executeCommand(target.sessionId, command);
+        const target = await (await sessionService.web.forSession(id)).require(id);
+        const result = await (await sessionService.web.forSession(id)).executeCommand(target.sessionId, command);
         const created = result.state.sessionId !== target.sessionId;
         const decorated = await decorateServiceState(result.state);
         let state: typeof decorated & { sessionUiState?: Awaited<ReturnType<typeof sessionUiStateStore.read>> } = decorated;
@@ -1445,18 +1423,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         const command = String(body.command || "").trim();
         if (!command) return sendJson(res, 400, { ok: false, error: "command is required" });
         const id = resolveSessionId(body.sessionId);
-        return sendJson(res, 200, { ok: true, ...await sessionService.features(id).executeShell(id, command, Boolean(body.excludeFromContext)) });
-      }
-
-      if (method === "POST" && url.pathname === "/api/interactions/respond") {
-        const body = await readBody(req) as { id?: unknown } & Record<string, unknown>;
-        if (typeof body?.id !== 'string' || !body.id || body.id.length > 512 ||
-            (body.sessionId !== undefined && (typeof body.sessionId !== 'string' || !body.sessionId || body.sessionId.length > 512))) {
-          return sendJson(res, 400, { ok: false, error: 'Invalid interaction identity' });
-        }
-        const response = body as InteractionResponseDto;
-        if (!sessionService.respondInteraction(response)) return sendJson(res, 404, { ok: false, error: "Interaction request not found" });
-        return sendJson(res, 200, { ok: true });
+        return sendJson(res, 200, { ok: true, ...await (await sessionService.web.forSession(id)).executeShell(id, command, Boolean(body.excludeFromContext)) });
       }
 
       if (method === "GET" && url.pathname.startsWith("/api/attachments/")) {
@@ -1464,7 +1431,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         if (parts.length !== 2) return sendJson(res, 400, { ok: false, error: "Invalid attachment path" });
         const id = decodeURIComponent(parts[0] || "");
         const name = decodeURIComponent(parts[1] || "");
-        const roots = new Set([piCwd, ...knownCwds, ...(sessionService.store?.knownCwds() ?? [])]);
+        const roots = new Set([piCwd, ...knownCwds, ...sessionService.web.all.flatMap(web => [...web.knownCwds()])]);
         const file = resolveAttachmentFile(roots, id, name);
         if (!file) return sendJson(res, 410, { ok: false, error: "Attachment unavailable" });
         res.writeHead(200, {
@@ -1479,12 +1446,12 @@ const server = createServer(withAccessLog(async (req, res, url) => {
 
       if (method === "POST" && url.pathname === "/api/attachments") {
         const sessionId = url.searchParams.get("sessionId");
-        const target = await sessionService.features(resolveSessionId(sessionId)).require(resolveSessionId(sessionId));
+        const target = await (await sessionService.web.forSession(resolveSessionId(sessionId))).require(resolveSessionId(sessionId));
         const name = url.searchParams.get("name") || "attachment";
         const requestedMediaType = url.searchParams.get("mediaType") || "";
         const mediaType = requestedMediaType && requestedMediaType.length <= 160 ? requestedMediaType : "application/octet-stream";
         const bytes = await readBytes(req);
-        const attachment = await storeAttachment(sessionService.features(target.sessionId).cwdForSession(target), { name, mediaType, bytes });
+        const attachment = await storeAttachment((await sessionService.web.forSession(target.sessionId)).cwdForSession(target), { name, mediaType, bytes });
         return sendJson(res, 201, { ok: true, attachment });
       }
 
@@ -1527,7 +1494,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
           return sendJson(res, 400, { ok: false, error: "Expected sessionId, deliveryId, label, literal message (1–100000 characters) and wake; no additional fields" });
         }
         try {
-          return sendJson(res, 202, { ok: true, ...await sessionService.features(body.sessionId).sendAgentMessage(body.sessionId, sender, {
+          return sendJson(res, 202, { ok: true, ...await (await sessionService.web.forSession(body.sessionId)).sendAgentMessage(body.sessionId, sender, {
             deliveryId: body.deliveryId, label: body.label, message: body.message, wake: body.wake,
           }) });
         } catch (error) {
@@ -1541,7 +1508,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
       if (method === "POST" && url.pathname === "/api/session/retry") {
         const body = await readBody(req) as { sessionId?: unknown };
         const id = resolveSessionId(body.sessionId);
-        return sendJson(res, 202, { ok: true, ...await sessionService.features(id).retry(id) });
+        return sendJson(res, 202, { ok: true, ...await (await sessionService.web.forSession(id)).retry(id) });
       }
 
       if (method === "POST" && url.pathname === "/api/abort") {
@@ -1553,7 +1520,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
       if (method === "POST" && url.pathname === "/api/compaction/abort") {
         const body = await readBody(req) as { sessionId?: unknown };
         const id = resolveSessionId(body.sessionId);
-        return sendJson(res, 202, { ok: true, ...await sessionService.features(id).abortCompaction(id) });
+        return sendJson(res, 202, { ok: true, ...await (await sessionService.web.forSession(id)).abortCompaction(id) });
       }
 
       if (method === "POST" && url.pathname === "/api/session/name") {
@@ -1561,17 +1528,6 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         const name = String(body.name || "").trim();
         const state = await decorateServiceState(await sessionService.rename(resolveSessionId(body.sessionId), name));
         return sendJson(res, 200, { ok: true, ...state });
-      }
-
-      if (method === 'POST' && url.pathname === '/api/session/selection') {
-        const body = await readBody(req) as { sessionId?: unknown; harnessId?: unknown; cwd?: unknown; creationRevision?: unknown };
-        if (typeof body.harnessId !== 'string' || !body.harnessId || typeof body.cwd !== 'string' || !body.cwd) throw new SessionServiceError('harnessId and cwd are required', 400);
-        const sourceId = resolveSessionId(body.sessionId);
-        const state = await decorateServiceState(await sessionService.configureEmpty(sourceId, body.harnessId, body.cwd, typeof body.creationRevision === 'number' ? body.creationRevision : undefined));
-        noteViewerLeaseFromRequest(req, await sessionService.identity(state.sessionId));
-        let sessionUiState: Awaited<ReturnType<typeof sessionUiStateStore.read>> | undefined;
-        if (state.sessionId !== sourceId) { try { sessionUiState = await transferCurrentTabUiState(sourceId, state.sessionId, state.sessionTitle, state.cwd); } catch { /* Empty configuration succeeded; never hide its identity after a metadata warning. */ } }
-        return sendJson(res, 200, { ok: true, ...state, ...(sessionUiState ? { sessionUiState } : {}) });
       }
 
       if (method === "POST" && (url.pathname === "/api/new-chat" || url.pathname === "/api/sessions/new")) {
@@ -1729,13 +1685,7 @@ wss.on("connection", async (ws, req, urlParam?: URL) => {
   const requestedSessionId = resolveSessionId(url.searchParams.get('sessionId'));
   let helloState: WireSessionState;
   try {
-    const current = sessionService.store?.sessionForId(sessionService.landingId);
-    if (current && !sessionService.isManaged(requestedSessionId)) {
-      const target = await resolveWebSocketHelloSession(requestedSessionId, current, (id) => sessionService.features(id).find(id));
-      helloState = currentState(target ?? current);
-    } else {
-      helloState = await decorateServiceState(await sessionService.open(requestedSessionId), false);
-    }
+    helloState = await decorateServiceState(await sessionService.open(requestedSessionId), false);
   } catch {
     realtimeWs.close(1011, "Could not open requested session");
     return;
@@ -1743,8 +1693,8 @@ wss.on("connection", async (ws, req, urlParam?: URL) => {
   // The socket can close while resolving a session. Do not recreate a stale lease.
   if (realtimeWs.readyState !== realtimeWs.OPEN) return;
   if (clientId) {
-    if (!sessionService.isManaged(helloState.sessionId)) sessionService.store?.acquireViewer(helloState.sessionId, clientId, parseViewerSeq(url.searchParams.get("viewerSeq")));
-    bindViewerSocket(clientId, realtimeWs);
+    sessionService.web.live(helloState.sessionId)?.acquireViewer(helloState.sessionId, clientId, parseViewerSeq(url.searchParams.get("viewerSeq")));
+    bindViewerSocket(helloState.sessionId, clientId, realtimeWs);
   }
   realtimeWs.send(JSON.stringify({
     type: "hello",

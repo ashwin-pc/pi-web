@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
-import { Projection } from '../../examples/pi-web-harnesses/antigravity/projection.js';
-import { replayWitness } from '../../examples/pi-web-harnesses/antigravity/replay.js';
+import { Projection } from '../../server/bundled/antigravity/projection.js';
+import { replayWitness } from '../../server/bundled/antigravity/replay.js';
 
 // Recorded sequence from agy 1.5.14 ACP with a scripted provider. In particular,
 // there is no permission RPC and no separate tool_call when answering.

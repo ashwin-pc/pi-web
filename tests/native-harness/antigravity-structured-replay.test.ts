@@ -1,8 +1,8 @@
 import {it,expect} from 'vitest';
 import {createHash} from 'node:crypto';
 import fixture from './fixtures/antigravity-completed-tools.json' with {type:'json'};
-import {Projection} from '../../examples/pi-web-harnesses/antigravity/projection.js';
-import {ReplayProjection,replayWitness,replayableUpdate,matchesReplayPrefix} from '../../examples/pi-web-harnesses/antigravity/replay.js';
+import {Projection} from '../../server/bundled/antigravity/projection.js';
+import {ReplayProjection,replayWitness,replayableUpdate,matchesReplayPrefix} from '../../server/bundled/antigravity/replay.js';
 const identity={harnessId:'antigravity',sessionId:'synthetic',cwd:'/synthetic'};
 function replay(updates=fixture.replay){const p=new ReplayProjection();for(const u of updates)p.update(u);return p.finish().messages;}
 it('matches installed terminal replay to live sequential tools without executing anything',()=>{

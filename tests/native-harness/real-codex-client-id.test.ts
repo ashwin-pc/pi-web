@@ -6,9 +6,9 @@ import { realCodexFixture } from "./real-codex-fixture.js";
 import {
   CodexTransport,
   object,
-} from "../../examples/pi-web-harnesses/codex/transport.js";
-import { initialize } from "../../examples/pi-web-harnesses/codex/protocol.js";
-import type { CodexHandle } from "../../examples/pi-web-harnesses/codex/lifecycle.js";
+} from "../../server/bundled/codex/transport.js";
+import { initialize } from "../../server/bundled/codex/protocol.js";
+import type { CodexHandle } from "../../server/bundled/codex/lifecycle.js";
 
 it.skipIf(process.env.PI_WEB_TEST_REAL_CODEX !== "1")(
   "Codex 0.166 thread/read retains exact client ID across native process restart",

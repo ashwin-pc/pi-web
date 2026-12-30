@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findReadAdmission } from "../../examples/pi-web-harnesses/codex/admission.js";
+import { findReadAdmission } from "../../server/bundled/codex/admission.js";
 
 const user = (id: string, clientId?: unknown, text = "same text") => ({
   id,

@@ -21,7 +21,9 @@ try {
   await copyFile(join(import.meta.dirname, 'fixtures/external-harness.mjs'), join(dir, 'external-harness.mjs'));
   // Resolve public exports in Node from the consumer, outside Vitest aliases.
   execFileSync(process.execPath, ['--input-type=module', '--eval', `
-    import { validateHandle } from '@ashwin-pc/pi-web/harnesses';
+    import assert from 'node:assert/strict';
+    import * as sdk from '@ashwin-pc/pi-web/harnesses';
+    assert.deepEqual(Object.keys(sdk).sort(), ['DEFAULT_APPROVAL_TIMEOUT_MS', 'NativePromptRejectedError', 'validQuestionResponse']);
     import { checkSessionAdapter } from '@ashwin-pc/pi-web/harnesses/testing';
     import plugin from './external-harness.mjs';
     await plugin({ sessions: driver => checkSessionAdapter(driver, { cwd: process.cwd() }) });

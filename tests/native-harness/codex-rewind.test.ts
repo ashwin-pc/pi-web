@@ -2,7 +2,7 @@ import {it,expect} from 'vitest';
 import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createCodexAdapter} from '../../examples/pi-web-harnesses/codex/index.js';
+import {createCodexAdapter} from '../../server/bundled/codex/index.js';
 import {controlPeer,peerForThread,readObserved} from './fixtures/codex-peer-control.js';
 
 it.each(['normal','unknown-head','bad-revert','legacy','wrong-id','no-reply','reject'] as const)('native 166 rewind %s is authoritative and never prompts',async mode=>{

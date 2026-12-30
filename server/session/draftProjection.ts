@@ -13,12 +13,24 @@ interface DraftProjection {
   invalidSelection: boolean;
 }
 
-export function preparedSelectionApplied(b: Binding, prepared: PreparedDraft | undefined, invalidSelection: boolean) {
-  if (!b.selectedModel || !prepared || prepared.retirementUnconfirmed ||
-      prepared.appliedModel !== b.selectedModel || invalidSelection) return false;
+export function preparedSelectionApplied(
+  b: Binding,
+  prepared: PreparedDraft | undefined,
+  invalidSelection: boolean,
+) {
+  if (
+    !b.selectedModel ||
+    !prepared ||
+    prepared.retirementUnconfirmed ||
+    prepared.appliedModel !== b.selectedModel ||
+    invalidSelection
+  )
+    return false;
   const state = prepared.handle.state();
-  return state.model?.id === b.selectedModel &&
-    (!b.selectedThinkingLevel || state.thinkingLevel === b.selectedThinkingLevel);
+  return (
+    state.model?.id === b.selectedModel &&
+    (!b.selectedThinkingLevel || state.thinkingLevel === b.selectedThinkingLevel)
+  );
 }
 
 /** Pure projection: displaying a draft never prepares or starts a native agent. */
@@ -43,12 +55,23 @@ export function projectDraftState(b: Binding, context: DraftProjection): BaseSes
     isCreationDraft: true,
     creationRevision: b.revision || 0,
     creationLocked: !!b.materializing,
-    approvalMode: policies.view(b.id, prepared?.handle, observed?.approvalMode ?? policies.catalog(b.id), b.revision || 0),
-    ...(b.firstSubmissionId ? {
-      creationSubmission: { id: b.firstSubmissionId, status: b.admissions?.[b.firstSubmissionId] || 'pending' },
-    } : {}),
+    approvalMode: policies.view(
+      b.id,
+      prepared?.handle,
+      observed?.approvalMode ?? policies.catalog(b.id),
+      b.revision || 0,
+    ),
+    ...(b.firstSubmissionId
+      ? {
+          creationSubmission: {
+            id: b.firstSubmissionId,
+            status: b.admissions?.[b.firstSubmissionId] || 'pending',
+          },
+        }
+      : {}),
     thinkingLevels,
-    thinkingLevel: observed?.thinkingLevel ?? b.selectedThinkingLevel ?? b.draftModel?.defaultThinkingLevel ?? '',
+    thinkingLevel:
+      observed?.thinkingLevel ?? b.selectedThinkingLevel ?? b.draftModel?.defaultThinkingLevel ?? '',
     capabilities: {
       ...projectNativeCapabilities(adapter.harness.capabilities),
       thinkingLevel: thinkingLevels.length > 0,
@@ -60,9 +83,15 @@ export function projectDraftState(b: Binding, context: DraftProjection): BaseSes
     isRetrying: false,
     isCompacting: false,
     ...(observed?.model ? { model: observed.model } : {}),
-    pendingModel: preparedSelectionApplied(b, prepared, invalidSelection) ? null : b.draftModel ?? null,
+    pendingModel: preparedSelectionApplied(b, prepared, invalidSelection) ? null : (b.draftModel ?? null),
     modelSelectionInvalid: invalidSelection || !!prepared?.retirementUnconfirmed,
     ...(error ? { error } : {}),
-    stats: { userMessages: 0, assistantMessages: 0, toolResults: 0, totalMessages: 0, conversationMessages: 0 },
+    stats: {
+      userMessages: 0,
+      assistantMessages: 0,
+      toolResults: 0,
+      totalMessages: 0,
+      conversationMessages: 0,
+    },
   };
 }

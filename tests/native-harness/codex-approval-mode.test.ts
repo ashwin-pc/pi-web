@@ -2,8 +2,8 @@ import { it, expect } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { createCodexAdapter } from '../../examples/pi-web-harnesses/codex/index.js';
-import { approvalMode } from '../../examples/pi-web-harnesses/codex/approval-mode.js';
+import { createCodexAdapter } from '../../server/bundled/codex/index.js';
+import { approvalMode } from '../../server/bundled/codex/approval-mode.js';
 import { peerForThread, readObserved } from './fixtures/codex-peer-control.js';
 
 it('preserves granular policy and full sandbox as read-only effective metadata', () => {

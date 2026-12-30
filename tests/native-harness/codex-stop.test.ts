@@ -2,7 +2,7 @@ import { it, expect, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { createCodexAdapter } from '../../examples/pi-web-harnesses/codex/index.js';
+import { createCodexAdapter } from '../../server/bundled/codex/index.js';
 import { acceptedTurn, controlPeer, peerForThread, readObserved, waitObserved } from './fixtures/codex-peer-control.js';
 
 for (const outcome of ['ack', 'reject', 'no-reply'] as const) it(`Stop settles every native control exactly once (${outcome} interrupt)`, async () => {

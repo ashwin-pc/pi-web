@@ -39,10 +39,9 @@ it('reads cold Pi Files workspace and artifact associations without loading its 
     expect((await service.folderArtifacts(id)).sessions).toMatchObject([{ sessionId: id, linked: [{ name: 'result.txt' }] }]);
     await expect(service.cwdForSessionId('unknown-owner')).rejects.toMatchObject({ status: 404 });
     expect(create).not.toHaveBeenCalled();
-    expect(host.store!.sessions.sessionForId(id)).toBeUndefined();
+    expect(service.lifecycleSnapshot().liveSessions).toHaveLength(0);
   } finally {
-    await host?.store?.sessions.disposeAll();
-    await host?.registry.dispose();
+    if (host) await new HarnessSessionService(host).disposeAll();
     runtime.mockRestore();
     await rm(root, { recursive: true, force: true });
   }

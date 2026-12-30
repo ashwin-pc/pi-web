@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { it, expect, afterEach } from 'vitest';
 import { chromium, expect as browserExpect } from '@playwright/test';
 import { startAntigravityHostApp } from './fixtures/antigravityHostApp.js';
-import { createAntigravityAdapter } from '../../examples/pi-web-harnesses/antigravity/index.js';
+import { createAntigravityAdapter } from '../../server/bundled/antigravity/index.js';
 import { HarnessRegistry } from '../../server/session/harnessRegistry.js';
 import { antigravityPeerPath, readAntigravityPeerJournal } from './fixtures/antigravityPeerControl.js';
 import fixture from './fixtures/antigravity-completed-tools.json' with { type: 'json' };
