@@ -1,103 +1,17 @@
-.modelApproval, .modelApprovalField { display: grid; min-width: 0; gap: 6px; }
+.modelApproval {
+  border-top: 1px solid var(--border, #ffffff24);
+  margin-top: 12px;
+  padding-top: 12px;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
 .modelApproval label { font-size: 12px; font-weight: 600; }
-.modelApproval select { width: 100%; min-width: 0; min-height: 44px; font: inherit; }
-.modelApproval p { margin: 0; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; color: var(--muted); }
-.modelApproval summary {
-  display: flex; align-items: center; min-height: 44px; gap: 6px; cursor: pointer;
-  color: var(--text); font-size: 12px; font-weight: 550;
+.modelApproval select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  font: inherit;
 }
-.modelApproval summary::-webkit-details-marker { display: none; }
-.modelApproval summary::before {
-  content: ''; width: 6px; height: 6px; margin: 0 4px 0 2px;
-  border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg);
-}
-.modelApproval details[open] summary::before { transform: rotate(45deg); }
-.approvalTiming { margin-left: auto; color: var(--muted); text-align: right; font-weight: 450; white-space: pre-line; overflow-wrap: anywhere; }
-.modelApproval select:focus-visible, .modelApproval summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-
-/* One target for the whole model, including its permission policy. */
-.modelSettingsApproval { display: flex; align-items: center; gap: 3px; min-width: 0; color: #bebcb7; font-size: 10.5px; font-weight: 500; line-height: 1.2; }
-.modelSettingsApproval svg { width: 12px; height: 12px; flex: none; color: color-mix(in srgb, var(--accent) 65%, var(--muted)); }
-.modelSettingsApproval span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.composer:has(.modelSettingsButton[data-approvals="true"]) { --composer-footer-height: 44px; --composer-action-size: 44px; }
-.composerFooter .modelSettingsButton[data-approvals="true"] { height: 44px; min-height: 44px; gap: 4px; }
-.modelSettingsButton[data-approvals="true"] .modelSettingsLabel { gap: 3px; }
-.composer.compactInactive:not(:has(#prompt:focus)):not(.expanded):has([data-approvals="true"]) {
-  --pill-width: clamp(112px, 31vw, 120px);
-  --composer-control-size: 44px;
-  min-height: 52px; height: 52px;
-}
-.composer.compactInactive:not(:has(#prompt:focus)):not(.expanded) .modelControl:has([data-approvals="true"]) {
-  flex: 0 0 var(--pill-width); width: var(--pill-width); max-width: var(--pill-width);
-}
-.composer.compactInactive:not(:has(#prompt:focus)):not(.expanded) .modelSettingsButton[data-approvals="true"] {
-  position: relative; display: grid; grid-template-columns: minmax(0, 1fr);
-  width: 100%; min-height: 44px; height: 44px; padding: 4px 7px 4px 9px;
-}
-.composer.compactInactive:not(.expanded) .modelSettingsButton[data-approvals="true"] .modelSettingsThinking {
-  position: absolute; right: 6px; bottom: 6px; transform: scale(.8);
-}
-.composer.compactInactive:not(.expanded) [data-approvals="true"]:has(.modelSettingsThinking:not([hidden])) .modelSettingsApproval { padding-right: 14px; }
-.composer.compactInactive:not(:has(#prompt:focus)):not(.expanded):has([data-approvals="true"]) #prompt { height: 44px; padding: 11px 2px 11px 12px; }
-
-/* Borrow six pixels from the gap to the launcher for a full-sized Stop
-   target without narrowing the editor or moving the launcher itself. */
-@media (max-width: 640px) {
-  .composer.compactInactive:not(.expanded):has([data-approvals="true"]) { margin-right: 56px; }
-  .composer.compactInactive:not(.expanded):has([data-approvals="true"]) .actionLauncher { right: -48px; }
-}
-
-/* Preserve the regular model-only dialog. With a profile, the phone sheet
-   puts the list first and pairs the two session controls underneath it. */
-.modelPickerFilterToggle, .modelPickerClose, .modelPickerFilters button svg { display: none; }
-@media (max-width: 700px) {
-  .composer .modelSettingsPopover:has(.modelApproval) {
-    border-radius: 20px; padding: 6px 12px 2px; width: calc(100vw - 20px);
-    max-height: calc(min(100dvh, var(--app-height)) - 100px);
-    background: color-mix(in srgb, var(--panel-2) 96%, var(--text));
-  }
-  .modelSettingsContent:has(.modelApproval) { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 0 10px; }
-  .modelSettingsContent:has(.modelApproval) .modelSettingsCurrent {
-    grid-column: 1 / -1; grid-row: 1; align-items: center; gap: 6px; padding: 0 0 4px 3px; border: 0;
-  }
-  .modelSettingsContent:has(.modelApproval) .modelSettingsCurrentLabel,
-  .modelSettingsContent:has(.modelApproval) > .modelSettingsHint,
-  .modelSettingsContent:has(.modelApproval) .modelPickerHelp { display: none; }
-  .modelSettingsContent:has(.modelApproval) [data-model-summary-value="name"] { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .modelSettingsContent:has(.modelApproval) .modelPickerClose,
-  .modelSettingsContent:has(.modelApproval) .modelPickerFilterToggle {
-    display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 12px;
-  }
-  .modelSettingsContent:has(.modelApproval) .modelPickerClose { background: transparent; border: none; margin-right: -6px; }
-  .modelSettingsContent:has(.modelApproval) button svg { width: 17px; height: 17px; }
-  .modelSettingsContent:has(.modelApproval) .modelPicker {
-    grid-column: 1 / -1; grid-row: 2; grid-template-columns: minmax(0, 1fr) 44px;
-    padding: 0 0 14px; border: 0; gap: 8px;
-  }
-  .modelSettingsContent:has(.modelApproval) .modelPicker > :not(input, .modelPickerFilterToggle) { grid-column: 1 / -1; }
-  .modelSettingsContent:has(.modelApproval) .modelPicker input { height: 44px; border-radius: 12px; font-size: 16px; }
-  .modelSettingsContent:has(.modelApproval) .modelPickerFilterToggle[aria-expanded="false"] + .modelPickerFilters { display: none; }
-  .modelPickerFilterToggle:is(.filtered, [aria-expanded="true"]) { color: var(--accent); border-color: currentColor; }
-  .modelSettingsContent:has(.modelApproval) .modelPickerFilters button { display: grid; place-items: center; font-size: 0; width: 44px; }
-  .modelSettingsContent:has(.modelApproval) .modelPickerFilters svg { display: block; }
-  .modelSettingsContent:has(.modelApproval) .modelPickerList {
-    max-height: clamp(120px, calc(var(--app-height) - 376px), 24rem); overflow: auto;
-    border-radius: 12px; background: var(--panel); padding: 3px;
-  }
-  .modelSettingsContent:has(.modelApproval) .modelPickerList:empty { display: none; }
-  .modelSettingsContent:has(.modelApproval) .modelPickerRow { border-radius: 9px; border: 0; }
-  .modelSettingsContent:has(.modelApproval) .modelPickerRow:has([aria-pressed="true"].modelPickerChoice) { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
-  .modelSettingsContent:has(.modelApproval) .modelPickerChoice { min-height: 48px; font-size: 13px; }
-  .modelSettingsContent:has(.modelApproval) .modelPickerStar { min-height: 44px; flex-basis: 44px; }
-  .modelSettingsContent:has(.modelApproval) .modelPickerHeading { padding: 4px 9px; }
-  .modelSettingsContent:has(.modelApproval) .modelApproval { display: contents; }
-  .modelApprovalField, .modelSettingsContent:has(.modelApproval) > .modelSettingsField { grid-row: 3; min-width: 0; align-self: start; }
-  .modelApprovalField { grid-column: 1; }
-  .modelApprovalField label { color: var(--muted); font-weight: 700; }
-  .modelSettingsContent:has(.modelApproval) > .modelSettingsField { grid-column: 2; }
-  .modelSettingsContent:has(.modelApproval) select { min-height: 44px; font-size: 14px; }
-  .modelSettingsContent:not(:has(.modelSettingsField:not([hidden]))) .modelApprovalField,
-  .modelApproval > :is(p, details) { grid-column: 1 / -1; }
-  .modelApproval > :is(p, details) { grid-row: 4; min-width: 0; }
-  .modelApproval > p, .modelApproval details[open] { padding-bottom: 12px; }
-}
+.modelApproval p { margin: 0; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; opacity: .75; }
+.modelApproval select:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

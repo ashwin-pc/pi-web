@@ -1,4 +1,4 @@
-import { ArrowLeft, Bell, Bookmark, Brain, Check, CheckCircle, ChevronRight, Copy, CornerDownRight, createElement, Flag, FolderTree, Funnel, GitBranch, GitFork, Hourglass, Info, Keyboard, KeyRound, Laptop, LayoutGrid, LoaderCircle, LogOut, Maximize2, Mic, Minimize2, Menu, MessageCircle, MoreVertical, NotebookPen, Paperclip, Pencil, Pin, RefreshCw, RotateCcw, Route, ScrollText, Search, SendHorizontal, Server, Settings, ShieldCheck, Smartphone, Square, SquarePen, Star, Tablet, Trash2, TriangleAlert, WifiOff, X } from "lucide";
+import { ArrowLeft, Bell, Bookmark, Brain, Check, CheckCircle, ChevronRight, Copy, CornerDownRight, createElement, Flag, FolderTree, Funnel, GitBranch, GitFork, Hourglass, Info, Keyboard, KeyRound, Laptop, LayoutGrid, LoaderCircle, LogOut, Maximize2, Mic, Minimize2, Menu, MessageCircle, MoreVertical, NotebookPen, Paperclip, Pencil, Pin, RotateCcw, Route, ScrollText, Search, SendHorizontal, Server, Settings, Smartphone, Square, SquarePen, Star, Tablet, Trash2, TriangleAlert, WifiOff, X } from "lucide";
 
 const iconNodes = {
   "arrow-left": ArrowLeft,
@@ -32,7 +32,6 @@ const iconNodes = {
   "notebook-pen": NotebookPen,
   paperclip: Paperclip,
   pin: Pin,
-  "refresh-cw": RefreshCw,
   "rotate-ccw": RotateCcw,
   route: Route,
   "scroll-text": ScrollText,
@@ -40,7 +39,6 @@ const iconNodes = {
   "send-horizontal": SendHorizontal,
   server: Server,
   settings: Settings,
-  "shield-check": ShieldCheck,
   square: Square,
   pencil: Pencil,
   "square-pen": SquarePen,

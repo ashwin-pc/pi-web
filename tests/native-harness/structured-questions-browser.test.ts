@@ -88,7 +88,7 @@ for (const width of [390, 1280])
     await waitAntigravityPeerJournal(peer.directory, (row) => row.event === 'prompt_received');
     const execution = (await state()).activeExecution;
     const prompt = page.locator('#prompt');
-    await web(page.locator('#modelSettingsButton')).toHaveAccessibleName(/Approval profile: Default/);
+    await expect.poll(async () => (await state()).approvalMode?.current).toBe('default');
     const draft = 'Keep this separate unsent draft';
     await prompt.fill(draft);
     if (!mobile) {
