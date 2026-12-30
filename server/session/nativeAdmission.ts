@@ -12,6 +12,7 @@ import { SessionServiceError } from './errors.js';
 export interface AdmissionState {
   admissions?: Record<string, 'pending' | 'accepted'>;
   firstSubmissionId?: string;
+  pendingPromptId?: string;
   materializing?: boolean;
   revision?: number;
 }
@@ -60,6 +61,7 @@ export function releaseRefusedAdmission(row: AdmissionState, id: string): void {
     row.revision = (row.revision ?? 0) + 1;
   }
   if (row.firstSubmissionId === id) delete row.firstSubmissionId;
+  if (row.pendingPromptId === id) delete row.pendingPromptId;
   delete row.admissions[id];
 }
 

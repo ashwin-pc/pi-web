@@ -33,7 +33,7 @@ export interface WebUiBridgeDependencies {
   createNewSession(cwd: string, previousSessionFile?: string): Promise<any>;
   sessionCwd(session: any): string;
   state(session: any): Record<string, unknown>;
-  settingsStore: ReturnType<typeof createSettingsStore>;
+  settingsStore: Pick<ReturnType<typeof createSettingsStore>, 'read' | 'patchExtension'>;
   /** Allowed model tokens ("<provider>:<id>") for `optionsSource: "models"` fields. */
   modelOptions(): Set<string>;
   /** Ask the helper model on behalf of a session's extension. */

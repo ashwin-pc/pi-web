@@ -104,6 +104,7 @@ export class NativePromptAdmission {
         const row = rows.get(id)!;
         row.materializing = true;
         row.firstSubmissionId = receiptId;
+        row.pendingPromptId = receiptId;
         row.admissions = { ...row.admissions, [receiptId!]: 'pending' };
       });
       const retained = this.settings.prepared.take(id);
@@ -175,6 +176,7 @@ export class NativePromptAdmission {
     if (b.admissions?.[checkpoint] !== 'pending')
       await this.host.persist((rows) => {
         const row = rows.get(id)!;
+        row.pendingPromptId = checkpoint;
         row.admissions = { ...row.admissions, [checkpoint]: 'pending' };
       });
     const dispatch = new NativeAdmission(
@@ -226,6 +228,7 @@ export class NativePromptAdmission {
         b.modified = new Date().toISOString();
         b.firstMessage ??= firstMessage;
         b.nativeSession = structuredClone(validateHandle(h, this.host.expected(b)).nativeSession);
+        delete b.pendingPromptId;
         if (dispatch.retainReceipt) b.admissions[checkpoint] = 'accepted';
         else delete b.admissions[checkpoint];
       });
@@ -283,6 +286,7 @@ export class NativePromptAdmission {
         const row = rows.get(binding.id)!;
         if (pendingAdmission(row) !== proof.checkpoint)
           throw new Error('Native admission checkpoint changed');
+        delete row.pendingPromptId;
         row.admissions![proof.checkpoint] = 'accepted';
         row.firstMessage ??= proof.firstMessage;
         row.modified = new Date().toISOString();

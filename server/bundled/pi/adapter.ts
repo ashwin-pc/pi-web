@@ -3,7 +3,7 @@ import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import type { HarnessHost, IndexedAdapter } from '@ashwin-pc/pi-web/harnesses';
 import { resolveBundledExtensionPaths, resolveGlobalPiWebExtensionPaths } from '../../extensions.js';
 import { WorkspaceExtensionTrust } from '../../extensions/workspaceTrust.js';
-import { WebExtensionPlatform } from '../../harnesses/platform.js';
+import { WebExtensionPorts } from '../../harnesses/platform.js';
 import { LocalSessionService } from '../../session/service.js';
 
 /** The SDK already has a durable index. Do not mirror session IDs, history or
@@ -15,8 +15,15 @@ export async function createPiAdapter(host: HarnessHost) {
   const trust = new WorkspaceExtensionTrust(host.agentDir, bundled);
   const modelRuntime = await ModelRuntime.create();
   if (modelRuntime.getError()) console.warn(`[models] ${modelRuntime.getError()}`);
+  const ports = new WebExtensionPorts();
   const sessions = new LocalSessionService({
-    ...WebExtensionPlatform.connect(host.extensions),
+    get sessionFactory() {
+      return ports.sessionFactory;
+    },
+    sessionConfig: ports.sessionConfig,
+    clientCount: ports.clientCount,
+    invalidateArtifactPreview: ports.invalidateArtifactPreview,
+    extensionHttp: ports.extensionHttp,
     globalCwd: host.globalCwd,
     modelRuntime,
     additionalExtensionPaths: (cwd, trusted) => [
@@ -25,7 +32,7 @@ export async function createPiAdapter(host: HarnessHost) {
       ...trust.extensionPaths(cwd, trusted),
     ],
   });
-  const web = Object.assign(sessions, { trust });
+  const web = Object.assign(sessions, { trust, ports });
   return {
     webIdentity: 'provider',
     harness: {

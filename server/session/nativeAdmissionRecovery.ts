@@ -27,7 +27,11 @@ export function pendingAdmission(binding: Binding): string | undefined {
   if (binding.draft || binding.retired || binding.materializing || !binding.nativeSession.sessionId) return;
   const pending = Object.entries(binding.admissions ?? {}).filter(([, status]) => status === 'pending');
   if (pending.length !== 1 || !identifier(pending[0][0], 128)) return;
-  return pending[0][0];
+  const [checkpoint] = pending[0];
+  // A legacy first submission is necessarily a prompt. Later opaque receipts
+  // could instead be replacements whose fingerprints were lost with the owner.
+  if (binding.pendingPromptId !== checkpoint && binding.firstSubmissionId !== checkpoint) return;
+  return checkpoint;
 }
 
 /** Adapter history establishes exact client identity; the host independently

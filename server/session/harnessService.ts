@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import type { LoadedHarnesses } from '../harnesses/load.js';
 import type { Provider } from '../harnesses/provider.js';
 import { Ownership } from '../harnesses/ownership.js';
+import { subscribeOwner } from '../harnesses/ownerEvents.js';
 import { WebIntegrations } from '../harnesses/web.js';
 import type {
   SessionServiceEvent,
@@ -52,9 +53,11 @@ export class HarnessSessionService {
     if ((await this.owners.owner(id, cwd)) !== owner)
       throw new SessionServiceError('Conflicting session identity', 409);
   }
-  runtime(id: string) {
-    const bound = this.registry.owner(id);
-    return bound ? this.host.harnesses.get(bound)?.runtime?.(id) : undefined;
+  /** listedOwner comes only from the host-filtered list, never request data. */
+  runtime(id: string, listedOwner?: string) {
+    const key = this.registry.owns(id) ? this.registry.owner(id) : listedOwner;
+    const provider = key && this.host.harnesses.get(key);
+    if (provider && provider.harness.enabled && provider.harness.available) return provider.runtime?.(id);
   }
   async settlementRuntime(id: string, activity: SessionActivity) {
     let owner: Provider;
@@ -87,8 +90,10 @@ export class HarnessSessionService {
   }
   subscribe(listener: (event: SessionServiceEvent) => void) {
     const unsubscribe: Array<() => void> = [this.registry.subscribe(listener)];
-    for (const owner of this.host.harnesses.values())
-      if (owner.subscribe) unsubscribe.push(owner.subscribe(listener));
+    for (const owner of this.owners.indexed) {
+      const off = subscribeOwner(owner, this.owners, listener);
+      if (off) unsubscribe.push(off);
+    }
     return () => {
       for (const dispose of unsubscribe) dispose();
     };
@@ -234,16 +239,22 @@ export class HarnessSessionService {
     }
     // Old browser dialogs sent only the opaque request ID. Route only to a
     // unique live request, never to the configured default or a cold index.
-    const candidates = this.web.all.filter((web) =>
+    const candidates = this.web.all.flatMap((web) =>
       web
         .lifecycleSnapshot()
-        .liveSessions.some(
-          (session) =>
-            this.web.live(session.sessionId) === web &&
-            web.interactions(session.sessionId).some((row) => row.id === response.id),
+        .liveSessions.flatMap(({ sessionId }) =>
+          web.interactions(sessionId).some((row) => row.id === response.id) ? [{ web, sessionId }] : [],
         ),
     );
-    return candidates.length === 1 && candidates[0]!.respondInteraction(response);
+    if (candidates.length !== 1) return false;
+    const [{ web, sessionId }] = candidates;
+    try {
+      if ((await this.owners.owner(sessionId)).web !== web || !web.sessionForId(sessionId)) return false;
+      return web.respondInteraction({ ...response, sessionId });
+    } catch (error) {
+      if (error instanceof SessionServiceError) return false;
+      throw error;
+    }
   }
   async interactions(id: string) {
     return (await this.owners.owner(id)).interactions?.(id) ?? [];

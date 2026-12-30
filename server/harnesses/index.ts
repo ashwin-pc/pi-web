@@ -50,8 +50,6 @@ export interface HarnessHost {
   readonly globalCwd: () => string;
   readonly appDir: string;
   readonly agentDir: string;
-  /** Opaque web-extension context. Drivers never receive a store, router or auth registry. */
-  readonly extensions: object;
   sessions(driver: SessionAdapter | IndexedAdapter): symbol;
 }
 export type HarnessPlugin = (host: HarnessHost) => symbol | Promise<symbol>;
