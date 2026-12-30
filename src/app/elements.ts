@@ -213,47 +213,6 @@ export function syncAppHeight() {
 }
 
 export function initAppHeightSync() {
-  // Chromium's overlay mode is document-wide. Opt in only for chat, leaving
-  // other editors and browsers on the normal viewport-resize path.
-  const keyboard = (navigator as Navigator & {
-    virtualKeyboard?: EventTarget & { overlaysContent: boolean; readonly boundingRect: DOMRectReadOnly };
-  }).virtualKeyboard;
-  if (keyboard && navigator.maxTouchPoints > 0 && window === window.top) {
-    const root = document.documentElement;
-    root.classList.add("chatKeyboardCapable");
-    // Android can start drawing the IME before Chrome delivers geometrychange.
-    // Reuse only a measured height for this viewport, never a phone-size guess.
-    const heights = new Map<string, number>();
-    const viewportKey = () => `${window.innerWidth}x${window.innerHeight}`;
-    let previewTimer: number | undefined;
-    const clearPreview = () => {
-      window.clearTimeout(previewTimer);
-      root.style.removeProperty("--keyboard-preview");
-    };
-    keyboard.addEventListener("geometrychange", () => {
-      const height = keyboard.boundingRect.height;
-      if (keyboard.overlaysContent && height > 0) heights.set(viewportKey(), height);
-      clearPreview();
-    });
-    const syncOverlay = () => {
-      keyboard.overlaysContent = document.activeElement?.id === "prompt";
-      root.classList.toggle("chatKeyboardOverlay", keyboard.overlaysContent);
-      if (!keyboard.overlaysContent) clearPreview();
-    };
-    // Use the completed tap, not pointerdown: moving the field before release
-    // would steal the click. Also handles reopening with the prompt still focused.
-    document.addEventListener("click", event => {
-      if (event.target !== document.activeElement || !keyboard.overlaysContent || keyboard.boundingRect.height) return;
-      const height = heights.get(viewportKey());
-      if (!height) return;
-      clearPreview();
-      root.style.setProperty("--keyboard-preview", `${height}px`);
-      previewTimer = window.setTimeout(clearPreview, 350);
-    });
-    document.addEventListener("focus", syncOverlay, true);
-    document.addEventListener("focusout", () => queueMicrotask(syncOverlay));
-    syncOverlay();
-  }
   syncAppHeight();
   window.addEventListener("resize", syncAppHeight);
   window.visualViewport?.addEventListener("resize", syncAppHeight);

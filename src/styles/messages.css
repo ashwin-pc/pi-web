@@ -43,7 +43,7 @@
   --dock-motion: 145ms cubic-bezier(.12, .72, .22, 1);
 }
 .chatKeyboardOverlay {
-  --chat-lift: max(var(--keyboard-preview, 0px), env(keyboard-inset-height, 0px));
+  --chat-lift: env(keyboard-inset-height, 0px);
   --dock-translate: 0 calc(-1 * var(--chat-lift));
 }
 .chatKeyboardCapable .app > :is(.pendingMessages, .waitingSessions, #composerSuggestions, .composer:not(.expanded), .extensionFooter, .sessionBar),
@@ -55,13 +55,13 @@
 .chatKeyboardCapable .app > .composer.expanded {
   bottom: calc(16px + var(--chat-lift, 0px));
 }
-.chatKeyboardCapable .app > .messages {
+.chatKeyboardOverlay .app > .messages {
   clip-path: inset(0 0 var(--chat-lift, 0px));
   padding-bottom: calc(32px + var(--chat-lift, 0px));
   scroll-padding-bottom: var(--chat-lift, 0px);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .chatKeyboardCapable .app > :is(.pendingMessages, .waitingSessions, #composerSuggestions, .composer, .extensionFooter, .sessionBar),
+  .chatKeyboardCapable .app > :is(.pendingMessages, .waitingSessions, #composerSuggestions, .composer:not(.restoringSessionDraft), .extensionFooter, .sessionBar),
   .chatKeyboardCapable .app::after {
     transition: translate var(--dock-motion), border-radius .16s ease;
   }

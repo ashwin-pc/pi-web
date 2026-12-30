@@ -35,7 +35,13 @@ test("mobile tapping the compact prompt starts the composer transform animation"
   await expect(form).toHaveAttribute("data-transform-animation-started", "true");
 });
 
-test("pinned draft restoration and input focus avoid layout animations", async ({ page }) => {
+test("pinned draft restoration and input focus avoid layout animations", async ({ page, isMobile }) => {
+  if (isMobile) {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "virtualKeyboard", { value: { overlaysContent: false } });
+    });
+  }
   await page.request.post("/api/mock/reset");
   await seedSessionUiState(page, {
     lanes: ["mock-current", "mock-older"].map((sessionId) => ({
@@ -44,6 +50,7 @@ test("pinned draft restoration and input focus avoid layout animations", async (
   });
   await page.goto("/");
   await expect(page.locator("#connectionStatus")).toBeHidden();
+  if (isMobile) await expect(page.locator("html")).toHaveClass(/chatKeyboardCapable/);
   const current = page.locator(".sessionBarTab").filter({ hasText: "Current mock session" });
   const older = page.locator(".sessionBarTab").filter({ hasText: "Older mock session" });
   await expect(current).toBeVisible();
@@ -56,8 +63,14 @@ test("pinned draft restoration and input focus avoid layout animations", async (
     const composer = document.querySelector<HTMLElement>(".composer")!;
     await Promise.all(composer.getAnimations().map((animation) => animation.finished));
     composer.dataset.restoreTransitions = "0";
+    composer.dataset.restoreMotion = "";
     composer.addEventListener("transitionrun", (event) => {
-      if (event.target === composer && ["height", "margin-right"].includes(event.propertyName)) {
+      if (event.target !== composer) return;
+      // Browsers report individual corners, not the border-radius shorthand.
+      if (event.propertyName === "translate" || /^border-.*radius$/.test(event.propertyName)) {
+        composer.dataset.restoreMotion += event.propertyName;
+      }
+      if (["height", "margin-right"].includes(event.propertyName)) {
         composer.dataset.restoreTransitions = String(Number(composer.dataset.restoreTransitions) + 1);
       }
     });
@@ -73,6 +86,8 @@ test("pinned draft restoration and input focus avoid layout animations", async (
     await expect(page.locator(".composer")).not.toHaveClass(/restoringSessionDraft/);
   }
   await expect(page.locator(".composer")).toHaveAttribute("data-restore-transitions", "0");
+  await expect(page.locator(".composer")).toHaveAttribute("data-restore-motion", "");
+  await expect(page.locator("#messages")).toHaveCSS("clip-path", "none");
   await page.locator("#prompt").focus();
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   await expect(page.locator(".composer")).toHaveAttribute("data-restore-transitions", "0");
