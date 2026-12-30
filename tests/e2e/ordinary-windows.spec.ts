@@ -30,6 +30,9 @@ test("a starter window is edited like any other: its name and its icon", async (
   await page.getByRole("button", { name: "Edit window: Parked", exact: true }).click();
   const name = page.getByRole("textbox", { name: "Window name" });
   await expect(name).toHaveValue("Parked");
+  // The editor focuses its name on the first animation frame. Moving focus
+  // before that frame can send the next arrow key back to the text field.
+  await expect(name).toBeFocused();
   const icons = page.getByRole("radiogroup", { name: "Icon" });
   await expect(icons.getByRole("radio", { name: "Pause", exact: true })).toHaveAttribute("aria-checked", "true");
   // The icon choices are one radio group: arrow keys move the selection.
