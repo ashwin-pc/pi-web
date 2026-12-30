@@ -1,4 +1,4 @@
-# Antigravity harness example
+# Antigravity harness
 
 Antigravity uses ACP **v1**. After a server restart, pi-web can restore [verified text and supported tool conversations](#verified-restart-recovery), not arbitrary histories. Use the same [startup list](native-harnesses.md) as for any other harness: `PI_WEB_HARNESSES='["antigravity"]'` runs it alone, without Pi. The first entry is the default. No agent-specific enable flag is required.
 
@@ -6,7 +6,7 @@ Antigravity uses ACP **v1**. After a server restart, pi-web can restore [verifie
 
 Tested with **agy 1.5.14**. The adapter negotiates **ACP protocolVersion 1**. An isolated, network-confined ACP metadata probe verified model and reasoning selection without a prompt. A separate test runs the installed agent with a synthetic local Gemini endpoint through a real pi-web restart. Neither test uses a live model or a personal profile.
 
-The [plugin](../examples/pi-web-harnesses/antigravity/plugin.ts) registers the driver through `host.sessions`. The empty screen explains the restart restrictions using `lifecycle.coldOpen`, even when no agent picker is needed.
+The [bundled plugin](../server/bundled/antigravity/plugin.ts) registers the driver through `host.sessions`. The empty screen explains the restart restrictions using `lifecycle.coldOpen`, even when no agent picker is needed.
 
 Before launching the [normal app](native-harnesses.md), add these trusted settings in the same shell. The parent directory must exist, but do **not** pre-create the managed profile directory:
 

@@ -65,7 +65,7 @@ See the [0.6.1 release notes](docs/releases/0.6.1.md). For the preceding feature
 
 ## Install
 
-Requires Node.js 24 or newer and Git 2.44 or newer. A normal npm installation includes Pi. The Codex and Antigravity examples need their respective CLIs. For an [installation without Pi](docs/native-harnesses.md#configure-the-host), omit optional dependencies and select a non-Pi harness.
+Requires Node.js 24 or newer and Git 2.44 or newer. A normal npm installation includes Pi. The bundled Codex and Antigravity drivers need their respective CLIs. For an [installation without Pi](docs/native-harnesses.md#configure-the-host), omit optional dependencies and select a non-Pi harness.
 
 Install and run pi-web from npm:
 
@@ -237,9 +237,9 @@ Windows form a persistent session workspace; Pinned, Parked, and Bookmarks are t
 
 ### Conversation tree
 
-**Answer agent questions** in the composer. [Submit a choice or an allowed text answer](docs/native-harnesses.md#answer-an-agent-question) to the waiting turn without sending another prompt. Your draft stays separate.
+**Answer agent questions** in the composer. [Submit a choice or an allowed text answer](docs/native-harnesses.md#answer-an-agent-question) to the waiting turn without sending another prompt. Your draft stays separate. Pi extensions use the same answer form instead of browser pop-ups. [Pending approvals](docs/native-harnesses.md#return-to-an-approval) wait up to seven days by default, even if the last tab closes.
 
-In Pi, **Edit** an earlier question immediately moves the conversation to before that prompt and loads it into the composer. Send creates a new branch; the original remains in the tree. Managed harnesses do not expose earlier-message Edit. File changes are not undone. [Editing and recovery limits](docs/native-harnesses.md#correct-an-earlier-message).
+In Pi, **Edit** an earlier question immediately moves the conversation to before that prompt and loads it into the composer. Send creates a new branch; the original remains in the tree. Codex and Antigravity do not expose earlier-message Edit. File changes are not undone. [Editing and recovery limits](docs/native-harnesses.md#correct-an-earlier-message).
 
 Navigate even elaborate, nested pi session branches with a compact tree drawer. Alternate paths stay grouped beside their fork, globally packed graph lanes keep nested branch fans from colliding, and the highlighted current path remains easy to follow. The default view keeps tool noise hidden, while the full session structure remains available from the filter.
 
@@ -292,7 +292,7 @@ Open the configured HTTPS origin. On a new installation, follow the random, shor
 - `PI_WEB_ALLOWED_HOSTS` - extra hostnames (comma-separated; a leading dot allows subdomains) that may receive open-policy access, trusted-header identity and Vite development requests. IP addresses, `localhost`, the `PI_WEB_AUTH_ORIGIN` hostname and this machine's hostname are always allowed; `*` disables the check. See [development server security](docs/dev-server-security.md)
 - `PI_WEB_AUTH_PROXY_PEERS` - exact socket IPs trusted to supply one strictly parsed `X-Forwarded-Host` and a sanitized single-IP `X-Forwarded-For`; the proxy must overwrite caller headers and backend access must be restricted (unset by default)
 - `PI_WEB_CWD` - project directory for the agent, default current directory
-- `PI_WEB_HARNESSES` - ordered JSON list of bundled names or trusted absolute module paths, first entry is default (see [configuration](docs/native-harnesses.md))
+- `PI_WEB_HARNESSES` - ordered JSON list of bundled names or trusted absolute module paths, first entry is the default for New, never for an existing conversation (see [configuration](docs/native-harnesses.md) and [upgrade and rollback](docs/native-harnesses.md#upgrade-and-rollback))
 - `PI_WEB_NO_SESSION=1` - use in-memory sessions only
 - `PI_WEB_CHILD_HOST` - supervised child bind host, default `127.0.0.1`
 - `PI_WEB_CHILD_PORT` - supervised child port, default `PORT + 1` (for example `8788` when `PORT=8787`)
