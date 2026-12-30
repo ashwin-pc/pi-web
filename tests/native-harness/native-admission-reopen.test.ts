@@ -89,6 +89,7 @@ it('explicit reopen confirms exact native evidence, persists it and deduplicates
   expect((await cold.open(f.id)).creationLocked).toBe(false);
   expect((await f.binding()).admissions).toEqual({ 'exact-checkpoint': 'accepted' });
   expect((await f.binding()).firstMessage).toBe(f.input.message);
+  expect((await f.binding()).pendingPromptId).toBeUndefined();
   await expect(cold.prompt(f.id, f.input)).resolves.toMatchObject({ admission: 'confirmed' });
   await cold.dispose();
   const restarted = await f.load();
@@ -141,6 +142,27 @@ it('gives a legacy ID-less pending send an exact-ID reopen exit without replay',
     cold.prompt(sessionId, { message: 'deliberate new legacy send', attachments: [] }),
   ).resolves.toMatchObject({ admission: 'confirmed' });
   expect(await f.starts()).toHaveLength(3);
+});
+
+it('never converts an untyped legacy replacement into an ordinary accepted receipt', async () => {
+  const f = await fixture();
+  await f.registry.open(f.id);
+  const later = { message: 'later text', clientMessageId: 'later', attachments: [] };
+  await expect(f.registry.prompt(f.id, later)).rejects.toThrow('uncertain');
+  await controlPeer(f.peer, { action: 'complete' });
+  await expect.poll(() => f.registry.runtime(f.id).isRunning).toBe(false);
+  await f.registry.dispose();
+  const saved = JSON.parse(await readFile(f.file, 'utf8'));
+  const row = saved.bindings.find((r: { id: string }) => r.id === f.id);
+  // Older builds attached an edit fingerprint only *after* confirmation. The
+  // durable native ID proves execution but not which operation it replaced.
+  delete row.pendingPromptId;
+  await writeFile(f.file, JSON.stringify(saved));
+  const cold = await f.load();
+  expect((await cold.open(f.id)).creationLocked).toBe(true);
+  await expect(cold.prompt(f.id, later)).rejects.toThrow('pending or uncertain');
+  expect((await f.binding()).admissions.later).toBe('pending');
+  expect(await f.starts()).toHaveLength(2);
 });
 
 it('does not guess between multiple pending checkpoints', async () => {

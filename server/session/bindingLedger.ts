@@ -20,6 +20,8 @@ export interface Binding {
   revision?: number;
   materializing?: boolean;
   firstSubmissionId?: string;
+  /** Only positively identified ordinary sends may be reconciled as prompts. */
+  pendingPromptId?: string;
   admissions?: Record<string, 'pending' | 'accepted'>;
   editReceipts?: Record<string, string>;
   draftModel?: ModelDto;
@@ -81,6 +83,12 @@ export async function loadBindings(file: string): Promise<Map<string, Binding>> 
         ))
     ) {
       throw new Error('Invalid durable session admission ledger');
+    }
+    if (
+      row.pendingPromptId !== undefined &&
+      (typeof row.pendingPromptId !== 'string' || row.admissions?.[row.pendingPromptId] !== 'pending')
+    ) {
+      throw new Error('Invalid pending prompt receipt');
     }
     if (
       row.editReceipts !== undefined &&
