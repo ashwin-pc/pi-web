@@ -92,6 +92,15 @@ it('reads v1 without rewriting history and retains legacy retired IDs on migrati
   await registry.dispose();
 });
 
+it.each([1, 2])('rejects malformed %i admission status rather than ignoring a pending lock', async (version) => {
+  const file = await fixture();
+  const row = { ...draft(oldId), admissions: { submitted: ['pending'] } };
+  const input = JSON.stringify({ version, bindings: [], drafts: [row] });
+  await writeFile(file, input);
+  await expect(loadBindings(file)).rejects.toThrow(/admission ledger/);
+  expect(await readFile(file, 'utf8')).toBe(input);
+});
+
 it('never compacts pending admission evidence or native references from retired draft rows', async () => {
   const file = await fixture();
   const pending = {

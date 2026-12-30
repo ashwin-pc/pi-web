@@ -77,7 +77,7 @@ export async function loadBindings(file: string): Promise<Map<string, Binding>> 
         Array.isArray(row.admissions) ||
         Object.keys(row.admissions).length > 4096 ||
         Object.entries(row.admissions).some(
-          ([key, status]) => !key || key.length > 128 || !['pending', 'accepted'].includes(String(status)),
+          ([key, status]) => !key || key.length > 128 || (status !== 'pending' && status !== 'accepted'),
         ))
     ) {
       throw new Error('Invalid durable session admission ledger');
