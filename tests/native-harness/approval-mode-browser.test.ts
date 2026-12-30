@@ -306,7 +306,12 @@ it('all harnesses share composer geometry and search-first phone pickers without
         await page.setViewportSize(viewport);
         await browserExpect(page.locator('.app')).toHaveCSS('height', `${viewport.height}px`);
         if (stage === 'active') await browserExpect(page.locator('#promptForm')).toHaveClass(/compactInactive/);
-        else await browserExpect(page.locator('#promptForm')).not.toHaveClass(/compactInactive/);
+        else {
+          // Main uses a compact editor on every empty, unfocused session.
+          // Measure a focused first prompt and an unfocused conversation.
+          await page.locator('#prompt').focus();
+          await browserExpect(page.locator('#promptForm')).not.toHaveClass(/compactInactive/);
+        }
         const geometry = await page.evaluate(() => Object.fromEntries(['#promptForm', '.composerFooter', '#modelSettingsButton', '.actionLauncher'].map(selector => {
           const r = document.querySelector(selector)!.getBoundingClientRect();
           // Optional Attach legitimately occupies a footer slot. It must not
@@ -320,7 +325,6 @@ it('all harnesses share composer geometry and search-first phone pickers without
         else expect(geometry, `${harness} ${key}`).toEqual(measurements.get(key));
         expect((await page.locator('#modelSettingsButton').boundingBox())!.height).toBeGreaterThanOrEqual(44);
         expect((await page.locator('#prompt').boundingBox())!.width).toBeGreaterThanOrEqual(viewport.width === 344 ? 112 : 140);
-        if (process.env.PI_WEB_APPROVAL_EVIDENCE) await appendFile(join(evidenceDirectory, 'editor-geometry.jsonl'), JSON.stringify({ harness, stage, viewport, input: await page.locator('#prompt').boundingBox(), pill: await page.locator('#modelSettingsButton').boundingBox() }) + '\n');
         if (stage === 'active' && harness === 'pi') {
           const pill = (await page.locator('#modelSettingsButton').boundingBox())!;
           const thinking = (await page.locator('#modelSettingsThinking .modelSettingsThinkingIcon').boundingBox())!;
@@ -343,7 +347,6 @@ it('all harnesses share composer geometry and search-first phone pickers without
               return r.top >= list.top && r.bottom <= list.bottom;
             }).length);
             expect(rows).toBeGreaterThanOrEqual(7);
-            if (process.env.PI_WEB_APPROVAL_EVIDENCE) await appendFile(join(evidenceDirectory, 'picker-rows.jsonl'), JSON.stringify({ harness, stage, viewport, fullRows: rows, list: await page.locator('.modelPickerList').boundingBox(), firstRow: await page.locator('.modelPickerRow').first().boundingBox() }) + '\n');
           }
           await evidence(page, `${harness}-${key}-picker`);
           await page.locator('.modelPickerClose').click();
@@ -352,7 +355,6 @@ it('all harnesses share composer geometry and search-first phone pickers without
           await page.locator('#modelSettingsButton').click();
         }
         await browserExpect(page.locator('.modelSettingsContent')).toBeHidden();
-        if (process.env.PI_WEB_APPROVAL_EVIDENCE) await appendFile(join(evidenceDirectory, 'universal-geometry.jsonl'), JSON.stringify({ harness, stage, viewport, geometry }) + '\n');
       }
       // Simulate a keyboard-reduced phone viewport while retaining the draft.
       await page.setViewportSize({ width: 390, height: 412 });
