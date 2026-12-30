@@ -408,18 +408,20 @@ class CodexHandle implements SessionHandle {
     if (!execution || execution.id !== expectedExecutionId || !turnId || this.turns.get(turnId)?.status !== "inProgress") {
       throw new Error("The Codex execution is no longer active; refresh before interrupting");
     }
-    // From the moment Stop is requested, no viewer can answer an old RPC.
+    if (this.stoppedTurn === turnId) throw new Error("Stop was already requested for this Codex execution; wait for native termination");
+    // Fence first: settling a blocking question must not recursively interrupt.
+    // Always settle native RPCs, even if interrupt is subsequently rejected.
     // Native still owns termination; an interrupt ACK is not a terminal event.
     this.stoppedTurn = turnId;
     for (const [id, control] of this.controls) {
-      if (control.turnId === turnId) this.removeControl(id, 'cancelled');
+      if (control.turnId === turnId) this.cancelControl(id, 'cancelled');
     }
     try {
       await rpc.request("turn/interrupt", { threadId: this.nativeId(), turnId });
     } catch (error) {
-      if (error instanceof CodexRpcError && error.ambiguous && this.snapshot.activeExecution?.id === expectedExecutionId && this.activeTurnId === turnId) {
+      if (this.snapshot.activeExecution?.id === expectedExecutionId && this.activeTurnId === turnId) {
         this.snapshot.executionControl = { status: "unconfirmed", operation: "interrupt", executionId: expectedExecutionId, nativeExecutionId: turnId,
-          observedAt: new Date().toISOString(), error: diagnostic(error.message) };
+          observedAt: new Date().toISOString(), error: diagnostic(error instanceof Error ? error.message : "Codex did not confirm Stop") };
         this.emitState();
       }
       throw error;
@@ -979,7 +981,7 @@ class CodexHandle implements SessionHandle {
         if (pending.question) {
           this.rpc?.reject(pending.native.id, 'User input was cancelled; no answer supplied', -32600);
           const execution = this.snapshot.activeExecution;
-          if (execution && pending.question.blocking && reason !== 'disposed' && this.activeTurnId === pending.turnId && this.turns.get(pending.turnId)?.status === 'inProgress') {
+          if (execution && pending.question.blocking && reason !== 'disposed' && this.stoppedTurn !== pending.turnId && this.activeTurnId === pending.turnId && this.turns.get(pending.turnId)?.status === 'inProgress') {
             this.removeControl(id, reason);
             void this.interrupt(execution.id).catch(() => {
               if (this.activeTurnId === pending.turnId) this.emit({ type: 'error', sessionId: this.sessionId, error: 'Could not confirm cancellation. Check this turn before continuing.' });

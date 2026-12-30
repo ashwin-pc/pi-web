@@ -153,6 +153,8 @@ function client(message) {
   }
   if (method === 'turn/interrupt' && turn?.status === 'inProgress' && params.threadId === thread.id && params.turnId === turn.id) {
     // Ack is intentionally NOT terminal. Tests release terminal independently.
+    if (process.env.PI_WEB_CODEX_PEER_INTERRUPT === 'reject') return reject(id, 'Synthetic interrupt rejected');
+    if (process.env.PI_WEB_CODEX_PEER_INTERRUPT === 'no-reply') return;
     return reply(id, {});
   }
   return reject(id, `Unsupported public-profile method: ${method}`);
