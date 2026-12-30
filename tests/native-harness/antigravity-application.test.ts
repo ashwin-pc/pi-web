@@ -1,5 +1,6 @@
 import { afterEach, expect, it } from 'vitest';
-import { chromium } from '@playwright/test';
+import { chromium, expect as browserExpect } from '@playwright/test';
+import { expectAgentSelectionReady } from './fixtures/composerReady.js';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -36,7 +37,10 @@ it('normal app selects Pi/Codex/Antigravity, isolates approval and cancellation,
  expect(agState.capabilities.harness).toBe('antigravity'); expect(agState.capabilities.lifecycle.coldOpen.status).toBe('deferred'); expect(agState.capabilities).toMatchObject({ queue: true, followUp: true, steering: false }); expect(agState.stats.cost).toBeUndefined();
  const ids = (await app.request('/api/sessions')).body.sessions.map((s: any) => s.id); expect(ids).toEqual(expect.arrayContaining([piId, codexId, agId]));
  expect(await (await import('node:fs/promises')).readdir(app.peers)).toEqual([]);
- await page.locator('#prompt').fill('controlled Antigravity turn'); await page.locator('#primaryButton').click();
+ await expectAgentSelectionReady(page);
+ await page.locator('#prompt').fill('controlled Antigravity turn');
+ await browserExpect(page.locator('#prompt')).toHaveValue('controlled Antigravity turn');
+ await page.locator('#primaryButton').click();
  const peer = await waitAntigravityPeerReady(app.peers);
  await waitAntigravityPeerJournal(peer.directory, row => row.event === 'prompt_received');
  await commandAntigravityPeer(peer.directory, { action: 'emitUpdate', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'AG streaming in the actual pi-web transcript' } } });

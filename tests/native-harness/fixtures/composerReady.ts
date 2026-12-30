@@ -1,5 +1,20 @@
 import { expect, type Page } from '@playwright/test';
 
+/** Hold only this draft's next catalog read, before it can publish profiles. */
+export async function holdDraftCatalog(page: Page, sessionId: string) {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route(url => url.pathname === '/api/models' && url.searchParams.get('sessionId') === sessionId,
+    async route => { await gate; await route.continue(); }, { times: 1 });
+  return release;
+}
+
+/** Agent selection updates the URL and placeholder before it finishes loading
+ * models and messages. Chromium can silently drop a fill on the inert form. */
+export async function expectAgentSelectionReady(page: Page) {
+  await expect(page.locator('#promptForm')).toHaveJSProperty('inert', false);
+}
+
 /** A hidden connection banner can precede hydration. Only a ready composer
  * shows the Send action with the platform's submit shortcut. */
 export async function expectComposerReady(page: Page) {

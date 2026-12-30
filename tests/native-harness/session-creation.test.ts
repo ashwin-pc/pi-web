@@ -3,6 +3,7 @@ import { chromium, expect as browserExpect, type Page } from '@playwright/test';
 import { mkdir, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { startAntigravityHostApp } from './fixtures/antigravityHostApp.js';
+import { expectAgentSelectionReady, holdDraftCatalog } from './fixtures/composerReady.js';
 import { openLauncherAction } from '../e2e/helpers/actionLauncher.js';
 import { validCreationHarness } from '../../src/sessions/sessionCreation.js';
 import { acceptedTurn, controlPeer, findPeer, peerForThread, readObserved } from './fixtures/codex-peer-control.js';
@@ -28,7 +29,7 @@ it.each(viewports)('immediate New has one segmented agent row above workspace; f
  await page.locator('#emptyCwdChooser #sessionAgents').waitFor({ state: 'visible' });
  await browserExpect(page.locator('#harnessSelect')).toBeHidden();
  await browserExpect(page.locator('#sessionAgents')).toHaveAccessibleName('Session agent');
- expect(await page.locator('#sessionAgents [data-agent]').count()).toBe(3);
+ await browserExpect(page.locator('#sessionAgents [data-agent]')).toHaveCount(3);
  const piEmptyId = new URL(page.url()).searchParams.get('sessionId')!; expect(piEmptyId).not.toBe(initial.sessionId);
  expect(await page.locator('.sessionCreation,[role="dialog"][aria-labelledby="sessionCreationTitle"]').count()).toBe(0);
  expect(await page.locator('#sessionHarnessIdentity').count()).toBe(0);
@@ -37,20 +38,22 @@ it.each(viewports)('immediate New has one segmented agent row above workspace; f
  await page.locator('[data-agent="codex"]').click();
  await expect.poll(() => new URL(page.url()).searchParams.get('sessionId')).not.toBe(piEmptyId);
  const draftId = new URL(page.url()).searchParams.get('sessionId')!;
+ await expectAgentSelectionReady(page);
  await expect.poll(async () => (await app.request(`/api/state?sessionId=${draftId}`)).body.isCreationDraft).toBe(true);
- expect(await page.locator('#prompt').inputValue()).toBe('Keep my text while choosing agent and folder');
+ await browserExpect(page.locator('#prompt')).toHaveValue('Keep my text while choosing agent and folder');
  if (viewport.name === 'mobile') await browserExpect(page.locator('#prompt')).not.toBeFocused();
  else await browserExpect(page.locator('#prompt')).toBeFocused();
  await page.locator('#emptyCwdButton').click(); await page.getByRole('button', { name: 'Browse folders', exact: true }).click();
  await page.getByRole('button', { name: `Open ${selectedFolder}`, exact: true }).click(); await page.getByRole('button', { name: `Use ${selectedFolder}`, exact: true }).click();
  await expect.poll(() => page.locator('.folderPickerBackdrop').count()).toBe(0);
  await expect.poll(async () => (await app.request(`/api/state?sessionId=${draftId}`)).body.cwd).toBe(selectedFolder);
- expect(await page.locator('#prompt').inputValue()).toBe('Keep my text while choosing agent and folder');
+ await browserExpect(page.locator('#prompt')).toHaveValue('Keep my text while choosing agent and folder');
  const agentBefore = await page.locator('#sessionAgents').boundingBox();
  await page.locator('[data-agent="antigravity"]').click();
  await expect.poll(async () => (await app.request(`/api/state?sessionId=${draftId}`)).body.capabilities.harness).toBe('antigravity');
  const notice = page.locator('#harnessLifetime');
  await browserExpect(page.locator('#prompt')).toHaveAttribute('placeholder', 'Ask Antigravity…');
+ await expectAgentSelectionReady(page);
  await browserExpect(notice).toBeHidden();
  await browserExpect(page.locator('[data-agent="antigravity"]')).toHaveAccessibleDescription('Choose agent before the first prompt');
  expect((await page.locator('#sessionAgents').boundingBox())?.y).toBe(agentBefore!.y);
@@ -58,18 +61,28 @@ it.each(viewports)('immediate New has one segmented agent row above workspace; f
  await capture(page, `antigravity-new-${viewport.name}`);
  expect(await readdir(app.peers)).toEqual([]); // no AG process/profile/thread before explicit picker setup or a real first prompt
  expect((await app.request(`/api/state?sessionId=${draftId}`)).body.cwd).toBe(selectedFolder);
- await page.locator('[data-agent="codex"]').click();
- await expect.poll(async () => (await app.request(`/api/state?sessionId=${draftId}`)).body.capabilities.harness).toBe('codex');
- await browserExpect(notice).toBeHidden();
- await browserExpect(page.locator('[data-agent="codex"]')).toHaveAccessibleDescription('Choose agent before the first prompt');
- await page.locator('#modelSettingsButton').click(); await page.locator('.modelPickerChoice[data-model-key="codex/selected-model"]').click();
+ // The server can confirm the selection while the composer is still loading.
+ const releaseModels = await holdDraftCatalog(page, draftId);
+ try {
+  await page.locator('[data-agent="codex"]').click();
+  await expect.poll(async () => (await app.request(`/api/state?sessionId=${draftId}`)).body.capabilities.harness).toBe('codex');
+  await browserExpect(notice).toBeHidden();
+  await browserExpect(page.locator('[data-agent="codex"]')).toHaveAccessibleDescription('Choose agent before the first prompt');
+  await browserExpect(page.locator('[data-agent="codex"]')).toHaveAttribute('aria-pressed', 'true');
+  await browserExpect(page.locator('#promptForm')).toHaveJSProperty('inert', true);
+ } finally { releaseModels(); }
+ await expectAgentSelectionReady(page);
+ await page.locator('#modelSettingsButton').click();
+ await browserExpect(page.locator('#modelSettingsButton')).toHaveAttribute('aria-expanded', 'true');
+ await page.locator('.modelPickerChoice[data-model-key="codex/selected-model"]').click();
  await expect.poll(async () => (await app.request(`/api/state?sessionId=${draftId}`)).body.pendingModel?.id).toBe('selected-model');
  expect((await app.request(`/api/state?sessionId=${draftId}`)).body.model).toBeUndefined();
  expect(await page.locator('#modelSettingsLabel').innerText()).not.toContain('Next turn');
  expect(await countThreads(app.root)).toBe(0);
  await page.reload(); await page.locator('#sessionAgents').waitFor({ state: 'visible' });
+ await browserExpect(page.locator('[data-agent="codex"]')).toHaveAttribute('aria-pressed', 'true');
  expect(new URL(page.url()).searchParams.get('sessionId')).toBe(draftId);
- expect(await page.locator('#prompt').inputValue()).toBe('Keep my text while choosing agent and folder');
+ await browserExpect(page.locator('#prompt')).toHaveValue('Keep my text while choosing agent and folder');
  expect((await app.request(`/api/state?sessionId=${draftId}`)).body.cwd).toBe(selectedFolder);
  expect((await app.request(`/api/state?sessionId=${draftId}`)).body.pendingModel.id).toBe('selected-model');
  expect(await countThreads(app.root)).toBe(0);
@@ -136,7 +149,7 @@ it.each(['accepted', 'blocked'])('reload during first admission retains text/rec
  const piId = new URL(page.url()).searchParams.get('sessionId'); await page.locator('[data-agent="codex"]').click();
  await expect.poll(() => new URL(page.url()).searchParams.get('sessionId')).not.toBe(piId);
  const id = new URL(page.url()).searchParams.get('sessionId')!; const text = `Recover this ${outcome} first submission`;
- await expect.poll(() => page.locator('#promptForm').evaluate((el: HTMLElement) => el.inert)).toBe(false);
+ await expectAgentSelectionReady(page);
  await page.locator('#prompt').fill(text); await page.locator('#primaryButton').click();
  await findPeer(join(app.root, 'codex-peer'), row => row.direction === 'client' && row.message.method === 'thread/start');
  await page.reload();
