@@ -321,6 +321,11 @@ it('all harnesses share composer geometry and search-first phone pickers without
         expect((await page.locator('#modelSettingsButton').boundingBox())!.height).toBeGreaterThanOrEqual(44);
         expect((await page.locator('#prompt').boundingBox())!.width).toBeGreaterThanOrEqual(viewport.width === 344 ? 112 : 140);
         if (process.env.PI_WEB_APPROVAL_EVIDENCE) await appendFile(join(evidenceDirectory, 'editor-geometry.jsonl'), JSON.stringify({ harness, stage, viewport, input: await page.locator('#prompt').boundingBox(), pill: await page.locator('#modelSettingsButton').boundingBox() }) + '\n');
+        if (stage === 'active' && harness === 'pi') {
+          const pill = (await page.locator('#modelSettingsButton').boundingBox())!;
+          const thinking = (await page.locator('#modelSettingsThinking .modelSettingsThinkingIcon').boundingBox())!;
+          expect(Math.abs((thinking.y + thinking.height / 2) - (pill.y + pill.height / 2))).toBeLessThan(1);
+        }
         await evidence(page, `${harness}-${key}-composer`);
         await openSettings(page);
         await browserExpect(page.locator('.modelPicker input')).toHaveAttribute('aria-busy', 'false');

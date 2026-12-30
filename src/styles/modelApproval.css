@@ -37,6 +37,7 @@
 .composer.compactInactive:not(.expanded) .modelSettingsButton .modelSettingsThinking {
   position: absolute; right: 6px; bottom: 6px; transform: scale(.8);
 }
+.composer.compactInactive:not(.expanded) .modelSettingsButton:not([data-approvals="true"]) .modelSettingsThinking { inset-block: 0; }
 .composer.compactInactive:not(.expanded) .modelSettingsButton:has(.modelSettingsThinking:not([hidden])) .modelSettingsApproval,
 .composer.compactInactive:not(.expanded) .modelSettingsButton:not([data-approvals="true"]):has(.modelSettingsThinking:not([hidden])) .modelSettingsLabel { padding-right: 14px; }
 .composer.compactInactive:not(:has(#prompt:focus)):not(.expanded) #prompt { height: 44px; padding: 11px 2px 11px 12px; }
