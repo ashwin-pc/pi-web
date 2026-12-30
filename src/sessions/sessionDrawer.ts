@@ -530,7 +530,10 @@ export function createSessions(options: {
     const active = state.sessionsById[state.currentSessionId];
     if (active?.isCreationDraft) {
       const harnessId = active.harnessId || active.capabilities?.harness;
-      if (!harnessId) return;
+      if (!harnessId) {
+        addMessage('system', 'The session agent is unknown. Refresh before changing its folder.', 'error');
+        return;
+      }
       return configureEmptySession(harnessId, cwd);
     }
     const originView = state.mainView;
