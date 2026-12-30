@@ -135,6 +135,11 @@ async function prepareNeutralWorkspace(page: import("@playwright/test").Page, pr
   await page.setViewportSize(projectName === "desktop" ? { width: 1440, height: 1000 } : { width: 390, height: 844 });
   await page.request.post("/api/mock/reset", { data: { recommendedAddonsExtension: Boolean(options.addons) } });
   const model = { provider: "anthropic", id: "claude-sonnet-4", name: "Claude Sonnet 4", reasoning: true, contextWindow: 200000, maxTokens: 8192 };
+  // HTTP picker fixtures and authoritative HTTP/WebSocket snapshots must agree.
+  // Otherwise a later settlement can replace the selected Claude with Mock Model.
+  const seededState = await page.request.post("/api/mock/state", { data: { model, thinkingLevel: "medium" } });
+  expect(seededState.ok()).toBe(true);
+  expect(await seededState.json()).toMatchObject({ model });
   let activeSessionId = "mock-current";
   await page.route("**/api/models**", (route) => route.fulfill({ json: {
     ok: true, cwd: "/workspace/studio", current: model, thinkingLevel: "medium", thinkingLevels: ["off", "low", "medium", "high"], models: [model],
@@ -367,6 +372,9 @@ test.describe("visual regression", () => {
     await scrollMessagesToBottom(page);
     await expect(page.locator(".runtimeErrorCard").getByRole("button", { name: "Retry", exact: true })).toBeInViewport();
     await expect(page.locator(".jumpToLatestButton")).toBeHidden();
+    const finalState = await (await page.request.get("/api/state")).json();
+    expect(finalState.model).toMatchObject({ provider: "anthropic", id: "claude-sonnet-4" });
+    await expect(page.locator("#modelSettingsButton")).toContainText("Claude Sonnet 4");
     await expect(page).toHaveScreenshot(`capability-transcript-recovery-${testInfo.project.name}.png`, { fullPage: true, animations: "disabled", scale: testInfo.project.name === "mobile" ? "device" : "css" });
   });
 
