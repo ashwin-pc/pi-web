@@ -37,12 +37,17 @@ async function emulateInsets(page: Page, insets: Insets) {
 
 async function inside(locator: Locator, insets: Insets) {
   await expect(locator).toBeVisible();
-  const box = await locator.boundingBox();
   const viewport = locator.page().viewportSize()!;
-  expect(box!.x).toBeGreaterThanOrEqual(insets.left - 1);
-  expect(box!.y).toBeGreaterThanOrEqual(insets.top - 1);
-  expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width - insets.right + 1);
-  expect(box!.y + box!.height).toBeLessThanOrEqual(viewport.height - insets.bottom + 1);
+  // Visible popovers can still be completing their opening or dock transition.
+  // Retry the same final bounds rather than retrying the whole test.
+  await expect(async () => {
+    const box = await locator.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.x).toBeGreaterThanOrEqual(insets.left - 1);
+    expect(box!.y).toBeGreaterThanOrEqual(insets.top - 1);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width - insets.right + 1);
+    expect(box!.y + box!.height).toBeLessThanOrEqual(viewport.height - insets.bottom + 1);
+  }).toPass({ timeout: 5_000 });
 }
 
 for (const screen of screens) {
