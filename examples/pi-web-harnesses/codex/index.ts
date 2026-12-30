@@ -1069,7 +1069,7 @@ export function createCodexAdapter(inputOptions: CodexAdapterOptions = {}): Sess
   const available = executable !== undefined;
   return {
     webIdentity: "host",
-    harness: { id: registrationId, name: "Codex", enabled: true, available, capabilities: { ...capabilities, harness: registrationId },
+    harness: { id: registrationId, name: "Codex", enabled: true, available, capabilities: { ...capabilities, harness: registrationId, approvalModes: true },
       ...(!available ? { unavailableReason: "Codex executable is not available on the server. Ask the server administrator to install the Codex CLI or set PI_WEB_CODEX_COMMAND to its executable, then restart this instance." } : {}) },
     async modelCatalog(cwd) {
       let rpc: CodexTransport;

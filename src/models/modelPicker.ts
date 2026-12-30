@@ -1,3 +1,5 @@
+import { iconElement } from '../app/icons.js';
+
 const favoritesKey = "pi-web.model-favorites";
 
 export function createModelPicker(select: HTMLSelectElement, onSelect?: () => void, refreshCatalog?: (force: boolean) => Promise<void>, confirmCurrent?: () => boolean) {
@@ -20,19 +22,34 @@ export function createModelPicker(select: HTMLSelectElement, onSelect?: () => vo
   status.className = "modelSettingsHint";
   status.setAttribute("role", "status");
   const filters = document.createElement("div");
+  filters.id = 'modelPickerFilters';
   filters.className = "modelPickerFilters";
+  const filterToggle = document.createElement('button');
+  filterToggle.className = 'modelPickerFilterToggle';
+  filterToggle.type = 'button';
+  filterToggle.title = 'Filter models';
+  filterToggle.setAttribute('aria-label', filterToggle.title);
+  filterToggle.setAttribute('aria-controls', filters.id);
+  filterToggle.setAttribute('aria-expanded', 'false');
+  filterToggle.append(iconElement('funnel'));
+  filterToggle.onclick = () => filterToggle.setAttribute('aria-expanded', String(filterToggle.getAttribute('aria-expanded') !== 'true'));
   const provider = document.createElement("select");
   provider.setAttribute("aria-label", "Filter by provider");
   const favoritesOnly = document.createElement("button");
   favoritesOnly.type = "button";
-  favoritesOnly.textContent = "★ Favorites only";
+  favoritesOnly.setAttribute('aria-label', '★ Favorites only');
+  favoritesOnly.title = 'Favorites only';
+  favoritesOnly.append(iconElement('star'), '★ Favorites only');
   favoritesOnly.setAttribute("aria-pressed", "false");
   const refreshButton = document.createElement("button");
   refreshButton.type = "button";
-  refreshButton.textContent = "Refresh models";
+  refreshButton.setAttribute('aria-label', 'Refresh models');
+  refreshButton.append(iconElement('refresh-cw'), 'Refresh models');
   refreshButton.title = "Check providers for newly available models";
   filters.append(provider, favoritesOnly, refreshButton);
-  let refreshing = false;
+  // Opening animates before discovery starts. An empty catalog during that
+  // transition isn't a failed search or a completed refresh.
+  let catalog: 'idle' | 'opening' | 'refreshing' = 'idle';
   let refreshEpoch = 0;
   let refreshError = "";
   const pagination = document.createElement("div");
@@ -47,7 +64,7 @@ export function createModelPicker(select: HTMLSelectElement, onSelect?: () => vo
   pagination.append(previous, pageLabel, next);
   let page = 0;
   const pageSize = 40;
-  root.append(status, search, filters, list, pagination);
+  root.append(status, search, filterToggle, filters, list, pagination);
   const field = select.closest<HTMLElement>("label");
   if (field) {
     field.hidden = true;
@@ -66,6 +83,7 @@ export function createModelPicker(select: HTMLSelectElement, onSelect?: () => vo
       provider.append(new Option(`${name} (${count})`, name));
     }
     provider.value = counts.has(selectedProvider) ? selectedProvider : "";
+    filterToggle.classList.toggle('filtered', Boolean(provider.value) || favoritesOnly.getAttribute('aria-pressed') === 'true');
     const options = all.filter(option => (!provider.value || providerOf(option) === provider.value)
       && (favoritesOnly.getAttribute("aria-pressed") !== "true" || favorites.has(option.value))
       && terms.every(term => `${option.value} ${option.textContent}`.toLowerCase().includes(term)))
@@ -139,11 +157,19 @@ export function createModelPicker(select: HTMLSelectElement, onSelect?: () => vo
         .find(button => (button.dataset.favoriteKey || button.dataset.modelKey) === focusKey);
       (target || favoritesOnly).focus({ preventScroll: true });
     }
-    status.textContent = (options.length
-      ? `${options.length} models · Star your favorites to keep them on top.`
-      : favoritesOnly.getAttribute("aria-pressed") === "true" && !favorites.size
-        ? "No favorites yet. Switch off Favorites only and star a model."
-        : "No matching models.") + (refreshing ? " · Checking for new models…" : refreshError ? ` · ${refreshError}` : "");
+    const refreshing = catalog !== 'idle';
+    status.classList.toggle('modelPickerHelp', Boolean(options.length && !refreshError));
+    search.setAttribute('aria-busy', String(refreshing));
+    if (!all.length) {
+      status.textContent = refreshing ? 'Loading models…' : refreshError ? 'Unable to load models.' : 'No models available.';
+    } else {
+      const summary = options.length
+        ? `${options.length} models · Star your favorites to keep them on top.`
+        : favoritesOnly.getAttribute("aria-pressed") === "true" && !favorites.size
+          ? "No favorites yet. Switch off Favorites only and star a model."
+          : "No matching models.";
+      status.textContent = summary + (refreshing ? " · Checking for new models…" : refreshError ? ` · ${refreshError}` : "");
+    }
     refreshButton.disabled = refreshing || !refreshCatalog;
     pagination.hidden = options.length <= pageSize;
     previous.disabled = page === 0;
@@ -152,9 +178,9 @@ export function createModelPicker(select: HTMLSelectElement, onSelect?: () => vo
   }
   function resetResults() { page = 0; list.scrollTop = 0; render(); }
   async function refresh(force: boolean) {
-    if (!refreshCatalog || refreshing) return;
+    if (!refreshCatalog || catalog === 'refreshing') return;
     const own = ++refreshEpoch;
-    refreshing = true;
+    catalog = 'refreshing';
     refreshError = "";
     render();
     try {
@@ -162,7 +188,7 @@ export function createModelPicker(select: HTMLSelectElement, onSelect?: () => vo
     } catch {
       if (own === refreshEpoch) refreshError = "Catalog refresh failed; showing cached models.";
     } finally {
-      if (own === refreshEpoch) { refreshing = false; render(); }
+      if (own === refreshEpoch) { catalog = 'idle'; render(); }
     }
   }
   refreshButton.addEventListener("click", () => { void refresh(true); });
@@ -195,5 +221,23 @@ export function createModelPicker(select: HTMLSelectElement, onSelect?: () => vo
     buttons[index + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
     if (index === 0 && event.key === "ArrowUp") search.focus();
   });
-  return { render, refresh, invalidateRefresh: () => { refreshEpoch++; refreshing = false; refreshError = ''; }, open: () => { search.value = ""; provider.value = ""; resetResults(); } };
+  return {
+    render,
+    refresh,
+    invalidateRefresh() {
+      refreshEpoch++;
+      catalog = 'idle';
+      refreshError = '';
+    },
+    open() {
+      if (refreshCatalog && catalog === 'idle') {
+        catalog = 'opening';
+        refreshError = '';
+      }
+      search.value = '';
+      provider.value = '';
+      filterToggle.setAttribute('aria-expanded', favoritesOnly.getAttribute('aria-pressed')!);
+      resetResults();
+    },
+  };
 }

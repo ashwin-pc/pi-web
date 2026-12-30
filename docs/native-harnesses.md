@@ -69,7 +69,7 @@ An adapter or extension can specify a different timeout. Stop, cancellation, a n
 
 ### Change approval mode
 
-While idle, open the model name in the composer and choose **Approval mode**. The control belongs to this session and is shared with its other viewers, not a default for new sessions. No choice is sent on opening or navigating. Existing pending decisions remain separate.
+Tap the **model pill** in the composer, on a new or existing supported session. Its second line shows the approval profile, or **Approvals** before discovery. On phones, search and models appear first. The filter icon reveals provider, favorites and refresh controls. Use **Approval profile** below the list; **Policy details** explains the selected mode. A pending change is marked **Next** and the picker distinguishes it from the current policy. On a new draft, opening the control can start the agent to discover its actual options without sending a prompt. Simply visiting a draft does not. The profile is shared with this session’s other viewers, not a default for new sessions. Changes require an idle session. Opening the menu never selects a profile or answers a pending decision.
 
 - **Antigravity**: [advertised modes](antigravity.md#approvals-and-execution-time) apply immediately. Accept edits does not approve every command.
 - **Codex 0.166.0**: Untrusted, On request and Never ask apply at the next `turn/start` and affect subsequent turns. Never ask can cause an action requiring approval to fail; it does not relax the sandbox or change the reviewer. Granular policies can be observed, not authored here. Codex owns the effective thread settings.

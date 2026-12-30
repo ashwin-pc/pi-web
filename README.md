@@ -231,7 +231,7 @@ Desktop uses a split master/detail layout; mobile switches between status, graph
 
 ### Conversation tree
 
-**Answer agent questions** in the composer. [Submit a choice or an allowed text answer](docs/native-harnesses.md#answer-an-agent-question) to the waiting turn without sending another prompt. Your draft stays separate.
+**Answer agent questions** in the composer. [Submit a choice or an allowed text answer](docs/native-harnesses.md#answer-an-agent-question) to the waiting turn without sending another prompt. Your draft stays separate. On supported Codex and Antigravity sessions, the model pill also shows the approval profile. Tap it to review **Approval profile** without granting permission.
 
 **Edit** an earlier question without changing the conversation until you send. The composer tells you whether Send starts a new branch (Pi) or removes later messages (eligible Codex threads). **×** cancels and restores your unsent draft. Neither action undoes file changes. [Editing and recovery limits](docs/native-harnesses.md#correct-an-earlier-message).
 
