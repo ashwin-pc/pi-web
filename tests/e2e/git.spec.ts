@@ -214,10 +214,18 @@ test("git graph renders nested branches and merges with continuous, stable-colou
       const data = path.getAttribute("d") || "";
       return data.startsWith(`M ${cx} -1 `) && data.endsWith(`${cx} 20`);
     });
-    return { top: box.top, bottom: box.bottom, width: Number(svg.getAttribute("width")), colour: dot.getAttribute("fill"), incoming, linesAligned: Math.abs(subjectBox.left - metaBox.left) < 0.5 };
+    const drawn = svg.getBoundingClientRect();
+    return { top: box.top, bottom: box.bottom, drawnTop: drawn.top, drawnBottom: drawn.bottom, drawnWidth: drawn.width, dotWidth: dot.getBoundingClientRect().width, width: Number(svg.getAttribute("width")), colour: dot.getAttribute("fill"), incoming, linesAligned: Math.abs(subjectBox.left - metaBox.left) < 0.5 };
   }));
   expect(new Set(metrics.map(({ colour }) => colour)).size).toBe(4);
   expect(metrics.every(({ width }) => width === 64)).toBe(true);
+  // What is on screen, and not only what the markup asks for: full size, and each row's lines reach the next row.
+  for (const metric of metrics) {
+    expect(metric.drawnWidth).toBeCloseTo(64, 0);
+    expect(metric.dotWidth).toBeGreaterThanOrEqual(10);
+    expect(metric.drawnTop).toBeLessThanOrEqual(metric.top + .5);
+    expect(metric.drawnBottom).toBeGreaterThanOrEqual(metric.bottom - .5);
+  }
   expect(metrics.slice(1).every(({ incoming }) => incoming)).toBe(true);
   expect(metrics.every(({ linesAligned }) => linesAligned)).toBe(true);
   expect(metrics.slice(1).every(({ top }, index) => Math.abs(top - metrics[index].bottom) < 0.5)).toBe(true);
