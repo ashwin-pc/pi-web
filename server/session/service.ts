@@ -12,9 +12,9 @@ import { isSessionReferenceId, type SessionReference } from "../shared/sessionRe
 import { assertDirectory } from "../shared/fsList.js";
 import type { PiWebSession, PiWebSessionInfo } from "../types.js";
 import { createWebUiBridge } from "../extensions/webUi.js";
+import { createHelperModel } from "../extensions/helperModel.js";
 import { resolveWebHomePath } from "../shared/webHome.js";
 import { EphemeralCaptureStore } from "../extensions/captureStore.js";
-import type { ResilientResourceLoader } from "../extensions/resilientLoader.js";
 import { mapPiEvent } from "./piEventMap.js";
 import { ResponsePreviewReader } from "./responsePreview.js";
 import { PiSessionHandle } from "./piHandle.js";
@@ -45,6 +45,8 @@ import type {
 } from "./dto.js";
 import { PiSessionFactory, piSessionDirectory, type LocalSessionFactory, type LocalSessionInfo } from "./piFactory.js";
 export type { LocalSessionFactory, LocalSessionFactoryInput } from "./piFactory.js";
+import { sessionTitle } from "./title.js";
+import { ArtifactIndex, ArtifactMentions, folderArtifacts, sessionArtifacts } from "./sessionArtifacts.js";
 import { branchMessages, clampReadTail, truncateSessionText, type SessionReadResult, type SessionReadText } from "./sessionRead.js";
 import { agentMessage, type AgentMessageInput } from "./agentMessages.js";
 import {
@@ -336,10 +338,20 @@ export class LocalSessionService implements SessionService {
   private readonly captureStore = new EphemeralCaptureStore();
   private readonly noticeBook = new SessionNoticeBook((event) => this.emit({ type: "wire", value: event }), randomUUID);
   private readonly webUiBridge;
+  /** One model for quick side tasks, chosen in Preferences; see server/extensions/helperModel.ts. */
+  private readonly helperModel = createHelperModel({
+    chosen: async () => (await this.settingsStore.read()).helper.model,
+    // The list Preferences offers, so a model whose provider was signed out falls back too.
+    offered: (session, chosen) => this.availableModels(session as PiWebSession).find((model) => model.provider === chosen.provider && model.id === chosen.id),
+    own: (session) => (session as PiWebSession | undefined)?.model,
+    stream: (model, context, options) => this.deps.modelRuntime.streamSimple(model, context as never, options),
+  });
   readonly responsePreviews = new ResponsePreviewReader({
     loaded: id => this.liveById.get(id),
     locate: id => this.findSessionLocationById(id),
   });
+
+  private readonly artifactIndex = new ArtifactIndex();
 
   constructor(private readonly deps: LocalSessionServiceDependencies) {
     this.settingsStore = deps.sessionConfig.settingsStore ?? createSettingsStore(resolveWebHomePath("pi-web-settings.json", join(getAgentDir(), "pi-web-settings.json"), process.env.PI_WEB_SETTINGS_FILE));
@@ -379,6 +391,7 @@ export class LocalSessionService implements SessionService {
       state: (session) => this.projectState(session) as unknown as Record<string, unknown>,
       settingsStore: this.settingsStore,
       modelOptions: () => this.modelOptionTokens(),
+      helper: (session, request) => this.helperModel.complete(session, request),
     });
   }
 
@@ -641,6 +654,31 @@ export class LocalSessionService implements SessionService {
     });
     if (reference.entryId && !entries.length) throw new SessionServiceError("Referenced entry has no readable text", 404);
     return { reference, source, ...boundReferenceText(entries, reference.entryId ? 1 : tail) };
+  }
+
+  /** The artifacts a session made, each with the message it came from. */
+  async artifacts(sessionId: string) {
+    const cwd = await this.cwdForSessionId(sessionId);
+    const cwdFor = (id: string) => this.cwdForSessionId(id);
+    return sessionArtifacts(await this.artifactMentions(sessionId, cwd), sessionId, cwd, cwdFor);
+  }
+
+  /** The artifacts of every session that works in the same folder. */
+  async folderArtifacts(sessionId: string, query?: string) {
+    const cwd = await this.cwdForSessionId(sessionId);
+    const sessions = (await this.list([cwd])).filter((session) => resolve(session.cwd) === resolve(cwd));
+    return folderArtifacts({ index: this.artifactIndex, sessionId, cwd, sessions, query, cwdFor: (id) => this.cwdForSessionId(id) });
+  }
+
+  async artifactMentions(sessionId: string, cwd: string) {
+    const live = this.liveById.get(sessionId);
+    const file = live?.sessionFile || (await this.findSessionLocationById(sessionId))?.path;
+    try { if (file) return await this.artifactIndex.read(file, cwd); }
+    catch (error) { if (!isMissingPath(error)) throw error; }
+    // Pi writes the file with the first reply. Until then the open session has everything.
+    const mentions = new ArtifactMentions(cwd);
+    for (const entry of live?.sessionManager.getBranch?.() || []) mentions.add(entry);
+    return mentions;
   }
 
   async commands(sessionId: string) {
@@ -929,12 +967,16 @@ export class LocalSessionService implements SessionService {
   respondInteraction(response: InteractionResponseDto) { return this.webUiBridge.respond(response.id, response); }
   cancelInteractions() { this.webUiBridge.cancelPendingInteractions(); }
 
-  private extensionStatusFor(value: PiWebSession, loader: ResilientResourceLoader) {
-    const status = loader.getStatus();
+  private extensionStatusFor(value: PiWebSession, status: ReturnType<NonNullable<NonNullable<PiWebSession["resourceLoader"]>["getStatus"]>>) {
+    const loadedExtensions = (value.resourceLoader?.getExtensions?.().extensions || []).flatMap(extension => {
+      const path = (extension as { path?: unknown })?.path;
+      return typeof path === "string" && path ? [{ path }] : [];
+    });
     const runtimeErrors = this.webUiBridge.runtimeErrors(value);
-    if (!runtimeErrors.length) return { ...status, runtimeErrors };
+    if (!runtimeErrors.length) return { ...status, loadedExtensions, runtimeErrors };
     return {
       ...status,
+      loadedExtensions,
       state: status.state === "loading" ? status.state : "degraded" as const,
       runtimeErrors,
       message: `${status.message} ${runtimeErrors.length} recent runtime error${runtimeErrors.length === 1 ? "" : "s"}.`,
@@ -943,9 +985,11 @@ export class LocalSessionService implements SessionService {
 
   extensionStatus(sessionId: string) {
     const value = this.openExtensionSession(sessionId);
-    const loader = this.productionFactory.loaderFor(value);
-    if (!loader) throw new SessionServiceError("Extension status is not available for this session.", 404);
-    return this.extensionStatusFor(value, loader);
+    // Non-factory sessions (the mock) supply status on their resource loader.
+    const loader = this.productionFactory.loaderFor(value) || value.resourceLoader;
+    const status = loader?.getStatus?.();
+    if (!status) throw new SessionServiceError("Extension status is not available for this session.", 404);
+    return this.extensionStatusFor(value, status);
   }
 
   workspaceTrustState(session: object) {
@@ -960,10 +1004,11 @@ export class LocalSessionService implements SessionService {
     const value = this.openExtensionSession(sessionId);
     if (value.isStreaming) throw new SessionServiceError("Wait for the current response to finish before retrying extensions.", 409);
     if (value.isCompacting) throw new SessionServiceError("Wait for compaction to finish before retrying extensions.", 409);
-    const loader = this.productionFactory.loaderFor(value);
-    if (!loader || typeof value.reload !== "function") throw new SessionServiceError("Extension reload is not available for this session.", 404);
+    // Non-factory sessions (the mock) supply status on their resource loader.
+    const loader = this.productionFactory.loaderFor(value) || value.resourceLoader;
+    if (!loader?.getStatus || typeof value.reload !== "function") throw new SessionServiceError("Extension reload is not available for this session.", 404);
     await value.reload();
-    const status = this.extensionStatusFor(value, loader);
+    const status = this.extensionStatusFor(value, loader.getStatus());
     this.emit({ type: "wire", value: { type: "extensions_reloaded", sessionId: value.sessionId, status } as JsonValue });
     return status;
   }
@@ -981,7 +1026,7 @@ export class LocalSessionService implements SessionService {
         try {
           const factory = this.deps.sessionFactory?.list ? this.deps.sessionFactory : this.productionFactory;
           const infos = await factory.list!(cwd);
-          return infos.map((info) => this.overlaySessionName(this.simplifySessionInfo(info, cwd)));
+          return infos.map((info) => this.describeListedSession(this.simplifySessionInfo(info, cwd)));
         } catch { return []; }
       }));
       return groups.flat().sort((a, b) => Date.parse(b.modified) - Date.parse(a.modified));
@@ -1415,21 +1460,24 @@ export class LocalSessionService implements SessionService {
     this.sessionNamesByPath.set(resolve(value.sessionFile), sessionDisplayName(value));
   }
 
-  private overlaySessionName(info: SessionInfoDto): SessionInfoDto {
+  /** Adds what only the service knows: the state of an open session, and the title. */
+  private describeListedSession(info: Omit<SessionInfoDto, "title">): SessionInfoDto {
     const live = this.liveById.get(info.id);
     if (live && resolve(live.sessionFile || "") === resolve(info.path)) {
       return {
         ...info,
         name: sessionDisplayName(live),
+        title: liveSessionTitle(live),
         messageCount: live.messages.length,
         cwd: this.sessionCwd(live),
       };
     }
     const path = resolve(info.path);
-    return this.sessionNamesByPath.has(path) ? { ...info, name: this.sessionNamesByPath.get(path) } : info;
+    const name = this.sessionNamesByPath.has(path) ? this.sessionNamesByPath.get(path) : info.name;
+    return { ...info, name, title: sessionTitle(name, info.firstMessage) };
   }
 
-  private simplifySessionInfo(info: LocalSessionInfo, cwd: string): SessionInfoDto {
+  private simplifySessionInfo(info: LocalSessionInfo, cwd: string): Omit<SessionInfoDto, "title"> {
     this.rememberSessionLocation(info, cwd);
     return jsonSafe({
       id: info.id,

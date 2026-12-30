@@ -84,7 +84,7 @@ async function component(page: Page) {
     </head><body><button id="systemTrigger">System</button><button id="preferencesTrigger">Preferences</button>
     <aside id="settingsPanel" hidden>
       <button id="close">Close settings</button><button id="settingsBackButton" class="settingsBackButton" type="button" aria-label="Back to settings categories" title="Back to settings categories" hidden>‹</button><h2 id="settingsMobileTitle"></h2>
-      <nav id="settingsNavigation"><input id="settingsSearchInput" aria-label="Search settings"><p id="settingsSearchEmpty" hidden>Empty</p>
+      <nav id="settingsNavigation"><input id="settingsSearchInput" aria-label="Search settings"><div id="settingsSearchResults" hidden></div><p id="settingsSearchEmpty" hidden>Empty</p>
         <button data-settings-page-target="preferences" data-settings-scope="preferences">Preferences page</button>
         <button data-settings-page-target="overview" data-settings-scope="system">Overview</button>
         <button data-settings-page-target="security" data-settings-scope="system">Security</button>

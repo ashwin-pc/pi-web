@@ -118,7 +118,7 @@ and a saved grant overrides global `"never"`.
 The global `defaultProjectTrust` values are `"ask"` (the default), `"always"`,
 and `"never"`. Configure that global pi setting through pi; pi-web does not add
 a separate preference. `"always"` makes a protected current workspace appear
-in **Preferences → Extensions** so it can be explicitly revoked, but does not
+in **Preferences → Workspace trust** so it can be explicitly revoked, but does not
 save a per-workspace grant unless the owner chooses **Trust and load**.
 
 Extension-provided `project_trust` handlers are a scoped follow-up. The current
@@ -134,7 +134,7 @@ session cookie during normal UI startup before the trust action becomes
 available. An intentionally unauthenticated instance must configure and use a
 browser sign-in method before it can grant workspace extension trust.
 
-Workspace trust can be revoked from **Preferences → Extensions**. Revocation
+Workspace trust can be revoked from **Preferences → Workspace trust**. Revocation
 saves an explicit denial for that path so an inherited trusted-parent or global
 `"always"` decision cannot immediately re-enable it. Each live session keeps
 the trust state from its last completed resource load. Granting or revoking in
@@ -146,7 +146,7 @@ compacting, then becomes available when it settles. A failed trust-policy reload
 leaves the desired and applied decisions mismatched, so the notice remains
 pending. A granted workspace also remains pending when loading falls back to
 the extension-free loader, because no project extensions were applied.
-Unrelated extension load failures remain visible in **Extension health** and
+Unrelated extension load failures remain visible in **System status → Extensions** and
 do not keep a workspace trust notice open after the policy itself was applied.
 User-global extensions under
 `~/.pi/web/extensions`, user-global pi resources, and bundled pi-web extensions
@@ -167,7 +167,7 @@ ctx.ui.web.contribute("worker-status", {
 });
 ```
 
-Rendered contributions receive the shared `{ action, payload, fields, context }` event envelope. Static contributions currently support the `footer` and `fab` slots; rendered contributions support `header-action`, `artifact-action`, `artifact-preview`, `git-tab`, `panel`, `system-info`, and `composer-suggestion`.
+Rendered contributions receive the shared `{ action, payload, fields, context }` event envelope. Static contributions currently support the `footer`, `title-bar`, and `fab` slots; rendered contributions support `header-action`, `artifact-action`, `artifact-preview`, `git-tab`, `panel`, `system-info`, `composer-suggestion`, `tool-action`, and `activity-action`.
 
 Independently distributed extensions should inspect `ctx.ui.web.capabilities` before using newer facilities. It reports the additive runtime contract: `apiVersion`, `slots`, `kinds`, and `effects`.
 
@@ -271,9 +271,180 @@ cp examples/pi-web-extensions/recap.ts ~/.pi/web/extensions/recap.ts
 
 Run `/reload` or restart pi-web after installation. Project-local installation requires workspace trust. Remove the installed file and reload to uninstall.
 
-**Preferences → Extensions → Recap** owns `recap.settings.catchUpAfterHours`: default **4 hours**, **0 = Never**, maximum **8760 hours**, with fractional values rounded to whole hours. Changes apply immediately to every live registration. Recap reads the current branch through public SDK transcript helpers; empty sessions and messages with unusable timestamps never qualify. Its own bounded, non-process-blocking timer refreshes a session left open at the staleness crossing, and turn completion, branch navigation and compaction recompute it. Shutdown clears the timer. No host timer or global composer preference is involved. Previous `composer.catchUpAfterHours` values do not migrate into this independent opt-in setting.
+**Preferences → Extension settings → Recap** owns `recap.settings.catchUpAfterHours`: default **4 hours**, **0 = Never**, maximum **8760 hours**, with fractional values rounded to whole hours. Changes apply immediately to every live registration. Recap reads the current branch through public SDK transcript helpers; empty sessions and messages with unusable timestamps never qualify. Its own bounded, non-process-blocking timer refreshes a session left open at the staleness crossing, and turn completion, branch navigation and compaction recompute it. Shutdown clears the timer. No host timer or global composer preference is involved. Previous `composer.catchUpAfterHours` values do not migrate into this independent opt-in setting.
 
-The separate [Suggested reply example](../examples/pi-web-extensions/suggested-reply.ts) demonstrates an opt-in, cached model-backed suggestion. Install it independently using the same directories, then enable its own **Suggested reply** extension setting and optionally select a model. It remains distinct from Recap and does not automatically generate replies after every turn.
+The separate [Suggested reply example](../examples/pi-web-extensions/suggested-reply.ts) demonstrates an opt-in, cached model-backed suggestion. Install it independently using the same directories, then enable its own **Suggested reply** extension setting. It remains distinct from Recap and does not automatically generate replies after every turn. Its model is pi-web's [helper model](#helper-model).
+
+### Tool actions
+
+A `tool-action` / `rendered` contribution puts a button on tool cards in the transcript. Choosing it calls the extension with that tool call, and the Markdown it returns is shown inside the card, under the arguments. The answer may also carry [notes on an argument](#notes-on-an-argument), which pi-web marks in the argument where the card already shows it. Check `ctx.ui.web.capabilities.slots` before registering on older hosts.
+
+```ts
+ctx.ui.web.contribute("acme.explain", {
+  slot: "tool-action",
+  kind: "rendered",
+  title: "Explain",            // tooltip, accessible name, and heading of the answer
+  icon: "sparkles",            // icon-only button; add `label` to show text as well
+  match: { tools: ["bash"] },  // omit to offer the action on every tool call
+  render: async ({ context, signal }) => ({
+    markdown: await explain(context.args.command, signal),
+  }),
+});
+```
+
+| Field | Meaning |
+| --- | --- |
+| `title` | Required. The button's tooltip and accessible name. Also the heading of the answer when there is no `label`. |
+| `label` | Optional text on the button. |
+| `icon` | Optional icon name from pi-web's icon set. With an `icon` and no `label` the button is icon-only. With neither, the button shows the `title`. |
+| `match.tools` | Optional list of 1 to 50 tool names. The action is offered only on calls to those tools. |
+
+The handler receives `{ context, signal }`:
+
+- `context` is `{ toolCallId, toolName, args, state }`. pi-web reads it from the session's current branch: the browser names the call by id only, so a handler is never given a call the agent did not make, or arguments the agent did not send. `state` is `"running"` until the branch holds a result for the call, then `"success"` or `"error"`. Read the result itself through `ctx.sessionManager` when the handler needs it.
+- `signal` is aborted when the browser stops waiting, for example because the user hid the answer while it was loading. Pass it to slow work.
+
+The handler returns `{ markdown }`, at most 50,000 characters, `{ annotations }` (see [Notes on an argument](#notes-on-an-argument)), or both. Anything else in the result is ignored. Returning neither, or throwing, shows the error in the card with a **Try again** button, so do not cache a failure.
+
+Where the button appears:
+
+- Compact and minimal density: in the card's Arguments row, straight after the word "Arguments", once the card is expanded. A card gains no extra row. Folding the arguments hides the buttons with them.
+- Comfortable density, which has no Arguments row, and any card that has no Arguments row (a call without arguments, or the script tool's card): at the right of the card header. Opening an answer from the header of a folded card unfolds it.
+- A card shows at most four actions, in registration order; later ones are left out. When labelled actions do not fit the row, their labels are shortened, so prefer an icon alone or a one-word label.
+- Only cards for the agent's tool calls get actions. A shell command the user ran from the composer has no tool call.
+
+How the answer behaves:
+
+- It opens under the arguments. On a card at least 640 pixels wide, in compact and minimal density, it opens beside them.
+- The button is a toggle: choosing it again hides the answer. The answer also has a **Hide** button, and on a touch screen a swipe to the left hides it. The answer's header names the swipe until it has been used once in that browser.
+- One answer shows per card. Choosing another action on the same card replaces it.
+- A hidden answer is kept by the browser, per tool call and action, until the page is reloaded, so the button shows it again without calling the extension. The extension is called again only after a failure or a reload. Cache on the extension side, by `toolCallId`, when the work is expensive.
+- An answer belongs to its tool call, so it stays open when the transcript is redrawn.
+- Opening or closing an answer does not move the card on screen. The transcript scrolls only when the top of the answer would otherwise be out of view, and then only far enough to show it.
+- A wide table or code block scrolls sideways inside the answer.
+
+The browser receives metadata only (`version`, `key`, `slot`, `kind`, `title`, optional `label`, `icon` and `match`) and calls `POST /api/web-contributions/invoke` with body `{ sessionId, slot: "tool-action", key, event: { context: { toolCallId } } }`. The response is `{ ok: true, label, markdown }`, plus `annotations: { arg, items: [{ start, end, note }] }` when the answer has notes pi-web could place; `start` and `end` are positions in that argument's text. An unknown key, or a tool call that is not on the session's current branch, returns 404; a missing call id, or a tool the action does not match, returns 400.
+
+#### Notes on an argument
+
+An answer can attach notes to exact quotes from one argument of the tool call. pi-web marks each quote in the argument where the card already shows it, and the answer shows one note at a time. An answer with fifty notes is therefore no taller than an answer with one, and nothing is quoted twice.
+
+```ts
+render: async ({ context }) => ({
+  markdown: "Counts the checks of a PR by status.",   // optional overview, shown under the note
+  annotations: {
+    target: { arg: "command" },                        // a key of context.args whose value is a string
+    items: [
+      { quote: "gh pr checks 7 2>&1", note: "Lists the checks, with error output." },
+      { quote: "sort", note: "Groups identical statuses together." },
+      { quote: "uniq -c", note: "Counts each status." },
+    ],
+  },
+}),
+```
+
+| Field | Meaning |
+| --- | --- |
+| `target.arg` | The argument the quotes come from: a key of `context.args`. Its value must be a string. |
+| `items[].quote` | Text copied from that argument exactly. Leading and trailing spaces are ignored. |
+| `items[].note` | One line of plain text, at most 300 characters. It is not Markdown. |
+
+How pi-web places the notes:
+
+- Give the items in the order their quotes appear in the argument. pi-web looks for each quote after the end of the one before it, so a repeated quote means its next occurrence, and quotes cannot overlap.
+- A quote that is not found is left out, and the other notes still show. This is the check that a note is never shown against text the agent did not send: a handler whose quotes come from a model needs no check of its own.
+- At most 200 notes are kept.
+- pi-web looks in the argument as the session holds it, not in anything the browser sends.
+
+What the reader gets:
+
+- Every quote is underlined in the argument, and the current one is highlighted. The argument's text, and the colours of highlighted code, are unchanged.
+- The answer's header gains a stepper: previous, a counter such as `3/17`, next. Under it, one line shows the current note. The line is as tall as the answer's tallest note, so stepping moves nothing below it. Keep notes about the same length.
+- Pressing a marked quote goes to its note. Pressing the note line goes to the next note, and after the last to the first. The Left and Right arrow keys step while focus is in the answer. On a touch screen a swipe on the note line steps too: left for the next note, right for the one before. The answer's header names that swipe until it has been used once in that browser.
+- Where the argument is not on screen (the Arguments row is folded, or comfortable density, which has no Arguments row), each note leads with its quote. A quote longer than 48 characters is cut short there; pressing it shows it whole.
+- The answer remembers its note, and whether long quotes were opened. Hiding it takes the marks off; showing it again returns to the same note. A redraw of the transcript keeps both, and keeps keyboard focus on the control that had it.
+
+Limits of this version:
+
+- **Text arguments only.** The target is one argument whose value is a string, such as `bash`'s `command` or `write`'s `content`. A list or an object, such as `edit`'s `edits`, is shown as formatted JSON, where a quote may not stand as it was written, so it is not marked.
+- **Not the output.** `target` is an object so that other texts of the card, such as the tool's output, can be named later without changing this shape. Today `{ arg }` is the only target.
+- **A target pi-web cannot mark is ignored**, and the rest of the answer still shows: an argument that is missing or is not a string, a card that shows no arguments at all (the script tool's card), or a pi-web from before this field. The stepper is left out with it. Keep `markdown` useful on its own for that reason. `capabilities` does not report this field.
+
+#### Actions on a run of tool calls
+
+Minimal density folds consecutive tool calls into one row, such as "10 tools · 2 thinking". An `activity-action` / `rendered` contribution puts a button on that row. Choosing it calls the extension with the run's tool calls, and the answer opens under the row. Check that `ctx.ui.web.capabilities.slots` includes `activity-action` before registering.
+
+```ts
+ctx.ui.web.contribute("acme.explain-run", {
+  slot: "activity-action",
+  kind: "rendered",
+  title: "Explain",            // tooltip, accessible name, and heading of the answer
+  icon: "sparkles",            // icon-only button; add `label` to show text as well
+  render: async ({ context, signal }) => ({
+    markdown: await summarise(context.calls, signal),
+    annotations: {
+      target: { calls: true },
+      items: context.calls.map((call) => ({ toolCallId: call.toolCallId, note: describe(call) })),
+    },
+  }),
+});
+```
+
+`title`, `label` and `icon` mean what they do for a tool action. There is no `match`: the action is offered on every run.
+
+The handler receives `{ context, signal }`:
+
+- `context.calls` is the run's tool calls in order, 1 to 200 of them, each as a tool action receives it: `{ toolCallId, toolName, args, state }`. The browser names the calls by id only and pi-web reads each one from the session's current branch, so a handler is never given a call the agent did not make. pi-web does not check that the calls stand next to each other in the session, so do not rely on it. A thinking step in the run is not a call and is not listed; read it, and the calls' results, through `ctx.sessionManager`.
+- `signal` is aborted when the browser stops waiting.
+
+The handler returns `{ markdown }`, at most 50,000 characters, `{ annotations }`, or both. Returning neither, or throwing, shows the error under the row with a **Try again** button.
+
+`annotations` attaches notes to calls of the run:
+
+| Field | Meaning |
+| --- | --- |
+| `target` | `{ calls: true }`: the notes are attached to the run's calls. It is the only target today. |
+| `items[].toolCallId` | One of `context.calls`. A note for any other call is left out. A call takes one note; a second one for it is left out. |
+| `items[].note` | One line of plain text, at most 300 characters. It is not Markdown. |
+
+The notes are shown in the run's order, whatever order they are given in. Not every call needs a note.
+
+What the reader gets:
+
+- The button follows the run's label, and the row keeps its height. The answer opens under the row, with the same header, **Hide** button, swipe to hide and kept answers as on a tool card.
+- With notes, the answer has the same stepper and one-line note as [notes on an argument](#notes-on-an-argument): previous, a counter, next; the arrow keys; a press or a swipe on the note.
+- While the run is folded, each note leads with its call, as the call's card names it (the tool and the start of what it was given). Unfolded, the call is marked in the run's list, the answer stays at the top of the transcript while the list scrolls under it, and the transcript scrolls only as far as needed to show the marked call.
+- An answer belongs to the run, which is named by its first call, so it stays open when the transcript is redrawn, at the same note and with keyboard focus on the same control. When the run has changed since the answer was asked for, because it gained a call or a call that was still running has finished, the answer says "out of date" and has an **Ask again** button. Cache on the extension side with that in mind: the same first call does not mean the same run, and a call's `state` may have changed.
+- A card inside an unfolded run keeps its own tool actions and its own answer.
+
+Limits of this version:
+
+- **Minimal density only.** Compact and comfortable density do not fold calls into runs, so there is no row for the button.
+- **Runs of more than 200 calls get no button.**
+- **A run is what the transcript folds:** consecutive tool calls and thinking steps, ended by any text the agent writes, a user message, or a failed call. A failed call stands on its own row and is not part of a run.
+- A pi-web from before this slot ignores the contribution.
+
+The browser receives metadata only (`version`, `key`, `slot`, `kind`, `title`, optional `label` and `icon`) and calls `POST /api/web-contributions/invoke` with body `{ sessionId, slot: "activity-action", key, event: { context: { toolCallIds } } }`. The response is `{ ok: true, label, markdown }`, plus `annotations: { calls: [{ toolCallId, note }] }` when the answer has notes pi-web could place. An unknown key, or a call that is not on the session's current branch, returns 404; a list that is empty, has more than 200 ids or names a call twice returns 400.
+
+#### Opt-in Explain example
+
+The [Explain example](../examples/pi-web-extensions/explain-command.ts) adds an icon-only **Explain** button in two places: on `bash` cards, and on a run of tool calls in minimal density.
+
+On a `bash` card it makes one model call per command, only when asked, and caches the answer for the session. The model is given the working directory, what the agent wrote and thought just before the call, and the command; it answers with a short overview (one sentence, what the command changes, and why the agent ran it) and a note on each piece of the command: each command, each stage of a pipeline, the opening of a loop. The pieces are [notes on the `command` argument](#notes-on-an-argument), so they are marked in the command itself and read one at a time. The answer is written for a reader who has not followed the agent's work: everyday words, no shell jargon, and each note understandable on its own. Install it like the other examples:
+
+```sh
+mkdir -p ~/.pi/web/extensions
+cp examples/pi-web-extensions/explain-command.ts ~/.pi/web/extensions/explain-command.ts
+```
+
+On a run it answers with three sentences (what the run achieved, what it changed, and how it ended, including anything that failed) and one [note per call](#actions-on-a-run-of-tool-calls) saying what that call did and what came of it. It makes one model call per run, only when asked. Two things differ from the card:
+
+- **The model is given more.** For each call it gets the tool, what the call was given, whether it worked and the start of its result, along with the user's request that started the work and what the agent wrote between the calls. The card's Explain sends no tool output.
+- **A long run is cut down to fit one call.** The request has room for about 12,000 characters, shared between the calls, so each call of a long run is shown to the model more briefly. Each call keeps at least 160 characters, so a run of more than 75 calls sends more than that: about 32,000 characters for the largest run, 200 calls. A run of more than 40 calls gets notes for the 40 that matter most.
+
+Explain has no settings of its own. Its answer comes from pi-web's [helper model](#helper-model), the same one Suggested reply uses, so one choice in Preferences covers both. It needs the helper model, and registers each button only on a pi-web that has its slot: `tool-action` for cards, `activity-action` for runs.
+
+Suggested reply used to have its own model field. Its settings moved to schema version 2, which keeps the on/off toggle and drops that field, so choose the model once under **Preferences → Helper model** after upgrading.
 
 ### Composer audio capture
 
@@ -361,7 +532,7 @@ HTML is rendered as trusted extension-provided markup. pi-web extensions run wit
 
 ## Header action API
 
-`ctx.ui.web.setHeaderAction(key, action)` contributes an icon button to the status bar. Clicking it invokes your extension handler and renders returned Markdown in a shared dismissible popover.
+`ctx.ui.web.setHeaderAction(key, action)` contributes an icon button to the status bar. Clicking it invokes your extension handler and shows what it answers; see [Bar actions](#bar-actions-what-a-click-can-answer-with). `title` is the button's tooltip and accessible name, and `label` is the heading of what it opens (it defaults to `title`). `icon` is any icon pi-web ships (listed under [Title bar item API](#title-bar-item-api)); a name it does not know falls back to a star.
 
 ```ts
 ctx.ui.web.setHeaderAction("recap", {
@@ -379,6 +550,168 @@ ctx.ui.web.setHeaderAction("recap", undefined);
 ```
 
 For prompt-chip output rather than a header action, see the [Recap](../examples/pi-web-extensions/recap.ts) and [Suggested reply](../examples/pi-web-extensions/suggested-reply.ts) examples.
+
+## Bar actions: what a click can answer with
+
+A status bar [header action](#header-action-api) and a [title bar item](#title-bar-item-api) are both **bar actions**: a control of yours in one of pi-web's bars, whose click calls your handler and shows its answer. They share one result type, `PiWebBarActionResult`, and pi-web shows it the same way in either bar. pi-web draws the control; what opens from it is yours.
+
+Return at most one of `markdown`, `menu` and `html`, and optionally `effects`:
+
+| Return | What the user sees |
+|---|---|
+| `{ markdown }` | Text in a dismissible popover. |
+| `{ menu: [{ label, value, checked?, icon?, disabled? }] }` | A menu of choices under the control. pi-web draws it and handles the arrow keys, Escape and clicking away. Give `checked` on every entry to show one of them as the current choice. |
+| `{ html }` | Your own markup in the popover. Plain buttons and inputs get pi-web's compact look, and your own classes and styles override it. |
+| `{ effects: [{ type: "open-panel", key }] }` | That registered panel opens. |
+| `{ effects: [{ type: "open-command-palette" }] }` | pi-web's action search opens. |
+
+Your handler is called again when the user acts on what you showed, with an event that says what they did:
+
+| `event` | When |
+|---|---|
+| none | The user clicked the control. You must show or open something. |
+| `{ action: "pick", payload: { value } }` | The user picked a menu entry. |
+| `{ action, payload, fields }` | The user clicked a `data-web-action` control or submitted a form in your HTML. `payload` is the control's `data-web-payload` (parsed as JSON when it is JSON) and `fields` are the form's values, as in a [panel](#fab-and-right-panel-api). A `data-web-action` on a `<form>` runs when the form is submitted, after the browser's own validation, and not when something inside the form is clicked. |
+
+After a pick or an action you may return nothing, which closes what was open, or return a new `markdown`, `menu` or `html` to replace it.
+
+A menu, from a title bar item:
+
+```ts
+ctx.ui.web.contribute("acme.branch", {
+  slot: "title-bar", kind: "static",
+  title: "Git branch", icon: "git-branch", region: "left",
+  view: { text: current },
+  invoke: async (event) => {
+    if (event?.action === "pick") {
+      await checkout((event.payload as { value: string }).value);
+      return;
+    }
+    return { menu: branches.map((name) => ({ label: name, value: name, checked: name === current })) };
+  },
+});
+```
+
+Your own HTML, from a header action:
+
+```ts
+ctx.ui.web.setHeaderAction("acme.builds", {
+  title: "Builds", icon: "flag",
+  invoke: async (event) => {
+    if (event?.action === "rerun") await rerun((event.payload as { build: number }).build);
+    return { html: `<h4>Last builds</h4>${chart()}
+      <button data-web-action="rerun" data-web-payload='{"build":${latest}}'>Re-run</button>` };
+  },
+});
+```
+
+The limits:
+
+- A click must show or open something: an answer with none of these is an error, and so is a panel that is not registered.
+- A menu shows its first 50 entries. A `label` is one line, cut at 80 characters. A `value` is a non-empty string, handed back exactly as you gave it, so one longer than 500 characters is an error, not shortened.
+- `markdown` and `html` are each cut at 200,000 characters. HTML is rendered as trusted extension-provided markup, like a panel's.
+
+What the user can count on in either bar:
+
+- A handler that answers quickly is shown at once. One that takes longer than about a third of a second gets feedback in the meantime: a "Loading…" popover after a click or a pick, or your HTML dimmed, with what the user typed still in it, after an action inside it. A handler that throws shows its error in the popover.
+- Closing the popover drops an answer that is still on its way: it does not open later on its own. So does removing the control.
+- A second click on the control closes what the first one opened.
+
+The two bars differ in two ways:
+
+| | Status bar header action | Title bar item |
+|---|---|---|
+| Where the popover goes | The status bar's corner, until it is closed. | Under the item. It follows the item when the window is resized, and also closes on Escape or a click elsewhere. |
+| When the bar's controls change | What a header action opened closes. | What is open stays open, with the keyboard in it, while other items update. It goes only when its own item goes. |
+
+A menu always drops from its control.
+
+## Title bar item API
+
+When pi-web runs as an installed desktop app in Chrome or Edge with its title bar hidden (Window Controls Overlay), it adds a **title bar row** above the app. The window buttons sit in its corners, its empty space drags the window, and the rest of pi-web keeps its browser-tab layout below it. A `title-bar` contribution puts one item in that row.
+
+Nothing else shows these items. A browser tab or a phone has no title bar row, so use a [header action](#header-action-api) for a button that must be reachable everywhere.
+
+You say **what the item shows** and **what a click does**. pi-web draws it, so the row always reads as one bar.
+
+```ts
+ctx.ui.web.contribute("acme.branch", {
+  slot: "title-bar",
+  kind: "static",
+  title: "Git branch",          // tooltip and accessible name
+  icon: "git-branch",
+  view: { text: branch },
+  invoke: async () => ({ markdown: `**${ahead}** commits ahead of main` }),
+});
+```
+
+### What it shows
+
+| You give | pi-web draws |
+|---|---|
+| `view.text`, with or without an `icon` | A status item: short text, coloured by `view.tone`. |
+| An `icon` and no text | A button. `title` is its tooltip. |
+| `view.type: "search"` and `view.text` | A search box in the centre, with the text as its placeholder. In a narrow window, or in the left or right region, it is drawn as a search button instead. |
+
+- `view.text` is one line. Line breaks collapse to spaces, and text longer than 40 characters is cut.
+- `view.tone` is `neutral` (default), `accent`, `success`, `warning`, or `danger`. It colours the item's text and icon, and nothing else.
+- `icon` is any icon pi-web ships, by its lucide name: `app-window`, `archive`, `book-open`, `code`, `flask-conical`, `heart`, `pause`, `rocket`, `zap`, `inbox`, `clock`, `bug`, `wrench`, `terminal`, `lightbulb`, `layers`, `chevrons-up-down`, `arrow-left`, `bell`, `bookmark`, `brain`, `check`, `circle-check`, `chevron-right`, `columns-3`, `copy`, `corner-down-right`, `expand`, `ellipsis`, `flag`, `folder-tree`, `funnel`, `git-branch`, `git-fork`, `info`, `hourglass`, `key-round`, `keyboard`, `laptop`, `log-out`, `smartphone`, `tablet`, `loader-circle`, `layout-grid`, `list`, `menu`, `mic`, `message-circle`, `more-vertical`, `notebook-pen`, `paperclip`, `pencil`, `pin`, `plus`, `rotate-ccw`, `route`, `scroll-text`, `search`, `send-horizontal`, `server`, `settings`, `shrink`, `square`, `square-pen`, `star`, `sticky-note`, `trash-2`, `triangle-alert`, `wifi-off`, `maximize-2`, `minimize-2`, `x`.
+
+### What a click does
+
+Give at most one of these. A status item may have none, and is then plain text. A button and a search box need one.
+
+| Field | Click |
+|---|---|
+| `opens: "<panel key>"` | Opens that registered panel. |
+| `invoke` | Runs your handler, which answers as any [bar action](#bar-actions-what-a-click-can-answer-with) does. The popover opens under the item. |
+| `effect: { type: "open-command-palette" }` | Runs that effect straight from the click, in the browser, with no call to your extension. It is the same effect a handler can return. While a search box with this effect is in the centre, Ctrl/Cmd+K also opens the action search in the box's place instead of in the middle of the window, and the box shows those keys. |
+
+### Where it goes
+
+The row has three regions, with empty bar between them:
+
+| `region` | Where | Good for |
+|---|---|---|
+| `"left"` | From the left edge, beside the macOS window buttons. | Where the user is: a workspace or a branch. |
+| `"center"` | Midway between the window buttons. | The one main thing, usually a search box. |
+| `"right"` (default) | From the right edge. | State and actions. |
+
+A search box goes to the centre unless you say otherwise. These rules hold whatever extensions are installed:
+
+- **The centre does not move.** Its position and width depend only on the window, never on what is in it or beside it. It holds one item: if several ask for it, the highest `priority` gets it and the others join the right region. An item wider than the centre joins the right region too; a search box always fits, because it fills the centre.
+- **Regions never take space from each other.** Left and right share the remaining width equally. On Windows, where the window buttons are all on the right, the centre is midway between the left edge and those buttons.
+- **Order is by `priority`.** Within a region the higher number comes first; the default is 0 and the key breaks ties. The order does not depend on when extensions registered or updated their items.
+- **Nothing is squeezed or lost.** An item that does not fit moves, whole, into its region's overflow menu (⋯), lowest priority first. That holds even for an item alone in its region: its text is never shortened to make it fit. In the menu it keeps its click, a plain-text item can still be read, and a row's tooltip has its full text.
+- **The keyboard reaches everything.** The row is one tab stop, and the arrow keys move along it. Tab goes from an item into the popover it opened, and closing a popover or picking from a menu puts the keyboard back on the item. Every clickable item is also listed in the action search under "Title bar", except an item whose click opens the action search itself.
+
+To change an item, call `contribute` again with the same key. Pass `undefined` to remove it.
+
+### Mistakes are caught when you register
+
+`contribute` throws, with a message that says what to change, for an item that could not work: an unknown icon, tone or region, a button or a search box with nothing to do, more than one of `opens`, `invoke` and `effect`, or no text and no icon. Text that varies at run time is never an error; it is shortened.
+
+Check that `ctx.ui.web.capabilities.slots` includes `title-bar`, and for the palette effect that `capabilities.effects` includes `open-command-palette`, before registering.
+
+### Example: the command bar
+
+The opt-in [command bar example](../examples/pi-web-extensions/command-bar.ts) is a complete extension in one contribution. It adds a search box to the centre of the title bar row that opens the command palette:
+
+```ts
+ctx.ui.web.contribute("command-bar.search", {
+  slot: "title-bar",
+  kind: "static",
+  title: "Search actions and sessions",
+  view: { type: "search", text: "Search actions and sessions" },
+  effect: { type: "open-command-palette" },
+});
+```
+
+Install it for every workspace with:
+
+```bash
+ln -s "$(pwd)/examples/pi-web-extensions/command-bar.ts" ~/.pi/web/extensions/command-bar.ts
+```
 
 ## FAB and right-panel API
 
@@ -610,9 +943,9 @@ Omit `kinds` and `extensions` to show the action on every artifact preview. Clea
 ctx.ui.web.setArtifactAction("publish", undefined);
 ```
 
-## Git panel tab API
+## Git tab API
 
-`ctx.ui.web.setGitTab(key, tab)` contributes a provider-specific tab to pi-web's built-in Git side panel. Core pi-web owns the Git drawer; extensions own provider detection, data fetching, and trusted HTML rendering.
+`ctx.ui.web.setGitTab(key, tab)` contributes a provider-specific tab to the Changes view of pi-web's Files panel, beside Files and History. Core pi-web owns the panel; extensions own provider detection, data fetching, and trusted HTML rendering.
 
 Elements inside the HTML can call back into the extension by using `data-web-action` and optional JSON in `data-web-payload` (the legacy Git-tab names remain accepted). An action can also return `composerContext` without `html`; pi-web keeps the current tab visible and adds the plain-text context as a removable composer pill. The context content is included with the next prompt.
 
@@ -638,7 +971,7 @@ ctx.ui.web.setGitTab("github", {
 });
 ```
 
-Clear a Git panel tab by passing `undefined`:
+Clear a Git tab by passing `undefined`:
 
 ```ts
 ctx.ui.web.setGitTab("github", undefined);
@@ -646,8 +979,8 @@ ctx.ui.web.setGitTab("github", undefined);
 
 ## Settings API
 
-`ctx.ui.web.registerSettings(schema)` contributes a settings panel to pi-web's
-settings drawer. Core pi-web owns storage, validation, and rendering; the
+`ctx.ui.web.registerSettings(schema)` contributes a settings section to pi-web's
+Preferences. Core pi-web owns storage, validation, and rendering; the
 extension owns the schema and reacts to changes. Values are **global** (shared by
 every session) while the schema registration is **per session**, and they persist
 after the extension unloads.
@@ -657,6 +990,7 @@ pi.on("session_start", async (_event, ctx) => {
   await ctx.ui.web.registerSettings({
     id: "my-ext.prefs",          // namespaced: <extension>.<schema>
     title: "My extension",
+    placement: { page: "composer" }, // optional: alongside the feature it changes
     schemaVersion: 1,
     fields: [
       { key: "enabled", type: "toggle", label: "Enabled", default: true },
@@ -668,6 +1002,38 @@ pi.on("session_start", async (_event, ctx) => {
   const { values } = await ctx.ui.web.getSettings("my-ext.prefs");
 });
 ```
+
+`placement.page` accepts `appearance`, `composer`, `notifications`, `new-sessions`,
+and `buckets`. Sections appear after the page's core controls, ordered by title.
+Without placement, each schema gets its own page in the **Extension settings**
+category group. A missing, malformed, or unknown placement never rejects a
+registration: it falls back to an independent page. Invalid hints produce a
+server warning for the extension author. Normalized placement is part of the
+canonical descriptor, so two valid but different placements for one id conflict.
+Older extensions need no changes and stored values need no migration.
+
+Each section names its extension (the schema id before the first dot). Its tag
+opens **System status → Extensions**. A schema currently has no reliable source
+identity linking it to per-file health errors, so tags do not infer a health
+claim from its name. Preferences search finds built-in setting labels and
+extension fields, shows their page and section, and jumps to the matching row.
+For list item fields, search opens the first item and focuses the named field;
+if the list is empty, it reveals the list without creating an item. Default-reference
+stars have their own search destinations, even when their key matches an item field.
+System status matches appear separately as **Not a setting**. The Extensions item
+reports aggregate state and per-file load and runtime errors, offers Reload, and
+lists loaded extensions independently of their settings. Each row has a short
+path-derived name and the full path in its tooltip. Runtime errors are attributed
+only by exact path; failed loads have their own rows. A separate **Settings** list
+links each registered schema or retained id back to its exact Preferences section.
+It does not claim health for an individual schema.
+
+`GET /api/extensions/status` and `POST /api/extensions/reload` include an additive,
+optional `status.loadedExtensions: Array<{ path: string }>` inventory. It contains
+only loaded paths, not resolved paths or source metadata. It uses the same access
+checks as the existing status error paths and session-context inventory. Clients
+connected to older servers report that the loaded inventory is unavailable while
+preserving counts, errors, reload, and settings links. No stored data changes.
 
 Field types are `toggle`, `text`, `textarea`, `number`, `select`, and `list`
 (a repeater with `itemFields`). Constraints include `required`, `min`/`max`,
@@ -692,8 +1058,9 @@ Storage notes:
 - Bump `schemaVersion` and supply `migrate(oldValues, oldVersion)` to upgrade
   stored values. A failed migration falls back to defaults and keeps a one-slot
   `backup`.
-- Owners with stored values but no live registration render as a read-only
-  "data retained" card. Their stored values can still be reset (reset needs only
+- Owners with stored values but no live registration render under the single
+  **Not loaded** entry at the end of **Extension settings**, as read-only
+  "data retained" cards. Their stored values can still be reset (reset needs only
   stored data, not a live schema); editing requires the schema.
 - Every live registrant of an id is notified on change, each with its own
   `onChange` and its own `info.sessionId`. The first registrant's descriptor is
@@ -701,6 +1068,56 @@ Storage notes:
 - If a migration fails, the stored values fall back to defaults, the previous
   values are kept in `backup`, and the schema is published with a
   `migrationError` so the UI can surface it.
+
+## Helper model
+
+`ctx.ui.web.helper.complete(request)` asks one model, chosen once by the user, for a quick answer. It is for side tasks an extension needs a little reasoning for: explaining a command, suggesting a reply, naming something. Text goes in and text comes out. The extension writes no provider code and holds no credentials.
+
+```ts
+async function explain(ctx: PiWebExtensionContext, command: string, signal: AbortSignal) {
+  // A pi-web older than this API has no helper.
+  if (!ctx.ui.web?.helper) throw new Error("This pi-web has no helper model.");
+  const { text } = await ctx.ui.web.helper.complete({
+    prompt: "Explain this command:\n" + command,
+    system: "You explain shell commands in three lines.",
+    maxTokens: 300,
+    signal,
+  });
+  return text;
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `prompt` | Required. The text to answer, at most 200,000 characters. The model sees this and `system`, and nothing else: no session history, no files, no tools. |
+| `system` | Optional instructions, at most 20,000 characters. |
+| `maxTokens` | Optional upper bound on the answer. Default 1,000; a larger value is lowered to 4,000. One exception: when you leave `reasoning` off and the model cannot stop thinking, pi-web adds room for that thinking on top (2,000 tokens at the model's lowest level), because providers count thinking against the same limit. The answer can then run longer than `maxTokens`, so bound the text yourself if its length matters. |
+| `reasoning` | Optional: `"off"`, `"low"`, `"medium"` or `"high"`. Default `"off"`, for a quick answer. A model that cannot stop thinking is asked for its lowest level instead of `"off"`. A level you name is passed on as it is, with your `maxTokens`; it costs time, and you may need a larger `maxTokens` for the model to think and still answer. |
+| `signal` | Optional `AbortSignal`, for the caller's own cancel. |
+
+It resolves to `{ text, model: { provider, id } }`. `text` is the answer with surrounding whitespace removed, and `model` names the model that wrote it.
+
+What pi-web does for every call:
+
+- **Chooses the model.** The user picks it under **Preferences → Helper model**, from the same list the model picker offers. With nothing chosen, or when the chosen model is no longer in that list (it was retired, or its provider was signed out), the call uses the model of the session the extension is running in. That fallback always works, but a large session model can take most of the 30 seconds for a small task; a small, fast model suits the helper best.
+- **Holds the credentials.** The call goes through the same model runtime as the session itself.
+- **Stops after 30 seconds**, and at once when `signal` aborts, even if the provider ignores the abort. A `signal` that has already aborted costs nothing: no model is called.
+- **Leaves the session alone.** Nothing is written to the transcript, and the call does not count towards the session's context.
+- **Reports every failure as a thrown `Error` with a sentence a user can read**, so an extension can show `error.message` as it is:
+
+| Message | When |
+| --- | --- |
+| `No model is available. Choose a Helper model in Preferences.` | Nothing is chosen and the session has no model either. |
+| `The helper model did not answer in 30 seconds.` | The time limit passed. |
+| `The request was cancelled.` | `signal` aborted. |
+| `The helper model reached its length limit before writing an answer.` | The model used the whole limit, thinking included, and wrote no answer. |
+| `The helper model returned no text.` | The model answered with no text. |
+| The provider's own message, or `The helper model did not answer.` | The provider reported an error. |
+
+A request pi-web cannot run (no `prompt`, a `prompt` or `system` over its limit, a `maxTokens` that is not a positive whole number, an unknown `reasoning`) throws a `TypeError` before any model is called.
+
+Each call is independent. pi-web does not cache answers or share a call between callers; an extension that may be asked the same thing twice should keep its own answer, as the [Explain example](../examples/pi-web-extensions/explain-command.ts) does.
+
 
 ## Scoped server-side HTTP client
 

@@ -9,12 +9,21 @@ export type PaletteItem = {
   group: string;
   /** Secondary text, such as a session's folder. */
   detail?: string;
+  /** Text the search also matches but the row does not show, such as a session's first message. */
+  keywords?: string;
   /** Key combinations that run the same action without the palette. */
   bindings?: string[][];
   /** Listed for discovery but cannot run in the current state. */
   disabled?: boolean;
   run: () => void;
 };
+
+/**
+ * Where to open the palette instead of the centre of the screen, in viewport
+ * pixels. `top` and `height` describe the search field's row, so the field
+ * can take the place of the control that opened it.
+ */
+export type PalettePlacement = { top: number; left: number; width: number; height: number };
 
 export type CommandPaletteController = {
   isOpen: () => boolean;
@@ -36,7 +45,7 @@ export function rankPaletteItems(actions: PaletteItem[], searchOnly: PaletteItem
   if (!trimmed) return [...actions.filter((item) => !item.disabled), ...actions.filter((item) => item.disabled)];
   return [...actions, ...searchOnly]
     .map((item, index) => {
-      const score = Math.max(matchScore(item.title, trimmed) * 2, matchScore(`${item.title} ${item.group} ${item.detail || ""}`, trimmed));
+      const score = Math.max(matchScore(item.title, trimmed) * 2, matchScore(`${item.title} ${item.group} ${item.detail || ""} ${item.keywords || ""}`, trimmed));
       return { item, index, score };
     })
     .filter((entry) => entry.score > 0)
@@ -53,6 +62,14 @@ export function createCommandPalette(options: {
   touchHint?: string;
   /** Bring the search-only items up to date; they are re-read when it settles. */
   refreshSearchItems?: () => Promise<unknown>;
+  /**
+   * Read on each open, and again when the window resizes while it is open
+   * (`reposition` true: the palette itself now covers its anchor). A
+   * placement anchors the palette there; undefined centres it.
+   */
+  placement?: (reposition?: boolean) => PalettePlacement | undefined;
+  /** Told when the palette opens and closes, for example to mirror `aria-expanded`. */
+  onOpenChange?: (open: boolean) => void;
 }): CommandPaletteController {
   const dialog = document.createElement("dialog");
   dialog.className = "commandPalette";
@@ -218,10 +235,23 @@ export function createCommandPalette(options: {
     if (event.target === dialog) close();
   });
   dialog.addEventListener("close", () => {
+    options.onOpenChange?.(false);
     const target = restoreFocus;
     restoreFocus = null;
     restoreSelection = [];
     if (target?.isConnected) target.focus({ preventScroll: true });
+  });
+
+  function place(placement: PalettePlacement | undefined) {
+    dialog.classList.toggle("commandPalette--anchored", Boolean(placement));
+    for (const [name, value] of Object.entries(placement || {})) dialog.style.setProperty(`--palette-${name}`, `${Math.round(value)}px`);
+    if (!placement) for (const name of ["top", "left", "width", "height"]) dialog.style.removeProperty(`--palette-${name}`);
+  }
+
+  // The window can be resized, or its title bar switched off, while the
+  // palette is open; keep it where it belongs instead of where it started.
+  window.addEventListener("resize", () => {
+    if (dialog.open && options.placement) place(options.placement(true));
   });
 
   function open(typing = false) {
@@ -236,7 +266,9 @@ export function createCommandPalette(options: {
       : [];
     input.value = "";
     userChoseRow = false;
+    place(options.placement?.());
     dialog.showModal();
+    options.onOpenChange?.(true);
     render();
     // On touch the list is the point; the keyboard appears when the field is tapped.
     if (typing) input.focus();

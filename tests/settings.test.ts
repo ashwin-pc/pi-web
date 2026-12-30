@@ -32,13 +32,28 @@ describe("pi-web settings", () => {
       appearance: { density: "tiny", accentColor: "tomato", loadingAnimation: "spin" },
       composer: { queueMode: "bad", expanded: "yes" },
       defaults: { model: { provider: "", id: "model" }, thinkingLevel: "", sessionBucketColor: "orange" },
+      helper: { model: { provider: "mock", id: " " } },
     })).toEqual({
       version: 1,
       identity: { name: "Pi Web", shortName: "Pi", avatar: { type: "preset", id: "current-pi" }, revision: 0 },
       appearance: { density: "comfortable", accentColor: "#e2b15f", loadingAnimation: "fireworks" },
       composer: { queueMode: "steer", expanded: false },
       defaults: {},
+      helper: {},
     });
+  });
+
+  it("keeps a chosen helper model, and clears it with null", () => {
+    expect(normalizeSettings({ helper: { model: { provider: " mock ", id: " small " } } }).helper).toEqual({ model: { provider: "mock", id: "small" } });
+    // A settings file written before the helper model existed has no such key.
+    expect(normalizeSettings({ defaults: {} }).helper).toEqual({});
+    const chosen = applySettingsPatch(normalizeSettings(undefined), { helper: { model: { provider: "mock", id: "small" } } });
+    expect(chosen.helper.model).toEqual({ provider: "mock", id: "small" });
+    // A patch to another group leaves it alone; an empty helper patch does too.
+    expect(applySettingsPatch(chosen, { composer: { expanded: true } }).helper.model).toEqual({ provider: "mock", id: "small" });
+    expect(applySettingsPatch(chosen, { helper: {} }).helper.model).toEqual({ provider: "mock", id: "small" });
+    expect(applySettingsPatch(chosen, { helper: { model: null } }).helper).toEqual({});
+    expect(applySettingsPatch(chosen, { helper: { model: { provider: "mock" } } }).helper).toEqual({});
   });
 
   it("normalizes and patches the minimal density", () => {
@@ -80,6 +95,7 @@ describe("pi-web settings", () => {
       appearance: { density: "compact", accentColor: "#ff00aa", loadingAnimation: "pulse" },
       composer: { queueMode: "followUp", expanded: true },
       defaults: { model: { provider: "mock", id: "model" }, thinkingLevel: "low", sessionBucketColor: "purple" },
+      helper: {},
     });
   });
 

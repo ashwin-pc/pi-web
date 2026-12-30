@@ -92,6 +92,8 @@ export function createWorkspaceTrust(options: {
     for (const workspace of value.trustedWorkspaces) {
       const row = document.createElement("div");
       row.className = "workspaceTrustSettingsRow";
+      row.dataset.settingsSearchLabel = `Revoke workspace trust: ${workspace}`;
+      row.dataset.settingsSearchTerms = "trusted workspaces extension permissions";
       const path = document.createElement("code");
       path.textContent = workspace;
       const revoke = document.createElement("button");

@@ -229,6 +229,27 @@ describe("session draft store", () => {
     expect(store.get("a")).toEqual({ text: "", attachments: [], quoteReplies: [] });
   });
 
+  it("forgets a clean draft that another tab sent or cleared", () => {
+    const storage = new MemoryStorage();
+    const store = createSessionDraftStore(storage);
+    store.update("a", { text: "sent elsewhere" }, true);
+    store.update("b", { text: "kept" }, true);
+
+    createSessionDraftStore(storage).discard("a");
+
+    expect(store.get("a").text).toBe("");
+    expect(store.get("b").text).toBe("kept");
+  });
+
+  it("reports which session's draft changed", () => {
+    const store = createSessionDraftStore(new MemoryStorage());
+    const changed: Array<string | undefined> = [];
+    store.onChange((sessionId) => changed.push(sessionId));
+    store.update("a", { text: "draft" }, true);
+    store.discard("a");
+    expect(changed).toEqual(["a", "a"]);
+  });
+
   it("keeps updates bound to their explicit session owner", () => {
     const storage = new MemoryStorage();
     const store = createSessionDraftStore(storage);

@@ -67,8 +67,7 @@ export function initActionLauncher(
 
   const builtInActions: LauncherAction[] = [
     { label: "Session details", icon: "info", run: () => options.onSessionDetails?.() },
-    { label: "Git", icon: "git-branch", run: () => elements.gitButton.click() },
-    { label: "File explorer", icon: "folder-tree", run: () => elements.filesButton.click() },
+    { label: "Files", icon: "folder-tree", run: () => elements.filesButton.click() },
     { label: "Conversation tree", icon: "git-fork", available: () => !elements.conversationTreeButton.hidden, run: () => elements.conversationTreeButton.click() },
     { label: "New session", icon: "square-pen", run: () => elements.newSessionHeaderButton.click() },
     ...(options.onSearchActions ? [{ label: "Search actions", icon: "search" as const, run: () => options.onSearchActions!() }] : []),

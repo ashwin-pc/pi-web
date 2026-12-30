@@ -39,6 +39,8 @@ export type AppPanelHandle = {
 export type AppPanelManager = {
   register: (registration: AppPanelRegistration) => AppPanelHandle;
   closeActive: () => void;
+  /** Open a registered panel by id, as its trigger would. Unknown ids are ignored. */
+  open: (id: string) => void;
   activeId: (side?: AppPanelSide) => string | undefined;
   isOpen: (id: string) => boolean;
 };
@@ -466,6 +468,10 @@ export function createAppPanelManager(): AppPanelManager {
     closeActive: () => {
       const activePanel = (lastOpenedSide ? active[lastOpenedSide] : undefined) || active.right || active.left;
       if (activePanel) closeRegistrationFromUi(activePanel);
+    },
+    open: (id) => {
+      const registration = registrations.get(id);
+      if (registration) openRegistrationFromUi(registration);
     },
     activeId: (side) => side ? active[side]?.id : active.right?.id || active.left?.id,
     isOpen: (id) => registrations.get(id)?.panel.hidden === false,

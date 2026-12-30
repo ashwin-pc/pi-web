@@ -252,6 +252,7 @@ export function createSystemInfo(options: {
   }
 
   function render(info: SystemInfoSnapshot, isCurrent: IsCurrent) {
+    document.dispatchEvent(new CustomEvent("pi-web-system-info", { detail: { version: info.piWeb.version } }));
     const overview = el("section", "systemInfoOverview");
     const mark = el("span", "systemInfoMark");
     mark.append(iconElement("info"));

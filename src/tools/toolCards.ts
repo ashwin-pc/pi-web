@@ -1,4 +1,4 @@
-import { createActivityHeader, createToolPresentation, createRuntimePresentation } from "../messages/presentation.js";
+import { createActivityHeader, createToolErrorSummary, createToolPresentation, createRuntimePresentation } from "../messages/presentation.js";
 import hljs from "highlight.js/lib/common";
 import { renderEditDiff } from "../components/editDiff.js";
 import { textFromRawContent } from "../messages/content.js";
@@ -13,6 +13,7 @@ import { scopeArtifactUrl } from "../artifacts/url.js";
 import { fetchSameOriginAttachmentImage } from "../messages/attachmentImageFetch.js";
 import { nestedCallsOf, scriptFailureCause, scriptWallTimeSeconds, type NestedCall } from "./scriptFormat.js";
 import { renderCalls, renderOutput, renderScript, scriptSubtitle, scriptToolName } from "./scriptCard.js";
+import { describeToolCall, refreshToolActions } from "./toolActions.js";
 
 export type RuntimeErrorPresentation = { title: string; subtitle?: string; technicalDetails?: string };
 
@@ -28,13 +29,18 @@ export type ToolCards = {
   clearActiveToolCards: () => void;
 };
 
-function toolSubtitle(toolName: string, args: Record<string, unknown>): string {
+function toolSubtitle(args: Record<string, unknown>): string {
   if (!args) return "";
   const order = ["path", "command", "pattern", "query", "url"];
   for (const key of order) {
     if (typeof args[key] === "string") return args[key] as string;
   }
   if (Array.isArray(args.files) && args.files.length === 1 && typeof args.files[0]?.path === 'string') return args.files[0].path;
+  // CLI-backed tools expose argv rather than a shell command. Preserve token
+  // boundaries without implying that this display string can be executed.
+  if (Array.isArray(args.args) && args.args.length > 0 && args.args.every((arg) => typeof arg === "string")) {
+    return args.args.map((arg: string) => !arg || /\s|["'\\]/.test(arg) ? JSON.stringify(arg) : arg).join(" ");
+  }
   for (const val of Object.values(args)) {
     if (typeof val === "string") return val;
   }
@@ -145,6 +151,7 @@ function addToolArgsDetails(card: HTMLDivElement, args?: Record<string, unknown>
 
   details.append(summary, argsEl);
   card.append(details);
+  refreshToolActions(card);
 }
 
 /**
@@ -198,6 +205,9 @@ function addCardHeader(card: HTMLDivElement, title: string, subtitleText = "") {
   header.addEventListener("click", (event) => {
     const target = event.target instanceof HTMLElement ? event.target : undefined;
     if ((!isCompactDensity() && !card.classList.contains("toolCard--error")) || target?.closest("button, a, input, summary")) return;
+    // Expanded friendly errors are readable/selectable prose, not a disclosure
+    // target. Keep collapsed row clicks and the explicit toggle unchanged.
+    if (!card.classList.contains("toolCard--compactCollapsed") && target?.closest(".toolCardErrorSummary")) return;
     setCompactCollapsed(card, !card.classList.contains("toolCard--compactCollapsed"));
   });
 
@@ -212,7 +222,7 @@ function addToolHeader(card: HTMLDivElement, toolName: string, args?: Record<str
     renderWhenVisible(card, () => renderScript(card, code));
     return;
   }
-  const subtitle = args ? toolSubtitle(toolName, args) : '';
+  const subtitle = args ? toolSubtitle(args) : '';
   // Some tools include the target in their title. Keep the title intact.
   addCardHeader(card, toolName, toolName === subtitle || toolName.endsWith(` ${subtitle}`) ? '' : subtitle);
   renderWhenVisible(card, () => addToolArgsDetails(card, args));
@@ -290,7 +300,11 @@ function setCardPresentation(card: HTMLDivElement, titleText: string, subtitleTe
 
 function addErrorResult(card: HTMLDivElement, result: unknown) {
   const presentation = errorRowPresentation(result);
-  setCardPresentation(card, presentation.title, presentation.subtitle);
+  // A failure describes the result, not the tool. Keep both in the existing
+  // single header row, with full error text available to assistive technology.
+  const summary = createToolErrorSummary(presentation.title, presentation.subtitle);
+  const header = card.querySelector(".toolCardHeader");
+  header?.insertBefore(summary, header.querySelector(".toolCardExpandToggle"));
   renderWhenVisible(card, () => addToolResultBody(card, presentation.technicalDetails));
 }
 
@@ -639,6 +653,8 @@ export function createToolCards(messagesEl: HTMLDivElement, scrollToBottom: () =
     const raw = record.raw && typeof record.raw === "object" ? record.raw as Record<string, unknown> : {};
     const id = record.toolCallId || raw.toolCallId || record.entryId;
     if (typeof id === "string") setActivityCardMetadata(card, { key: `tool:${id}` });
+    // A shell command the user ran has no tool call, so it gets no actions.
+    describeToolCall(card, { toolCallId: record.toolCallId || raw.toolCallId, toolName });
     messagesEl.append(card);
     onTranscriptChanged();
   }
@@ -670,6 +686,7 @@ export function createToolCards(messagesEl: HTMLDivElement, scrollToBottom: () =
     }
     const card = addToolCard(toolName, args, knownStartedAt);
     if (toolCallId) setActivityCardMetadata(card, { key: `tool:${toolCallId}` });
+    describeToolCall(card, { toolCallId, toolName });
     activeToolCards.set(cardKey, card);
   }
 
@@ -680,6 +697,7 @@ export function createToolCards(messagesEl: HTMLDivElement, scrollToBottom: () =
     if (!card?.isConnected && Object.keys(args).length > 0) {
       card = addToolCard(toolName, args, knownStartedAt);
       if (toolCallId) setActivityCardMetadata(card, { key: `tool:${toolCallId}` });
+      describeToolCall(card, { toolCallId, toolName });
       activeToolCards.set(cardKey, card);
     }
     if (!card?.isConnected) return;

@@ -35,7 +35,27 @@ Feature modules receive the pieces they need explicitly. Prefer passing `state`,
 - `src/status/statusBar.ts` - session title/path display, title rename flow, WebSocket connection status UI.
 - `src/sessions/sessionDrawer.ts` - sessions drawer, cwd grouping, new/open session flows, folder picker, empty-cwd chooser.
 - `src/realtime/realtime.ts` - WebSocket lifecycle and Pi event dispatch.
-- `src/git/*` - Git panel API, state, and views.
+- `src/files/panel.ts` - the Files panel: wires the views, the viewer and the history together. `filesHistory.ts` is what an entry of the browser's history holds, `filesLayout.ts` divides the room between list and file, `filesNavigation.ts` finds the next and previous file, `searchBar.ts` and `placesBar.ts` are the search field and the path above the list, and `conversationFiles.ts` finds the files that the conversation shows.
+- `server/files/routes.ts` - the `/api/files/*` routes.
+- `src/files/sessionView.ts`, `src/files/browseView.ts` - the lists of the Session and Browse views.
+- `src/files/viewer.ts`, `src/files/editor.ts` - the one viewer that every view opens files in, and its source editor.
+- `src/git/changesView.ts` - the list of the Changes view and the tabs extensions add to it. The other files in `src/git/` draw status, history, diffs and commits.
+
+## The top offset
+
+pi-web can put something above the app. Today that is the installed desktop app's title bar row (`src/styles/windowControlsOverlay.css`). Its height is the CSS variable `--app-top`, defined in `src/styles/base.css`; it is `0px` everywhere else.
+
+A surface that is pinned to the top of the window, or sized by the window's height, starts from that variable, so it never ends up under the row:
+
+- `top: var(--app-top)`, or `inset: var(--app-top) 0 0`, in place of `top: 0` and `inset: 0`;
+- `calc(100dvh - var(--app-top))` in place of `100dvh`;
+- `var(--app-height)` is already the height that is left.
+
+Modal dialogs get this from one rule in `base.css` and need nothing of their own unless they place themselves.
+
+A script that places something in window coordinates, such as a menu beside a button, reads the same value from `appTop()` in `src/app/elements.ts`. Wherever it keeps the thing on screen by clamping to the window's top edge, or budgets its height from `window.innerHeight`, it clamps to `appTop()` and subtracts it.
+
+`tests/app-top-offset.test.ts` reads the stylesheets and fails when a rule pins a fixed surface to the top or uses `100dvh` without the variable. It cannot see a surface whose position and inset are in different rules, or one placed from script; the end-to-end tests in `tests/e2e/window-controls-overlay.spec.ts` open each surface under the title bar row for that.
 
 ## State and data flow
 

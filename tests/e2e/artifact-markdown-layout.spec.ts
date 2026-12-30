@@ -9,7 +9,7 @@ test("artifact markdown shares one centered responsive column across preview sur
       for (const body of document.querySelectorAll('.fixture')) renderArtifactMarkdown(body, '# Heading\\n\\nParagraph\\n\\n- List item\\n\\n> Quote\\n\\n~~~txt\\nCode\\n~~~');`, resolveDir: process.cwd() },
     bundle: true, write: false, format: "iife", platform: "browser",
   });
-  const css = (await Promise.all(["src/styles/messages.css", "src/files/artifacts.css"].map((path) => readFile(path, "utf8")))).join("\n");
+  const css = (await Promise.all(["src/styles/messages.css", "src/files/files.css"].map((path) => readFile(path, "utf8")))).join("\n");
   await page.route("**/artifact-markdown-layout-fixture", (route) => route.fulfill({
     contentType: "text/html", body: `<style>*{box-sizing:border-box}body{margin:0}${css}</style><article class="fixture artifactBrowserPreviewBody--markdown"></article><article class="fixture artifactPreviewPageBody"></article>`,
   }));

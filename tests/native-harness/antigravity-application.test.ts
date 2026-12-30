@@ -27,9 +27,9 @@ it('normal app selects Pi/Codex/Antigravity, isolates approval and cancellation,
  const page = await browser.newPage({ extraHTTPHeaders: { 'x-ag-fixture-user': 'synthetic-owner' }, serviceWorkers: 'block' });
  await page.goto(`${app.origin}/?sessionId=${piId}`);
  await openLauncherAction(page, 'New session');
- await page.locator('#harnessSelect').waitFor({ state: 'visible' });
+ await page.locator('#sessionAgents').waitFor({ state: 'visible' });
  const emptyPiId = new URL(page.url()).searchParams.get('sessionId');
- await page.selectOption('#harnessSelect', 'antigravity');
+ await page.locator('[data-agent="antigravity"]').click();
  await expect.poll(() => new URL(page.url()).searchParams.get('sessionId')).not.toBe(emptyPiId);
  const agId = new URL(page.url()).searchParams.get('sessionId')!;
  const agState = (await app.request(`/api/state?sessionId=${agId}`)).body;

@@ -85,7 +85,7 @@ test("session details panel shows workspace, tool surface, context assembly, and
 
   await page.locator("#sessionInfoGit").click();
   await expect(panel).toBeHidden();
-  await expect(page.locator("#gitPanel")).toBeVisible();
+  await expect(page.locator('#filesPanel[data-files-lens="changes"]')).toBeVisible();
 });
 
 test("does not refresh Git status while session details are closed", async ({ page }) => {

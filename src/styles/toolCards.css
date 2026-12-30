@@ -51,8 +51,8 @@
 }
 .toolCard--thinkingEmpty .toolCardBody { display: none; }
 
-/* Failures stay as terse transcript rows regardless of the chosen density.
-   Their complete, original result remains available through the disclosure. */
+/* Failures keep their single transcript row at every density.
+   Arguments and the original result remain available through disclosure. */
 .toolCard--error:not(.runtimeErrorCard) .toolCardHeader {
   min-height: 29px;
   height: 29px;
@@ -69,6 +69,36 @@
 }
 .toolCard--error:not(.runtimeErrorCard).toolCard--compactCollapsed > :not(.toolCardHeader) {
   display: none;
+}
+
+.toolCard--error .toolCardErrorSummary {
+  flex: 1 1 0;
+  font-size: 12px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--danger);
+}
+.toolCard--error:has(.toolCardErrorSummary) .toolCardLabel {
+  flex: 0 1 auto;
+  max-width: 50%;
+  min-width: 0;
+}
+
+/* Disclosure gives the same summary its own readable row before arguments
+   and original diagnostics. Keep one text node, not competing copies. */
+.toolCard--error:not(.runtimeErrorCard):not(.toolCard--compactCollapsed) .toolCardHeader {
+  height: auto;
+  flex-wrap: wrap;
+}
+.toolCard--error:not(.runtimeErrorCard):not(.toolCard--compactCollapsed) .toolCardErrorSummary {
+  order: 1;
+  flex: 1 0 100%;
+  white-space: pre-line;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
 }
 
 /* Keep the join clean and planar, with a short champagne stitch centered on
@@ -268,7 +298,8 @@
   display: none;
   border-top: 1px solid var(--border);
 }
-.toolCardSummary {
+.toolCardSummary,
+.toolCardActionsSpacer {
   display: block;
   padding: 5px 12px;
   color: var(--muted);
@@ -281,7 +312,8 @@
   list-style: none;
 }
 .toolCardSummary::-webkit-details-marker { display: none; }
-.toolCardSummary::before { content: "▶ "; font-size: 9px; opacity: .6; }
+.toolCardSummary::before,
+.toolCardActionsSpacer::before { content: "▶ "; font-size: 9px; opacity: .6; }
 details[open] > .toolCardSummary::before { content: "▼ "; }
 .toolCardArgs {
   display: flex;
@@ -291,7 +323,9 @@ details[open] > .toolCardSummary::before { content: "▼ "; }
   padding: 8px 12px 10px;
   font-size: 12px;
   color: var(--muted);
-  max-height: 280px;
+  /* Never taller than a short screen shows, such as a phone on its side: the
+     app header, the card's two rows and the composer take about 200px. */
+  max-height: min(280px, max(96px, calc(100dvh - var(--app-top) - 200px)));
   overflow: auto;
   border-top: 1px solid var(--border);
 }
@@ -459,7 +493,7 @@ details[open] > .toolCardSummary::before { content: "▼ "; }
 :is(:root[data-density="compact"], :root[data-density="minimal"], [data-transcript-density="minimal"]) .toolCardName {
   font-size: 12px;
 }
-:is(:root[data-density="compact"], :root[data-density="minimal"], [data-transcript-density="minimal"]) .toolCardSubtitle {
+:is(:root[data-density="compact"], :root[data-density="minimal"], [data-transcript-density="minimal"]) :is(.toolCardSubtitle, .toolCardErrorSummary) {
   font-size: 11px;
 }
 :is(:root[data-density="compact"], :root[data-density="minimal"], [data-transcript-density="minimal"]) .toolCardProgress {

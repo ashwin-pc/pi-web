@@ -43,12 +43,14 @@ function normalizePanels(value: unknown): WebPanelEntry[] {
   });
 }
 
-function parsePayload(value: string | undefined) {
+/** The JSON in a `data-web-payload` attribute, or the raw text when it is not JSON. */
+export function parsePayload(value: string | undefined) {
   if (!value) return undefined;
   try { return JSON.parse(value); } catch { return value; }
 }
 
-function formFields(form: HTMLFormElement | null) {
+/** A form's text fields by name; a name used more than once gives a list. */
+export function formFields(form: HTMLFormElement | null) {
   if (!form) return undefined;
   const fields: Record<string, string | string[]> = {};
   for (const [key, value] of new FormData(form)) {

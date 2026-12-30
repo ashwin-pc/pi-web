@@ -1,5 +1,14 @@
-.emptyHarnessSelect { flex:0 0 auto; min-width:92px; max-width:150px; min-height:35px; height:40px; padding:0 8px; border:1px solid color-mix(in srgb,var(--accent) 15%,var(--border)); border-radius:10px; background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 5%,var(--panel-2)),color-mix(in srgb,var(--accent) 2%,var(--panel))); color:color-mix(in srgb,var(--text) 74%,var(--muted)); font:inherit; font-size:12px; }
-.emptyHarnessSelect[hidden] { display:none; }
-#harnessLifetime { margin-top: 10px; color: var(--muted); text-align: center; font-size: 12px; line-height: 1.4; text-wrap: balance; }
-.emptyHarnessSelect:hover { border-color:color-mix(in srgb,var(--accent) 42%,var(--border)); color:var(--text); }
-@media(max-width:600px) { .emptyHarnessSelect { max-width:130px; min-height:40px; } }
+#sessionAgents { display:flex; align-items:center; justify-content:center; width:fit-content; margin:0 auto 8px; max-width:100%; min-height:54px; gap:2px; padding:5px; border-radius:19px; background:linear-gradient(172deg,color-mix(in srgb,var(--panel-2) 96%,transparent),var(--panel)); box-shadow:0 7px 24px #0004,0 0 0 1px color-mix(in srgb,var(--text) 9%,transparent),inset 0 1px #ffffff09; }
+#sessionAgents[hidden], .emptyHarnessSelect[hidden] { display:none; }
+#sessionAgents button { display:inline-flex; align-items:center; justify-content:center; gap:8px; border-radius:14px; min-height:44px; min-width:44px; max-width:100%; padding:0 clamp(12px,3.6cqw,25px); border:0; background:transparent; box-shadow:none; color:var(--muted); font:inherit; letter-spacing:-.012em; font-size:14px; line-height:1.2; font-weight:510; cursor:pointer; }
+#sessionAgents button svg { height:19px; width:19px; flex:none; }
+#sessionAgents button span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#sessionAgents button[aria-pressed=true] { background:linear-gradient(155deg,color-mix(in srgb,var(--accent) 25%,var(--panel-2)),color-mix(in srgb,var(--accent) 9%,var(--panel))); color:color-mix(in srgb,var(--accent) 65%,var(--text)); font-weight:600; box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 40%,transparent),inset 0 2px #ffe6b71a,0 1px 3px #0004; }
+#sessionAgents button[aria-pressed=true] svg { color:var(--accent); }
+#sessionAgents button:disabled { cursor:default; }
+#sessionAgents button:disabled:not([aria-pressed=true]) { opacity:.5; }
+#sessionAgents button:focus-visible, .emptyHarnessSelect:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+.emptyHarnessSelect { display:block; margin:0 auto 8px; flex:0 0 auto; min-width:92px; max-width:100%; min-height:44px; padding:0 12px; border:1px solid color-mix(in srgb,var(--accent) 15%,var(--border)); border-radius:14px; background:var(--panel-2); color:var(--text); font:inherit; font-size:14px; }
+#harnessLifetime { margin-top:10px; color:var(--muted); text-align:center; font-size:12px; line-height:1.4; text-wrap:balance; }
+@media (hover:hover) { #sessionAgents button:enabled:not([aria-pressed=true]):hover { background-color:color-mix(in srgb,var(--text) 4%,transparent); color:var(--text); } .emptyHarnessSelect:enabled:hover { border-color:color-mix(in srgb,var(--accent) 42%,var(--border)); } }
+@media (max-width:374px) { #sessionAgents button { padding-inline:10px; gap:6px; font-size:13px; } #sessionAgents button svg { width:17px; height:17px; } }

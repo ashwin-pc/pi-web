@@ -69,6 +69,10 @@ export function createSessionDraftStore(storage: DraftStorage = localStorage, ed
   let storageAvailable = true;
   let initialSessionAttached = false;
   let malformedStoredState: string | undefined;
+  /** The last record parsed by get(), so checking every tab for a draft parses it once. */
+  let parsedState: { raw: string | null; value: Partial<StoredState> | null } | undefined;
+  /** Called with the session whose draft changed, or undefined when another browser tab wrote drafts. */
+  let changeListener: ((sessionId?: string) => void) | undefined;
   const malformedLegacy = new Map<string, string>();
   const migratedLegacy = new Set<string>();
   const legacyText = safeGet(legacyTextKey);
@@ -164,11 +168,15 @@ export function createSessionDraftStore(storage: DraftStorage = localStorage, ed
   function get(sessionId: string): SessionDraft {
     if (!dirtyFields.has(sessionId) && storageAvailable && !malformedStoredState) {
       try {
-        const latest = JSON.parse(storage.getItem(storageKey) || "null") as Partial<StoredState> | null;
-        const external = latest?.version === 1 && latest.sessions && typeof latest.sessions === "object"
-          ? latest.sessions[sessionId]
-          : undefined;
-        if (external) sessions.set(sessionId, normalize(external));
+        const raw = storage.getItem(storageKey);
+        if (!parsedState || parsedState.raw !== raw) parsedState = { raw, value: JSON.parse(raw || "null") as Partial<StoredState> | null };
+        const latest = parsedState.value;
+        if (latest?.version === 1 && latest.sessions && typeof latest.sessions === "object") {
+          const external = latest.sessions[sessionId];
+          if (external) sessions.set(sessionId, normalize(external));
+          // Empty drafts are not stored, so a missing record was sent or cleared in another tab.
+          else sessions.delete(sessionId);
+        }
       } catch { /* Keep serving the in-memory store. */ }
     }
     return { ...normalize(sessions.get(sessionId)), ...edits.get(sessionId) };
@@ -186,6 +194,7 @@ export function createSessionDraftStore(storage: DraftStorage = localStorage, ed
     for (const field of Object.keys(patch) as Array<keyof SessionDraft>) fields.add(field);
     dirtyFields.set(sessionId, fields);
     if (immediate) flush(); else schedule();
+    changeListener?.(sessionId);
   }
 
   function discard(sessionId: string, fields: Array<keyof SessionDraft> = ["text", "attachments", "quoteReplies"]) {
@@ -255,5 +264,9 @@ export function createSessionDraftStore(storage: DraftStorage = localStorage, ed
     const editing = get(sessionId).editing;
     if (editing) update(sessionId, { text: editing.previousText, editing: undefined }, true);
   }
-  return { attachInitialSession, get, update, discard, flush, stageEdit, cancelEdit };
+  // Fires only for writes made by other tabs. A null key means storage was cleared.
+  window.addEventListener("storage", (event) => {
+    if (event.key === storageKey || event.key === null) changeListener?.();
+  });
+  return { attachInitialSession, get, update, discard, flush, stageEdit, cancelEdit, onChange(listener: (sessionId?: string) => void) { changeListener = listener; } };
 }

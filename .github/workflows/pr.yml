@@ -160,21 +160,37 @@ jobs:
       - name: Typecheck native harness fixtures and adapters
         run: npm run typecheck:native-harness
 
-      # The native Vitest suites drive the production app with local protocol peers.
-      - name: Install Chromium for native harness tests
+      - name: Install Chromium for the installed harness check
         run: npx playwright install chromium
 
       - name: Build
         run: npm run build
 
-      - name: Unit and native harness tests
-        run: npm run test:unit
+      - name: Unit tests (native harnesses run in parallel below)
+        run: npm run test:unit -- --exclude 'tests/native-harness/**'
 
       - name: Verify packed server startup and assets
         run: npm run test:package
 
       - name: Install without Pi and resume an external harness through the shipped CLI
         run: npm run test:harness-install
+
+  # Native Vitest suites drive the built UI and local protocol peers. Running
+  # them separately keeps the package checks out of the browser suite's budget.
+  native:
+    name: Native harness tests
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+      - run: npx playwright install chromium
+      - run: npm run build
+      - run: npm run test:native-harness
 
   e2e:
     runs-on: macos-latest
@@ -220,14 +236,16 @@ jobs:
 
   test:
     if: always()
-    needs: [checks, e2e]
+    needs: [checks, native, e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require checks and every E2E matrix leg
+      - name: Require checks, native harnesses and every E2E matrix leg
         env:
           CHECKS: ${{ needs.checks.result }}
+          NATIVE: ${{ needs.native.result }}
           E2E: ${{ needs.e2e.result }}
         run: |
           test "$CHECKS" = success
+          test "$NATIVE" = success
           test "$E2E" = success

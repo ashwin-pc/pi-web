@@ -36,6 +36,23 @@ function deferred<T>() {
 }
 
 describe("session UI state causal sync", () => {
+  it("rebases a window reorder without losing concurrent names, additions or deletions", async () => {
+    const p = peer();
+    await p.coordinator.start(state());
+    const definitions = p.server.laneDefinitions;
+    const id = definitions[0].id;
+    p.server = state({ revision: p.server.revision + 1, laneDefinitions: [
+      ...definitions.map(value => ({ ...value, name: `${value.name} renamed` })),
+      { id: "lane-11111111-1111-4111-8111-111111111111", name: "Concurrent window" },
+    ] });
+    await p.coordinator.mutate({ laneDefinitions: [definitions[1], definitions[0], ...definitions.slice(2)] },
+      { kind: "order", field: "laneDefinitions", id, after: definitions[1].id, before: definitions[2].id });
+    expect(p.server.laneDefinitions.map(value => value.id)).toEqual([definitions[1].id, id, definitions[2].id, "lane-11111111-1111-4111-8111-111111111111"]);
+    expect(p.server.laneDefinitions[1].name).toBe(`${definitions[0].name} renamed`);
+    const deleted = { ...p.server, laneDefinitions: p.server.laneDefinitions.filter(value => value.id !== id) };
+    expect(applyUiIntent(deleted, { kind: "order", field: "laneDefinitions", id, before: definitions[1].id })).toBe(deleted);
+    expect(p.report).not.toHaveBeenCalled();
+  });
   it("a confirmed deletion tombstones only that ID in display, not the authoritative snapshot", async () => {
     const old = state({ revision: 1,
       lanes: [lane("deleted"), lane("other")],
@@ -276,6 +293,16 @@ describe("session UI state causal sync", () => {
     expect(p.report).not.toHaveBeenCalled();
   });
 
+  it("writes in the format version of the snapshot it holds, so it also works against a server not yet restarted", async () => {
+    for (const version of [4, 5] as const) {
+      const p = peer(state({ version }));
+      await p.coordinator.start(state());
+      expect(p.coordinator.formatVersion).toBe(version);
+      expect(await p.coordinator.mutate({ favoriteFolders: ["/mine"] })).toBe(true);
+      expect(p.writes.at(-1)).toMatchObject({ laneSchemaVersion: version });
+    }
+  });
+
   it("commits a multi-ID, multi-field gesture in one CAS attempt after rebasing a conflict", async () => {
     const p = peer(state({ lanes: [lane("remove-a"), lane("remove-b"), lane("keep")], favoriteFolders: ["/old"] }));
     await p.coordinator.start(state());
@@ -413,7 +440,7 @@ describe("session UI state causal sync", () => {
   it("rejects malformed and future GET snapshots without writing a migration", async () => {
     const patch = vi.fn();
     for (const value of [{ revision: 0, initialized: false },
-      { ...state({ revision: 0, initialized: false }), version: 5 },
+      { ...state({ revision: 0, initialized: false }), version: 6 },
       { ...state({ revision: 0, initialized: false }), lanes: [{ sessionId: "bad", lane: "bogus" }] }]) {
       const read = async () => sessionUiStateFromResponse({ ok: true, status: 200, sessionUiState: value });
       const coordinator = new SessionUiCoordinator({ read, patch, postUnread: vi.fn() }, vi.fn(), vi.fn());

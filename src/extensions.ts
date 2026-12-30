@@ -42,6 +42,8 @@ export type PiWebFooter =
 
 export type PiWebEffect =
   | { type: "open-panel"; key: string }
+  /** Opens pi-web's action search. Bar actions only: header actions and title bar items. */
+  | { type: "open-command-palette" }
   | { type: "insert-composer-text"; text: string; placement?: "selection" | "cursor" | "end" };
 
 export type PiWebCaptureResult = {
@@ -68,6 +70,8 @@ export type PiWebContributionView = {
   title?: string;
   html?: string;
   markdown?: string;
+  /** Bar actions only (header actions and title bar items): a menu of choices. */
+  menu?: PiWebBarMenuItem[];
   message?: string;
   composerContext?: PiWebComposerContext;
   download?: { filename?: string };
@@ -97,6 +101,7 @@ export type PiWebShortcut = { key: string; mod?: boolean; shift?: boolean };
 
 export type PiWebContribution =
   | { slot: "footer"; kind: "static"; view: PiWebFooter }
+  | ({ slot: "title-bar"; kind: "static" } & PiWebTitleBarItem)
   | { slot: "fab"; kind: "static"; title: string; label?: string; icon?: string; opens: string }
   | {
       slot: "composer-input";
@@ -127,6 +132,28 @@ export type PiWebContribution =
       render: (event?: PiWebContributionEvent) => PiWebComposerSuggestionView | void | Promise<PiWebComposerSuggestionView | void>;
     }
   | {
+      slot: "tool-action";
+      kind: "rendered";
+      /** Tooltip and accessible name of the button. */
+      title: string;
+      /** Text shown on the button. Omit it, and give an `icon`, for an icon-only button. */
+      label?: string;
+      icon?: string;
+      /** Limit the action to these tool names. Omit to offer it on every tool call. */
+      match?: { tools?: string[] };
+      render: (event: PiWebToolActionEvent) => PiWebToolActionView | Promise<PiWebToolActionView>;
+    }
+  | {
+      slot: "activity-action";
+      kind: "rendered";
+      /** Tooltip and accessible name of the button. */
+      title: string;
+      /** Text shown on the button. Omit it, and give an `icon`, for an icon-only button. */
+      label?: string;
+      icon?: string;
+      render: (event: PiWebActivityActionEvent) => PiWebActivityActionView | Promise<PiWebActivityActionView>;
+    }
+  | {
       slot: "header-action" | "artifact-action" | "git-tab" | "panel" | "system-info";
       kind: "rendered";
       title: string;
@@ -138,18 +165,140 @@ export type PiWebContribution =
       render: (event?: PiWebContributionEvent) => PiWebContributionView | Promise<PiWebContributionView>;
     };
 
-export type PiWebHeaderActionResult = {
-  /** Markdown rendered in the shared dismissible popover. */
+/** The tool call a `tool-action` was invoked on, read by pi-web from the session's current branch. */
+export type PiWebToolCallContext = {
+  toolCallId: string;
+  toolName: string;
+  args: Record<string, unknown>;
+  /** "running" until the session holds a result for the call. */
+  state: "running" | "success" | "error";
+};
+
+export type PiWebToolActionEvent = {
+  context: PiWebToolCallContext;
+  /** Aborted when the browser stops waiting, so a slow handler can stop too. */
+  signal: AbortSignal;
+};
+
+export type PiWebToolActionView = {
+  /** Markdown shown inside the tool card, under its arguments. */
   markdown?: string;
-  /** Typed host side effects, applied after a successful invocation. */
+  /** Notes on exact quotes from text the card already shows. Give `markdown`, `annotations`, or both. */
+  annotations?: PiWebToolAnnotations;
+};
+
+/** The run of tool calls an `activity-action` was invoked on, each read by pi-web from the session's current branch. */
+export type PiWebActivityContext = {
+  /** The run's tool calls, in order. At least one, at most 200. */
+  calls: PiWebToolCallContext[];
+};
+
+export type PiWebActivityActionEvent = {
+  context: PiWebActivityContext;
+  /** Aborted when the browser stops waiting, so a slow handler can stop too. */
+  signal: AbortSignal;
+};
+
+export type PiWebActivityActionView = {
+  /** Markdown shown under the run's row. */
+  markdown?: string;
+  /** Notes on calls of the run. Give `markdown`, `annotations`, or both. */
+  annotations?: PiWebActivityAnnotations;
+};
+
+/**
+ * Notes attached to tool calls of a run. pi-web shows one note at a time and
+ * marks its call in the run: the reader steps through the notes in order.
+ */
+export type PiWebActivityAnnotations = {
+  /** What the notes are attached to. Today that is the run's calls. */
+  target: { calls: true };
+  /**
+   * At most one note per call. `toolCallId` is one of `context.calls`; a note
+   * for any other call is left out. `note` is one line of plain text, at most
+   * 300 characters. pi-web shows the notes in the run's order.
+   */
+  items: Array<{ toolCallId: string; note: string }>;
+};
+
+/**
+ * Notes attached to exact quotes from one text of a tool call. pi-web finds
+ * each quote in that text, marks it there, and shows one note at a time: the
+ * reader taps a marked quote, or steps through the notes in order.
+ */
+export type PiWebToolAnnotations = {
+  /**
+   * The text the quotes come from. Today that is one argument whose value is
+   * a string, named by its key in `context.args`. A target pi-web cannot mark
+   * is ignored, and the rest of the answer still shows.
+   */
+  target: { arg: string };
+  /**
+   * In the order the quotes appear in the text, and without overlap. `quote`
+   * is copied from the text exactly; a quote pi-web does not find after the
+   * one before it is left out. `note` is one line of plain text, at most 300
+   * characters. At most 200 items are kept.
+   */
+  items: Array<{ quote: string; note: string }>;
+};
+
+/**
+ * What a bar action shows after a click. A bar action is an extension's
+ * control in one of pi-web's bars: a status bar header action or a title bar
+ * item. Both answer with this one result, and pi-web shows it the same way
+ * for both. Give at most one of `markdown`, `menu` and `html`.
+ *
+ * A click must show or open something. After a pick or an action (see
+ * {@link PiWebBarActionEvent}) you may return nothing, which closes what was
+ * open.
+ */
+export type PiWebBarActionResult = {
+  /** Markdown rendered in a dismissible popover. */
+  markdown?: string;
+  /** A menu of choices. pi-web draws it and handles the keyboard. */
+  menu?: PiWebBarMenuItem[];
+  /** Your own markup in the popover, trusted like a panel's. */
+  html?: string;
+  /** Host side effects, applied after a successful call: `open-panel` and `open-command-palette`. */
   effects?: PiWebEffect[];
 };
 
+/** One choice in the menu a bar action drops. */
+export type PiWebBarMenuItem = {
+  /** One line; longer than 80 characters is cut. */
+  label: string;
+  /** Handed back as `event.payload.value` when the user picks this entry. At most 500 characters. */
+  value: string;
+  /** Any icon pi-web ships. Not drawn on entries that use `checked`. */
+  icon?: string;
+  /** Give it on every entry to draw the menu as one choice; `true` ticks the current one. */
+  checked?: boolean;
+  /** Listed and readable, but cannot be picked. */
+  disabled?: boolean;
+};
+
+/**
+ * Why a bar action's handler was called:
+ * - no event: the user clicked the control;
+ * - `{ action: "pick", payload: { value } }`: the user picked a menu entry;
+ * - `{ action, payload, fields }`: the user used a `data-web-action` control
+ *   or submitted a form in your HTML, with the same meaning as in a panel.
+ */
+export type PiWebBarActionEvent = {
+  action?: string;
+  payload?: unknown;
+  fields?: Record<string, string | string[]>;
+};
+
+/** The earlier name of {@link PiWebBarActionResult}. */
+export type PiWebHeaderActionResult = PiWebBarActionResult;
+
 export type PiWebHeaderAction = {
+  /** Any icon pi-web ships, by its lucide name. An unknown name falls back to a star. */
   icon?: string;
   title: string;
   label?: string;
-  invoke: () => Promise<PiWebHeaderActionResult> | PiWebHeaderActionResult;
+  invoke: (event?: PiWebBarActionEvent) => Promise<PiWebBarActionResult | void> | PiWebBarActionResult | void;
 };
 
 export type PiWebArtifactContext = {
@@ -290,6 +439,69 @@ export type PiWebSystemInfo = {
   render: (event?: PiWebPanelEvent) => Promise<PiWebPanelView> | PiWebPanelView;
 };
 
+/** How a title bar item's text is coloured. */
+export type PiWebTitleBarTone = "neutral" | "accent" | "success" | "warning" | "danger";
+
+/** The three parts of the title bar row. They never take space from each other. */
+export type PiWebTitleBarRegion = "left" | "center" | "right";
+
+/**
+ * A host effect a title bar item runs straight from a click, in the browser,
+ * with no round trip to the extension. It is the same effect a handler can
+ * return in `effects`.
+ */
+export type PiWebTitleBarEffect = Extract<PiWebEffect, { type: "open-command-palette" }>;
+
+/**
+ * One item in the title bar row that pi-web adds when it is installed as a
+ * desktop app with its title bar hidden (Window Controls Overlay in Chrome or
+ * Edge). Nowhere else shows these items: a browser tab or a phone has no title
+ * bar row, so use a header action for a button that must work everywhere.
+ *
+ * You say what the item shows and what a click does; pi-web draws it.
+ *
+ * What it shows:
+ * - `view.text`, with or without an `icon`: a status item.
+ * - An `icon` and no text: a button. `title` is its tooltip.
+ * - `view.type: "search"`: a search box in the centre, with `view.text` as its
+ *   placeholder. In a narrow window or a side region it is a search button.
+ *
+ * What a click does, at most one of:
+ * - `opens`: opens the panel registered under that key.
+ * - `invoke`: runs your handler, which answers with a {@link PiWebBarActionResult},
+ *   exactly as a header action does.
+ * - `effect`: runs a pi-web action in the browser.
+ * A status item may have none of them; a button and a search box need one.
+ *
+ * Full contract: docs/pi-web-extensions.md, "Title bar item API".
+ */
+export type PiWebTitleBarItem = {
+  /** Tooltip and accessible name. Also the item's label in the overflow menu and the action search. */
+  title: string;
+  /** Any icon pi-web ships, by its lucide name. An unknown name is rejected. */
+  icon?: string;
+  view?: {
+    /** One line; longer than 40 characters is cut. */
+    text?: string;
+    tone?: PiWebTitleBarTone;
+    type?: "search";
+  };
+  /**
+   * Default: "right", or "center" for a search box. The centre holds one
+   * item, and one too wide for it joins the right region.
+   */
+  region?: PiWebTitleBarRegion;
+  /**
+   * Higher comes first in its region and is the last to move, whole, into
+   * the region's overflow menu. Default 0; the key breaks ties.
+   */
+  priority?: number;
+  /** Key of the panel surface (setPanel) a click opens. */
+  opens?: string;
+  invoke?: (event?: PiWebBarActionEvent) => Promise<PiWebBarActionResult | void> | PiWebBarActionResult | void;
+  effect?: PiWebTitleBarEffect;
+};
+
 export type PiWebFabAction = {
   /** lucide icon name; unsupported names fall back to square-pen. */
   icon?: string;
@@ -335,6 +547,8 @@ export type PiWebSettingsSchema = {
   title: string;
   schemaVersion: number;
   fields: PiWebFieldDescriptor[];
+  /** Optional Preferences host. Missing or invalid hints get an independent entry. */
+  placement?: { page: "appearance" | "composer" | "notifications" | "new-sessions" | "buckets" };
 };
 
 export type PiWebStoredSettings = { schemaVersion: number; values: Record<string, unknown> };
@@ -374,7 +588,40 @@ export interface PiWebSettlementDependencies {
 
 export type { PiWebHttpClient, PiWebHttpClientOptions, PiWebHttpScope } from "./extensionHttp.js";
 
+/** One request to the helper model: text in. */
+export type PiWebHelperRequest = {
+  /** What to answer. Put any context the model needs in here; it sees nothing else. */
+  prompt: string;
+  /** Optional instructions that frame the answer. */
+  system?: string;
+  /** Upper bound on the answer. Default 1,000, capped at 4,000. */
+  maxTokens?: number;
+  /** How hard the model should think first. Default "off", for a quick answer. */
+  reasoning?: "off" | "low" | "medium" | "high";
+  /** The caller's own cancel. pi-web also stops after 30 seconds. */
+  signal?: AbortSignal;
+};
+
+/** The helper model's answer: text out, and which model wrote it. */
+export type PiWebHelperAnswer = {
+  text: string;
+  model: { provider: string; id: string };
+};
+
+/**
+ * The helper model: one model, chosen once in Preferences, for quick side
+ * tasks such as explanations and suggestions. When none is chosen it is the
+ * session's own model. A call uses no tools, reads no session history and
+ * writes nothing to the transcript. Every failure is a thrown `Error` whose
+ * message a user can read.
+ */
+export type PiWebHelper = {
+  complete(request: PiWebHelperRequest): Promise<PiWebHelperAnswer>;
+};
+
 export type PiWebUi = {
+  /** Ask the helper model. Absent on a pi-web older than this API; check before use. */
+  helper?: PiWebHelper;
   /** Core-managed scoped HTTP access for trusted server-side extensions only. */
   createApiClient?(options: import("./extensionHttp.js").PiWebHttpClientOptions): import("./extensionHttp.js").PiWebHttpClient;
   /** Runtime feature discovery for independently distributed extensions. */

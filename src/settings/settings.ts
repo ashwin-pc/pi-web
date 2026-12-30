@@ -6,11 +6,12 @@ import { setIcon } from "../app/icons.js";
 import { defaultAccentColor, defaultLoadingAnimation, defaultPiWebSettings, normalizeMarkerColor, orderedSessionMarkerColors, type AppState, type LoadingAnimation, type PiWebModelSetting, type PiWebSettings, type SessionMarkerColorId, type SessionUiState, type WebSettingsSchema } from "../app/types.js";
 import type { RightPanelHandle, RightPanelManager } from "../layout/rightPanel.js";
 import { createExtensionSettings, type ExtensionSettingsController } from "./extensionSettings.js";
+import { createHelperModelSettings } from "./helperModelSettings.js";
 import { createRunNotifications } from "./runNotifications.js";
-import { createRestartSettings } from "./restartSettings.js";
 import { createSettingsShell, type SettingsShellController } from "./settingsShell.js";
 import { edgeScrollVelocity, insertionIndex, prefersReducedReorderMotion } from "../components/reorderMotion.js";
 import { createSecuritySettings, type AuthMode } from "./securitySettings.js";
+import { createSystemStatus, type ExtensionLoadStatus } from "./systemStatus.js";
 import type { UiIntent } from "../sessions/sessionUiSync.js";
 
 export type SettingsController = {
@@ -19,16 +20,6 @@ export type SettingsController = {
   refreshExtensionStatus: () => Promise<void>;
   applySettings: (settings: PiWebSettings) => void;
   applyWebSettingsSchemas: (schemas: WebSettingsSchema[]) => void;
-};
-
-type ExtensionLoadStatus = {
-  state: "loading" | "ready" | "degraded";
-  attempt: number;
-  durationMs?: number;
-  extensionCount: number;
-  errors: Array<{ path: string; error: string }>;
-  runtimeErrors?: Array<{ path: string; event: string; error: string; timestamp: string }>;
-  message: string;
 };
 
 function cloneSettings(settings: PiWebSettings): PiWebSettings {
@@ -78,6 +69,11 @@ function normalizeSettings(value: unknown): PiWebSettings {
   if (sessionBucketColor) settings.defaults.sessionBucketColor = sessionBucketColor;
   // Omitted on older settings files means false; retain the optional shape.
   if (typeof defaults?.pinNewSessions === "boolean") settings.defaults.pinNewSessions = defaults.pinNewSessions;
+
+  const helperModel = isRecord(value.helper) && isRecord(value.helper.model) ? value.helper.model : undefined;
+  const helperProvider = typeof helperModel?.provider === "string" ? helperModel.provider.trim() : "";
+  const helperId = typeof helperModel?.id === "string" ? helperModel.id.trim() : "";
+  if (helperProvider && helperId) settings.helper.model = { provider: helperProvider, id: helperId };
 
   // Carry the extension-settings blob through verbatim (server owns validation).
   if (isRecord(value.extensions)) settings.extensions = value.extensions as PiWebSettings["extensions"];
@@ -130,25 +126,28 @@ export function createSettings(options: {
   let hasAppliedSettings = false;
   let settingsPanelHandle: RightPanelHandle | undefined;
   let extSettings: ExtensionSettingsController | undefined;
+  let helperModelSettings: ReturnType<typeof createHelperModelSettings> | undefined;
   let settingsShell: SettingsShellController | undefined;
   let identitySettings: ReturnType<typeof createIdentitySettings> | undefined;
   let securitySettings: ReturnType<typeof createSecuritySettings> | undefined;
-  let restartSettings: ReturnType<typeof createRestartSettings> | undefined;
-  let extensionHealth: "loading" | "ready" | "degraded" | "unsupported" = "loading";
-  let extensionStatusGeneration = 0;
-  const supportsExtensions = () => state.sessionsById[state.currentSessionId]?.capabilities?.extensions !== false;
-  const systemStatusButton = elements.sessionDrawerInfoButton;
+
+  const systemStatus = createSystemStatus({
+    trigger: elements.sessionDrawerInfoButton, preferences: elements.settingsPanel, api,
+    onOpen: () => {
+      void refreshExtensionStatus().catch(renderExtensionStatusError);
+      void systemStatus.refreshRestartCapability();
+      renderExtensionLinks();
+    },
+    onServerVisibility: active => onSystemInfoVisibilityChange?.(active),
+    openPreferences: pageId => {
+      openSettings();
+      if (pageId) settingsShell?.selectPage(pageId, true);
+    },
+  });
 
   function updateSystemStatus() {
     const disconnected = !elements.connectionStatusEl.hidden && (elements.connectionStatusEl.classList.contains("offline") || elements.connectionStatusEl.classList.contains("reconnecting") || elements.connectionStatusEl.classList.contains("syncRequired"));
-    const status = disconnected ? "disconnected" : extensionHealth === "degraded" ? "extension-issue" : extensionHealth === "ready" || extensionHealth === "unsupported" ? "connected" : "checking";
-    const label = status === "disconnected" ? "Disconnected" : status === "extension-issue" ? "Extension issue" : status === "connected" ? "Connected" : "Checking extensions";
-    const accessibleName = `System: ${label}`;
-    systemStatusButton.dataset.status = status;
-    systemStatusButton.setAttribute("aria-label", accessibleName);
-    systemStatusButton.title = accessibleName;
-    const icon = systemStatusButton.querySelector<HTMLElement>(".systemStatusIcon");
-    if (icon) setIcon(icon, status === "disconnected" ? "wifi-off" : status === "extension-issue" ? "triangle-alert" : status === "connected" ? "circle-check" : "loader-circle");
+    systemStatus.setConnection(disconnected, elements.connectionStatusEl.textContent?.trim());
   }
 
   const runNotifications = createRunNotifications({
@@ -185,21 +184,6 @@ export function createSettings(options: {
     const normalized = normalizeAccentColor(accentColor) || defaultAccentColor;
     const swatch = accentSwatchButtons().find((button) => normalizeAccentColor(button.dataset.accentColor) === normalized);
     return swatch?.dataset.accentName || "Custom";
-  }
-
-  function updateExtensionSearchTerms() {
-    const terms = (state.webSettingsSchemas ?? []).flatMap((schema) => [
-      schema.id,
-      schema.title,
-      ...schema.fields.flatMap((field) => [
-        field.key,
-        field.label,
-        field.description || "",
-        ...(field.itemFields ?? []).flatMap((item) => [item.key, item.label, item.description || ""]),
-      ]),
-    ]);
-    terms.push(...Object.keys(state.settings.extensions ?? {}));
-    settingsShell?.setSearchTerms("extensions", terms);
   }
 
   function setDocumentAccent(accentColor: string) {
@@ -295,6 +279,7 @@ export function createSettings(options: {
     elements.settingDefaultBucketColorSelect.value = settings.defaults.sessionBucketColor || "";
     elements.settingPinNewSessionsCheckbox.checked = settings.defaults.pinNewSessions === true;
     elements.settingModelDefaultsValue.textContent = settingsLabel(settings);
+    helperModelSettings?.render(settings);
 
     const density = settings.appearance.density === "minimal" ? "Minimal" : settings.appearance.density === "compact" ? "Compact" : "Comfortable";
     const queueMode = settings.composer.queueMode === "steer" ? "Steer" : "Follow up";
@@ -304,10 +289,9 @@ export function createSettings(options: {
     settingsShell?.setSummary("new-sessions", [
       model ? `${model.provider}/${model.id}` : undefined,
       settings.defaults.sessionBucketColor ? "Bucket default set" : undefined,
-      settings.defaults.pinNewSessions ? "Pinned by default" : undefined,
+      settings.defaults.pinNewSessions ? "New sessions kept in window" : undefined,
     ].filter(Boolean).join(" · ") || "No defaults set");
     settingsShell?.setSummary("access", "Credentials and devices");
-    updateExtensionSearchTerms();
     updateQueueToggle();
     updateExpandedComposer();
     extSettings?.render();
@@ -320,78 +304,21 @@ export function createSettings(options: {
   }
 
   function renderExtensionStatus(status: ExtensionLoadStatus) {
-    extensionHealth = status.state;
-    updateSystemStatus();
-    document.dispatchEvent(new CustomEvent("pi-web-extension-health", { detail: { state: status.state } }));
-    const badge = elements.extensionStatusBadge;
-    badge.className = `extensionStatusBadge ${status.state}`;
-    badge.textContent = status.state === "ready" ? "Ready" : status.state === "degraded" ? "Degraded" : "Loading…";
-    elements.extensionStatusMessage.textContent = status.message;
-    elements.extensionReloadButton.disabled = status.state === "loading";
-    elements.extensionStatusDetails.replaceChildren();
-
-    const facts = document.createElement("div");
-    const duration = typeof status.durationMs === "number" ? ` · ${status.durationMs}ms` : "";
-    facts.textContent = `${status.extensionCount} loaded · attempt ${status.attempt}${duration}`;
-    elements.extensionStatusDetails.append(facts);
-    for (const error of status.errors) {
-      const row = document.createElement("div");
-      row.className = "extensionStatusError";
-      row.textContent = `${error.path}: ${error.error}`;
-      elements.extensionStatusDetails.append(row);
-    }
-    for (const error of status.runtimeErrors || []) {
-      const row = document.createElement("div");
-      row.className = "extensionStatusError";
-      const time = Number.isNaN(Date.parse(error.timestamp)) ? error.timestamp : new Date(error.timestamp).toLocaleString();
-      row.textContent = `${error.path} · ${error.event} · ${time}: ${error.error}`;
-      elements.extensionStatusDetails.append(row);
-    }
-    elements.extensionStatusDetails.hidden = status.state === "ready" && status.errors.length === 0 && !status.runtimeErrors?.length;
-    settingsShell?.setBadge("extension-health", status.state === "loading" ? "…" : status.state === "ready" ? "Ready" : "Issue", status.state === "ready" ? "ready" : status.state === "degraded" ? "danger" : "neutral");
-    settingsShell?.setSummary("extension-health", `${status.extensionCount} loaded · ${status.state === "ready" ? "Healthy" : status.state === "degraded" ? "Needs attention" : "Checking"}`);
+    systemStatus.renderExtensions(status);
   }
 
   function renderExtensionStatusError(error: unknown) {
-    extensionHealth = "degraded";
-    updateSystemStatus();
-    document.dispatchEvent(new CustomEvent("pi-web-extension-health", { detail: { state: "degraded" } }));
-    elements.extensionStatusBadge.className = "extensionStatusBadge degraded";
-    elements.extensionStatusBadge.textContent = "Unavailable";
-    elements.extensionStatusMessage.textContent = error instanceof Error ? error.message : String(error);
-    elements.extensionStatusDetails.hidden = true;
-    elements.extensionReloadButton.disabled = false;
-    settingsShell?.setBadge("extension-health", "Issue", "danger");
-    settingsShell?.setSummary("extension-health", "Status unavailable");
+    systemStatus.renderExtensionsError(error);
   }
 
-  function renderUnsupportedExtensions() {
-    extensionHealth = "unsupported";
-    updateSystemStatus();
-    elements.extensionStatusBadge.className = "extensionStatusBadge";
-    elements.extensionStatusBadge.textContent = "Not supported";
-    elements.extensionStatusMessage.textContent = "This agent does not support extensions.";
-    elements.extensionStatusDetails.replaceChildren();
-    elements.extensionStatusDetails.hidden = true;
-    elements.extensionReloadButton.disabled = true;
-    settingsShell?.setBadge("extension-health", "Not supported", "neutral");
-    settingsShell?.setSummary("extension-health", "Not supported by this agent");
-  }
+  let extensionStatusGeneration = 0;
+  const supportsExtensions = () => state.sessionsById[state.currentSessionId]?.capabilities?.extensions !== false;
 
   async function refreshExtensionStatus() {
     const generation = ++extensionStatusGeneration, sessionId = state.currentSessionId;
-    if (!supportsExtensions()) { renderUnsupportedExtensions(); return; }
+    if (!supportsExtensions()) { systemStatus.renderExtensionsUnsupported(); return; }
     const owns = () => generation === extensionStatusGeneration && sessionId === state.currentSessionId && supportsExtensions();
-    extensionHealth = "loading";
-    updateSystemStatus();
-    elements.extensionStatusBadge.className = "extensionStatusBadge loading";
-    elements.extensionStatusBadge.textContent = "Checking…";
-    elements.extensionStatusMessage.textContent = "Checking extension status…";
-    elements.extensionStatusDetails.replaceChildren();
-    elements.extensionStatusDetails.hidden = true;
-    elements.extensionReloadButton.disabled = true;
-    settingsShell?.setBadge("extension-health", "…", "neutral");
-    settingsShell?.setSummary("extension-health", "Checking");
+    systemStatus.renderExtensions({ state: "loading", attempt: 0, extensionCount: 0, errors: [], message: "Checking extension status…" });
     const params = new URLSearchParams();
     if (sessionId) params.set("sessionId", sessionId);
     try {
@@ -404,14 +331,16 @@ export function createSettings(options: {
   }
 
   async function reloadExtensions() {
+    if (!supportsExtensions()) { systemStatus.renderExtensionsUnsupported(); return; }
+    if (elements.extensionReloadButton.getAttribute("aria-disabled") === "true") return;
     const generation = ++extensionStatusGeneration, sessionId = state.currentSessionId;
-    if (!supportsExtensions()) { renderUnsupportedExtensions(); return; }
     const owns = () => generation === extensionStatusGeneration && sessionId === state.currentSessionId && supportsExtensions();
     elements.extensionStatusBadge.className = "extensionStatusBadge loading";
     elements.extensionStatusBadge.textContent = "Retrying…";
     elements.extensionStatusMessage.textContent = "Reloading extensions and models without restarting pi-web…";
     elements.extensionStatusDetails.hidden = true;
-    elements.extensionReloadButton.disabled = true;
+    elements.extensionReloadButton.setAttribute("aria-disabled", "true");
+    elements.extensionReloadButton.setAttribute("aria-busy", "true");
     try {
       const res = await fetch("/api/extensions/reload", {
         method: "POST",
@@ -706,7 +635,7 @@ export function createSettings(options: {
 
   function prepareOpenSettings() {
     renderBucketNames();
-    const activeTrigger = elements.settingsPanel.dataset.scope === "system" ? elements.sessionDrawerInfoButton : elements.sessionDrawerSettingsButton;
+    const activeTrigger = elements.sessionDrawerSettingsButton;
     activeTrigger.setAttribute("aria-expanded", "true");
     activeTrigger.classList.add("active");
     settingsShell?.prepareOpen();
@@ -715,8 +644,8 @@ export function createSettings(options: {
     elements.extensionStatusBadge.textContent = "Checking…";
     elements.extensionStatusMessage.textContent = "Checking extension status…";
     elements.extensionStatusDetails.hidden = true;
-    settingsShell?.setBadge("extension-health", "…", "neutral");
-    void restartSettings?.refreshCapability();
+
+    void systemStatus.refreshRestartCapability();
     void fetch("/api/auth/info", { headers: api.headers(), credentials: "same-origin" }).then(async response => {
       if (!response.ok) throw new Error(`Security info unavailable (${response.status})`);
       const info = await response.json() as { mode: AuthMode; identity?: { displayName?: string; id: string } };
@@ -729,13 +658,14 @@ export function createSettings(options: {
   }
 
   function afterOpenSettings() {
+    void helperModelSettings?.load();
     settingsShell?.setOpen(true);
     elements.settingsCloseButton.focus();
   }
 
   function prepareCloseSettings() {
     settingsShell?.setOpen(false);
-    for (const trigger of [elements.sessionDrawerSettingsButton, elements.sessionDrawerInfoButton]) {
+    for (const trigger of [elements.sessionDrawerSettingsButton]) {
       trigger.setAttribute("aria-expanded", "false");
       trigger.classList.remove("active");
     }
@@ -743,18 +673,19 @@ export function createSettings(options: {
     settingsShell?.prepareClose();
   }
 
-  function setPanelScope(scope: "preferences" | "system") {
-    settingsShell?.setScope(scope);
-    elements.settingsPanel.dataset.scope = scope;
-    elements.settingsPanel.querySelector<HTMLElement>(".settingsDesktopTitle")!.textContent = scope === "system" ? "System" : "Preferences";
-    elements.settingsPanel.querySelector<HTMLElement>(".settingsDesktopSubtitle")!.textContent = scope === "system" ? "Status, security, and diagnostics" : "Personalize pi-web";
-    elements.settingsPanel.setAttribute("aria-label", scope === "system" ? "System" : "Preferences");
-    const search = elements.settingsPanel.querySelector<HTMLInputElement>("#settingsSearchInput");
-    if (search) search.placeholder = scope === "system" ? "Search system" : "Search preferences";
+  function setPanelScope() {
+    settingsShell?.setScope("preferences");
+    elements.settingsPanel.dataset.scope = "preferences";
   }
 
   function openSettings(scope: "preferences" | "system" = "preferences") {
-    setPanelScope(scope);
+    if (scope === "system") {
+      systemStatus.open();
+      return;
+    }
+    systemStatus.close(false);
+    setPanelScope();
+    if (!elements.settingsPanel.hidden) return;
     if (settingsPanelHandle) {
       settingsPanelHandle.open();
       return;
@@ -764,6 +695,21 @@ export function createSettings(options: {
     elements.settingsBackdrop.hidden = false;
     elements.settingsPanel.hidden = false;
     afterOpenSettings();
+  }
+
+  // Source tags never need to know how System status is presented.
+  function openExtensionHealth() {
+    systemStatus.open("extensions");
+  }
+
+  function renderExtensionLinks() {
+    const schemas = new Map(state.webSettingsSchemas.map(schema => [schema.id, schema]));
+    const ids = [...new Set([...schemas.keys(), ...Object.keys(state.settings.extensions || {})])];
+    systemStatus.setSettingsLinks(ids.map(id => ({ id, title: schemas.get(id)?.title || id, loaded: schemas.has(id) })), id => {
+      openSettings();
+      const destination = extSettings?.destination(id);
+      if (destination) settingsShell?.revealTarget(destination.pageId, destination.target);
+    });
   }
 
   function closeSettings() {
@@ -780,7 +726,6 @@ export function createSettings(options: {
   function init() {
     populateBucketColorSelect(elements.settingDefaultBucketColorSelect, state);
     settingsShell = createSettingsShell(elements.settingsPanel, pageId => {
-      onSystemInfoVisibilityChange?.(pageId === "overview");
       securitySettings?.setActive(pageId === "access");
     });
     identitySettings = createIdentitySettings(elements.settingsPanel, api, value => applySettings(value as PiWebSettings), message => setSettingsStatus(message, true), message => setSettingsStatus(message, false));
@@ -788,21 +733,35 @@ export function createSettings(options: {
     document.addEventListener("pi-web-bucket-labels-changed", () => {
       if (!elements.settingsPanel.hidden && !elements.settingsPanel.contains(document.activeElement)) renderBucketNames();
     });
-    securitySettings = createSecuritySettings({ container: elements.securitySettings, api, setStatus: setSettingsStatus, openSession: onOpenSession });
-    const restartContainer = elements.settingsPanel.querySelector<HTMLElement>("#settingsPageServer");
-    const restartNavButton = elements.settingsPanel.querySelector<HTMLButtonElement>("#settingsNavServer");
-    if (!restartContainer || !restartNavButton) throw new Error("Missing restart settings page");
-    restartSettings = createRestartSettings({ container: restartContainer, navButton: restartNavButton, api, setStatus: setSettingsStatus });
+    securitySettings = createSecuritySettings({ container: elements.securitySettings, api, setStatus: setSettingsStatus, openSession: onOpenSession, onSearchChange: () => settingsShell?.refreshEntries() });
+    systemStatus.initRestart(setSettingsStatus);
+    settingsShell.setAdditionalSearchResults(() => [
+      ...systemStatus.searchResults(),
+      ...(securitySettings?.searchResults((page, target) => settingsShell?.revealTarget(page, target)) || []),
+    ]);
+    const fetchModels = async () => {
+      const res = await fetch("/api/models", { headers: api.headers() });
+      if (!res.ok) return [];
+      const data = await res.json().catch(() => ({}));
+      return Array.isArray(data.models) ? data.models : [];
+    };
+    helperModelSettings = createHelperModelSettings({
+      select: elements.settingHelperModelSelect,
+      fetchModels,
+      patchSettings,
+      onError: (message) => { setSettingsStatus(message, true); addMessage("system", message, "error"); },
+      onSummary: (label) => settingsShell?.setSummary("helper-model", label),
+    });
     extSettings = createExtensionSettings({
       container: elements.extensionSettingsContainer,
+      onStructureChange: () => {
+        settingsShell?.refreshEntries();
+        renderExtensionLinks();
+      },
+      openExtensionHealth,
       api,
       state,
-      fetchModels: async () => {
-        const res = await fetch("/api/models", { headers: api.headers() });
-        if (!res.ok) return [];
-        const data = await res.json().catch(() => ({}));
-        return Array.isArray(data.models) ? data.models : [];
-      },
+      fetchModels,
       setStatus: setSettingsStatus,
       notifyError: (message) => addMessage("system", message, "error"),
     });
@@ -822,7 +781,7 @@ export function createSettings(options: {
       maxWidth: 980,
       closeOnEscape: false,
       onBeforeOpen: () => {
-        setPanelScope(elements.settingsPanel.dataset.scope === "system" ? "system" : "preferences");
+        setPanelScope();
         prepareOpenSettings();
       },
       onOpen: afterOpenSettings,
@@ -830,13 +789,15 @@ export function createSettings(options: {
       focusOnClose: elements.sessionButton,
     });
     elements.settingsButton.addEventListener("click", () => openSettings("preferences"));
-    document.addEventListener("pi-web-open-settings", (event) => openSettings((event as CustomEvent<{ scope?: "preferences" | "system" }>).detail?.scope || "preferences"));
     if (!settingsPanelHandle) {
       elements.settingsCloseButton.addEventListener("click", closeSettings);
       elements.settingsBackdrop.addEventListener("click", closeSettings);
     }
     document.addEventListener("keydown", (event) => {
       if (event.key !== "Escape") return;
+      // Native modal surfaces (including nested diagnostics/confirmation) own
+      // Escape. Never navigate or close the Preferences panel underneath them.
+      if (document.querySelector("dialog[open]")) return;
       if (isAccentPopoverOpen()) {
         closeAccentPopover();
         return;
@@ -938,8 +899,8 @@ export function createSettings(options: {
 
   function applyWebSettingsSchemas(schemas: WebSettingsSchema[]) {
     state.webSettingsSchemas = Array.isArray(schemas) ? schemas : [];
-    updateExtensionSearchTerms();
     extSettings?.render();
+    renderExtensionLinks();
   }
 
   return { init, refreshSettings, refreshExtensionStatus, applySettings, applyWebSettingsSchemas };

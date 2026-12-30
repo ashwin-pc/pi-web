@@ -65,8 +65,8 @@ async function setPinNewSessions(page: Page, enabled: boolean) {
 
 async function expectPinned(page: Page, sessionId: string, pinned = true) {
   const tab = page.locator(`.sessionBarTab[data-session-id="${sessionId}"]`);
-  if (pinned) await expect(tab).toHaveClass(/\bpinned\b/);
-  else await expect(tab).not.toHaveClass(/\bpinned\b/);
+  if (pinned) await expect(tab).toHaveClass(/\blaned\b/);
+  else await expect(tab).not.toHaveClass(/\blaned\b/);
 }
 
 async function expectLane(
@@ -144,8 +144,8 @@ test("keeps working tabs pinned while an empty latest tab is reused until explic
 
   const unpin = page
     .locator(`.sessionBarTab[data-session-id="${b}"]`)
-    .getByRole("button", { name: /^Unpin tab:/ });
-  await expect(unpin).toHaveAttribute("title", "Unpin tab");
+    .getByRole("button", { name: /^Remove from Pinned:/ });
+  await expect(unpin).toHaveAttribute("title", "Remove from Pinned");
   const writes: unknown[] = [];
   const observeWrite = (request: Request) => {
     if (

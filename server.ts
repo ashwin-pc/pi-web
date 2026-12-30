@@ -27,8 +27,9 @@ import { defaultSettingsValues, validateSettingsValues } from "./server/extensio
 import { findArtifactFile, isValidArtifactPath } from "./server/shared/artifacts.js";
 import { normalizeSubmittedAttachments, resolveAttachmentFile, storeAttachment } from "./server/shared/attachments.js";
 import { assertDirectory, createDirectory, listDirectories } from "./server/shared/fsList.js";
-import { gitCommitDetails, gitCwdFromRepoParam, gitDiff, gitLog, gitStatus, gitSync, isGitRepo, listGitRepos, readGitImage } from "./server/shared/git.js";
-import { listWorkspaceDirectory, readWorkspaceFile, readWorkspaceImage, WorkspaceFileError, writeWorkspaceFile } from "./server/shared/workspaceFiles.js";
+import { artifactHeaders } from "./server/files/headers.js";
+import { handleFilesRoute } from "./server/files/routes.js";
+import { gitCommitDetails, gitCwdForReading, gitCwdFromRepoParam, gitDiff, gitLog, gitStatus, gitSync, isGitRepo, listGitRepos, readGitImage } from "./server/shared/git.js";
 import type { PiWebSession } from "./server/types.js";
 import type { BaseSessionStateDto, InteractionResponseDto, SessionInfoDto } from "./server/session/dto.js";
 import { SessionActivity } from "./server/session/activity.js";
@@ -206,23 +207,29 @@ async function serveArtifact(req: IncomingMessage, res: ServerResponse, sessionS
   const selection = req.headers["x-pi-artifact-selection"];
   const checkSource = typeof selection === "string" && sessionScoped
     ? artifactDerivations.bind(selection, pathSessionId, url.pathname, resolvedFile) : undefined;
-  const size = statSync(resolvedFile).size;
+  serveFile(req, res, resolvedFile, artifactHeaders(resolvedFile), checkSource);
+}
+
+/** Sends a file, or the byte range of it that a media player asks for. `checkSource` runs after a whole file was read. */
+function serveFile(req: IncomingMessage, res: ServerResponse, file: string, extraHeaders: Record<string, string> = {}, checkSource?: () => void) {
+  const size = statSync(file).size;
   const headers: Record<string, string | number> = {
-    "content-type": contentTypes[extname(resolvedFile).toLowerCase()] || "application/octet-stream",
+    "content-type": contentTypes[extname(file).toLowerCase()] || "application/octet-stream",
     "content-length": size,
     "accept-ranges": "bytes",
     "cache-control": "no-store",
+    ...extraHeaders,
   };
   const rangeHeader = req.headers.range?.trim();
   if (!rangeHeader) {
     res.writeHead(200, headers);
     if (checkSource) {
-      const stream = createReadStream(resolvedFile);
+      const stream = createReadStream(file);
       stream.on("error", error => res.destroy(error));
       res.once("close", () => stream.destroy());
       stream.on("end", () => { try { checkSource(); res.end(); } catch (error) { res.destroy(error as Error); } });
       stream.pipe(res, { end: false });
-    } else pipeReadStream(res, resolvedFile);
+    } else pipeReadStream(res, file);
     return;
   }
 
@@ -245,7 +252,18 @@ async function serveArtifact(req: IncomingMessage, res: ServerResponse, sessionS
     "content-length": end - start + 1,
     "content-range": `bytes ${start}-${end}/${size}`,
   });
-  pipeReadStream(res, resolvedFile, { start, end });
+  pipeReadStream(res, file, { start, end });
+}
+
+function staticCacheControl(relative: string): string {
+  // Hashed build assets are immutable; cache them hard so reloads are fast.
+  if (relative.startsWith("assets/")) return "public, max-age=31536000, immutable";
+  // Everything else keeps its URL across builds, so it must be checked with
+  // the server on each use. A cached index.html can otherwise reference hashed
+  // assets that no longer exist after a rebuild (which paints the app
+  // unstyled), and the service worker's revisioned avatar cache could store
+  // artwork from the previous build.
+  return "no-cache";
 }
 
 function serveStatic(req: IncomingMessage, res: ServerResponse) {
@@ -260,7 +278,10 @@ function serveStatic(req: IncomingMessage, res: ServerResponse) {
     return;
   }
 
-  res.writeHead(200, { "content-type": contentTypes[extname(file)] || "application/octet-stream" });
+  res.writeHead(200, {
+    "content-type": contentTypes[extname(file)] || "application/octet-stream",
+    "cache-control": staticCacheControl(relPath),
+  });
   pipeReadStream(res, file);
 }
 
@@ -743,12 +764,13 @@ const server = createServer(withAccessLog(async (req, res, url) => {
       }
 
       if (mockHarness && method === "POST" && url.pathname === "/api/mock/reset") {
-        const body = await readBody(req) as { websiteWorkflowExtension?: unknown; recommendedAddonsExtension?: unknown };
+        const body = await readBody(req) as { websiteWorkflowExtension?: unknown; recommendedAddonsExtension?: unknown; settingsSchemas?: unknown };
         await sessionService.disposeAll("reset");
         mockPromptCorrelations.clear();
         mockStateOverrides = {};
         mockHarness.setWebsiteWorkflowExtensionEnabled(body.websiteWorkflowExtension === true);
         mockHarness.setRecommendedAddonsExtensionEnabled(body.recommendedAddonsExtension === true);
+        mockHarness.setSettingsSchemas(body.settingsSchemas);
         mockHarness.resetMockSessions();
         settlementTracker.reset();
         const resetUiState = await sessionUiStateStore.reset();
@@ -806,45 +828,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         }
       }
 
-      if (method === "GET" && url.pathname === "/api/files/tree") {
-        try {
-          const cwd = await requestCwdFromSessionId(url.searchParams.get("sessionId"));
-          return sendJson(res, 200, await listWorkspaceDirectory(cwd, url.searchParams.get("path") || "", url.searchParams.get("hidden") === "1"));
-        } catch (error) {
-          return sendJson(res, error instanceof WorkspaceFileError ? error.status : 500, { ok: false, error: error instanceof Error ? error.message : String(error) });
-        }
-      }
-
-      if (method === "GET" && url.pathname === "/api/files/read") {
-        try {
-          const cwd = await requestCwdFromSessionId(url.searchParams.get("sessionId"));
-          return sendJson(res, 200, await readWorkspaceFile(cwd, url.searchParams.get("path") || ""));
-        } catch (error) {
-          return sendJson(res, error instanceof WorkspaceFileError ? error.status : 500, { ok: false, error: error instanceof Error ? error.message : String(error) });
-        }
-      }
-
-      if (method === "GET" && url.pathname === "/api/files/image") {
-        try {
-          const cwd = await requestCwdFromSessionId(url.searchParams.get("sessionId"));
-          const image = await readWorkspaceImage(cwd, url.searchParams.get("path") || "");
-          res.writeHead(200, { "content-type": image.mimeType, "content-length": image.data.length, "cache-control": "no-store" });
-          res.end(image.data);
-          return;
-        } catch (error) {
-          return sendJson(res, error instanceof WorkspaceFileError ? error.status : 500, { ok: false, error: error instanceof Error ? error.message : String(error) });
-        }
-      }
-
-      if (method === "PUT" && url.pathname === "/api/files/write") {
-        const body = await readBody(req) as { sessionId?: unknown; path?: unknown; content?: unknown; expectedRevision?: unknown };
-        try {
-          const cwd = await requestCwdFromSessionId(typeof body.sessionId === "string" ? body.sessionId : null);
-          return sendJson(res, 200, await writeWorkspaceFile(cwd, body.path, body.content, body.expectedRevision));
-        } catch (error) {
-          return sendJson(res, error instanceof WorkspaceFileError ? error.status : 500, { ok: false, error: error instanceof Error ? error.message : String(error) });
-        }
-      }
+      if (await handleFilesRoute(req, res, url, { cwdForSession: requestCwdFromSessionId, artifacts: sessionService, readBody, serveFile })) return;
 
       if (method === "GET" && url.pathname === "/api/git/repos") {
         return sendJson(res, 200, await listGitRepos(await requestCwdFromSessionId(url.searchParams.get("sessionId"))));
@@ -862,7 +846,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
       if (method === "GET" && url.pathname === "/api/git/log") {
         try {
           const baseCwd = await requestCwdFromSessionId(url.searchParams.get("sessionId"));
-          return sendJson(res, 200, await gitLog(await gitCwdFromRepoParam(url.searchParams.get("repo"), baseCwd)));
+          return sendJson(res, 200, await gitLog(await gitCwdForReading(url.searchParams, baseCwd)));
         } catch (error) {
           return sendJson(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) });
         }
@@ -871,7 +855,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
       if (method === "GET" && url.pathname === "/api/git/commit") {
         try {
           const baseCwd = await requestCwdFromSessionId(url.searchParams.get("sessionId"));
-          return sendJson(res, 200, await gitCommitDetails(url.searchParams.get("hash") || "", await gitCwdFromRepoParam(url.searchParams.get("repo"), baseCwd)));
+          return sendJson(res, 200, await gitCommitDetails(url.searchParams.get("hash") || "", await gitCwdForReading(url.searchParams, baseCwd)));
         } catch (error) {
           return sendJson(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) });
         }
@@ -880,7 +864,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
       if (method === "GET" && url.pathname === "/api/git/diff") {
         try {
           const baseCwd = await requestCwdFromSessionId(url.searchParams.get("sessionId"));
-          const cwd = await gitCwdFromRepoParam(url.searchParams.get("repo"), baseCwd);
+          const cwd = await gitCwdForReading(url.searchParams, baseCwd);
           if (!await isGitRepo(cwd)) return sendJson(res, 404, { ok: false, error: "Not a Git repository" });
           return sendJson(res, 200, await gitDiff({
             cwd,
@@ -895,7 +879,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
       if (method === "GET" && url.pathname === "/api/git/image") {
         try {
           const baseCwd = await requestCwdFromSessionId(url.searchParams.get("sessionId"));
-          const cwd = await gitCwdFromRepoParam(url.searchParams.get("repo"), baseCwd);
+          const cwd = await gitCwdForReading(url.searchParams, baseCwd);
           if (!await isGitRepo(cwd)) return sendJson(res, 404, { ok: false, error: "Not a Git repository" });
           const image = await readGitImage({
             cwd,

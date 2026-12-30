@@ -195,5 +195,8 @@ describe("search ranking", () => {
     expect(rankPaletteItems(actions, sessions, "pi-web").map(({ id }) => id)).toEqual(["s1"]);
     expect(rankPaletteItems(actions, sessions, "panels").map(({ id }) => id)).toEqual(["git"]);
     expect(rankPaletteItems(actions, sessions, "zzz")).toEqual([]);
+    // Keywords are searched but not shown: a session is found by words its 80-character title cut off.
+    const cut = [item("s2", "Compare the two layouts and tell me which one…", { group: "Go to session", keywords: "Compare the two layouts and tell me which one reads better on a foldable" })];
+    expect(rankPaletteItems(actions, cut, "foldable").map(({ id }) => id)).toEqual(["s2"]);
   });
 });

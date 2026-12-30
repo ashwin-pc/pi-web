@@ -101,8 +101,13 @@ for (const surface of ["table", "Mermaid", "inline code", "code block", "inline 
     await page.locator("#messages").evaluate((el) => { el.scrollTop += 45; });
     await expect.poll(async () => {
       const pin = await page.locator(".quoteReplyPin").boundingBox();
-      const anchor = await mark.boundingBox();
-      return pin && anchor ? Math.abs(pin.y - (anchor.y - 18)) : Infinity;
+      // Footnote pins follow the final text line, not the union bounding box.
+      // At narrow widths the table quote wraps to a second line (22.5 px lower).
+      const anchorTop = await mark.evaluate((element) => {
+        const range = document.createRange(); range.selectNodeContents(element);
+        return Array.from(range.getClientRects()).filter(rect => rect.width > 0 && rect.height > 0).at(-1)?.top;
+      });
+      return pin && anchorTop !== undefined ? Math.abs(pin.y - (anchorTop - 18)) : Infinity;
     }).toBeLessThan(2);
     await page.locator("#statusTitle").click();
     await expect(note).toHaveCount(0);
@@ -209,7 +214,10 @@ test("short transcript bands retain a usable quote editor", async ({ page }) => 
 });
 
 test("bottom-anchored editors and saved notes remain above the composer", async ({ page }) => {
-  await selectText(page, page.locator(".message.assistant > .body > p").last(), "Additional context makes the transcript scrollable.");
+  const paragraph = page.locator(".message.assistant > .body > p").last();
+  // Exercise a wrapped quote on every platform, not only wider Linux fonts.
+  await paragraph.evaluate((element: HTMLElement) => { element.style.maxWidth = "180px"; });
+  await selectText(page, paragraph, "Additional context makes the transcript scrollable.");
   await page.keyboard.press(".");
   const input = page.getByRole("textbox", { name: "Question for quote 1" });
   await input.fill(question);
@@ -224,8 +232,18 @@ test("bottom-anchored editors and saved notes remain above the composer", async 
   await confirm.click();
   await expect(input).toBeHidden();
   await expect(page.locator("html")).not.toHaveClass(/quoteReplyTransition/);
-  await mark.evaluate((element) => element.scrollIntoView({ block: "end" }));
-  await page.locator(".quoteReplyPin").click();
+  // The saved comment's summary now floats over the transcript's lower edge, and
+  // whatever is parked under it is covered: with a wrapped quote that includes the
+  // pin on its last line. The transcript's own bottom padding keeps its last lines
+  // clear of the summary, so read the note from where the transcript really rests.
+  await page.locator("#messages").evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  const pin = page.locator(".quoteReplyPin");
+  // The pin follows its quote on the next frame.
+  await expect.poll(() => pin.evaluate((element) => {
+    const b = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+  })).toBe(true);
+  await pin.click();
   await expect(note).toBeVisible();
   await expect.poll(async () => {
     const [n, transcript] = await Promise.all([note.boundingBox(), page.locator("#messages").boundingBox()]);

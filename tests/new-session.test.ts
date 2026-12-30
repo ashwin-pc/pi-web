@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SessionViewState } from "../src/app/types.js";
-import { emptySessionCandidates, queueNewSession, reusableEmptySession } from "../src/sessions/newSession.js";
+import { emptySessionCandidates as candidatesIn, queueNewSession, reusableEmptySession as reusableIn } from "../src/sessions/newSession.js";
 
-type State = Parameters<typeof reusableEmptySession>[0];
+type State = Parameters<typeof reusableIn>[0];
 const cwd = "/repo";
 function empty(id: string): SessionViewState {
   return { id, cwd, stats: { totalMessages: 0 } };
@@ -16,19 +16,31 @@ function state(...sessions: SessionViewState[]): State {
   };
 }
 const noDraft = () => false;
+// Most cases concern one window, the one the fixture keeps its sessions in.
+const emptySessionCandidates = (value: State, folder: string, hasDraft: (id: string) => boolean, window = "pinned") => candidatesIn(value, folder, hasDraft, window);
+const reusableEmptySession = (value: State, folder: string, hasDraft: (id: string) => boolean, window = "pinned") => reusableIn(value, folder, hasDraft, window);
 
 it('never reuses a legacy Pi tab for the selected non-Pi harness', () => {
   const legacy = empty('legacy-pi');
   const native = { ...empty('codex-draft'), harnessId: 'codex', isCreationDraft: true };
   const app = state(legacy, native);
-  expect(reusableEmptySession(app, cwd, noDraft, 'codex')?.id).toBe(native.id);
-  expect(reusableEmptySession(app, cwd, noDraft, 'pi')?.id).toBe(legacy.id);
-  expect(reusableEmptySession(app, cwd, noDraft, 'external')).toBeUndefined();
+  expect(reusableIn(app, cwd, noDraft, 'pinned', 'codex')?.id).toBe(native.id);
+  expect(reusableIn(app, cwd, noDraft, 'pinned', 'pi')?.id).toBe(legacy.id);
+  expect(reusableIn(app, cwd, noDraft, 'pinned', 'external')).toBeUndefined();
+});
+
+it('requires both the selected harness and the front window when reusing a draft', () => {
+  const legacy = empty('legacy-pi');
+  const native = { ...empty('codex-draft'), harnessId: 'codex', isCreationDraft: true };
+  const app = state(legacy, native);
+  app.lanes = [{ sessionId: native.id, lane: 'other-window', since: '2026-01-01T00:00:00Z' }];
+  expect(reusableIn(app, cwd, noDraft, 'pinned', 'codex')).toBeUndefined();
+  expect(reusableIn(app, cwd, noDraft, 'other-window', 'codex')?.id).toBe(native.id);
 });
 
 it('does not reuse locked host-owned drafts even for the same harness', () => {
   const draft = { ...empty('draft'), harnessId: 'external', isCreationDraft: true, creationLocked: true };
-  expect(reusableEmptySession(state(draft), cwd, noDraft, 'external')).toBeUndefined();
+  expect(reusableIn(state(draft), cwd, noDraft, 'pinned', 'external')).toBeUndefined();
 });
 
 function gate() {
@@ -179,6 +191,15 @@ describe("empty new-session reuse", () => {
     expect(reusableEmptySession(state(current, empty("other")), cwd, noDraft)?.id).toBe("other");
   });
 
+  it("reuses a blank tab only from the window in front, so a new session never pulls the user to another window", () => {
+    const current = { ...empty("active"), firstMessage: "Existing" };
+    const value = state(current, empty("in-pinned"), empty("in-research"));
+    value.lanes[1].lane = "lane-research";
+    expect(reusableEmptySession(value, cwd, noDraft, "lane-research")?.id).toBe("in-research");
+    expect(reusableEmptySession(value, cwd, noDraft, "pinned")?.id).toBe("in-pinned");
+    expect(reusableEmptySession(value, cwd, noDraft, "lane-empty")).toBeUndefined();
+  });
+
   it("does not reuse a draft or a different workspace", () => {
     expect(reusableEmptySession(state(empty("active")), cwd, () => true)).toBeUndefined();
     expect(reusableEmptySession(state(empty("active")), "/other", noDraft)).toBeUndefined();
@@ -197,10 +218,10 @@ describe("empty new-session reuse", () => {
 
   it("keeps cold pinned candidates for authoritative validation without assuming they are empty", () => {
     const value = state({ ...empty("active"), stats: { totalMessages: 2 } }, { id: "cold", cwd });
-    expect(emptySessionCandidates(value, cwd, noDraft).map(({ id }) => id)).toEqual(["cold"]);
-    expect(reusableEmptySession(value, cwd, noDraft)).toBeUndefined();
+    expect(emptySessionCandidates(value, cwd, noDraft, "pinned").map(({ id }) => id)).toEqual(["cold"]);
+    expect(reusableEmptySession(value, cwd, noDraft, "pinned")).toBeUndefined();
     value.sessionsById.cold.stats = { totalMessages: 0 };
-    expect(reusableEmptySession(value, cwd, noDraft)?.id).toBe("cold");
+    expect(reusableEmptySession(value, cwd, noDraft, "pinned")?.id).toBe("cold");
   });
 
   it("reuses a metadata-only snapshot when its refreshed conversational count is zero", () => {
@@ -208,7 +229,7 @@ describe("empty new-session reuse", () => {
       id: "active",
       cwd,
       stats: { totalMessages: 2, conversationMessages: 0 },
-    }), cwd, noDraft)?.id).toBe("active");
+    }), cwd, noDraft, "pinned")?.id).toBe("active");
   });
 
   it.each([
@@ -221,7 +242,7 @@ describe("empty new-session reuse", () => {
   });
 
   it("can use an exact empty list count without a loaded transcript", () => {
-    expect(reusableEmptySession(state({ id: "active", cwd, messageCount: 0 }), cwd, noDraft)?.id).toBe("active");
+    expect(reusableEmptySession(state({ id: "active", cwd, messageCount: 0 }), cwd, noDraft, "pinned")?.id).toBe("active");
   });
 
   it.each(["isRunning", "isStreaming", "isRetrying", "isCompacting", "pendingMessageCount"] as const)("excludes busy tabs (%s)", (flag) => {
@@ -232,11 +253,11 @@ describe("empty new-session reuse", () => {
   it("excludes spawned workers and intentionally parked/bookmarked tabs", () => {
     const value = state(empty("worker"));
     value.sessionOrigins = [{ sessionId: "worker", originSessionId: "parent", kind: "spawn", updatedAt: "2026-01-01T00:00:00Z" }];
-    expect(reusableEmptySession(value, cwd, noDraft)).toBeUndefined();
+    expect(reusableEmptySession(value, cwd, noDraft, "pinned")).toBeUndefined();
     value.sessionOrigins = [];
     for (const lane of ["parked", "bookmarks"] as const) {
       value.lanes = [{ sessionId: "worker", lane, since: "2026-01-01T00:00:00Z" }];
-      expect(reusableEmptySession(value, cwd, noDraft)).toBeUndefined();
+      expect(reusableEmptySession(value, cwd, noDraft, "pinned")).toBeUndefined();
     }
   });
 });

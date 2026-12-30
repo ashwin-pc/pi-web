@@ -24,6 +24,8 @@ export type ComposerController = {
   hasSessionDraft: (sessionId: string) => boolean;
   setPromptText: (text: string) => void;
   stageEdit: (target: EditTarget, text: string) => void;
+  /** Make sure the composer is on screen before it is filled or focused from outside it. */
+  reveal: () => void;
   setCaptureContributions: (contributions: ComposerCaptureDescriptor[]) => void;
   /** Whether a dictation contribution is registered for the composer. */
   canDictate: () => boolean;
@@ -59,6 +61,8 @@ export function createComposer(options: {
   endStreamFollow?: () => void;
   quoteReplies: QuoteRepliesController;
   drafts: SessionDraftStore;
+  /** Called before the composer is filled or focused from outside it, so that a mode which hides it can end first. */
+  onReveal?: () => void;
 }): ComposerController {
   const { state, elements, api, addMessage, addToolHistoryCard, sessionState, updateThinkingOptions, refreshModels, refreshMessages, refreshState, beginTranscriptLoading, beginStreamFollow, endStreamFollow, quoteReplies, drafts } = options;
 
@@ -310,7 +314,10 @@ export function createComposer(options: {
     try { sessionStorage.setItem(expandedStorageKey, JSON.stringify(expanded)); } catch { /* ignore */ }
   }
 
+  const reveal = () => options.onReveal?.();
+
   function setPromptText(text: string) {
+    reveal();
     composerCapture.cancel();
     elements.promptEl.value = text;
     promptRevision += 1;
@@ -510,6 +517,7 @@ export function createComposer(options: {
   }
 
   function addContextAttachment(context: ComposerContextAttachment) {
+    reveal();
     const existingIndex = context.id
       ? contextAttachments.findIndex((attachment) => attachment.id === context.id)
       : -1;
@@ -1046,6 +1054,7 @@ export function createComposer(options: {
     setCaptureContributions: (contributions) => composerCapture.setContributions(contributions, ownedSessionId),
     canDictate: () => composerCapture.hasContributions(),
     startDictation: (key) => {
+      reveal();
       // The capture controls live in the footer, which a compact composer hides.
       applyCompactInactive(false);
       composerCapture.startKey(key);
@@ -1062,6 +1071,7 @@ export function createComposer(options: {
     },
     setPromptText,
     stageEdit,
+    reveal,
     stopStreaming,
     updatePrimaryAction,
     updateQueueToggle,

@@ -22,6 +22,8 @@ export type ExtensionLoadStatus = {
   timeoutMs: number;
   fetchTimeoutMs: number;
   extensionCount: number;
+  /** Present in session status responses; omitted by older servers. Paths only. */
+  loadedExtensions?: Array<{ path: string }>;
   errors: ExtensionLoadError[];
   message: string;
 };

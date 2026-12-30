@@ -164,7 +164,7 @@ test("a panel opens and closes with the key its extension declared, and is liste
   // pi-web's own key was not taken over.
   await prompt.blur();
   await page.keyboard.press("g");
-  await expect(page.locator("#gitPanel")).toBeVisible();
+  await expect(page.locator('#filesPanel[data-files-lens="changes"]')).toBeVisible();
   await expect(panel).toBeHidden();
   await page.keyboard.press("Escape");
 

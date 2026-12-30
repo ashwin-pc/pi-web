@@ -1,5 +1,7 @@
-import type { SessionLaneDefinition, SessionLaneId, SessionMarkerColorId } from "../app/types.js";
-import { sessionLaneIcon } from "./lanes.js";
+import type { SessionLaneId, SessionMarkerColorId } from "../app/types.js";
+import { iconElement } from "../app/icons.js";
+import { closeWindowPicker, openWindowPicker, type WindowChoice } from "./windowPicker.js";
+import { appTop } from "../app/elements.js";
 
 export type SessionInspectorItem = {
   sessionId: string;
@@ -13,7 +15,7 @@ export type SessionInspectorItem = {
 export type SessionInspectorInvocationContext = "tab" | "lane" | "session";
 
 type InspectorOptions = {
-  laneDefinitions: () => SessionLaneDefinition[];
+  windows: () => WindowChoice[];
   item: (sessionId: string) => SessionInspectorItem;
   moveToLane: (sessionId: string, lane: SessionLaneId) => void;
   setBucket: (sessionId: string, color: SessionMarkerColorId) => void;
@@ -28,7 +30,7 @@ export function buildSessionInspector(options: InspectorOptions) {
   let backdrop: HTMLDivElement | undefined;
   let suppressClickUntil = 0;
   let cancelActivePress: (() => void) | undefined;
-  const close = () => { cancelActivePress?.(); backdrop?.remove(); backdrop = undefined; };
+  const close = () => { cancelActivePress?.(); closeWindowPicker(); backdrop?.remove(); backdrop = undefined; };
   // One pending/armed Inspector hold for this controller, across attachments.
   // A new contact anywhere cancels the old eligibility before local admission.
   document.addEventListener("pointerdown", () => cancelActivePress?.(), true);
@@ -37,18 +39,41 @@ export function buildSessionInspector(options: InspectorOptions) {
   document.addEventListener("pointerup", () => cancelActivePress?.());
   window.addEventListener("blur", () => cancelActivePress?.());
 
-  const show = (clientX: number, clientY: number, item: SessionInspectorItem, context: SessionInspectorInvocationContext) => {
+  const show = (clientX: number, clientY: number, item: SessionInspectorItem, context: SessionInspectorInvocationContext, openingPointer?: PointerEvent) => {
     close();
+    // Where the keyboard was before the card opened, so that a move can hand focus back there.
+    const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : undefined;
     backdrop = document.createElement("div"); backdrop.className = "sessionInspectorBackdrop";
+    if (openingPointer && openingPointer.pointerType !== "mouse") {
+      // A finger or a pen opens the card when it lifts, and Chromium can send
+      // that lift's click to the new card, even to Remove before the card's
+      // first positioning frame. Consume only that gesture's click; a new
+      // pointerdown admits the next real tap.
+      const { pointerId, pointerType } = openingPointer;
+      let openingClickPending = true;
+      backdrop.addEventListener("pointerdown", () => { openingClickPending = false; }, { capture: true, once: true });
+      backdrop.addEventListener("click", event => {
+        if (openingClickPending && event instanceof PointerEvent && event.pointerType === pointerType && event.pointerId === pointerId) {
+          event.preventDefault(); event.stopImmediatePropagation();
+        }
+      }, { capture: true, once: true });
+    }
     const card = document.createElement("section"); card.className = "sessionInspector"; card.setAttribute("role", "dialog"); card.setAttribute("aria-label", `Actions for ${item.name}`);
     const header = document.createElement("header"); const title = document.createElement("strong"); title.textContent = item.name; header.append(title); card.append(header);
 
-    const laneRow = document.createElement("div"); laneRow.className = "sessionInspectorRow"; const laneLabel = document.createElement("span"); laneLabel.textContent = "Lane"; laneRow.append(laneLabel);
-    const lanes = document.createElement("div"); lanes.className = "sessionInspectorLanes";
-    const none = document.createElement("button"); none.type = "button"; none.textContent = "×"; none.title = "Remove from lanes"; none.className = item.lane ? "" : "selected"; none.addEventListener("click", () => { options.removeFromLanes(item.sessionId); close(); }); lanes.append(none);
-    for (const { id: lane, name } of options.laneDefinitions()) {
-      const button = document.createElement("button"); button.type = "button"; button.className = item.lane === lane ? "selected" : ""; button.title = name; button.setAttribute("aria-label", `Move to ${name}`); button.append(sessionLaneIcon(lane)); button.addEventListener("click", () => { if (item.lane !== lane) options.moveToLane(item.sessionId, lane); close(); }); lanes.append(button);
-    }
+    const laneRow = document.createElement("div"); laneRow.className = "sessionInspectorRow"; const laneLabel = document.createElement("span"); laneLabel.textContent = "Window"; laneRow.append(laneLabel);
+    // One control for any number of windows: it names the session's window and opens the list of windows.
+    // "Remove" in the footer takes the session out of its window.
+    const current = options.windows().find(value => value.id === item.lane);
+    const lanes = document.createElement("button"); lanes.type = "button"; lanes.className = "sessionInspectorWindow"; lanes.title = "Move to another window";
+    lanes.setAttribute("aria-haspopup", "listbox"); lanes.setAttribute("aria-label", `Window: ${current?.name ?? "none"}`);
+    const name = document.createElement("span"); name.textContent = current?.name ?? "Not in a window";
+    if (current) { const icon = iconElement(current.icon); icon.setAttribute("data-window-icon", current.icon); lanes.append(icon); } else lanes.classList.add("empty");
+    lanes.append(name, iconElement("chevrons-up-down"));
+    lanes.addEventListener("click", () => openWindowPicker({
+      anchor: lanes, label: "Move to window", choices: options.windows(), selected: item.lane, toggle: true,
+      onPick: lane => { if (lane !== item.lane) options.moveToLane(item.sessionId, lane); close(); (opener?.isConnected ? opener : document.querySelector<HTMLElement>(".sessionLaneDrawer"))?.focus({ preventScroll: true }); },
+    }));
     laneRow.append(lanes); card.append(laneRow);
 
     const bucketRow = document.createElement("div"); bucketRow.className = "sessionInspectorRow"; const bucketLabel = document.createElement("span"); bucketLabel.textContent = "Bucket"; bucketRow.append(bucketLabel);
@@ -78,7 +103,8 @@ export function buildSessionInspector(options: InspectorOptions) {
     requestAnimationFrame(() => {
       const rect = card.getBoundingClientRect(); const margin = 8;
       const left = Math.max(margin, Math.min(window.innerWidth - rect.width - margin, clientX - rect.width / 2));
-      const top = clientY + rect.height + 8 <= window.innerHeight ? clientY + 8 : Math.max(margin, clientY - rect.height - 8);
+      // Below the pointer when it fits, else above it; never above the app's top edge.
+      const top = clientY + rect.height + 8 <= window.innerHeight ? clientY + 8 : Math.max(appTop() + margin, clientY - rect.height - 8);
       card.style.left = `${left}px`; card.style.top = `${top}px`; backdrop?.classList.add("open");
     });
     backdrop.addEventListener("pointerdown", (event) => { if (event.target === backdrop) close(); });
@@ -101,15 +127,15 @@ export function buildSessionInspector(options: InspectorOptions) {
         if (!element.isConnected) { cancel(); return; }
         timer = undefined; element.classList.remove("sessionInspectorPressing"); suppressClickUntil = performance.now() + 350;
         if (context === "tab" && event.pointerType !== "mouse") touchHoldReady = true;
-        else { element.dispatchEvent(new CustomEvent("session-inspector-open", { bubbles: true })); show(startX, startY, options.item(sessionId), context); }
+        else { element.dispatchEvent(new CustomEvent("session-inspector-open", { bubbles: true })); show(startX, startY, options.item(sessionId), context, event); }
       }, holdDelayMs);
     });
     element.addEventListener("pointermove", (event) => { if ((timer !== undefined || touchHoldReady) && Math.hypot(event.clientX - startX, event.clientY - startY) > 10) cancel(); });
-    element.addEventListener("pointerup", () => { if (touchHoldReady) show(startX, startY, options.item(sessionId), context); cancel(); });
+    element.addEventListener("pointerup", (event) => { if (touchHoldReady) show(startX, startY, options.item(sessionId), context, event); cancel(); });
     element.addEventListener("pointercancel", cancel);
     element.addEventListener("contextmenu", (event) => { if ((event.target as Element | null)?.closest(".sessionLaneDragHandle,.sessionLaneDrawerActions,.sessionBarTabAction")) return; event.preventDefault(); cancel(); if (context === "tab" && element.classList.contains("touch-gesture-active")) return; show(event.clientX, event.clientY, options.item(sessionId), context); });
     element.addEventListener("click", (event) => { if (performance.now() < suppressClickUntil) { event.preventDefault(); event.stopPropagation(); } }, true);
   };
-  const openAt = (element: HTMLElement, sessionId: string, context: SessionInspectorInvocationContext) => { const rect = element.getBoundingClientRect(); show(rect.left + rect.width / 2, rect.bottom, options.item(sessionId), context); };
+  const openAt = (element: HTMLElement, sessionId: string, context: SessionInspectorInvocationContext, openingPointer?: PointerEvent) => { const rect = element.getBoundingClientRect(); show(rect.left + rect.width / 2, rect.bottom, options.item(sessionId), context, openingPointer); };
   return { attach, openAt, close };
 }
