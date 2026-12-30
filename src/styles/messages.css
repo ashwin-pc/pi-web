@@ -53,7 +53,7 @@
   translate: var(--dock-translate, none);
 }
 .chatKeyboardCapable .app > .composer.expanded {
-  bottom: calc(16px + var(--chat-lift, 0px));
+  bottom: calc(max(16px, var(--safe-bottom)) + var(--chat-lift, 0px));
 }
 .chatKeyboardOverlay .app > .messages {
   clip-path: inset(0 0 var(--chat-lift, 0px));

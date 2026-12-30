@@ -119,6 +119,17 @@ test("floating model and action search controls fit a short landscape safe box",
     await expect(page.locator("#promptForm")).toHaveClass(/expanded/);
     await expect(page.locator("#promptForm")).toHaveCSS("bottom", `${insets.bottom}px`);
     await inside(page.locator("#primaryButton"), insets);
+    // Exercise the real keyboard-overlay rule now present on main. Its lift
+    // and the editor's safe gutter must compose, with the normal 16px fallback.
+    await expect(page.locator("html")).toHaveClass(/chatKeyboardCapable/);
+    const lift = 60;
+    await page.evaluate(lift => document.documentElement.style.setProperty("--chat-lift", `${lift}px`), lift);
+    for (const bottom of [insets.bottom, 0]) {
+      await emulateInsets(page, { ...insets, bottom });
+      const offset = Math.max(16, bottom) + lift;
+      await expect(page.locator("#promptForm")).toHaveCSS("bottom", `${offset}px`);
+      await inside(page.locator("#primaryButton"), { ...insets, bottom: offset });
+    }
   } finally { await context.close(); }
 });
 
