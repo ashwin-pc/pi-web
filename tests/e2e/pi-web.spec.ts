@@ -481,7 +481,7 @@ test.describe("composer layout", () => {
     }).toBe(true);
   });
 
-  test("composer action row is flush, 40px tall, and has rounded bottom corners", async ({ page }) => {
+  test("composer action row is flush, 44px tall, and has rounded bottom corners", async ({ page }) => {
     await page.goto("/");
     await page.locator("#prompt").focus();
 
@@ -494,10 +494,10 @@ test.describe("composer layout", () => {
     expect(modelSettingsBox).toBeTruthy();
     expect(sendBox).toBeTruthy();
 
-    expect(footerBox!.height).toBeCloseTo(40, 1);
+    expect(footerBox!.height).toBeCloseTo(44, 1);
     expect(footerBox!.y).toBeCloseTo(textAreaBox!.y + textAreaBox!.height, 1);
-    expect(modelSettingsBox!.height).toBeCloseTo(40, 1);
-    expect(sendBox!.height).toBeCloseTo(40, 1);
+    expect(modelSettingsBox!.height).toBeCloseTo(44, 1);
+    expect(sendBox!.height).toBeCloseTo(44, 1);
 
     const modelRadius = await page.locator("#modelSettingsButton").evaluate((el) => getComputedStyle(el).borderBottomLeftRadius);
     const sendRadius = await page.locator("#primaryButton").evaluate((el) => getComputedStyle(el).borderBottomRightRadius);
@@ -852,12 +852,12 @@ test.describe("composer layout", () => {
     await expect(page.locator(".modelPicker [role=status]")).toContainText("No favorites yet");
   });
 
-  test("model picker has one scroll owner and exposes every row and pagination", async ({ page }) => {
+  test("model picker uses one unobstructed scroll owner and exposes every row and pagination", async ({ page }) => {
     const models = Array.from({ length: 81 }, (_, i) => ({ provider: "mock", id: `model-${String(i).padStart(3, "0")}`, name: `Model ${i}` }));
     await page.route("**/api/models**", route => route.fulfill({
       json: { current: models[0], models, thinkingLevel: "off", thinkingLevels: ["off"] },
     }));
-    for (const viewport of [{ width: 390, height: 568 }, { width: 1440, height: 600 }, { width: 1440, height: 1000 }]) {
+    for (const viewport of [{ width: 390, height: 568 }, { width: 768, height: 1024 }, { width: 1440, height: 600 }, { width: 1440, height: 1000 }]) {
       await page.setViewportSize(viewport);
       await page.goto("/");
       await page.locator("#modelSettingsButton").click();
@@ -867,16 +867,23 @@ test.describe("composer layout", () => {
       const scrollOwners = await popup.evaluate(root => [root, ...root.querySelectorAll("*")]
         .filter(el => /auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight)
         .map(el => el.className));
-      expect(scrollOwners).toEqual(["modelSettingsPopover"]);
+      const ownerClass = viewport.width <= 700 ? 'modelPickerList' : 'modelSettingsPopover';
+      expect(scrollOwners).toEqual([ownerClass]);
+      const scrollOwner = page.locator(`.${ownerClass}`);
       const bounds = (await popup.boundingBox())!;
       expect(bounds.y).toBeGreaterThanOrEqual(0);
       expect(bounds.y + bounds.height).toBeLessThanOrEqual(viewport.height);
-      // Wheel over the list must reach its last row and then the footer,
-      // rather than being trapped in a nested, overscroll-contained list.
+      // Phones scroll only the results; wider layouts scroll the popover.
+      // The final row must be physically visible, not merely inside the viewport.
       await page.locator(".modelPickerChoice").first().hover();
       await page.mouse.wheel(0, 10000);
-      await expect.poll(() => popup.evaluate(el => el.scrollTop + el.clientHeight >= el.scrollHeight - 2)).toBe(true);
-      await expect(page.locator(".modelPickerChoice").last()).toBeInViewport();
+      await expect.poll(() => scrollOwner.evaluate(el => el.scrollTop + el.clientHeight >= el.scrollHeight - 2)).toBe(true);
+      const last = page.locator(".modelPickerChoice").last();
+      await expect(last).toBeInViewport();
+      await expect.poll(() => last.evaluate(el => {
+        const bounds = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2));
+      })).toBe(true);
       const next = page.getByRole("button", { name: "Next", exact: true });
       await expect(next).toBeInViewport();
       await next.click();
@@ -970,7 +977,7 @@ test.describe("composer layout", () => {
     expect(Math.abs(footerAfter.width - footerBefore.width)).toBeLessThanOrEqual(1);
   });
 
-  test("model picker keeps static details above reachable controls and wraps long names", async ({ page }) => {
+  test("model picker keeps reasoning reachable around results and long model details readable", async ({ page }) => {
     const current = {
       provider: "a-very-long-provider-name-for-an-enterprise-model-deployment",
       id: "a-very-long-model-id-with-region-and-version-information",
@@ -987,9 +994,25 @@ test.describe("composer layout", () => {
     const summaryBox = (await summary.boundingBox())!;
     const pickerBox = (await picker.boundingBox())!;
     const reasoningBox = (await page.locator("#thinkingSelect").boundingBox())!;
-    expect(summaryBox.y + summaryBox.height).toBeLessThanOrEqual(reasoningBox.y);
-    expect(reasoningBox.y + reasoningBox.height).toBeLessThanOrEqual(pickerBox.y);
-    for (const selector of [".modelSettingsCurrentValue", ".modelPickerChoice strong", ".modelPickerChoice small"]) {
+    const phone = page.viewportSize()!.width <= 700;
+    if (phone) {
+      expect(summaryBox.y + summaryBox.height).toBeLessThanOrEqual(pickerBox.y);
+      expect(pickerBox.y + pickerBox.height).toBeLessThanOrEqual(reasoningBox.y);
+      const name = summary.locator('[data-model-summary-value="name"]');
+      await expect(name).toHaveText(current.name);
+      const truncation = await name.evaluate(el => {
+        const style = getComputedStyle(el);
+        return { whiteSpace: style.whiteSpace, overflow: style.overflow, textOverflow: style.textOverflow };
+      });
+      expect(truncation).toEqual({ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' });
+    } else {
+      expect(summaryBox.y + summaryBox.height).toBeLessThanOrEqual(reasoningBox.y);
+      expect(reasoningBox.y + reasoningBox.height).toBeLessThanOrEqual(pickerBox.y);
+    }
+    await expect(page.locator('#thinkingSelect')).toBeInViewport();
+    await expect(page.locator('.modelPickerChoice strong')).toHaveText(current.name);
+    const summaryValues = phone ? '.modelSettingsCurrentValue:not([data-model-summary-value="name"])' : '.modelSettingsCurrentValue';
+    for (const selector of [summaryValues, ".modelPickerChoice strong", ".modelPickerChoice small"]) {
       const readable = await page.locator(selector).evaluateAll(elements => elements.every(element => {
         const style = getComputedStyle(element);
         return style.whiteSpace === "normal" && element.scrollWidth <= element.clientWidth + 1;
