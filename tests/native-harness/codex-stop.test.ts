@@ -54,21 +54,38 @@ for (const outcome of ['ack', 'reject', 'no-reply'] as const) it(`Stop settles e
     expect(resolved).toEqual(requests.map(request => ({ id: request.id, reason: 'cancelled' })));
     expect(handle.state().activeExecution?.id).toBe('stop-turn');
     await expect(handle.prompt({ mode: 'prompt', executionId: 'premature', message: 'do not queue or replay', attachments: [] })).rejects.toThrow('already active');
-    if (outcome !== 'ack') expect(handle.state().executionControl).toMatchObject({ status: 'unconfirmed', operation: 'interrupt', executionId: 'stop-turn' });
+    if (outcome === 'no-reply') expect(handle.state().executionControl).toMatchObject({ status: 'unconfirmed', operation: 'interrupt', executionId: 'stop-turn' });
+    else expect(handle.state().executionControl).toBeUndefined();
     for (const request of requests) expect(handle.respondInteraction({ id: request.id, sessionId: request.sessionId, cancelled: true })).toBe(false);
     await expect(handle.interrupt('wrong-execution')).rejects.toThrow();
-    await expect(handle.interrupt('stop-turn')).rejects.toThrow();
+    if (outcome !== 'reject') await expect(handle.interrupt('stop-turn')).rejects.toThrow('already requested');
     await controlPeer(peer, { action: 'emit', message: { id: 9304, method: 'item/tool/requestUserInput', params: {
       ...ownership, itemId: 'late', isBlocking: true, questions: [{ id: 'late', header: 'Late', question: 'Late?' }],
     } } });
-    expect((await waitObserved(peer, row => row.direction === 'client' && row.message.id === 9304)).message).toHaveProperty('error');
+    if (outcome === 'reject') {
+      // The turn is still running: a fresh control must be answerable. The
+      // earlier three were already settled; another Stop is user-initiated.
+      await expect.poll(() => handle.state().pendingInteractions.length).toBe(1);
+      const fresh = handle.state().pendingInteractions[0];
+      const question = fresh.questions![0];
+      expect(question.description).toBe('Late?');
+      expect(handle.respondInteraction({ id: fresh.id, sessionId: fresh.sessionId, answers: { [question.id]: 'A deliberate answer' } })).toBe(true);
+      const answer = await waitObserved(peer, row => row.direction === 'client' && row.message.id === 9304);
+      expect(answer.message.result).toEqual({ answers: { late: { answers: ['A deliberate answer'] } } });
+      expect((await readObserved(peer)).filter(row => row.message.method === 'turn/interrupt')).toHaveLength(1);
+      await expect(handle.interrupt('stop-turn')).rejects.toThrow('Synthetic interrupt rejected');
+      expect(handle.state().pendingInteractions).toEqual([]);
+      expect(handle.state().executionControl).toBeUndefined();
+    } else {
+      expect((await waitObserved(peer, row => row.direction === 'client' && row.message.id === 9304)).message).toHaveProperty('error');
+    }
     const terminal = new Promise<void>(resolve => {
       const unsubscribe = handle.subscribe(() => { if (!handle.state().activeExecution) { unsubscribe(); resolve(); } });
     });
     await controlPeer(peer, { action: 'complete', status: 'interrupted' });
     await terminal;
     expect(handle.state().executionControl).toBeUndefined();
-    expect((await readObserved(peer)).filter(row => row.message.method === 'turn/interrupt')).toHaveLength(1);
+    expect((await readObserved(peer)).filter(row => row.message.method === 'turn/interrupt')).toHaveLength(outcome === 'reject' ? 2 : 1);
     // Only a real, new user submission starts a follow-up; the stopped prompt is not replayed.
     await handle.prompt({ mode: 'prompt', executionId: 'follow-up', message: 'new user follow-up', attachments: [] });
     const finalRows = await readObserved(peer);
@@ -76,7 +93,7 @@ for (const outcome of ['ack', 'reject', 'no-reply'] as const) it(`Stop settles e
     expect(starts).toHaveLength(2);
     expect(starts[1].message.params.input[0].text).toBe('new user follow-up');
     for (const id of [9301, 9302, 9303, 9304]) expect(finalRows.filter(row => row.direction === 'client' && row.message.id === id)).toHaveLength(1);
-    expect(resolved).toHaveLength(3);
+    expect(resolved).toHaveLength(outcome === 'reject' ? 4 : 3);
     for (const request of requests) expect(handle.respondInteraction({ id: request.id, sessionId: request.sessionId, cancelled: true })).toBe(false);
     await expect(handle.interrupt('stop-turn')).rejects.toThrow();
   } finally { vi.useRealTimers(); off(); await handle.dispose(); await rm(root, { recursive: true, force: true }); }
