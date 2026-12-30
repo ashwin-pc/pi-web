@@ -53,19 +53,28 @@ it.each(['refusal','transport_failure','max_tokens','max_turn_requests','cancell
   const p = question(); expect(p.finish(reason)?.status).toBe(reason === 'cancelled' ? 'interrupted' : 'error');
   p.begin('two', 'Next'); expect(() => p.update(frame('in_progress'), 'two')).toThrow();
 });
-it.each([{toolCallId: 'read'}, {sessionUpdate: 'tool_call'}, {status: 'invalid'}, {args: {}, rawInput: {different: true}}, {sessionUpdate: 'agent_thought_chunk', content: {type: 'image'}}, {sessionUpdate: 'unknown'}])('still refuses corrupt answer updates: %j', patch => {
+it.each([{toolCallId: 'read'}, {name: 'run_command'}, {sessionUpdate: 'tool_call'}, {status: 'invalid'}, {args: {}, rawInput: {different: true}}, {sessionUpdate: 'agent_thought_chunk', content: {type: 'image'}}, {sessionUpdate: 'unknown'}])('still refuses corrupt answer updates: %j', patch => {
   const p = question(); p.finish('end_turn'); p.begin('two', 'Plum');
   const before = structuredClone(p.messages);
   expect(() => p.update({ ...frame('in_progress'), ...patch }, 'two')).toThrow();
   expect(p.messages).toEqual(before);
 });
-it.each([{name: 'run_command'}, {status: 'completed'}, {args: {}, rawInput: {}}])('accepts valid native drift without inventing a result: %j', patch => {
+it.each([{status: 'completed'}, {args: {}, rawInput: {}}])('accepts valid native drift without inventing a result: %j', patch => {
   const p = question(); const original = p.finish('end_turn')!; p.begin('two', 'Plum');
   const revised = p.update({ ...frame('in_progress'), ...patch }, 'two')!;
   expect(revised.id).toBe(original.id);
   expect(revised.status).toBe('interrupted');
   expect(revised.parts[1]).not.toHaveProperty('result');
   expect(p.questionDrifted).toBe(true);
+});
+it('does not strand a late running question at the terminal or certify the turn as complete', () => {
+  const p = question(); p.finish('end_turn'); p.begin('two', 'Plum');
+  p.update(prose('Checking'), 'two');
+  p.update(frame('in_progress'), 'two');
+  expect(p.hasUnfinishedTools()).toBe(true);
+  p.finish('end_turn');
+  expect(p.messages[1]!.parts[1]).toMatchObject({ toolName: 'ask_question', status: 'cancelled' });
+  expect(p.messages[1]!.parts[1]).not.toHaveProperty('result');
 });
 it('expires degraded ownership at the next prompt and preserves previous revisions', () => {
   const p = question(); const waiting = p.finish('end_turn')!; p.begin('two', 'Plum');

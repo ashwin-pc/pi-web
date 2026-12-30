@@ -199,7 +199,7 @@ it.each(['thought', 'message', 'args', 'terminal', 'running-terminal'])('keeps t
   await expect.poll(() => s.handle.state().phase).toBe('idle');
   const revised = (await s.handle.messages())[1]!;
   expect(revised).toMatchObject({ id: original.id, executionId: 'run', status: 'interrupted' });
-  expect(revised.parts![0]).toMatchObject({ toolCallId: 'legacy', status: drift === 'thought' || drift === 'message' ? 'completed' : drift === 'args' ? 'running' : 'cancelled' });
+  expect(revised.parts![0]).toMatchObject({ toolCallId: 'legacy', status: drift === 'thought' || drift === 'message' ? 'completed' : 'cancelled' });
   if (drift !== 'thought' && drift !== 'message') expect(revised.parts![0]).not.toHaveProperty('result');
   expect(s.events.some(e => e.type === 'message_replace' && e.message.id === original.id && e.message.status === 'interrupted')).toBe(true);
   expect(s.handle.state().nativeSession.replayWitness).toBeUndefined();
