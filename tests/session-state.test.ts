@@ -50,6 +50,16 @@ describe("session state store", () => {
     expect(reduceSessionSnapshot(state, { ...snapshot('session-a', true, 99), cwd: '/obsolete', isCreationDraft: true, creationRevision: 1, modelSelectionInvalid: false })).toBeUndefined();
     expect(state.sessionsById['session-a']).toBe(accepted);
   });
+  it('clears a refused first receipt only on an authoritative unlocked snapshot', () => {
+    const state = stateWithActive();
+    const view = { ...snapshot('session-a', false, 0), isCreationDraft: false };
+    const pending = { id: 'attempt', status: 'pending' };
+    reduceSessionSnapshot(state, { ...view, creationLocked: true, creationSubmission: pending });
+    reduceSessionSnapshot(state, { sessionId: 'session-a', isStreaming: false });
+    expect(state.sessionsById['session-a'].creationSubmission).toEqual(pending);
+    reduceSessionSnapshot(state, { ...view, creationLocked: false });
+    expect(state.sessionsById['session-a'].creationSubmission).toBeUndefined();
+  });
   it("cannot resurrect preparation from replay after native first admission", () => {
     const state = stateWithActive();
     reduceSessionSnapshot(state, { ...snapshot('session-a', false, 0), isCreationDraft: false, activeExecution: { id: 'running' } });

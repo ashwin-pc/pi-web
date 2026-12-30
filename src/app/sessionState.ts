@@ -252,7 +252,9 @@ export function reduceSessionSnapshot(state: AppState, value: unknown, fallbackS
 
   if (hasOwn(data, 'isCreationDraft')) { next.isCreationDraft = data.isCreationDraft === true; if (!next.isCreationDraft) next.creationRevision = undefined; }
   if (hasOwn(data, 'creationLocked')) next.creationLocked = data.creationLocked === true;
-  if (hasOwn(data, 'creationSubmission')) {
+  // A definitive native refusal removes the pending first receipt. Partial
+  // events cannot revoke it; only a complete, unlocked snapshot can.
+  if (hasOwn(data, 'creationSubmission') || (completeSnapshot && data.creationLocked === false && previous.creationSubmission?.status === 'pending')) {
     const receipt = recordValue(data.creationSubmission);
     next.creationSubmission = typeof receipt?.id === 'string' && (receipt.status === 'pending' || receipt.status === 'accepted') ? { id: receipt.id, status: receipt.status } : undefined;
   }

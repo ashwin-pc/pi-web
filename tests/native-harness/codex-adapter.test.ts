@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { SessionHandle } from "../../server/session/native/adapter.js";
+import { NativePromptRejectedError, type SessionHandle } from "../../server/session/native/adapter.js";
 import { jsonRoundTrip, type SessionServiceEvent, type ToolCallPartDto } from "../../server/session/native/dto.js";
 import { createCodexAdapter, type CodexAdapterOptions } from "../../examples/pi-web-harnesses/codex/index.js";
 import { acceptedTurn, controlPeer, peerForThread, readObserved, waitObserved, type CodexPeer } from "./fixtures/codex-peer-control.js";
@@ -326,10 +326,67 @@ describe("Codex production adapter through native process ingress", () => {
   it("does not fabricate acceptance or materialization on native prompt rejection", async () => {
     const { handle, peer } = await fixture();
     await controlPeer(peer, { action: "configure", prompt: "reject" });
-    await expect(prompt(handle)).rejects.toThrow("Synthetic native prompt rejection");
+    const failure = await prompt(handle).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(NativePromptRejectedError);
+    expect(failure).toMatchObject({ message: "Synthetic native prompt rejection" });
     expect(handle.state()).toMatchObject({ phase: "idle", nativeSession: { status: "unmaterialized" } });
     expect(handle.state().activeExecution).toBeUndefined();
     expect(await handle.messages()).toEqual([]);
+  });
+
+  it("still proves rejection after an unrelated prior execution completed", async () => {
+    const { handle, peer } = await fixture();
+    await prompt(handle, "earlier-execution");
+    await controlPeer(peer, { action: "complete" });
+    await controlPeer(peer, { action: "configure", prompt: "reject" });
+    await expect(prompt(handle, "rejected-execution")).rejects.toBeInstanceOf(NativePromptRejectedError);
+  });
+
+  it.each(["timeout", "closure"])("does not classify %s as refusal", async (kind) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { handle, peer } = await fixture({ requestTimeoutMs: 200 });
+    await controlPeer(peer, { action: "configure", prompt: "defer" });
+    const pending = prompt(handle).catch((error: unknown) => error);
+    await waitObserved(peer, record => record.direction === "client" && record.message.method === "turn/start");
+    if (kind === "timeout") await vi.advanceTimersByTimeAsync(200);
+    else await controlPeer(peer, { action: "exit" });
+    const outcome = await pending;
+    expect(outcome).not.toBeInstanceOf(NativePromptRejectedError);
+    if (kind === "timeout") expect(outcome).toMatchObject({ acknowledgement: "pending" });
+    else expect(outcome).toMatchObject({ code: "closed", ambiguous: true });
+  });
+
+  it.each([false, true])("does not classify a service error after native turn evidence as refusal (terminal=%s)", async (terminal) => {
+    const { handle, peer } = await fixture();
+    await controlPeer(peer, { action: "configure", prompt: "defer" });
+    const pending = prompt(handle).catch((error: unknown) => error);
+    const request = await waitObserved(peer, (record) => record.direction === "client" && record.message.method === "turn/start");
+    await controlPeer(peer, { action: "accept", requestId: request.message.id, reply: false });
+    await acceptedTurn(peer);
+    if (terminal) await controlPeer(peer, { action: "complete" });
+    await controlPeer(peer, { action: "reject", requestId: request.message.id });
+    const failure = await pending;
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).not.toBeInstanceOf(NativePromptRejectedError);
+    expect(failure).toMatchObject({ code: -32600 });
+  });
+
+  it.each([
+    { error: { message: "missing code" } },
+    { error: { code: "-32600", message: "string code" } },
+    { error: { code: -32600 } },
+    { error: { code: -32600, message: "conflict" }, result: { turn: { id: "conflicting-turn" } } },
+    { result: {} },
+  ])("never treats malformed turn/start response %j as refusal", async (response) => {
+    const { handle, peer } = await fixture();
+    await controlPeer(peer, { action: "configure", prompt: "defer" });
+    const pending = prompt(handle).catch((error: unknown) => error);
+    const request = await waitObserved(peer, (record) => record.direction === "client" && record.message.method === "turn/start");
+    await controlPeer(peer, { action: "emit", message: { id: request.message.id, ...response } });
+    const outcome = await pending;
+    expect(outcome).not.toBeInstanceOf(NativePromptRejectedError);
+    // Protocol ambiguity keeps its existing error/unavailable behavior.
+    expect(outcome).toBeInstanceOf(Error);
   });
 
   it("does not resurrect a turn whose native events finish before the acceptance response", async () => {
