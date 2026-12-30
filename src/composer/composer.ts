@@ -8,6 +8,7 @@ import { focusIfKeyboardFriendly, shouldAvoidProgrammaticKeyboardFocus } from ".
 import { recordDebugEvent } from "../app/debugDiagnostics.js";
 import { openImagePreview } from "../components/imageActions.js";
 import { createAttachmentPreviews } from "./attachmentPreviews.js";
+import { createPendingSubmission } from "./pendingSubmission.js";
 import { bindCompactInactiveAction } from "./compactInteractions.js";
 import type { QuoteRepliesController, QuoteReplySubmission } from "../quotes/quoteReplies.js";
 import type { SessionDraftStore } from "../drafts/sessionDraftStore.js";
@@ -160,15 +161,13 @@ export function createComposer(options: {
     return true;
   }
 
-  function reconcilePendingSubmission() {
-    if (!ownedSessionId) return;
-    const draft = drafts.get(ownedSessionId), pending = draft.pendingSubmission;
-    const receipt = state.sessionsById[ownedSessionId]?.creationSubmission;
-    if (!pending || receipt?.id !== pending.id || receipt.status !== 'accepted') return;
-    const clearRecovered = pending.restored && draft.text === pending.text && elements.promptEl.value === pending.text;
-    drafts.update(ownedSessionId, { pendingSubmission: undefined, ...(clearRecovered ? { text: '' } : {}) }, true);
-    if (clearRecovered) { elements.promptEl.value = ''; promptRevision += 1; }
-  }
+  const pendingSubmission = createPendingSubmission({
+    drafts,
+    receipt: (sessionId) => state.sessionsById[sessionId]?.creationSubmission,
+    prompt: () => ({ sessionId: ownedSessionId, text: elements.promptEl.value }),
+    clearPrompt: () => { elements.promptEl.value = ''; promptRevision += 1; },
+    messageId: () => crypto.randomUUID?.() || `message-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+  });
 
   let answering = false;
   function setAnswering(active: boolean) {
@@ -188,7 +187,7 @@ export function createComposer(options: {
   }
 
   function updatePrimaryAction() {
-    reconcilePendingSubmission();
+    pendingSubmission.reconcile();
     elements.promptEl.disabled = answering;
     const capabilities = activeSessionState(state)?.capabilities;
     // The shortcut registry reads these same controls; CSS alone cannot block it.
@@ -237,8 +236,7 @@ export function createComposer(options: {
   }
 
   function persistDraft(immediate = false) {
-    const pending = drafts.get(ownedSessionId).pendingSubmission;
-    drafts.update(ownedSessionId, { text: elements.promptEl.value, ...(pending?.restored ? { pendingSubmission: { ...pending, restored: false } } : {}) }, immediate);
+    pendingSubmission.persistText(ownedSessionId, elements.promptEl.value, immediate);
   }
 
   async function persistComposerSettings(patch: { queueMode?: AppState["queueMode"] }) {
@@ -509,11 +507,7 @@ export function createComposer(options: {
       drafts.update(sessionId, { text: elements.promptEl.value, attachments: state.attachedImages }, true);
     }
     ownedSessionId = sessionId;
-    let draft = drafts.get(sessionId);
-    if (draft.pendingSubmission && !draft.text && state.sessionsById[sessionId]?.creationSubmission?.status !== 'accepted') {
-      drafts.update(sessionId, { text: draft.pendingSubmission.text, pendingSubmission: { ...draft.pendingSubmission, restored: true } }, true);
-      draft = drafts.get(sessionId);
-    }
+    const draft = pendingSubmission.restore(sessionId);
     elements.promptEl.value = draft.text;
     state.attachedImages = draft.attachments;
     contextAttachments = [...(sessionContextAttachments.get(sessionId) || [])];
@@ -668,7 +662,7 @@ export function createComposer(options: {
     elements.formEl.addEventListener("submit", async (event) => {
       event.preventDefault();
       if (answering) return;
-      reconcilePendingSubmission();
+      pendingSubmission.reconcile();
       const activeRuntime = sessionRuntime(state);
       if (activeSessionState(state)?.creationLocked || activeSessionState(state)?.modelSelectionInvalid || elements.formEl.dataset?.modelSelectionPending === 'true') return;
       if ((activeRuntime.isStreaming || activeRuntime.isRetrying) && !elements.promptEl.value.trim() && state.attachedImages.length === 0 && contextAttachments.length === 0 && !quoteReplies.hasDrafts()) return;
@@ -748,9 +742,7 @@ export function createComposer(options: {
         extensionCommand = commandInfo.source === "extension";
       }
 
-      const recovery = drafts.get(sessionId).pendingSubmission;
-      const clientMessageId = creationRevision !== undefined && recovery?.restored && recovery.text === rawMessage ? recovery.id : crypto.randomUUID?.() || `message-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-      if (creationRevision !== undefined) drafts.update(sessionId, { pendingSubmission: { id: clientMessageId, text: rawMessage, restored: false } }, true);
+      const clientMessageId = pendingSubmission.begin(sessionId, rawMessage, creationRevision);
       composerCapture.cancel();
       elements.promptEl.value = "";
       promptRevision += 1;
@@ -787,10 +779,10 @@ export function createComposer(options: {
         if (!res.ok) {
           const text = await res.text();
           try { const failure: unknown = JSON.parse(text); notSubmitted = !!failure && typeof failure === 'object' && 'submitted' in failure && failure.submitted === false; } catch { /* Unknown responses remain uncertain; never replay. */ }
-          if (notSubmitted && drafts.get(sessionId).pendingSubmission?.id === clientMessageId) drafts.update(sessionId, { pendingSubmission: undefined }, true);
+          if (notSubmitted) pendingSubmission.complete(sessionId, clientMessageId);
           throw new Error(text);
         }
-        if (drafts.get(sessionId).pendingSubmission?.id === clientMessageId) drafts.update(sessionId, { pendingSubmission: undefined }, true);
+        pendingSubmission.complete(sessionId, clientMessageId);
         if (quoteSubmission) quoteReplies.commitSubmission(quoteSubmission);
         updatePrimaryAction();
         // Only collapse the draft that was sent, never a new draft (or another
@@ -810,17 +802,10 @@ export function createComposer(options: {
           }
         }
       } catch (error) {
-        const receipt = state.sessionsById[sessionId]?.creationSubmission;
-        if (creationRevision !== undefined && receipt?.id === clientMessageId && receipt.status === 'accepted') { drafts.update(sessionId, { pendingSubmission: undefined }, true); updatePrimaryAction(); return; }
+        if (pendingSubmission.accepted(sessionId, clientMessageId, creationRevision)) { updatePrimaryAction(); return; }
         optimisticUserMessages.delete(clientMessageId);
         sessionState.replaceRuntime(sessionId, runtimeTransition.previous);
-        const failedDraft = drafts.get(sessionId);
-        if (failedDraft.pendingSubmission?.id === clientMessageId && !failedDraft.text) drafts.update(sessionId, { pendingSubmission: { ...failedDraft.pendingSubmission, restored: true } }, true);
-        const restoredAttachments = [...submittedAttachments, ...failedDraft.attachments.filter((attachment) => !submittedAttachments.some(({ id }) => id === attachment.id))];
-        drafts.update(sessionId, {
-          text: failedDraft.text || rawMessage,
-          attachments: restoredAttachments,
-        }, true);
+        const restoredAttachments = pendingSubmission.recover(sessionId, clientMessageId, rawMessage, submittedAttachments);
         if (ownedSessionId === sessionId) {
           state.attachedImages = restoredAttachments;
           if (!elements.promptEl.value) {
