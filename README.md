@@ -97,7 +97,7 @@ npm install -g @earendil-works/pi-coding-agent
 pi
 ```
 
-Run `/login` inside that terminal CLI, complete provider authentication, then exit Pi. pi-web uses the same local provider credentials. Separately, use pi-web's browser sign-in and **Settings → Security** to control access to the web application. See [authentication and recovery](docs/passkey-auth.md) for browser setup, migration, and recovery.
+Run `/login` inside that terminal CLI, complete provider authentication, then exit Pi. pi-web uses the same local provider credentials. Separately, use pi-web's browser sign-in and **Preferences → Security** to control access to the web application. See [authentication and recovery](docs/passkey-auth.md) for browser setup, migration, and recovery.
 
 ## Run locally with Vite HMR
 
@@ -139,9 +139,11 @@ PI_WEB_CWD="$HOME/projects/example-app" npm run dev
 
 ### Mobile-first sessions
 
-The session UI is built for small screens first, then scales up to desktop. Session lanes keep active work **Pinned**, paused work **Parked**, and useful references in **Bookmarks**. The dedicated lane drawer supports notes, bucket markers, stale parked-session badges, and drag-and-drop ordering within or across lanes, while pinned sessions remain immediately available in the tab bar.
+The session UI is built for small screens first, then scales up to desktop. Sessions are kept in **windows**. A new installation starts with three, **Pinned**, **Parked** and **Bookmarks**, and they are ordinary: rename them, give them another icon, delete them, or add your own with the "+" beside the window tabs. One window always remains.
 
-Right-click a session—or long-press it on touch devices—to open the Inspector Card and change its lane, bucket, or optional note. Keyboard shortcuts cover pinning (`Ctrl/Cmd+Shift+P`), parking (`Ctrl/Cmd+Shift+K`), bookmarking (`Ctrl/Cmd+Shift+B`), and moving through the focused lane (`Ctrl/Cmd+Shift+←/→`, `[` and `]`, or `1`–`9`).
+The tab bar shows one window at a time, and the window tabs at the bottom of the session overview switch it. The overview's Board view lays every window out as a column, so sessions can be dragged from one window to another. Moving a session or starting a new one never changes the window in front. The setting "Keep new sessions in the window" decides whether a new session stays in the window in front or opens as a loose tab.
+
+Right-click a session—or long-press it on touch devices—to open the Inspector Card and change its window, bucket, or optional note. Wherever a window is chosen, one list shows them all; with many windows it scrolls and can be narrowed by typing. Keyboard shortcuts cover keeping the open session in the window in front or removing it (`Ctrl/Cmd+Shift+P`), and moving through that window's sessions (`Ctrl/Cmd+Shift+←/→`, `[` and `]`, or `1`–`9`).
 
 ### Keyboard first
 
@@ -150,7 +152,7 @@ Most daily actions have a key, and every key is easy to find:
 - **`Ctrl/Cmd+K` searches every action and session.** Type a few letters and press Enter to run an action or jump to a session by name. Each action shows its shortcut, so the search teaches the keys as you use it. On touch screens the same search is in the launcher menu, or press and hold the launcher.
 - **`?` (or `Ctrl/Cmd+/`) lists every shortcut**, grouped and filterable. Button tooltips show the same keys.
 - **Chords work while you type**: send from anywhere with `Ctrl/Cmd+Enter`, stop a response with `Ctrl/Cmd+.`, change the folder of a new session with `Ctrl/Cmd+D`, attach files with `Ctrl/Cmd+U`, choose a model with `Ctrl/Cmd+Shift+M`.
-- **Single keys work while you read**: `.` comments on selected text or focuses the composer, `/` starts a slash command, and `G`, `F`, `T`, `I` and `O` open Git, Files, the conversation tree, session details and the session overview. Single keys never act while a text field has focus, and can be turned off in shortcut help.
+- **Single keys work while you read**: `.` comments on selected text or focuses the composer, `/` starts a slash command, and `G`, `F`, `T`, `I` and `O` open the changes in git, Files, the conversation tree, session details and the session overview. Single keys never act while a text field has focus, and can be turned off in shortcut help.
 - **Extensions bring their own keys.** A panel or a dictation extension declares its shortcut on its contribution; pi-web lists it in shortcut help and the search without any change to core.
 
 The full list and the extension contract are in [docs/keyboard-shortcuts.md](docs/keyboard-shortcuts.md).
@@ -159,11 +161,19 @@ The full list and the extension contract are in [docs/keyboard-shortcuts.md](doc
 
 Copy a saved message or session link and paste it into another conversation. Markdown links such as `[Decision](/?sessionId=<id>&entryId=<entry-id>)` render as chat-icon citations and open the session at that message. If the message is outside the visible transcript, the UI shows a bounded read-only quote with links to the saved message and its session, without changing branches. With the session-orchestrator extension installed, an agent reads a reference with the `sessions` tool's `read` action, which accepts a session ID or a copied link in `id` and an optional `tail` for short session excerpts; links require the instance's usual access.
 
-### Workspace Explorer
+### Files
 
-The responsive Explorer opens the active session's working directory as a lazy-loaded file tree and a full CodeMirror editor. A dedicated Artifacts scope presents generated project output as a visual gallery, with large interactive previews for images, sandboxed HTML, rendered Markdown, video, and PDFs—without digging through Pi's internal storage folders. Workspace and Artifacts each preserve their folder, scroll, and preview state when switching views or reopening the panel. Browser Back returns an open file or artifact to its prior tree or gallery before closing the panel on the next step. The Explorer supports syntax highlighting, multiple closeable tabs, conflict-aware saves, search and editor shortcuts, line wrapping, pinch or slider font resizing, and a resizable or collapsible tree. Desktop keeps chat, tree, and editor visible together; phones and touch-first foldables switch cleanly between the tree and editor without summoning the keyboard until the editor is tapped.
+One panel holds every file: what the session made, what is on the machine, and what git sees as changed. All three views open a file in the same viewer, as a preview, as source, or as a diff.
 
-File access stays scoped to the session working directory. The server rejects path traversal and escaping symlinks, detects binary and oversized files, writes atomically, and uses revisions to prevent silently overwriting changes made elsewhere.
+- **Session** lists the artifacts of this session, newest first, under the request that led to them. The files a reply links come first; files the agent only used on the way are folded away. **Show in conversation** goes to the message a file came from. **All sessions here** lists the artifacts of every session in the folder, and the ones no session links. Nothing extra is recorded for this: it is read from the saved conversations, so it also works for old sessions.
+- **Browse** shows the whole machine as a tree or as columns, with changed and ignored files marked and the branch of each repository. Search finds files below the folder; typing a path such as `/etc` or `~/notes` goes there.
+- **Changes** shows uncommitted changes and history; see [Git](#git-status-graph-and-commit-diffs).
+
+The panel opens on Session when the session has linked something, otherwise on Browse, and then on the view chosen last for that session. A file gets nearly the whole height: beside the list, everything else fits in one row, and the list can be hidden. On a small screen the list and the viewer take turns, and the three views are below the list. A swipe goes to the next file, from a file in the list to its message, or up a column.
+
+The source view is a CodeMirror editor with syntax highlighting, search, line wrapping and adjustable text. A file with unsaved changes stays open while others are viewed, also in another session.
+
+**Only files in the session's folder can be edited.** Everything else is view-only: the server refuses to write outside that folder, also through a symlink. It can read every file its user account can read, just as the agent can, so [access to pi-web](docs/passkey-auth.md) is access to those files. A page from outside the artifacts folder is served in a sandbox and cannot act as pi-web. The server also detects binary and oversized files, writes atomically, and uses revisions to prevent silently overwriting changes made elsewhere.
 
 ### Diffs and tool review
 
@@ -171,7 +181,7 @@ A shared diff viewer supports side-by-side or stacked layouts with intraline hig
 
 ### Git status, graph, and commit diffs
 
-The Git button in the header opens a responsive Git panel for repo status, commit history, per-file diffs, per-commit diffs, and sync with `fetch --prune origin` followed by `pull --rebase --autostash origin <branch>`. The panel inspects the selected repository without recursively executing Git inside its submodule worktrees; dirty submodule worktrees are ignored while changed gitlink commits remain visible. An initialized submodule can still be selected as a repository and inspected directly with the same hardening.
+The **Changes** view of the Files panel (`G`) shows repo status, commit history, per-file diffs and per-commit diffs, and syncs with `fetch --prune origin` followed by `pull --rebase --autostash origin <branch>`. It inspects the selected repository without recursively executing Git inside its submodule worktrees; dirty submodule worktrees are ignored while changed gitlink commits remain visible. An initialized submodule can still be selected as a repository and inspected directly with the same hardening.
 
 Existing Sync can execute a child repository's clean filter in some submodule layouts. That risk predates this PR. PR #266 implements workspace trust, but does not gate Git Sync. A separate follow-up can use its trust model so untrusted workspaces refuse Sync or neutralize their filters, while trusted workspaces retain normal Sync behavior. PR #258 does not add that integration.
 
@@ -191,21 +201,19 @@ The README references the same deterministic Playwright visual snapshots used by
 
 ### New session
 
-New sessions open on **Stillwater** with extra room for your first prompt. Start typing on a keyboard, or tap the input on a touch screen. Select the folder name to change projects. The same composer returns to its usual size after Send. The lake stops animating then, and stays still if you prefer reduced motion or WebGL 2 is unavailable.
-
-Use **Background** to adjust the scene, pick a photo, or choose Plain. **Done** saves preferences in this browser only; photos stay in memory until reload. For custom colors and effects, select **Customize with your agent**, copy the settings, and tell your agent what to change. Paste the returned JSON or open its file, preview it, then choose **Done** or **Cancel**. Nothing is sent to an agent automatically.
+New sessions open with a lightweight animated empty state and a compact working-directory control. The visual baseline waits for the animation’s settled final frame so screenshot comparisons stay deterministic.
 
 | Desktop | Mobile |
 | --- | --- |
 | ![pi-web new session desktop](tests/e2e/visual.spec.ts-snapshots/new-session-desktop.png) | ![pi-web new session mobile](tests/e2e/visual.spec.ts-snapshots/new-session-mobile.png) |
 
-### Workspace Explorer
+### Files
 
-The Explorer uses the same session-scoped file tree and CodeMirror editor on every device. Desktop keeps the conversation and workspace side by side, while mobile switches to a focused editor view with a compact back control and touch-safe keyboard behavior.
+Desktop keeps the conversation, the list and the file side by side. On a phone the list and the file take turns.
 
 | Desktop | Mobile |
 | --- | --- |
-| ![pi-web Workspace Explorer desktop](tests/e2e/visual.spec.ts-snapshots/workspace-explorer-desktop.png) | ![pi-web Workspace Explorer mobile](tests/e2e/visual.spec.ts-snapshots/workspace-explorer-mobile.png) |
+| ![pi-web Files panel desktop](tests/e2e/visual.spec.ts-snapshots/workspace-explorer-desktop.png) | ![pi-web Files panel mobile](tests/e2e/visual.spec.ts-snapshots/workspace-explorer-mobile.png) |
 
 ### Diff review
 
@@ -215,15 +223,13 @@ The Explorer uses the same session-scoped file tree and CodeMirror editor on eve
 
 ### Session lanes
 
-Pinned, Parked, and Bookmarks form a persistent session workspace. The same lane manager becomes a desktop drawer or mobile bottom sheet, with flat session rows, optional notes, bucket markers, timestamps, drag handles, and quick access to the Inspector Card.
+Windows form a persistent session workspace; Pinned, Parked, and Bookmarks are the three a new installation starts with. The same lane manager becomes a desktop drawer or mobile bottom sheet, with flat session rows, optional notes, bucket markers, timestamps, drag handles, and quick access to the Inspector Card.
 
 | Desktop | Mobile |
 | --- | --- |
 | ![pi-web session lanes desktop](tests/e2e/visual.spec.ts-snapshots/session-lanes-desktop.png) | ![pi-web session lanes mobile](tests/e2e/visual.spec.ts-snapshots/session-lanes-mobile.png) |
 
-### Git panel
-
-Desktop uses a split master/detail layout; mobile switches between status, graph, diff, and commit detail views.
+### Changes and history
 
 | Desktop | Mobile |
 | --- | --- |
@@ -301,6 +307,10 @@ The app is TypeScript end-to-end:
 - `src/main.ts` bootstraps the modular Vite frontend with HMR; see [docs/frontend-architecture.md](docs/frontend-architecture.md)
 - in dev, `server.ts` embeds Vite middleware while `supervisor.ts` proxies API, WebSocket, and HMR traffic; Vite has no listener of its own, only authenticated requests reach it, and production never loads it ([development server security](docs/dev-server-security.md))
 - `AGENTS.md` provides normal project-specific pi instructions when the target cwd is this repo
+
+## Preferences and System status
+
+The session drawer footer separates configuration from status. **Preferences** contains appearance, workflow, extension settings, and **Security** management. Its search finds individual controls and extension fields. **System status** opens from the live status chip: expand Connection, Server, Extensions, Devices, or Diagnostics to inspect them. Server restart asks for confirmation; extension errors can be retried with Reload. Devices are read-only here; manage credentials and sign-outs in Preferences → Security. On touch screens, drag the status header down to dismiss it, or use Close.
 
 ## Security
 

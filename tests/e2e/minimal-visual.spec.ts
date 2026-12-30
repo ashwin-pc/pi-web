@@ -119,8 +119,8 @@ test("worker dock remains clear and horizontally contained while parent runs or 
     sessionId, originSessionId: "mock-current", kind: "spawn", updatedAt: timestamp,
   })) });
   await page.route(/\/api\/sessions(?:\?.*)?$/, route => route.fulfill({ json: { ok: true, sessions: [
-    { id: "mock-current", name: "Release parent", cwd: ".", created: timestamp, modified: timestamp, messageCount: 1, isCurrent: true },
-    ...workers.map(([id, name]) => ({ id, name, cwd: ".", created: timestamp, modified: timestamp, messageCount: 1, isCurrent: false })),
+    { id: "mock-current", name: "Release parent", title: "Release parent", cwd: ".", created: timestamp, modified: timestamp, messageCount: 1, isCurrent: true },
+    ...workers.map(([id, name]) => ({ id, name, title: name, cwd: ".", created: timestamp, modified: timestamp, messageCount: 1, isCurrent: false })),
   ] } }));
   const hello = nextRealtimeHello(page);
   await page.goto("/");

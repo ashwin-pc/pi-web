@@ -156,6 +156,19 @@ test("upload preprocessing blocks concurrent saves without dropping the upload",
   expect(manifest.icons).toEqual([{ src: expect.stringMatching(/^\/identity\/icon\.png\?v=\d+$/), sizes: "512x512", type: "image/png", purpose: "any" }]);
 });
 
+test("the browser fetches the app manifest with the page's cookies, so a sign-in proxy in front of pi-web lets it through", async ({ page, context, baseURL }) => {
+  // What such a proxy checks. Without it the proxy answers 403, the browser has no manifest,
+  // and an installed app gets no name, icon or title bar from it.
+  await context.addCookies([{ name: "proxy-session", value: "signed-in", url: baseURL! }]);
+  const manifestRequest = page.waitForRequest(request => new URL(request.url()).pathname === "/manifest.webmanifest" && request.resourceType() === "manifest");
+  await page.goto("/");
+  // Ask for the manifest the way the browser's install does, in case it has not fetched it yet.
+  const manifest = await (await context.newCDPSession(page)).send("Page.getAppManifest");
+  expect(manifest.errors).toEqual([]);
+  expect(JSON.parse(manifest.data!)).toMatchObject({ start_url: "/", display: "standalone" });
+  expect((await (await manifestRequest).allHeaders()).cookie).toContain("proxy-session=signed-in");
+});
+
 test("unsaved identity drafts survive settings broadcasts and custom upload", async ({ page }) => {
   await page.goto("/");
   await openSessionDrawerFooterAction(page, "Preferences");

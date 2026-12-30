@@ -2,6 +2,7 @@ import { openAllLaneOverview } from "./helpers/sessionOverview.js";
 import { expect, test } from "@playwright/test";
 import { ensurePreviewArtifact } from "./helpers/artifacts.js";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
+import { artifactRoot, routeFiles, workspaceRoot } from "./helpers/filesPanel.js";
 import { openLauncherAction } from "./helpers/actionLauncher.js";
 import { openSessionDrawerFooterAction } from "./helpers/sessionDrawer.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -22,19 +23,6 @@ async function scrollMessagesToBottom(page: import("@playwright/test").Page) {
   });
 }
 
-async function expectStillwater(page: import("@playwright/test").Page) {
-  // The artwork and native avatar load independently of transcript hydration.
-  const land = page.locator("#sessionScene .swLand");
-  await expect(land).toBeVisible();
-  // A canvas painted with only stars, before the landscape finishes loading,
-  // has the right size but transparent water. Never accept it as a baseline.
-  expect(await land.evaluate((canvas: HTMLCanvasElement) =>
-    canvas.getContext("2d")!.getImageData(canvas.width / 2, canvas.height * .75, 1, 1).data[3],
-  )).toBe(255);
-  await expect(page.locator("#sessionScene .swLight")).toBeVisible();
-  await expect(page.locator("#stillwaterLake")).toBeHidden();
-}
-
 async function startEmptySession(page: import("@playwright/test").Page) {
   await page.locator("#sessionButton").click();
   const created = page.waitForResponse((response) => response.url().endsWith("/api/sessions/new") && response.request().method() === "POST");
@@ -52,7 +40,6 @@ async function startEmptySession(page: import("@playwright/test").Page) {
   if (await page.locator("#sessionDrawer").isVisible()) {
     await page.locator("#sessionCloseButton").evaluate((button: HTMLButtonElement) => button.click());
   }
-  await expectStillwater(page);
   return sessionId as string;
 }
 
@@ -244,57 +231,6 @@ async function mockConversationTreeApi(page: import("@playwright/test").Page) {
   } }));
 }
 
-async function mockFilesApi(page: import("@playwright/test").Page) {
-  await page.route("**/api/files/tree**", async (route) => {
-    const path = new URL(route.request().url()).searchParams.get("path") || "";
-    const entries = path === "src"
-      ? [
-          { name: "app", path: "src/app", kind: "directory" },
-          { name: "main.ts", path: "src/main.ts", kind: "file", size: 152 },
-          { name: "styles.css", path: "src/styles.css", kind: "file", size: 84 },
-        ]
-      : path === visualArtifactRoot
-        ? [
-            { name: "image-edits", path: `${visualArtifactRoot}/image-edits`, kind: "directory" },
-            { name: "showcase", path: `${visualArtifactRoot}/showcase`, kind: "directory" },
-            { name: "concept.html", path: `${visualArtifactRoot}/concept.html`, kind: "file", size: 4_320 },
-            { name: "launch-preview.png", path: `${visualArtifactRoot}/launch-preview.png`, kind: "file", size: 125_400 },
-            { name: "notes.md", path: `${visualArtifactRoot}/notes.md`, kind: "file", size: 1_860 },
-            { name: "walkthrough.webm", path: `${visualArtifactRoot}/walkthrough.webm`, kind: "file", size: 820_100 },
-          ]
-        : path === `${visualArtifactRoot}/image-edits`
-          ? [
-              { name: "final.png", path: `${visualArtifactRoot}/image-edits/final.png`, kind: "file", size: 96_500 },
-              { name: "source.png", path: `${visualArtifactRoot}/image-edits/source.png`, kind: "file", size: 104_200 },
-            ]
-          : [
-              { name: "src", path: "src", kind: "directory" },
-              { name: "tests", path: "tests", kind: "directory" },
-              { name: "package.json", path: "package.json", kind: "file", size: 418 },
-              { name: "README.md", path: "README.md", kind: "file", size: 226 },
-            ];
-    await route.fulfill({ json: { ok: true, path, entries } });
-  });
-  await page.route(/\/api\/(?:session-)?artifacts\//, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path.endsWith(".html")) {
-      await route.fulfill({ contentType: "text/html", body: `<!doctype html><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(circle at 30% 20%,#5a4324,#14100b 56%,#070706);color:#fff;font:16px system-ui}.card{width:min(82vw,620px);padding:44px;border:1px solid #9b7740;border-radius:24px;background:rgba(15,12,8,.72);box-shadow:0 24px 80px #0008}small{color:#e2b15f;text-transform:uppercase;letter-spacing:.18em}h1{font-size:clamp(30px,6vw,68px);margin:.2em 0}p{color:#c8bdad;line-height:1.6}button{padding:12px 18px;border:1px solid #b68d4d;border-radius:99px;background:#e2b15f;color:#17120b;font-weight:700}</style><div class="card"><small>Interactive artifact</small><h1>Constellation</h1><p>A tactile prototype with live controls, motion, and a warm editorial palette.</p><button>Explore prototype</button></div>` });
-    } else if (path.endsWith(".webm")) {
-      await route.fulfill({ contentType: "video/webm", body: Buffer.from([]) });
-    } else {
-      await route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><defs><radialGradient id="g"><stop stop-color="#8b6630"/><stop offset="1" stop-color="#111318"/></radialGradient></defs><rect width="640" height="360" fill="url(#g)"/><circle cx="320" cy="180" r="82" fill="#e2b15f" opacity=".92"/><circle cx="320" cy="180" r="114" fill="none" stroke="#f4d9a3" opacity=".35"/></svg>' });
-    }
-  });
-  await page.route("**/api/files/read**", async (route) => {
-    const path = new URL(route.request().url()).searchParams.get("path") || "README.md";
-    const artifact = path === `${visualArtifactRoot}/notes.md`;
-    const content = artifact
-      ? "# Artifact field notes\n\nA rendered study of the new **gallery and interactive preview** experience.\n"
-      : "# pi-web\n\nA focused, responsive web UI for the pi coding agent.\n\n## Workspace Explorer\n\n- Browse the active session directory\n- Edit files with syntax highlighting\n- Save safely with revision conflict detection\n- Preview images without leaving the workspace\n";
-    await route.fulfill({ json: { ok: true, path, size: content.length, readOnly: false, language: "markdown", revision: artifact ? "artifact-notes" : "showcase-readme", content } });
-  });
-}
-
 async function mockGitApi(page: import("@playwright/test").Page) {
   const commit = {
     hash: "debd35dbb8ba41a56c3e6b22dbf7ed93a310443a",
@@ -461,7 +397,6 @@ test.describe("visual regression", () => {
     await expect(page.locator(".attachmentChip")).toHaveCount(2);
     await expect(page.locator("#prompt")).toHaveValue("");
     await expect(page.locator("#primaryButton")).toBeEnabled();
-    await expectStillwater(page);
     await expect(page).toHaveScreenshot(`capability-attachments-${testInfo.project.name}.png`, { fullPage: true, animations: "disabled", scale: testInfo.project.name === "mobile" ? "device" : "css" });
   });
 
@@ -530,7 +465,7 @@ test.describe("visual regression", () => {
       json: { id: "visual-grant", secret: "single-use-visual-grant", expiresAt: Date.now() + 120_000, url: "https://demo.pi-web.dev/api/auth/device?grant=single-use-visual-grant" },
     }));
     await prepareNeutralWorkspace(page, testInfo.project.name);
-    await openSessionDrawerFooterAction(page, "System");
+    await openSessionDrawerFooterAction(page, "Preferences");
     await page.locator("#settingsNavAccess").click();
     await page.getByRole("button", { name: "＋ Connect a device", exact: true }).click();
     await page.getByRole("button", { name: "Create add-device link" }).click();
@@ -738,7 +673,7 @@ test.describe("visual regression", () => {
     await seedSessionShowcaseState(page, state.sessionId, state.sessionTitle || "New session");
     // The bar renders the focused lane only. Two showcase sessions are pinned;
     // parked and bookmarked sessions remain available from the lanes drawer.
-    await expect(page.locator(".sessionBarTab.pinned")).toHaveCount(2);
+    await expect(page.locator(".sessionBarTab.laned")).toHaveCount(2);
 
     await sendPrompt(page, "showcase");
     await expect(page.locator(".message.assistant .markdownBody pre").last()).toBeVisible();
@@ -854,7 +789,7 @@ test.describe("visual regression", () => {
 
     await page.goto("/");
     await openSessionDrawerFooterAction(page, "System");
-    if (!await page.locator("#systemInfoPanel").isVisible()) await page.locator("#settingsNavOverview").click();
+    await page.locator('[data-status-item="server"] > summary').click();
     await expect(page.locator("#systemInfoPanel")).toBeVisible();
     await expect(page.locator("#systemInfoPanel").getByRole("heading", { name: "Host machine" })).toBeVisible();
 
@@ -895,14 +830,13 @@ test.describe("visual regression", () => {
   test("workspace explorer", async ({ page }, testInfo) => {
     test.skip(testInfo.project.name === "tablet", "Covered by mobile and desktop visual snapshots");
     if (testInfo.project.name === "desktop") await page.setViewportSize({ width: 1600, height: 1000 });
-    await mockFilesApi(page);
+    await routeFiles(page);
 
     await page.goto("/");
-    await openLauncherAction(page, "File explorer");
-    await page.locator(".fileTreeDirectory summary", { hasText: "src" }).click();
-    await expect(page.locator('.fileTreeFile[title="src/main.ts"]')).toBeVisible();
-    await page.locator('.fileTreeFile[title="README.md"]').click();
-    await expect(page.locator(".fileTab.active")).toContainText("README.md");
+    await openLauncherAction(page, "Files");
+    await page.locator("#filesBrowseLens").click();
+    await page.locator(`#filesTree [data-path="${workspaceRoot}/src"]`).click();
+    await page.locator(`#filesTree [data-path="${workspaceRoot}/src/app.ts"]`).click();
     await expect(page.locator(".cm-editor")).toBeVisible();
 
     await expect(page).toHaveScreenshot(`workspace-explorer-${testInfo.project.name}.png`, {
@@ -915,14 +849,13 @@ test.describe("visual regression", () => {
   test("artifacts explorer", async ({ page }, testInfo) => {
     test.skip(testInfo.project.name === "tablet", "Covered by mobile and desktop visual snapshots");
     if (testInfo.project.name === "desktop") await page.setViewportSize({ width: 1600, height: 1000 });
-    await mockFilesApi(page);
+    await routeFiles(page);
 
     await page.goto("/");
-    await openLauncherAction(page, "File explorer");
-    await page.locator("#filesArtifactsScope").click();
-    await expect(page.locator(`.artifactGalleryCard[data-artifact-path="${visualArtifactRoot}/launch-preview.png"] img`)).toBeVisible();
-    const thumbnail = page.locator(`.artifactGalleryCard[data-artifact-path="${visualArtifactRoot}/concept.html"] iframe`);
-    await expect(thumbnail.contentFrame().locator("h1")).toHaveText("Constellation");
+    await openLauncherAction(page, "Files");
+    await page.getByRole("button", { name: "Thumbnails" }).click();
+    await expect(page.locator(".filesCard img").first()).toHaveAttribute("src", /latest\.png$/);
+    await expect(page.locator(".filesCard iframe").contentFrame().locator("#interactive")).toHaveText("Ready");
 
     await expect(page).toHaveScreenshot(`artifacts-explorer-${testInfo.project.name}.png`, {
       fullPage: true,
@@ -934,14 +867,12 @@ test.describe("visual regression", () => {
   test("large interactive artifact preview", async ({ page }, testInfo) => {
     test.skip(testInfo.project.name === "tablet", "Covered by mobile and desktop visual snapshots");
     if (testInfo.project.name === "desktop") await page.setViewportSize({ width: 1600, height: 1000 });
-    await mockFilesApi(page);
+    await routeFiles(page);
 
     await page.goto("/");
-    await openLauncherAction(page, "File explorer");
-    await page.locator("#filesArtifactsScope").click();
-    await page.getByRole("button", { name: "Preview concept.html" }).click();
-    const preview = page.locator("#artifactBrowserPreviewBody iframe");
-    await expect(preview.contentFrame().locator("h1")).toHaveText("Constellation");
+    await openLauncherAction(page, "Files");
+    await page.locator(`#filesSession [data-artifact-path="${artifactRoot}/report.md"]`).click();
+    await expect(page.locator("#artifactBrowserPreviewBody h1")).toHaveText("Artifact report");
 
     await expect(page).toHaveScreenshot(`artifact-preview-${testInfo.project.name}.png`, {
       fullPage: true,

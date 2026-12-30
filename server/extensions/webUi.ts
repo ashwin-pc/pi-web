@@ -4,14 +4,18 @@ import { DEFAULT_APPROVAL_TIMEOUT_MS } from "../session/native/dto.js";
 import { toInteractionRequest, parseDialogResponse, validDialogResponseEnvelope, type DialogMethod, type DialogPayload, type PendingDialog } from "./dialogInteractions.js";
 import { artifactFilterCanMatch, artifactKinds, artifactMatches, normalizeArtifactFilter } from "../shared/artifactMatching.js";
 import type { ExtensionUIDialogOptions, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
-import type { PiWebArtifactDeriveOptions, PiWebArtifactAction, PiWebArtifactPreview, PiWebContribution, PiWebFabAction, PiWebFooter, PiWebGitTab, PiWebHeaderAction, PiWebPanel, PiWebRegisterSettingsResult, PiWebSettingsRegistration, PiWebStoredSettings, PiWebUi } from "../../src/extensions.js";
+import type { PiWebArtifactDeriveOptions, PiWebArtifactAction, PiWebArtifactPreview, PiWebContribution, PiWebFabAction, PiWebFooter, PiWebGitTab, PiWebHeaderAction, PiWebPanel, PiWebRegisterSettingsResult, PiWebSettingsRegistration, PiWebStoredSettings, PiWebTitleBarItem, PiWebUi } from "../../src/extensions.js";
+import { BAR_ACTION_EFFECTS, normalizeBarActionResult } from "../shared/barActions.js";
+import { isTitleBarEffect, normalizeTitleBarItem, type TitleBarEffect, type TitleBarItemShape } from "../shared/titleBarItems.js";
 import type { createSettingsStore } from "../settings.js";
 import type { AudioCapturePolicy, ValidatedAudioCapture } from "./captureStore.js";
 import { MAX_CAPTURE_BYTES, MAX_CAPTURE_SECONDS } from "./captureStore.js";
 import { HttpError } from "../shared/httpError.js";
 import { normalizeContributionShortcuts } from "../shared/contributionShortcuts.js";
+import { runActivityAction } from "./activityAction.js";
+import { normalizeToolActionTools, runToolAction, TOOL_ACTION_MARKDOWN_LIMIT } from "./toolAction.js";
 import { ExtensionRevisionConflictError, isValidExtensionOwnerId } from "../settings.js";
-import { canonicalSchemaKey, defaultSettingsValues, validateSettingsValues } from "../extensionSettings.js";
+import { canonicalSchemaKey, defaultSettingsValues, normalizeSettingsPlacement, validateSettingsValues } from "../extensionSettings.js";
 
 const previewRegistrations = new WeakMap<object, string>();
 function previewRegistration(source: object) {
@@ -32,6 +36,8 @@ export interface WebUiBridgeDependencies {
   settingsStore: ReturnType<typeof createSettingsStore>;
   /** Allowed model tokens ("<provider>:<id>") for `optionsSource: "models"` fields. */
   modelOptions(): Set<string>;
+  /** Ask the helper model on behalf of a session's extension. */
+  helper?(session: any, request: import("../../src/extensions.js").PiWebHelperRequest): Promise<import("../../src/extensions.js").PiWebHelperAnswer>;
   captureStore?: {
     consume(id: string, owner: { sessionId: string; contributionKey: string; registrationId: string }, policy: AudioCapturePolicy): Promise<ValidatedAudioCapture>;
     releasePath(path: string): Promise<void>;
@@ -69,12 +75,15 @@ const pendingInteractionRequests = new Map<string, PendingInteractionRequest>();
 type WebContribution =
   | { version: 1; key: string; slot: "footer"; kind: "static"; view: PiWebFooter }
   | { version: 1; key: string; slot: "header-action"; kind: "rendered"; source: PiWebHeaderAction }
+  | { version: 1; key: string; slot: "title-bar"; kind: "static"; item: TitleBarItemShape; opens?: string; effect?: TitleBarEffect; source: PiWebTitleBarItem }
   | { version: 1; key: string; slot: "artifact-action"; kind: "rendered"; source: PiWebArtifactAction }
   | { version: 1; key: string; slot: "artifact-preview"; kind: "rendered"; source: PiWebArtifactPreview }
   | { version: 1; key: string; slot: "git-tab"; kind: "rendered"; source: PiWebGitTab }
   | { version: 1; key: string; slot: "panel"; kind: "rendered"; source: PiWebPanel }
   | { version: 1; key: string; slot: "system-info"; kind: "rendered"; source: PiWebPanel }
   | { version: 1; key: string; slot: "composer-suggestion"; kind: "rendered"; source: Extract<PiWebContribution, { slot: "composer-suggestion" }> }
+  | { version: 1; key: string; slot: "tool-action"; kind: "rendered"; source: Extract<PiWebContribution, { slot: "tool-action" }>; tools: string[] }
+  | { version: 1; key: string; slot: "activity-action"; kind: "rendered"; source: Extract<PiWebContribution, { slot: "activity-action" }> }
   | { version: 1; key: string; slot: "fab"; kind: "static"; source: PiWebFabAction }
   | { version: 1; key: string; slot: "composer-input"; kind: "capture"; source: Extract<PiWebContribution, { slot: "composer-input" }>; policy: AudioCapturePolicy; registrationId: string };
 
@@ -266,6 +275,12 @@ async function registerSessionSettings(
     console.warn(`pi-web: rejected settings registration: ${problem}`);
     return { registered: false, migrated: false, usedBackup: false, error: problem };
   }
+  const placement = normalizeSettingsPlacement(schema.placement);
+  if (schema.placement !== undefined && !placement) {
+    console.warn(`pi-web: settings "${schema.id}" has an invalid or unknown placement page "${String(schema.placement?.page)}"; using its own Preferences entry.`);
+  }
+  // Canonical identity and transport use the same normalized descriptor.
+  schema = { ...schema, placement };
   const id = schema.id;
   const canonical = canonicalSchemaKey(schema);
   const session = value as object;
@@ -461,8 +476,18 @@ const contributionPolicies = {
     allowedKinds: ["static"], viewFields: ["view"], viewBudget: 20_000,
     descriptor: (entry: Extract<WebContribution, { slot: "footer" }>) => ({ view: entry.view }),
   },
+  "title-bar": {
+    allowedKinds: ["static"], viewFields: ["view", "markdown", "menu", "html"], effects: BAR_ACTION_EFFECTS, viewBudget: 200_000, maxFields: 128,
+    descriptor: (entry: Extract<WebContribution, { slot: "title-bar" }>) => ({
+      // The normalized shape replaces the raw title and icon published for every slot.
+      ...entry.item,
+      ...(entry.opens ? { opens: entry.opens } : {}),
+      ...(entry.effect ? { effect: entry.effect } : {}),
+      invokes: typeof entry.source.invoke === "function",
+    }),
+  },
   "header-action": {
-    allowedKinds: ["rendered"], viewFields: ["markdown"], effects: ["open-panel"], viewBudget: 200_000,
+    allowedKinds: ["rendered"], viewFields: ["markdown", "menu", "html"], effects: BAR_ACTION_EFFECTS, viewBudget: 200_000, maxFields: 128,
     descriptor: (_entry: Extract<WebContribution, { slot: "header-action" }>) => ({}),
   },
   "artifact-action": {
@@ -492,6 +517,15 @@ const contributionPolicies = {
   "composer-suggestion": {
     allowedKinds: ["rendered"], viewFields: ["suggestions"], viewBudget: 8_000,
     descriptor: (_entry: Extract<WebContribution, { slot: "composer-suggestion" }>) => ({}),
+  },
+  "tool-action": {
+    allowedKinds: ["rendered"], viewFields: ["markdown", "annotations"], viewBudget: TOOL_ACTION_MARKDOWN_LIMIT,
+    // An empty list means every tool, so it is left out of the descriptor.
+    descriptor: (entry: Extract<WebContribution, { slot: "tool-action" }>) => (entry.tools.length ? { match: { tools: entry.tools } } : {}),
+  },
+  "activity-action": {
+    allowedKinds: ["rendered"], viewFields: ["markdown", "annotations"], viewBudget: TOOL_ACTION_MARKDOWN_LIMIT,
+    descriptor: (_entry: Extract<WebContribution, { slot: "activity-action" }>) => ({}),
   },
   "composer-input": {
     allowedKinds: ["capture"], viewFields: [], effects: ["insert-composer-text"], viewBudget: 100_000,
@@ -561,7 +595,9 @@ function normalizedPublicContribution(key: string, spec: PiWebContribution): Web
   const deliveryFields = [delivery.view !== undefined, delivery.render !== undefined, delivery.entry !== undefined].filter(Boolean).length;
   if (delivery.entry !== undefined) throw new TypeError("Webview contributions are not supported yet");
   const expectedDeliveryFields = spec.slot === "fab" || spec.slot === "composer-input" ? 0 : 1;
-  if (deliveryFields !== expectedDeliveryFields) throw new TypeError("Contribution has conflicting or missing delivery fields");
+  // A title bar button is an icon with no view; its own checks say what is missing.
+  const viewIsOptional = spec.slot === "title-bar" && delivery.render === undefined;
+  if (deliveryFields !== expectedDeliveryFields && !(viewIsOptional && deliveryFields === 0)) throw new TypeError("Contribution has conflicting or missing delivery fields");
   const policy = contributionPolicies[spec.slot as ContributionSlot];
   if (!policy || !(policy.allowedKinds as readonly string[]).includes(spec.kind)) {
     throw new TypeError(`Unsupported contribution slot/kind: ${String(spec.slot)}/${String(spec.kind)}`);
@@ -570,6 +606,15 @@ function normalizedPublicContribution(key: string, spec: PiWebContribution): Web
     const view = normalizePiWebFooter(spec.view);
     if (!view) throw new TypeError("Footer contribution requires a valid view");
     return { version: 1, key, slot: "footer", kind: "static", view };
+  }
+  if (spec.slot === "title-bar" && spec.kind === "static") {
+    const item = normalizeTitleBarItem(spec);
+    const opens = spec.opens === undefined ? undefined : cleanContributionKey(spec.opens);
+    if (spec.opens !== undefined && !opens) throw new TypeError("Title bar contribution has an invalid panel key in opens");
+    if (spec.invoke !== undefined && typeof spec.invoke !== "function") throw new TypeError("Title bar contribution invoke must be a function");
+    if (spec.effect !== undefined && !isTitleBarEffect(spec.effect)) throw new TypeError("Title bar contribution has an unsupported effect");
+    const effect = spec.effect ? { type: spec.effect.type } : undefined;
+    return { version: 1, key, slot: "title-bar", kind: "static", item, ...(opens ? { opens } : {}), ...(effect ? { effect } : {}), source: spec };
   }
   if (spec.slot === "fab" && spec.kind === "static") {
     if (!cleanContributionKey(spec.opens)) throw new TypeError("FAB contribution requires a valid panel key in opens");
@@ -583,11 +628,19 @@ function normalizedPublicContribution(key: string, spec: PiWebContribution): Web
   if (spec.slot === "composer-suggestion" && spec.kind === "rendered" && typeof spec.render === "function") {
     return { version: 1, key, slot: "composer-suggestion", kind: "rendered", source: spec };
   }
+  if (spec.slot === "tool-action" && spec.kind === "rendered" && typeof spec.render === "function") {
+    if (!cleanHeaderActionText(spec.title)) throw new TypeError("Tool action requires a title");
+    return { version: 1, key, slot: "tool-action", kind: "rendered", source: spec, tools: normalizeToolActionTools(spec.match) };
+  }
+  if (spec.slot === "activity-action" && spec.kind === "rendered" && typeof spec.render === "function") {
+    if (!cleanHeaderActionText(spec.title)) throw new TypeError("Activity action requires a title");
+    return { version: 1, key, slot: "activity-action", kind: "rendered", source: spec };
+  }
   if ((spec.slot === "header-action" || spec.slot === "artifact-action" || spec.slot === "artifact-preview" || spec.slot === "git-tab" || spec.slot === "panel" || spec.slot === "system-info")
     && spec.kind === "rendered" && typeof spec.render === "function") {
     if (spec.slot === "header-action") return {
       version: 1, key, slot: spec.slot, kind: "rendered",
-      source: { ...spec, invoke: () => spec.render() },
+      source: { ...spec, invoke: (event) => spec.render(event) },
     };
     if (spec.slot === "artifact-action") return {
       version: 1, key, slot: spec.slot, kind: "rendered",
@@ -619,6 +672,7 @@ function createPiWebUi(value: any): PiWebUi {
   };
   return {
     capabilities: webCapabilities,
+    ...(deps.helper ? { helper: { complete: (request: import("../../src/extensions.js").PiWebHelperRequest) => deps.helper!(value, request) } } : {}),
     ...(deps.extensionHttp ? { createApiClient: (options: import("../../src/extensionHttp.js").PiWebHttpClientOptions) => {
       const runtime = value.extensionRunner;
       return deps.extensionHttp!.createClient(value, value.sessionId,
@@ -645,7 +699,7 @@ function createPiWebUi(value: any): PiWebUi {
       deps.emit({ type: "web_contribution_updated", sessionId: value.sessionId, sessionFile: value.sessionFile, key });
     },
     setFooter: (key, footer) => contributeForSlot(key, "footer", footer === undefined ? undefined : { slot: "footer", kind: "static", view: footer }),
-    setHeaderAction: (key, action) => contributeForSlot(key, "header-action", action === undefined ? undefined : { slot: "header-action", kind: "rendered", ...action, render: () => action.invoke() }),
+    setHeaderAction: (key, action) => contributeForSlot(key, "header-action", action === undefined ? undefined : { slot: "header-action", kind: "rendered", ...action, render: async (event) => await action.invoke(event) || {} }),
     setArtifactAction: (key, action) => contributeForSlot(key, "artifact-action", action === undefined ? undefined : { slot: "artifact-action", kind: "rendered", title: action.title, label: action.label, match: { kinds: action.kinds, extensions: action.extensions }, render: (event) => action.invoke(event?.context as any) }),
     setArtifactPreview: (key, preview) => contributeForSlot(key, "artifact-preview", preview === undefined ? undefined : { slot: "artifact-preview", kind: "rendered", title: preview.title, label: preview.label, match: { kinds: preview.kinds, extensions: preview.extensions }, derive: preview.derive, connect: preview.connect, render: (event) => preview.render(event?.context as any) }),
     setGitTab: (key, tab) => contributeForSlot(key, "git-tab", tab === undefined ? undefined : { slot: "git-tab", kind: "rendered", title: tab.title, label: tab.label, render: (event) => tab.render({ action: event?.action, payload: event?.payload, repo: event?.context }) }),
@@ -861,24 +915,51 @@ async function bindWebExtensions(value: any) {
     return { key, contribution: contribution?.slot === slot ? contribution as Extract<WebContribution, { slot: S }> : undefined };
   }
 
-  async function invokeHeaderAction(value: any, keyValue: unknown) {
-    const { key, contribution } = renderedContribution(value, "header-action", keyValue);
-    if (!contribution) throw new Error("Header action not found");
-    const action = contribution.source;
-    const result = await action.invoke();
-    const markdown = cleanFooterText(result?.markdown, contributionPolicies["header-action"].viewBudget);
-    const openPanelEffect = Array.isArray(result?.effects)
-      ? result.effects.find((effect) => effect?.type === "open-panel")
-      : undefined;
-    const openPanel = cleanContributionKey(openPanelEffect?.key);
-    if (openPanel && !contributionState(value).has(contributionId("panel", openPanel))) throw new Error(`Header action returned unknown panel "${openPanel}"`);
-    if (!markdown && !openPanel) throw new Error("Header action returned no result");
-    return {
-      label: cleanHeaderActionText(action.label) || cleanHeaderActionText(action.title) || key,
-      ...(markdown ? { markdown } : {}),
-      ...(openPanel ? { effects: [{ type: "open-panel", key: openPanel }] } : {}),
-    };
+  /** Form fields a browser sent with an action: bounded in number, name and length. */
+  function cleanEventFields(value: unknown, maxFields: number) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+    const cleanFieldValue = (field: string) => field
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
+      .slice(0, 100_000);
+    return Object.entries(value as Record<string, unknown>).slice(0, maxFields).reduce<Record<string, string | string[]>>((cleaned, [name, field]) => {
+      const cleanName = cleanHeaderActionText(name, 200);
+      if (!cleanName) return cleaned;
+      if (typeof field === "string") cleaned[cleanName] = cleanFieldValue(field);
+      else if (Array.isArray(field)) cleaned[cleanName] = field.flatMap((item) => typeof item === "string" ? [cleanFieldValue(item)] : []).slice(0, 100);
+      return cleaned;
+    }, {});
   }
+
+  /**
+   * A bar action: a status bar header action or a title bar item. A click, a
+   * pick from its menu and an action in its HTML all call its extension the
+   * same way and answer with the same result, checked in one place
+   * (server/shared/barActions.ts).
+   */
+  async function invokeBarAction(value: any, slot: "header-action" | "title-bar", input: { key?: unknown; action?: unknown; payload?: unknown; fields?: unknown }) {
+    const key = cleanContributionKey(input.key);
+    if (!key) throw new Error("key is required");
+    const name = slot === "header-action" ? "Header action" : "Title bar item";
+    const contribution = contributionState(value).get(contributionId(slot, key));
+    const invoke = contribution?.slot === slot ? contribution.source.invoke : undefined;
+    if (contribution?.slot !== slot || typeof invoke !== "function") throw new Error(`${name} not found`);
+    const policy = contributionPolicies[slot];
+    const action = cleanHeaderActionText(input.action, 200);
+    const event = action ? { action, payload: input.payload, fields: cleanEventFields(input.fields, policy.maxFields) } : undefined;
+    const result = normalizeBarActionResult(await invoke.call(contribution.source, event), {
+      name,
+      budget: policy.viewBudget,
+      text: cleanFooterText,
+      key: cleanContributionKey,
+      panelExists: (panel) => contributionState(value).has(contributionId("panel", panel)),
+    }, Boolean(event));
+    const label = contribution.slot === "title-bar"
+      ? contribution.item.title
+      : cleanHeaderActionText(contribution.source.label) || cleanHeaderActionText(contribution.source.title) || key;
+    return { label, ...result };
+  }
+
+  const invokeHeaderAction = (value: any, keyValue: unknown) => invokeBarAction(value, "header-action", { key: keyValue });
 
   function cleanArtifactContext(input: { name?: unknown; path?: unknown; kind?: unknown }, sessionId: string) {
     const name = cleanHeaderActionText(input.name, 500);
@@ -1006,19 +1087,7 @@ async function bindWebExtensions(value: any) {
   async function invokePanel(value: any, input: { key?: unknown; action?: unknown; payload?: unknown; fields?: unknown }) {
     const { contribution } = renderedContribution(value, "panel", input.key);
     if (!contribution) throw new Error("Panel not found");
-    const rawFields = input.fields && typeof input.fields === "object" && !Array.isArray(input.fields)
-      ? input.fields as Record<string, unknown>
-      : undefined;
-    const cleanFieldValue = (field: string) => field
-      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
-      .slice(0, 100_000);
-    const fields = rawFields ? Object.entries(rawFields).slice(0, contributionPolicies.panel.maxFields).reduce<Record<string, string | string[]>>((cleaned, [name, field]) => {
-      const cleanName = cleanHeaderActionText(name, 200);
-      if (!cleanName) return cleaned;
-      if (typeof field === "string") cleaned[cleanName] = cleanFieldValue(field);
-      else if (Array.isArray(field)) cleaned[cleanName] = field.flatMap((item) => typeof item === "string" ? [cleanFieldValue(item)] : []).slice(0, 100);
-      return cleaned;
-    }, {}) : undefined;
+    const fields = cleanEventFields(input.fields, contributionPolicies.panel.maxFields);
     const result = await contribution.source.render({
       action: cleanHeaderActionText(input.action, 200),
       payload: input.payload,
@@ -1127,7 +1196,19 @@ async function bindWebExtensions(value: any) {
     const slot = input.slot;
     const event = input.event && typeof input.event === "object" ? input.event as Record<string, unknown> : {};
     if (slot === "composer-suggestion") return invokeComposerSuggestions(value, input.key);
-    if (slot === "header-action") return invokeHeaderAction(value, input.key);
+    if (slot === "tool-action") {
+      const key = cleanContributionKey(input.key);
+      const action = key ? contributionState(value).get(contributionId("tool-action", key)) : undefined;
+      if (action?.slot !== "tool-action") throw new HttpError("Tool action not found", 404);
+      return runToolAction(action, value?.sessionManager?.getBranch?.(), event.context, signal);
+    }
+    if (slot === "activity-action") {
+      const key = cleanContributionKey(input.key);
+      const action = key ? contributionState(value).get(contributionId("activity-action", key)) : undefined;
+      if (action?.slot !== "activity-action") throw new HttpError("Activity action not found", 404);
+      return runActivityAction(action, value?.sessionManager?.getBranch?.(), event.context, signal);
+    }
+    if (slot === "header-action" || slot === "title-bar") return invokeBarAction(value, slot, { key: input.key, action: event.action, payload: event.payload, fields: event.fields });
     if (slot === "artifact-action" || slot === "artifact-preview") {
       const context = event.context && typeof event.context === "object" ? event.context as Record<string, unknown> : {};
       return slot === "artifact-action"

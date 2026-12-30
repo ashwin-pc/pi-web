@@ -40,13 +40,18 @@ export type AppElements = {
   modelSelectEl: HTMLSelectElement;
   thinkingSelectEl: HTMLSelectElement;
   headerActionsEl: HTMLSpanElement;
+  titleBarEl: HTMLElement;
+  titleBarLeftEl: HTMLDivElement;
+  titleBarCentreEl: HTMLDivElement;
+  titleBarRightEl: HTMLDivElement;
   newSessionHeaderButton: HTMLButtonElement;
   conversationTreeButton: HTMLButtonElement;
   filesButton: HTMLButtonElement;
   filesPanel: HTMLElement;
-  gitButton: HTMLButtonElement;
   currentSessionBucketButton: HTMLButtonElement;
   settingsButton: HTMLButtonElement;
+  zenButton: HTMLButtonElement;
+  zenExitButton: HTMLButtonElement;
   settingsPanel: HTMLElement;
   settingsBackdrop: HTMLDivElement;
   settingsCloseButton: HTMLButtonElement;
@@ -72,6 +77,7 @@ export type AppElements = {
   settingModelDefaultsValue: HTMLSpanElement;
   settingSaveModelDefaultsButton: HTMLButtonElement;
   settingClearModelDefaultsButton: HTMLButtonElement;
+  settingHelperModelSelect: HTMLSelectElement;
   extensionStatusBadge: HTMLSpanElement;
   extensionStatusMessage: HTMLParagraphElement;
   extensionStatusDetails: HTMLDivElement;
@@ -80,7 +86,6 @@ export type AppElements = {
   settingsStatusEl: HTMLSpanElement;
   extensionSettingsContainer: HTMLElement;
   securitySettings: HTMLElement;
-  gitPanel: HTMLElement;
   emptyCwdChooserEl: HTMLDivElement;
   emptyCwdPathEl: HTMLSpanElement;
   emptyCwdButton: HTMLButtonElement;
@@ -135,13 +140,18 @@ export function getAppElements(): AppElements {
     modelSelectEl: requiredElement<HTMLSelectElement>("#modelSelect"),
     thinkingSelectEl: requiredElement<HTMLSelectElement>("#thinkingSelect"),
     headerActionsEl: requiredElement<HTMLSpanElement>("#headerActions"),
+    titleBarEl: requiredElement<HTMLElement>("#titleBar"),
+    titleBarLeftEl: requiredElement<HTMLDivElement>("#titleBarLeft"),
+    titleBarCentreEl: requiredElement<HTMLDivElement>("#titleBarCentre"),
+    titleBarRightEl: requiredElement<HTMLDivElement>("#titleBarRight"),
     newSessionHeaderButton: requiredElement<HTMLButtonElement>("#newSessionHeaderButton"),
     conversationTreeButton: requiredElement<HTMLButtonElement>("#conversationTreeButton"),
     filesButton: requiredElement<HTMLButtonElement>("#filesButton"),
     filesPanel: requiredElement<HTMLElement>("#filesPanel"),
-    gitButton: requiredElement<HTMLButtonElement>("#gitButton"),
     currentSessionBucketButton: requiredElement<HTMLButtonElement>("#currentSessionBucketButton"),
     settingsButton: requiredElement<HTMLButtonElement>("#settingsButton"),
+    zenButton: requiredElement<HTMLButtonElement>("#zenButton"),
+    zenExitButton: requiredElement<HTMLButtonElement>("#zenExitButton"),
     settingsPanel: requiredElement<HTMLElement>("#settingsPanel"),
     settingsBackdrop: requiredElement<HTMLDivElement>("#settingsBackdrop"),
     settingsCloseButton: requiredElement<HTMLButtonElement>("#settingsCloseButton"),
@@ -167,6 +177,7 @@ export function getAppElements(): AppElements {
     settingModelDefaultsValue: requiredElement<HTMLSpanElement>("#settingModelDefaultsValue"),
     settingSaveModelDefaultsButton: requiredElement<HTMLButtonElement>("#settingSaveModelDefaultsButton"),
     settingClearModelDefaultsButton: requiredElement<HTMLButtonElement>("#settingClearModelDefaultsButton"),
+    settingHelperModelSelect: requiredElement<HTMLSelectElement>("#settingHelperModelSelect"),
     extensionStatusBadge: requiredElement<HTMLSpanElement>("#extensionStatusBadge"),
     extensionStatusMessage: requiredElement<HTMLParagraphElement>("#extensionStatusMessage"),
     extensionStatusDetails: requiredElement<HTMLDivElement>("#extensionStatusDetails"),
@@ -175,15 +186,29 @@ export function getAppElements(): AppElements {
     settingsStatusEl: requiredElement<HTMLSpanElement>("#settingsStatus"),
     extensionSettingsContainer: requiredElement<HTMLElement>("#extensionSettingsContainer"),
     securitySettings: requiredElement<HTMLElement>("#securitySettings"),
-    gitPanel: requiredElement<HTMLElement>("#gitPanel"),
     emptyCwdChooserEl: requiredElement<HTMLDivElement>("#emptyCwdChooser"),
     emptyCwdPathEl: requiredElement<HTMLSpanElement>("#emptyCwdChooser .emptyCwdPath"),
     emptyCwdButton: requiredElement<HTMLButtonElement>("#emptyCwdChooser .emptyCwdButton"),
   };
 }
 
+/**
+ * The height of whatever sits above the app, such as the installed app's
+ * title bar row; 0 everywhere else. It is --app-top in base.css, which the
+ * stylesheets use. A script that places something in window coordinates and
+ * keeps it on screen must keep it below this, not below the window's edge.
+ */
+export function appTop() {
+  try {
+    return Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--app-top")) || 0;
+  } catch {
+    return 0;
+  }
+}
+
 export function syncAppHeight() {
-  const height = window.visualViewport?.height || window.innerHeight;
+  // What sits above the app is not part of the app's height.
+  const height = (window.visualViewport?.height || window.innerHeight) - appTop();
   document.documentElement.style.setProperty("--app-height", `${height}px`);
 }
 

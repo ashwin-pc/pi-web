@@ -67,8 +67,7 @@ export function initActionLauncher(
 
   const builtInActions: LauncherAction[] = [
     { label: "Session details", icon: "info", run: () => options.onSessionDetails?.() },
-    { label: "Git", icon: "git-branch", run: () => elements.gitButton.click() },
-    { label: "File explorer", icon: "folder-tree", run: () => elements.filesButton.click() },
+    { label: "Files", icon: "folder-tree", run: () => elements.filesButton.click() },
     { label: "Conversation tree", icon: "git-fork", available: () => !elements.conversationTreeButton.hidden, run: () => elements.conversationTreeButton.click() },
     { label: "New session", icon: "square-pen", run: () => elements.newSessionHeaderButton.click() },
     ...(options.onSearchActions ? [{ label: "Search actions", icon: "search" as const, run: () => options.onSearchActions!() }] : []),
@@ -170,7 +169,7 @@ export function initActionLauncher(
   const mascot = document.createElement("img");
   // The saved identity is asynchronous; do not request/display Pi before it arrives.
   mascot.alt = "";
-  toggle.append(mascot, iconElement("layout-grid"));
+  toggle.append(mascot);
 
   // Keep the launcher from putting the composer into its focus-within state.
   // Keyboard activation still works; focus is returned to the page after toggling.

@@ -10,7 +10,7 @@ async function openSecurity(page: Page) {
   await page.goto("/");
   await expect(page.locator("#statusTitle")).toHaveText("Current mock session");
   await page.locator("#sessionButton").click();
-  await openSessionDrawerFooterAction(page, "System");
+  await openSessionDrawerFooterAction(page, "Preferences");
   await page.locator("#settingsNavAccess").click();
   return page.locator("#securitySettings");
 }
@@ -35,8 +35,115 @@ test("public sign-in reuses the entry video and respects reduced motion", async 
     await expect(animation).toBeHidden();
     await expect(page.locator(".avatarStill")).toBeVisible();
     expect((await context.request.get("/api/state")).status()).toBe(401);
+    expect((await context.request.get("/api/extensions/status?sessionId=mock-current")).status()).toBe(401);
+    expect((await context.request.get("/api/session/context?sessionId=mock-current")).status()).toBe(401);
   } finally {
     await context.close();
+  }
+});
+
+test("Preferences search reveals named Security controls without performing their actions", async ({ page }) => {
+  let existingToken = false;
+  await page.route("**/api/auth/security", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ json: { ...await response.json(), apiTokens: existingToken ? [{ id: "search-token", name: "Existing automation", createdAt: Date.now(), expiresAt: Date.now() + 86_400_000 }] : [] } });
+  });
+  const mutations: string[] = [];
+  page.on("request", request => {
+    if (new URL(request.url()).pathname.startsWith("/api/auth/") && request.method() !== "GET") mutations.push(`${request.method()} ${new URL(request.url()).pathname}`);
+  });
+  for (const viewport of [{ width: 1280, height: 800 }, { width: 412, height: 960 }]) {
+    await page.setViewportSize(viewport);
+    for (existingToken of [false, true]) {
+      const security = await openSecurity(page);
+      const search = page.locator("#settingsSearchInput");
+      for (const [query, label, view] of [
+        ["token lifetime", "Token lifetime in days", "API tokens"],
+        ["token name", "Token name", "API tokens"],
+        ["passkey name", "Passkey name", "Passkeys"],
+        ["new password", "New password (12+ characters)", "Password"],
+        ["sign out all devices", "Sign out all devices", "overview"],
+        ["create API token", "Create API token", "API tokens"],
+      ]) {
+        if (!await page.locator("#settingsNavigation").isVisible()) await page.locator("#settingsBackButton").click();
+        await search.fill(query);
+        const result = page.locator(".settingsSearchResult").filter({ has: page.getByText(label, { exact: true }) });
+        await expect(result).toHaveCount(1);
+        await result.click();
+        await expect(security.getByLabel(label, { exact: true }).or(security.getByRole("button", { name: label, exact: true }))).toBeFocused();
+        await expect(page.locator(".settingsSearchHighlight")).toHaveAccessibleName(label);
+        if (view === "overview") await expect(security.locator(".securityOverview")).toBeVisible();
+        else await expect(security.locator(".securityDetail h4")).toHaveText(view);
+        await expect(page.getByRole("dialog")).toHaveCount(0);
+        expect(mutations).toEqual([]);
+      }
+      // A panel-only match has no named control: focus its heading, never Revoke.
+      if (!await page.locator("#settingsNavigation").isVisible()) await page.locator("#settingsBackButton").click();
+      await search.fill("API tokens");
+      await page.locator(".settingsSearchResult").filter({ has: page.getByText("API tokens", { exact: true }) }).click();
+      await expect(security.locator(".securityDetail h4")).toBeFocused();
+      if (existingToken) {
+        if (!await page.locator("#settingsNavigation").isVisible()) await page.locator("#settingsBackButton").click();
+        await search.fill("revoke existing automation");
+        await page.locator(".settingsSearchResult").filter({ has: page.getByText("Revoke: Existing automation", { exact: true }) }).click();
+        await expect(security.locator(".securityRow", { hasText: "Existing automation" }).getByRole("button", { name: "Revoke", exact: true })).toBeFocused();
+        expect(mutations).toEqual([]);
+      }
+      // Searching the destructive action only focuses it. Its confirmation is unchanged.
+      if (!await page.locator("#settingsNavigation").isVisible()) await page.locator("#settingsBackButton").click();
+      await search.fill("sign out all devices");
+      await search.press("Enter");
+      const signOut = security.getByRole("button", { name: "Sign out all devices", exact: true });
+      await expect(signOut).toBeFocused();
+      expect(mutations).toEqual([]);
+      await signOut.click();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      expect(mutations).toEqual([]);
+    }
+  }
+});
+
+test("short-landscape Security search keeps the Preferences header and Close fully visible", async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 412 });
+  await page.route("**/api/auth/security", async route => {
+    const response = await route.fetch();
+    const state = await response.json();
+    await route.fulfill({ json: { ...state, sessions: [...state.sessions, ...Array.from({ length: 5 }, (_, index) => ({ ...state.sessions[0], id: `review-device-${index}`, current: false, device: `Review device ${index + 1}` }))] } });
+  });
+  const security = await openSecurity(page);
+  await page.locator("#settingsSearchInput").fill("sign out all devices");
+  await page.locator("#settingsSearchInput").press("Enter");
+  await expect(security.getByRole("button", { name: "Sign out all devices", exact: true })).toBeFocused();
+  await expect(security.getByRole("button", { name: "Sign out all devices", exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(".settingsHeader")).toBeInViewport({ ratio: 1 });
+  await expect(page.locator("#settingsCloseButton")).toBeInViewport({ ratio: 1 });
+  expect(await page.locator("#settingsContent").evaluate(content => {
+    const scrolled: string[] = [];
+    for (let node = content.parentElement; node; node = node.parentElement) if (node.scrollTop) scrolled.push(node.id || node.tagName);
+    return scrolled;
+  })).toEqual([]);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("Security search excludes controls hidden by policy or unavailable authentication", async ({ page }) => {
+  await page.route("**/api/auth/security", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ json: { ...await response.json(), policy: "open" } });
+  });
+  await openSecurity(page);
+  for (const query of ["password", "passkey name", "sign-in methods"]) {
+    await page.locator("#settingsSearchInput").fill(query);
+    await expect(page.locator(".settingsSearchResult").filter({ hasText: "Security ›" })).toHaveCount(0);
+  }
+  await page.unroute("**/api/auth/security");
+  await page.route("**/api/auth/security", route => route.fulfill({ status: 403, json: { error: "Security unavailable" } }));
+  await openSecurity(page);
+  for (const query of ["password", "passkey", "API tokens", "sign out all devices"]) {
+    await page.locator("#settingsSearchInput").fill(query);
+    await expect(page.locator(".settingsSearchResult").filter({ hasText: "Security ›" })).toHaveCount(0);
   }
 });
 

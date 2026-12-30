@@ -288,12 +288,12 @@ body.artifactPreviewDocument {
 .diagramViewerOpen svg { width: 19px; height: 19px; }
 .diagramViewer {
   position: fixed;
-  inset: 0;
+  inset: var(--app-top) 0 0;
   width: 100vw;
   width: 100dvw;
   max-width: none;
-  height: 100vh;
-  height: 100dvh;
+  height: calc(100vh - var(--app-top));
+  height: calc(100dvh - var(--app-top));
   max-height: none;
   margin: 0;
   padding: 0;

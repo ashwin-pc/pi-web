@@ -70,34 +70,18 @@ export default function suggestedReplyExtension(pi: PiWebExtensionAPI) {
       .slice(-6)
       .map(({ role, text }) => `${role === "user" ? "User" : "Agent"}: ${text.length > 2_000 ? `…${text.slice(-2_000)}` : text}`)
       .join("\n\n");
-    const selected = typeof values.model === "string" ? values.model : "";
-    const separator = selected.indexOf(":");
-    const model = (separator > 0 ? ctx.modelRegistry.find(selected.slice(0, separator), selected.slice(separator + 1)) : undefined) ?? ctx.model;
-    if (!model) return { suggestions: [] };
-
     const work = (async (): Promise<View> => {
       const activeController = new AbortController();
       controller = activeController;
-      let timeout: ReturnType<typeof setTimeout> | undefined;
       try {
-        // Race as well as abort so even a non-cooperating provider cannot hold up a pull.
-        const expired = new Promise<View>((resolve) => {
-          activeController.signal.addEventListener("abort", () => resolve({ suggestions: [] }), { once: true });
-          timeout = setTimeout(() => activeController.abort(), 30_000);
+        // pi-web chooses the model, holds the credentials and stops after 30 seconds.
+        const { text } = await ctx.ui.web.helper!.complete({
+          system: SYSTEM_PROMPT, prompt: transcript, maxTokens: 300, signal: activeController.signal,
         });
-        const response = async (): Promise<View> => {
-          const result = await ctx.modelRegistry.streamSimple(model, {
-            systemPrompt: SYSTEM_PROMPT,
-            messages: [{ role: "user", content: transcript, timestamp: Date.now() }],
-          }, { maxTokens: 300, signal: activeController.signal }).result();
-          if (activeController.signal.aborted || result.stopReason === "error" || result.stopReason === "aborted") return { suggestions: [] };
-          return parseSuggestion(textContent(result));
-        };
-        return await Promise.race([response(), expired]);
+        return activeController.signal.aborted ? { suggestions: [] } : parseSuggestion(text);
       } catch {
         return { suggestions: [] };
       } finally {
-        clearTimeout(timeout);
         if (controller === activeController) controller = undefined;
       }
     })();
@@ -106,16 +90,19 @@ export default function suggestedReplyExtension(pi: PiWebExtensionAPI) {
   }
 
   pi.on("session_start", async (_event, ctx) => {
-    if (!ctx.ui.web?.capabilities.slots.includes("composer-suggestion")) return;
+    // Needs the slot for its chip and the helper model for its suggestion.
+    if (!ctx.ui.web?.capabilities.slots.includes("composer-suggestion") || !ctx.ui.web.helper) return;
     invalidate();
     await ctx.ui.web.registerSettings({
       id: SETTINGS_ID,
       title: "Suggested reply",
-      schemaVersion: 1,
+      placement: { page: "composer" },
+      // Version 2 dropped this extension's own model field: pi-web's helper model is used.
+      schemaVersion: 2,
       fields: [
         { key: "suggestReply", type: "toggle", default: false, label: "Suggest a reply when a session opens" },
-        { key: "model", type: "select", optionsSource: "models", default: "", label: "Model for suggestions" },
       ],
+      migrate: (old) => ({ suggestReply: old.suggestReply === true }),
       onChange: () => {
         invalidate();
         if (registered) ctx.ui.web.update(KEY);

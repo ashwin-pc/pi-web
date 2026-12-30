@@ -48,7 +48,6 @@ test(`${consumer ? 'npm-installed CLI' : 'source server'} runs an external harne
     await page.goto(`${app.origin}/?sessionId=${encodeURIComponent(id)}`);
     await browserExpect(page.locator('#prompt')).toBeEditable();
     await browserExpect(page.locator('#harnessSelect')).not.toBeVisible();
-    await browserExpect(page.locator('#sessionAgents')).not.toBeVisible();
     await page.locator('#prompt').fill('Remember orchard-lantern');
     await page.locator('#primaryButton').click();
     await browserExpect(page.locator('#messages')).toContainText('External response: Remember orchard-lantern');
@@ -79,7 +78,6 @@ test(`${consumer ? 'npm-installed CLI' : 'source server'} runs an external harne
       .toEqual(['user', 'assistant', 'user', 'assistant']);
     expect(await readdir(join(workspace, '.external-example'))).toEqual(persisted);
     await browserExpect(page.locator('#harnessSelect')).not.toBeVisible();
-    await browserExpect(page.locator('#sessionAgents')).not.toBeVisible();
   } finally {
     try { await browser?.close(); } finally {
       try { await app?.stop(); } finally { await rm(guardRoot, { recursive: true, force: true }); }

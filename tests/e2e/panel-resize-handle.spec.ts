@@ -183,7 +183,7 @@ test.describe("panel resize handle", () => {
         await touchPage.touchscreen.tap(menuButton.x + 2, menuButton.y + menuButton.height / 2);
         await expect(drawer).toBeHidden();
 
-        await openLauncherAction(touchPage, "File explorer");
+        await openLauncherAction(touchPage, "Files");
         const panel = touchPage.locator("#filesPanel");
         await expect(rightHandle(touchPage)).toBeVisible();
         const rightZone = await spanFrom(rightHandle(touchPage), (await panel.boundingBox())!.x);
@@ -191,11 +191,11 @@ test.describe("panel resize handle", () => {
         expect(rightZone.end).toBeLessThanOrEqual(6);
 
         // A tap just inside the first tree row reaches the row.
-        const row = touchPage.locator("#filesTree .fileTreeDirectory > summary").first();
-        const rowBox = (await row.boundingBox())!;
+        const row = touchPage.locator("#filesTree .fileTreeDirectory").first();
+        const rowBox = (await row.locator("svg").first().boundingBox())!;
         expect(rowBox.x - (await panel.boundingBox())!.x).toBeGreaterThanOrEqual(rightZone.end);
         await touchPage.touchscreen.tap(rowBox.x + 2, rowBox.y + rowBox.height / 2);
-        await expect(touchPage.locator("#filesTree .fileTreeDirectory").first()).toHaveAttribute("open", "");
+        await expect(touchPage.locator("#filesTree .fileTreeDirectory").first()).toHaveAttribute("aria-expanded", "true");
       } finally {
         await context.close();
       }
@@ -224,7 +224,7 @@ test.describe("panel resize handle", () => {
     });
 
     test("the Files tree divider is the same handle and stays clear of the panel edge", async ({ page }) => {
-      await openLauncherAction(page, "File explorer");
+      await openLauncherAction(page, "Files");
       const panel = page.locator("#filesPanel");
       const divider = page.locator("#filesTreeResize");
       await expect(divider).toHaveClass(/resizeHandle/);
@@ -241,12 +241,12 @@ test.describe("panel resize handle", () => {
 
       // Collapsed, the divider sits beside the panel's own handle. Its button must not end up underneath it.
       await page.locator("#filesTreeCollapse").click();
-      await expect(panel).toHaveClass(/filesPanel--treeCollapsed/);
+      await expect(panel).toHaveClass(/filesPanel--listHidden/);
       const button = await spanFrom(page.locator("#filesTreeCollapse"), (await panel.boundingBox())!.x);
       const panelZone = await spanFrom(rightHandle(page), (await panel.boundingBox())!.x);
       expect(button.start).toBeGreaterThanOrEqual(panelZone.end);
       await page.locator("#filesTreeCollapse").click();
-      await expect(panel).not.toHaveClass(/filesPanel--treeCollapsed/);
+      await expect(panel).not.toHaveClass(/filesPanel--listHidden/);
 
       await divider.focus();
       const tree = page.locator(".filesExplorer");

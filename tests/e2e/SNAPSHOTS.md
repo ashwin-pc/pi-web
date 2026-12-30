@@ -13,6 +13,19 @@ The initial Linux baselines were captured from **unmodified upstream
 - Linux x86_64 with DejaVu, Liberation, FreeFont and URW Base35 fonts installed.
 - The production build and the configured mobile, tablet and desktop projects.
 
+The overview preview baselines were added on Linux ARM64 with the same
+Playwright/Chromium revision and font families, from otherwise unchanged
+upstream UI. Their ordinary comparison runs also pass with the initial Linux
+font setup; architecture is not a reason to recapture different font metrics.
+
+Check the installed fonts before comparing or capturing Linux baselines. In
+particular, `fc-match Arial` should resolve to **Liberation Sans**, not Nimbus
+Sans. A minimal Amazon Linux installation may have only DejaVu and URW Base35;
+it also needs Liberation and FreeFont to match the baseline environment. Missing
+fonts change Mermaid node dimensions, not just antialiasing. Install the missing
+font families (or provision them through a scoped Fontconfig configuration) rather
+than recapturing the existing baselines or changing the comparator tolerance.
+
 The macOS files were not regenerated. New platform fixtures must be inspected,
 then verified with an ordinary comparison run (no `--update-snapshots`).
 Do not copy baselines between platforms or raise diff tolerances to hide font

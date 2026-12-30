@@ -28,9 +28,9 @@ When an impact happens in steps over time (upgrade, migration, rollback) or invo
 ## Before and after evidence
 
 <!-- Required for every PR. Show each behavior changed by this PR.
-UI changes: embed screenshots or a short recording of the same scenario before and after.
+UI changes: embed matching screenshots of the same scenario before and after, inline in this description (an animated GIF if motion matters). A link to evidence elsewhere is not enough; open the PR page and check that every image renders.
 Non-UI changes: include concrete observed outputs, request/response examples, or failing-before/passing-after test results.
-Attach review-only screenshots, recordings, metrics, and reports to this PR description or link to reviewer-accessible artifacts; do not commit those files to the repository.
+Do not commit review-only screenshots, recordings, metrics, or reports. Host them outside the repository, for example in a gist (see AGENTS.md), and embed them here; only material that cannot render inline, such as a long report, may be a link.
 This restriction does not apply to maintained test fixtures, visual regression baselines, or product/documentation assets.
 Use durable links accessible to reviewers. State the scenario, versions tested, and any relevant mock data. Do not include credentials or personal data.
 -->

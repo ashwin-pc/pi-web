@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { ensureMarkdownPreviewArtifact, ensurePreviewArtifact } from "./helpers/artifacts.js";
+import { isStacked, leaveViewer } from "./helpers/filesPanel.js";
 import { seedSessionUiState } from "./helpers/sessionUiState.js";
 import { openSessionDrawerFooterAction, shouldCloseSessionDrawerAfterSwitch } from "./helpers/sessionDrawer.js";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -323,6 +324,36 @@ test.describe("composer layout", () => {
     expect(sessions.sessions.find((item: any) => item.id === "mock-current").name).toBe("Renamed from title");
   });
 
+  test("shows the title the server sends, the same in the header, the tab and the session list", async ({ page }) => {
+    // A name and a first message that differ from the title: only the title may be shown.
+    await page.route((url) => url.pathname === "/api/sessions", async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      for (const session of body.sessions) {
+        if (session.id === "mock-older") Object.assign(session, { name: "A name the client must not show", firstMessage: "A first message the client must not show", title: "Title from the server" });
+      }
+      await route.fulfill({ response, json: body });
+    });
+    await page.goto("/");
+    const header = page.locator("#statusTitle");
+    const tab = page.locator('.sessionBarTab[data-session-id="mock-current"] .sessionBarTabLabel');
+    const row = (id: string) => page.locator(`.sessionItem[data-session-id="${id}"] .sessionItemTitle`);
+    await expect(header).toHaveText("Current mock session");
+    await page.locator("#sessionButton").click();
+    await expect(row("mock-older")).toHaveText("Title from the server");
+    for (const place of [header, tab, row("mock-current")]) await expect(place).toHaveText("Current mock session");
+
+    // A rename made elsewhere reaches every place without this page working the title out.
+    await page.request.post("/api/session/name", { data: { sessionId: "mock-current", name: "Renamed elsewhere" } });
+    for (const place of [header, tab, row("mock-current")]) await expect(place).toHaveText("Renamed elsewhere");
+
+    // Without a name, the title is the first user message, and it is still one title.
+    await page.request.post("/api/session/name", { data: { sessionId: "mock-current", name: "" } });
+    for (const place of [header, tab, row("mock-current")]) await expect(place).toHaveText("Can you add image attachments?");
+    const sessions = await (await page.request.get("/api/sessions")).json();
+    expect(sessions.sessions.find((item: any) => item.id === "mock-current")).toMatchObject({ title: "Can you add image attachments?" });
+  });
+
   test("new session resets status title", async ({ page }) => {
     await page.goto("/");
     await expect(page.locator("#statusTitle")).toHaveText("Current mock session");
@@ -393,6 +424,7 @@ test.describe("composer layout", () => {
             {
               id: "mock-current",
               name: "Current mock session",
+              title: "Current mock session",
               firstMessage: "Can you add image attachments?",
               created: "2026-05-01T10:00:00.000Z",
               modified: "2026-05-07T10:00:00.000Z",
@@ -402,6 +434,7 @@ test.describe("composer layout", () => {
             {
               id: "mock-older",
               name: "Older mock session",
+              title: "Older mock session",
               firstMessage: "Review the mobile composer layout",
               created: "2026-05-01T09:00:00.000Z",
               modified: "2026-05-06T09:00:00.000Z",
@@ -1099,9 +1132,9 @@ test.describe("sessions drawer", () => {
         json: {
           ok: true,
           sessions: [
-            { id: "archive", name: "Archive session", created: "2026-01-03T00:00:00.000Z", modified: "2026-01-03T00:00:00.000Z", messageCount: 1, cwd: archiveCwd, isCurrent: false, unread: false },
-            { id: "project", name: "Project session", created: "2026-01-02T00:00:00.000Z", modified: "2026-01-02T00:00:00.000Z", messageCount: 1, cwd: projectCwd, isCurrent: false, unread: false },
-            { id: "pinned", name: "Pinned session", created: "2026-01-01T00:00:00.000Z", modified: "2026-01-01T00:00:00.000Z", messageCount: 1, cwd: pinnedCwd, isCurrent: false, unread: false },
+            { id: "archive", name: "Archive session", title: "Archive session", created: "2026-01-03T00:00:00.000Z", modified: "2026-01-03T00:00:00.000Z", messageCount: 1, cwd: archiveCwd, isCurrent: false, unread: false },
+            { id: "project", name: "Project session", title: "Project session", created: "2026-01-02T00:00:00.000Z", modified: "2026-01-02T00:00:00.000Z", messageCount: 1, cwd: projectCwd, isCurrent: false, unread: false },
+            { id: "pinned", name: "Pinned session", title: "Pinned session", created: "2026-01-01T00:00:00.000Z", modified: "2026-01-01T00:00:00.000Z", messageCount: 1, cwd: pinnedCwd, isCurrent: false, unread: false },
           ],
         },
       });
@@ -1152,8 +1185,7 @@ test.describe("sessions drawer", () => {
     await expect(animation).toBeVisible();
     await expect.poll(() => animation.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
     const cwdButton = emptyState.getByRole("button", { name: "Change working directory" });
-    await expect(cwdButton).toHaveAccessibleDescription(fixtureCwd);
-    await expect(cwdButton.locator(".emptyCwdPath")).toHaveText(fixtureCwd.split(/[\\/]/).at(-1)!);
+    await expect(cwdButton.locator(".emptyCwdPath")).toHaveText(fixtureCwd);
     const trailingSpace = await cwdButton.evaluate((button) => {
       const buttonRect = button.getBoundingClientRect();
       const chevronRect = button.querySelector(".emptyControlChevron")!.getBoundingClientRect();
@@ -1265,7 +1297,7 @@ test.describe("attachments and prompt", () => {
     await composerImage.click();
     await expect(page.locator("#artifactBrowserPreviewBody > img")).toBeVisible();
     await expect(page.locator("#artifactBrowserPreviewOpen")).toHaveAttribute("href", /^blob:/);
-    await page.locator("#artifactBrowserPreviewBack").click();
+    await leaveViewer(page);
     await expect(page.locator("#filesPanel")).toBeHidden();
     await expect(composerImage).toBeFocused();
     await page.goForward();
@@ -1343,7 +1375,7 @@ test.describe("attachments and prompt", () => {
     await expect(page.locator(".attachmentChip")).toContainText("debug.png");
     await page.reload();
     await openSessionDrawerFooterAction(page, "System");
-    await page.locator("#settingsNavDiagnostics").click();
+    await page.locator('[data-status-item="diagnostics"] > summary').click();
     await page.locator("#openDebugDiagnosticsButton").click();
 
     const report = page.locator(".debugDiagnostics textarea");
@@ -1376,7 +1408,7 @@ test.describe("attachments and prompt", () => {
     await expect(page.locator(".message.user .messageAttachmentCount")).toHaveText("1 attached");
     await page.locator(".message.user .messageAttachmentImage").click();
     await expect(page.locator("#artifactBrowserPreviewBody > img")).toBeVisible();
-    await page.locator("#artifactBrowserPreviewBack").click();
+    await leaveViewer(page);
     await expect(page.getByText("Mock response.").first()).toBeVisible();
   });
 });
@@ -2143,8 +2175,8 @@ test.describe("image rendering", () => {
     await open.click();
 
     await expect(panel).toBeVisible();
-    await expect(panel).toHaveAttribute("data-files-scope", "artifacts");
-    await expect(panel).toHaveAttribute("data-artifact-view", "preview");
+    await expect(panel).toHaveAttribute("data-files-lens", "session");
+    await expect(panel).toHaveAttribute("data-files-view", "viewer");
     await expect(page.locator("#artifactBrowserPreviewTitle")).toHaveText("report.md");
     await expect(page.locator("#artifactBrowserPreviewBody h1")).toHaveText("Artifact report");
     const width = (await panel.boundingBox())?.width || 0;
@@ -2157,28 +2189,28 @@ test.describe("image rendering", () => {
     await open.evaluate((button: HTMLButtonElement) => button.click());
     await page.goBack();
     await expect(panel).toBeVisible();
-    await expect(panel).toHaveAttribute("data-artifact-view", "preview");
+    await expect(panel).toHaveAttribute("data-files-view", "viewer");
     await page.goBack();
     await expect(panel).toBeHidden();
 
     await page.goForward();
     await expect(panel).toBeVisible();
-    await expect(panel).toHaveAttribute("data-artifact-view", "preview");
-    await page.locator("#artifactBrowserPreviewBack").click();
+    await expect(panel).toHaveAttribute("data-files-view", "viewer");
+    await leaveViewer(page);
     await expect(panel).toBeHidden();
 
     // If the panel was already open elsewhere, the preview owns only one new
     // entry and Back restores that prior panel location instead of closing it.
     await page.locator("#filesButton").evaluate((button: HTMLButtonElement) => button.click());
     await expect(panel).toBeVisible();
-    await page.locator("#artifactBrowserPreviewBack").click();
-    await page.locator("#filesWorkspaceScope").evaluate((button: HTMLButtonElement) => button.click());
-    await expect(panel).toHaveAttribute("data-files-scope", "workspace");
+    if (await isStacked(page)) await page.getByRole("button", { name: "Show the list" }).click();
+    await page.locator("#filesBrowseLens").click();
+    await expect(panel).toHaveAttribute("data-files-lens", "browse");
     await open.evaluate((button: HTMLButtonElement) => button.click());
-    await expect(panel).toHaveAttribute("data-artifact-view", "preview");
+    await expect(panel).toHaveAttribute("data-files-view", "viewer");
     await page.goBack();
     await expect(panel).toBeVisible();
-    await expect(panel).toHaveAttribute("data-files-scope", "workspace");
+    await expect(panel).toHaveAttribute("data-files-lens", "browse");
   });
 
   test("renders html artifact links in a sandboxed iframe", async ({ page }) => {
@@ -2323,7 +2355,7 @@ test.describe("image rendering", () => {
 
     const preview = page.locator("#artifactBrowserPreview");
     await expect(preview).toBeVisible();
-    await page.locator("#artifactBrowserPreviewBack").click();
+    await leaveViewer(page);
     await expect(preview).toBeHidden();
   });
 
@@ -2335,7 +2367,7 @@ test.describe("image rendering", () => {
     await frame.hover();
     const button = frame.locator("[title='Preview']");
     await button.click();
-    await expect(page.locator("#artifactBrowserPreviewBack")).toBeFocused();
+    await expect(page.locator("#artifactBrowserPreviewBack:focus, #artifactBrowserPreview:focus")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.locator("#artifactBrowserPreview")).toBeHidden();
     await expect(button).toBeFocused();
@@ -2403,8 +2435,9 @@ test.describe("image rendering", () => {
     await expect(page.locator("#artifactBrowserPreviewBody > img")).toBeVisible();
     await previous.click();
     await expect(page.locator("#artifactBrowserPreviewTitle")).toHaveText("preview-brief.pdf");
+    // Stepping through files is not a journey: Back returns to the conversation at once.
     await page.goBack();
-    await expect(page.locator("#artifactBrowserPreviewTitle")).toHaveText("e2e-test.png");
+    await expect(panel).toBeHidden();
   });
 
   test("navigates a session attachment blob and a file-backed preview without substituting its source", async ({ page }) => {
@@ -2422,7 +2455,7 @@ test.describe("image rendering", () => {
     await page.getByRole("button", { name: "Next preview" }).click();
     await expect(page.locator("#artifactBrowserPreviewBody h1")).toHaveText("Artifact report");
     await page.goBack();
-    await expect(page.locator("#artifactBrowserPreviewBody > img")).toHaveAttribute("src", source!);
+    await expect(page.locator("#filesPanel")).toBeHidden();
     await page.goForward();
     await expect(page.locator("#artifactBrowserPreviewBody h1")).toHaveText("Artifact report");
     await page.getByRole("button", { name: "Previous preview" }).click();
@@ -2455,7 +2488,7 @@ test.describe("image rendering", () => {
     const opener = page.locator(".message.assistant .imageFrame [title='Preview']").last();
     await page.locator(".message.assistant .imageFrame").last().hover();
     await opener.click();
-    await expect(page.locator("#artifactBrowserPreviewBack")).toBeFocused();
+    await expect(page.locator("#artifactBrowserPreviewBack:focus, #artifactBrowserPreview:focus")).toBeVisible();
     await page.evaluate(() => { const dialog = document.createElement("dialog"); dialog.id = "nested-preview-dialog"; dialog.innerHTML = "<button>Close</button>"; document.body.append(dialog); dialog.showModal(); });
     await page.keyboard.press("Escape");
     await expect(page.locator("#nested-preview-dialog")).not.toHaveAttribute("open", "");
@@ -2490,7 +2523,7 @@ test.describe("image rendering", () => {
     const html = page.locator(".artifactPreview--html").last();
     await html.getByRole("button", { name: "Open in Artifacts panel" }).click();
     await expect(page.locator("#artifactBrowserPreviewBody iframe")).toBeVisible();
-    await page.locator("#filesCloseButton").click();
+    await leaveViewer(page);
     await expect(page.locator("#filesPanel")).toBeHidden();
     const before = htmlRequests;
     const image = page.locator(".message.assistant .imageFrame").last();

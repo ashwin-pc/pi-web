@@ -12,6 +12,7 @@
 @import "./styles/conversationTree.css";
 @import "./styles/folderPicker.css";
 @import "./styles/toolCards.css";
+@import "./styles/toolActions.css";
 @import "./styles/customMessageReports.css";
 @import "./styles/activeWorkerDock.css";
 @import "./styles/interactionChoices.css";
@@ -20,5 +21,7 @@
 @import "./styles/webPanels.css";
 @import "./styles/shortcutHelp.css";
 @import "./styles/workspaceTrust.css";
+@import "./styles/zenMode.css";
+@import "./styles/windowControlsOverlay.css";
 
 @import "./styles/identity.css";

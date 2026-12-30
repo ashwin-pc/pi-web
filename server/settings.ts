@@ -85,6 +85,13 @@ export type PiWebSettings = {
     pinNewSessions?: boolean;
   };
   /**
+   * The model for quick side tasks, asked through `ctx.ui.web.helper`. Unset
+   * means each session's own model.
+   */
+  helper: {
+    model?: PiWebModelSetting;
+  };
+  /**
    * Extension-contributed settings, keyed by namespaced owner id. Carried
    * through verbatim (bounds-only) so an absent/unregistered extension never
    * loses its config. Field-level validation happens server-side against the
@@ -110,6 +117,7 @@ export type PiWebSettingsPatch = Partial<{
     sessionBucketColor: unknown;
     pinNewSessions: unknown;
   }>;
+  helper: Partial<{ model: unknown }>;
 }>;
 
 export const defaultPiWebSettings: PiWebSettings = {
@@ -125,6 +133,7 @@ export const defaultPiWebSettings: PiWebSettings = {
     expanded: false,
   },
   defaults: {},
+  helper: {},
 };
 
 function cloneSettings(value: PiWebSettings): PiWebSettings {
@@ -347,6 +356,9 @@ export function normalizeSettings(value: unknown): PiWebSettings {
   // Omitted on older settings files means false; retain the optional shape.
   if (typeof defaults?.pinNewSessions === "boolean") settings.defaults.pinNewSessions = defaults.pinNewSessions;
 
+  const helperModel = normalizeModel(isRecord(value.helper) ? value.helper.model : undefined);
+  if (helperModel) settings.helper.model = helperModel;
+
   const extensions = normalizeExtensionSettings(value.extensions);
   if (extensions) settings.extensions = extensions;
 
@@ -405,6 +417,12 @@ export function applySettingsPatch(current: PiWebSettings, patch: unknown): PiWe
     if (typeof patch.defaults.pinNewSessions === "boolean") {
       next.defaults.pinNewSessions = patch.defaults.pinNewSessions;
     }
+  }
+
+  if (isRecord(patch.helper) && "model" in patch.helper) {
+    const model = normalizeModel(patch.helper.model);
+    if (model) next.helper.model = model;
+    else delete next.helper.model;
   }
 
   return normalizeSettings(next);

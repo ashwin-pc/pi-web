@@ -219,7 +219,7 @@ describe("whole-view HTTP rejection at existing public component boundaries", ()
     expect(refreshState).not.toHaveBeenCalled(); expect(refreshModels).not.toHaveBeenCalled(); expect(refreshMessages).not.toHaveBeenCalled();
     expect(addMessage).not.toHaveBeenCalled();
     expect(path.textContent).toBe("replacement path");
-    expect(state.lanes).toEqual([]); expect(state.pinnedSessions).toEqual([]);
+    expect(state.lanes).toEqual([]); expect(state.frontWindowSessions).toEqual([]);
     expect(state.sessionsById["owner-a"].name).toBe("replacement");
     expect(buildInspector).toHaveBeenCalledTimes(1);
     expect(inspector.attach).not.toHaveBeenCalled();

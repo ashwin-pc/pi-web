@@ -23,6 +23,8 @@ export interface GitFileStatus {
   worktreeStatus: string;
   label: string;
   staged: boolean;
+  additions?: number;
+  deletions?: number;
 }
 
 export async function git(args: string[], timeout = 15_000, cwd = process.cwd()) {
@@ -93,6 +95,19 @@ function parseNumstat(output: string) {
   return { additions, deletions };
 }
 
+/** Changed lines per file. Git writes "-" for a binary file, and "{old => new}" inside the path of a rename. */
+function addLineCounts(files: GitFileStatus[], ...outputs: string[]) {
+  const byPath = new Map(files.map((file) => [file.path, file]));
+  for (const line of outputs.flatMap((output) => output.split("\n"))) {
+    const [added, deleted, ...rest] = line.split("\t");
+    const path = rest.join("\t").replace(/\{.* => (.*)\}/, "$1").replace(/^.* => /, "").replaceAll("//", "/");
+    const file = byPath.get(path);
+    if (!file || !added || !deleted || added === "-") continue;
+    file.additions = (file.additions || 0) + Number(added);
+    file.deletions = (file.deletions || 0) + Number(deleted);
+  }
+}
+
 export async function gitStatus(cwd = process.cwd(), fetchRemote = false) {
   const emptyDiffStats = { staged: { files: 0, additions: 0, deletions: 0 }, unstaged: { files: 0, additions: 0, deletions: 0 } };
   if (!await isGitRepo(cwd)) return { ok: true as const, isRepo: false as const, ahead: 0, behind: 0, files: [] as GitFileStatus[], diffStats: emptyDiffStats };
@@ -121,6 +136,7 @@ export async function gitStatus(cwd = process.cwd(), fetchRemote = false) {
     label: "untracked",
     staged: false,
   }));
+  addLineCounts(trackedFiles, stagedNumstat, unstagedNumstat);
   return {
     ok: true as const,
     isRepo: true as const,
@@ -189,6 +205,19 @@ export async function gitCwdFromRepoParam(repo: string | null, baseCwd: string) 
   }
   const info = await stat(target);
   if (!info.isDirectory()) throw new Error("Repository path is not a directory");
+  return target;
+}
+
+/**
+ * The repository a read-only git route works on: `root`, an absolute path to any
+ * repository on the machine, or `repo`, a path inside the workspace.
+ */
+export async function gitCwdForReading(params: URLSearchParams, baseCwd: string) {
+  const root = params.get("root");
+  if (!root) return gitCwdFromRepoParam(params.get("repo"), baseCwd);
+  if (root.includes("\0") || !isAbsolute(root)) throw new Error("Invalid repository path");
+  const target = await realpath(root);
+  if (!(await stat(target)).isDirectory()) throw new Error("Repository path is not a directory");
   return target;
 }
 

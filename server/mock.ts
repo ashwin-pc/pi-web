@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import type { PiWebSettingsRegistration } from "../src/extensions.js";
 import type { PiWebSession, PiWebSessionInfo } from "./types.js";
 import { projectCommittedMessage } from "./session/projection.js";
 import { mapPiEvent } from "./session/piEventMap.js";
@@ -93,6 +94,11 @@ export function createMockHarness(options: MockSessionOptions) {
   let mockGeneration = 0;
   let websiteWorkflowExtensionEnabled = false;
   let recommendedAddonsExtensionEnabled = false;
+  let settingsSchemas: PiWebSettingsRegistration[] = [];
+
+  function setSettingsSchemas(schemas: unknown) {
+    settingsSchemas = Array.isArray(schemas) ? schemas.slice(0, 64) : [];
+  }
 
   function setWebsiteWorkflowExtensionEnabled(enabled: boolean) {
     websiteWorkflowExtensionEnabled = enabled;
@@ -497,6 +503,7 @@ export function createMockHarness(options: MockSessionOptions) {
         };
         if (websiteWorkflowExtensionEnabled) websiteWorkflowExtension(api as any);
         if (recommendedAddonsExtensionEnabled) recommendedAddonsExtension(api as any, piCwd);
+        for (const schema of settingsSchemas) await uiContext.web.registerSettings(schema);
         extensionContext = { cwd: piCwd, ui: uiContext, sessionManager: mockSessionManager };
         for (const handler of extensionHandlers.get("session_start") || []) {
           await handler({ type: "session_start", reason: "resume" }, extensionContext);
@@ -515,6 +522,7 @@ export function createMockHarness(options: MockSessionOptions) {
           sourceInfo: { path: "<mock-skill>", source: "mock", scope: "temporary", origin: "top-level" },
         }], diagnostics: [{ type: "warning", message: "Mock skill diagnostic", path: "/mock/SKILL.md" }] }),
         getPrompts: () => ({ prompts: [], diagnostics: [] }),
+        getStatus: () => ({ state: "degraded", cwd: piCwd, attempt: 1, timeoutMs: 0, fetchTimeoutMs: 0, extensionCount: 1, errors: [{ path: "/mock/broken.ts", error: "Mock extension error" }], message: "Mock extension loaded with one load error" }),
         getExtensions: () => ({ extensions: [{ path: "/mock/extension.ts", resolvedPath: "/mock/extension.ts", sourceInfo: { path: "<mock-extension>", source: "mock" }, tools: new Map([["mock-tool", {}]]), commands: new Map([["mock-command", {}]]), handlers: new Map(), flags: new Map(), shortcuts: new Map() }], errors: [{ path: "/mock/broken.ts", error: "Mock extension error" }] }),
         getAgentsFiles: () => ({ agentsFiles: [{ path: "/mock/AGENTS.md", content: "not exposed" }] }),
         getSystemPrompt: () => "Mock effective Pi system prompt.",
@@ -1094,5 +1102,5 @@ export function createMockHarness(options: MockSessionOptions) {
     return mockSession;
   }
 
-  return { mockSessions, createMockSession, resetMockSessions, getMockLifecycle, setWebsiteWorkflowExtensionEnabled, setRecommendedAddonsExtensionEnabled };
+  return { mockSessions, createMockSession, resetMockSessions, getMockLifecycle, setWebsiteWorkflowExtensionEnabled, setRecommendedAddonsExtensionEnabled, setSettingsSchemas };
 }

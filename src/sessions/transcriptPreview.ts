@@ -1,5 +1,5 @@
 import type { PreviewPart, ResponsePreview } from "../../server/shared/responsePreview.js";
-import { createActivityHeader, createMessagePresentation, createThinkingPresentation, createToolPresentation } from "../messages/presentation.js";
+import { createActivityHeader, createMessagePresentation, createThinkingPresentation, createToolErrorSummary, createToolPresentation } from "../messages/presentation.js";
 import { renderReadonlyPresentation } from "../messages/readonlyPresentation.js";
 import { createSessionRefPresentation } from "../app/sessionRefs.js";
 import { renderReadonlyActivitySummaries, setActivityCardMetadata } from "../messages/activitySummary.js";
@@ -48,7 +48,11 @@ export function renderTranscriptPreview(element: HTMLElement, preview: ResponseP
         const card = createToolPresentation(status);
         if (part.minimalActive !== undefined) card.dataset.minimalActive = String(part.minimalActive);
         const label = status === "unknown" ? "result outside preview" : status === "running" ? "running" : status === "error" ? "failed" : "completed";
-        const { header } = createActivityHeader(result?.title || part.title || part.name, result?.subtitle ?? part.subtitle ?? `${label} · recent lines`, { readonly: true }); card.append(header);
+        // Public title/subtitle on a failed result describe the error, not the
+        // invocation. Arguments intentionally remain absent from passive previews.
+        const { header } = createActivityHeader(status === "error" ? part.name : result?.title || part.title || part.name, status === "error" ? "" : result?.subtitle ?? part.subtitle ?? `${label} · recent lines`, { readonly: true });
+        if (status === "error") header.append(createToolErrorSummary(result?.title || part.title || "Tool failed", result?.subtitle ?? part.subtitle));
+        card.append(header);
         const text = result?.text || part.text;
         if (text) { const body = document.createElement("pre"); body.className = "toolCardBody"; body.textContent = text; card.append(body); }
         if (part.id) card.dataset.toolCallId = part.id;

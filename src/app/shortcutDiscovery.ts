@@ -34,7 +34,7 @@ export function paletteActions(shortcuts: Shortcut[], environment: ShortcutEnvir
 
 /** Sessions the action search can jump to; shown only while searching. */
 export function paletteSessions(
-  choices: Array<{ id: string; title: string; cwd: string; current: boolean; running: boolean }>,
+  choices: Array<{ id: string; title: string; firstMessage?: string; cwd: string; current: boolean; running: boolean }>,
   open: (sessionId: string) => void,
 ): PaletteItem[] {
   return choices.filter((session) => !session.current).map((session) => ({
@@ -42,6 +42,8 @@ export function paletteSessions(
     title: session.title,
     group: "Go to session",
     detail: [session.cwd.split(/[\\/]+/).filter(Boolean).at(-1), session.running ? "running" : ""].filter(Boolean).join(" · "),
+    // A title holds at most the start of the first message; the search still reaches all of it.
+    keywords: session.firstMessage,
     run: () => open(session.id),
   }));
 }
@@ -71,13 +73,12 @@ export function installShortcutDiscovery(options: {
   attachShortcutHint(elements.attachButton, shortcutById("composer.attach"));
   attachShortcutHint(elements.expandButton, shortcutById("composer.toggleExpanded"));
   attachShortcutHint(elements.modelSettingsButton, shortcutById("model.choose"));
-  attachShortcutHint(elements.gitButton, shortcutById("panels.git"));
   attachShortcutHint(elements.filesButton, shortcutById("panels.files"));
   attachShortcutHint(elements.conversationTreeButton, shortcutById("panels.conversationTree"));
+  attachShortcutHint(elements.zenExitButton, shortcutById("app.zenMode.leave"));
   options.actionLauncher.setShortcutHints({
     "Session details": label("panels.sessionDetails"),
-    Git: label("panels.git"),
-    "File explorer": label("panels.files"),
+    Files: label("panels.files"),
     "Conversation tree": label("panels.conversationTree"),
     "New session": label("sessions.new"),
     "Search actions": shortcutLabel(options.paletteShortcut),

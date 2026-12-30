@@ -41,7 +41,6 @@ function response(value: unknown, status = 200) {
 function setup() {
   const form = new ElementStub(); const prompt = new ElementStub();
   const elements = {
-    emptyCwdChooserEl: { hidden: true },
     formEl: form, promptEl: prompt, primaryButton: new ElementStub(), stopButton: new ElementStub(),
     slashCommandsEl: new ElementStub(), modelControl: new ElementStub(), attachmentsEl: new ElementStub(),
     attachButton: new ElementStub(), imageInput: new ElementStub(), queueToggle: new ElementStub(),

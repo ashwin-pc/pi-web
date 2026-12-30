@@ -98,7 +98,7 @@ test("owner bootstraps password, enrolls passkey, and retains supported auth pro
       },
     });
     await page.locator("#sessionButton").click();
-    await openSessionDrawerFooterAction(page, "System");
+    await openSessionDrawerFooterAction(page, "Preferences");
     await page.locator("#settingsNavAccess").click();
     const security = page.locator("#securitySettings");
     await security.locator(".securityRow", { hasText: "Passkeys" }).getByRole("button", { name: "Manage" }).click();

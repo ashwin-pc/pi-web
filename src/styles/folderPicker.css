@@ -5,35 +5,23 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: center;
+  gap: 2px;
   overflow: hidden;
-  min-height: 0;
-  container: empty / size;
   z-index: 1;
 }
 .emptyCwdChooser[hidden] { display: none; }
 
-#emptyCwdChooser #identityNewSessionMedia {
-  position: absolute;
-  left: 50%;
-  top: 40.5%;
-  transform: translate(-50%, -50%);
-  width: clamp(80px, 17cqh, 122px);
-  height: clamp(80px, 17cqh, 122px);
-  filter: drop-shadow(0 2px 4px #23111b33) drop-shadow(0 -2px 9px #ffac4136);
+.newChatLoadingAnimation + .emptyCwdInner {
+  position: relative;
+  z-index: 1;
 }
-.hideSessionAvatar #identityNewSessionMedia { visibility: hidden; }
 
 .emptyCwdInner {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 5px;
-  width: min(100%, 606px);
-  padding: 0 12px clamp(58px, 12.5cqh, 124px);
+  width: min(calc(100% - 24px), 520px);
+  color: var(--text);
+  padding: 8px 0 28px;
 }
-.emptyCwdChooser .emptyShortcutHints { position: absolute; bottom: clamp(24px, 5.7cqh, 70px); margin: 0; }
 
 .emptyCwdLabel {
   position: absolute;
@@ -49,36 +37,40 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  max-width: 100%;
+  min-width: 0;
 }
-.emptyWorkspaceControls button {
-  display: inline-flex;
+
+.emptyCwdButton {
+  display: flex;
   align-items: center;
-  justify-content: center;
   gap: 7px;
-  min-width: 44px;
-  min-height: 44px;
+  min-width: 0;
+  min-height: 35px;
   max-width: min(330px, 65vw);
-  padding: 0 12px;
-  border: 0;
-  border-radius: 14px;
-  background: transparent;
-  color: #c7c4be;
-  font: inherit;
-  font-size: 13px;
-  font-weight: 490;
-  text-shadow: 0 1px 4px #000;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 15%, var(--border));
+  border-radius: 10px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 5%, var(--panel-2)), color-mix(in srgb, var(--accent) 2%, var(--panel)));
+  color: color-mix(in srgb, var(--text) 74%, var(--muted));
+  font-size: 12px;
 }
-.emptyWorkspaceControls button:enabled:hover { color: var(--text); background: #ffffff0a; }
-.emptyWorkspaceControls button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.emptyWorkspaceControls svg { flex: none; width: 16px; height: 16px; stroke-width: 1.7; color: #d6bd97; }
-#sessionBackground { position: relative; flex: none; }
-#sessionBackground::before { content: ""; position: absolute; left: -4px; width: 1px; height: 14px; background: #fff2; }
-#sessionBackground svg { color: #edc88d; width: 18px; height: 18px; }
+
+.emptyCwdButton:hover {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+  color: var(--text);
+}
+
+.emptyCwdButton svg {
+  flex: 0 0 auto;
+  width: 13px;
+  height: 13px;
+  color: var(--accent);
+}
 
 .emptyCwdPath {
   min-width: 0;
   overflow: hidden;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -95,36 +87,23 @@
   padding: 0 14px;
 }
 
-@container empty (min-width: 700px) {
-  .emptyCwdInner { gap: 9px; }
-  .emptyWorkspaceControls button { font-size: 14px; }
-}
-@container empty (max-width: 374px) {
-  .emptyWorkspaceControls button { padding-inline: 8px; font-size: 12.5px; }
-}
-@container empty (max-height: 415px) {
-  #emptyCwdChooser #identityNewSessionMedia { top: calc(53% - 75px); width: 68px; height: 68px; }
-  .emptyCwdInner { padding-bottom: 49px; gap: 1px; }
-  .emptyCwdChooser .emptyShortcutHints { bottom: 15px; }
-}
-@container empty (max-height: 295px) {
-  #emptyCwdChooser #identityNewSessionMedia { top: max(40px, 51% - 60px); width: 54px; height: 54px; }
-  .emptyCwdInner { padding-bottom: 35px; }
-  .emptyCwdChooser .emptyShortcutHints, #sessionBackground span { display: none; }
-  .emptyWorkspaceControls { max-width: calc(100% - 100px); }
-  #sessionBackground { padding: 0; }
-}
-@container empty (max-height: 202px) {
-  #emptyCwdChooser #identityNewSessionMedia { display: none; }
-  .emptyCwdInner { padding-bottom: 8px; max-height: 100%; overflow-y: auto; }
-  .emptyWorkspaceControls button { padding-inline: 6px; }
+@media (max-width: 600px) {
+  .emptyCwdInner {
+    padding-bottom: 18px;
+  }
+
+  .emptyCwdButton {
+    flex: 0 1 auto;
+    width: fit-content;
+    max-width: 100%;
+  }
 }
 
 .folderPickerBackdrop {
-  position: fixed; inset: 0; z-index: 40; display: grid; place-items: center;
+  position: fixed; inset: var(--app-top) 0 0; z-index: 40; display: grid; place-items: center;
   background: rgba(0,0,0,.62); backdrop-filter: blur(8px);
 }
-.folderPicker { position: relative; width: min(620px, calc(100vw - 32px)); height: min(580px, calc(100dvh - 32px)); display: grid; grid-template-rows: 56px minmax(0,1fr); overflow: hidden; border: 1px solid var(--border); border-radius: 16px; background: var(--panel); box-shadow: 0 28px 80px rgba(0,0,0,.65); }
+.folderPicker { position: relative; width: min(620px, calc(100vw - 32px)); height: min(580px, calc(100dvh - var(--app-top) - 32px)); display: grid; grid-template-rows: 56px minmax(0,1fr); overflow: hidden; border: 1px solid var(--border); border-radius: 16px; background: var(--panel); box-shadow: 0 28px 80px rgba(0,0,0,.65); }
 .folderPickerHeader { display:flex; align-items:center; padding:0 10px 0 18px; border-bottom:1px solid var(--border); }
 .folderPickerHeader h2 { margin:0; font-size:15px; }
 .folderPickerHeader .folderPickerIcon { margin-left:auto; }
@@ -179,5 +158,5 @@
 .folderPickerCreateRow { display:grid; grid-template-columns:minmax(0,1fr) 44px 44px; gap:6px; padding:6px; border-bottom:1px solid var(--border); }
 .folderPickerCreateConfirm { display:grid; place-items:center; border:1px solid color-mix(in srgb,var(--accent) 45%,var(--border)); border-radius:9px; background:transparent; color:var(--accent); }
 .folderPickerError { position:absolute; left:12px; right:12px; top:58px; z-index:2; margin:0; padding:7px 10px; border:1px solid color-mix(in srgb,var(--danger) 55%,var(--border)); border-radius:7px; background:color-mix(in srgb,var(--danger) 16%,var(--panel)); color:var(--danger); font-size:11px; }
-@media(max-width:640px){.folderPickerBackdrop{display:block;background:var(--panel)}.folderPicker{width:100%;height:100dvh;border:0;border-radius:0;box-shadow:none}.folderPickerQuick{padding:16px}.folderPickerBrowse{grid-template-rows:56px minmax(0,1fr) 66px}.folderPickerContent{display:block}.folderPickerRail{display:none}.folderPickerFiles{height:100%;padding:7px}.folderPickerFile{min-height:52px}.folderPickerCrumb{max-width:112px}.folderPickerFooter .folderPickerCancel{padding:0 12px}}
+@media(max-width:640px){.folderPickerBackdrop{display:block;background:var(--panel)}.folderPicker{width:100%;height:calc(100dvh - var(--app-top));border:0;border-radius:0;box-shadow:none}.folderPickerQuick{padding:16px}.folderPickerBrowse{grid-template-rows:56px minmax(0,1fr) 66px}.folderPickerContent{display:block}.folderPickerRail{display:none}.folderPickerFiles{height:100%;padding:7px}.folderPickerFile{min-height:52px}.folderPickerCrumb{max-width:112px}.folderPickerFooter .folderPickerCancel{padding:0 12px}}
 @media(max-width:350px){.folderPickerQuick{padding:12px}.folderPickerFavorites{grid-template-columns:1fr}.folderPickerTile{height:58px}}

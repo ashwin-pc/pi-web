@@ -102,5 +102,5 @@ it('rejects corrupt bindings instead of silently losing owner identity', async (
 it('empty-session reuse cannot cross harness identity, including explicit cold listing identities', () => {
  const pi = { id: 'pi-empty', cwd: '/workspace', stats: { conversationMessages: 0 }, runtime: { isRunning: false } }, third = { ...pi, id: 'third-empty', harnessId: 'third' };
  const state = { currentSessionId: pi.id, sessionsById: { [pi.id]: pi, [third.id]: third }, lanes: [{ sessionId: third.id, lane: 'pinned' }], sessionOrigins: [] } as unknown as AppState;
- expect(reusableEmptySession(state, '/workspace', () => false, 'third')?.id).toBe(third.id); expect(reusableEmptySession(state, '/workspace', () => false)?.id).toBe(pi.id);
+ expect(reusableEmptySession(state, '/workspace', () => false, 'pinned', 'third')?.id).toBe(third.id); expect(reusableEmptySession(state, '/workspace', () => false, 'pinned')?.id).toBe(pi.id);
 });
