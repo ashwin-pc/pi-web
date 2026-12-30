@@ -54,7 +54,7 @@ export class CodexThread {
       const profile = await initialize(rpc);
       this.assertBootstrapLive(rpc);
       this.host.profile = profile;
-      this.host.snapshot.capabilities.models = this.host.modelOperations.supportsSelection();
+      this.host.snapshot.capabilities.models = this.host.models().supportsSelection();
       const opening = 'nativeSession' in input;
       const response = await rpc.request(
         opening ? 'thread/resume' : 'thread/start',
@@ -111,7 +111,7 @@ export class CodexThread {
           break;
         this.host.notification(message.method, message.params);
       }
-      if (this.host.profile.version === '0.166.0') await this.host.modelOperations.list();
+      if (this.host.profile.version === '0.166.0') await this.host.models().list();
       return;
     } catch (error) {
       if (this.host.rpc === rpc)
