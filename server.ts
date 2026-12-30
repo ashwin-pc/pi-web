@@ -346,7 +346,7 @@ const decorateMessages = (messages: Parameters<typeof decorateHostMessages>[0], 
   decorateHostMessages(messages, sessionFile, sessionActivity);
 
 function decorateSessionInfos(infos: SessionInfoDto[]) {
-  return infos.map(({ path, ...info }) => ({ ...info, runtime: sessionService.runtime(info.id) ?? sessionActivity.runtimeForPath(path) }));
+  return infos.map(({ path, ...info }) => ({ ...info, runtime: sessionService.runtime(info.id, info.harnessId) ?? sessionActivity.runtimeForPath(path) }));
 }
 
 function envMs(name: string, fallback: number) {

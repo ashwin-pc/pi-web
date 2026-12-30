@@ -30,7 +30,10 @@ export class WebIntegrations {
   }
   live(id: string) {
     if (this.host.registry.owns(id)) return;
-    const live = this.all.filter((web) => web.sessionForId(id));
+    const live = this.all.filter((web) => {
+      const session = web.sessionForId(id);
+      return session && this.owners.verifiedLive(session);
+    });
     if (live.length === 1) return live[0];
   }
   requireLive(id: string) {
@@ -114,19 +117,23 @@ export class WebIntegrations {
       watermarks: Object.create(null),
       retryIds: [],
     };
-    for (const web of this.all) {
-      // The reader owns the bounded, interval-checked lookup. Do not probe a
-      // second time on single-index hosts or read a bound/retired ID as a file.
-      const owned = ids.filter((id) => !this.host.registry.owns(id));
-      const selected =
-        this.all.length === 1 && this.owners.indexed.length === 1
-          ? owned
-          : (
-              await Promise.all(
-                owned.map(async (id) => ((await this.owners.owner(id)).web === web ? id : undefined)),
-              )
-            ).filter((id): id is string => !!id);
-      if (!selected.length) continue;
+    // A missing row is not a reason to fail the other members of a preview
+    // batch. Let the single-index reader keep its own bounded locate/scan.
+    const batches = new Map<WebFeatures, string[]>();
+    for (const id of ids) {
+      signal?.throwIfAborted();
+      if (this.owners.reserved(id)) continue;
+      const web = this.owners.indexed.length === 1 ? this.all[0] : (await this.owners.find(id))?.owner.web;
+      if (!web) {
+        result.previews[id] = { status: 'unavailable' };
+        result.watermarks[id] = sequence.latest();
+        continue;
+      }
+      const batch = batches.get(web) ?? [];
+      batch.push(id);
+      batches.set(web, batch);
+    }
+    for (const [web, selected] of batches) {
       const seeds = await web.responsePreviews.read(selected, sequence, signal);
       Object.assign(result.previews, seeds.previews);
       Object.assign(result.watermarks, seeds.watermarks);

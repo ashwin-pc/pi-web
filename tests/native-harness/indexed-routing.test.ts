@@ -54,12 +54,20 @@ function indexed(id: string, ids: string[], options: Partial<Provider> = {}) {
       listeners.delete(listener);
     };
   });
-  const provider: Provider = Object.freeze({
+  const provider = Object.freeze<Provider>({
     harness: { id, name: id, enabled: true, available: true, capabilities },
     locate: vi.fn(async (sessionId: string) => (ids.includes(sessionId) ? { cwd } : undefined)),
     start: async () => ({ sessionId: ids[0]! }),
     list: async () =>
-      ids.map((sessionId) => ({ id: sessionId, cwd, path: `${id}:${sessionId}`, modified: '2026-01-01' })),
+      ids.map((sessionId) => ({
+        id: sessionId,
+        cwd,
+        path: `${id}:${sessionId}`,
+        title: id,
+        created: '2026-01-01',
+        modified: '2026-01-01',
+        isCurrent: false as const,
+      })),
     create: async () => state(ids[0]!),
     open: state,
     state,
@@ -100,12 +108,6 @@ function webFor(sessionId: string) {
   return { web, respond, read };
 }
 
-// Widen only the additive runtime hint so this RED test compiles before the
-// optional second argument lands. This still invokes the real service method.
-type RoutingService = Omit<HarnessSessionService, 'runtime'> & {
-  runtime(id: string, harnessId?: string): ReturnType<HarnessSessionService['runtime']>;
-};
-
 function serviceFor(providers: Provider[], defaultProvider = providers[0]!) {
   const host: LoadedHarnesses = {
     registry: new HarnessRegistry([], '/synthetic/indexed-routing/unused-bindings.json'),
@@ -113,8 +115,7 @@ function serviceFor(providers: Provider[], defaultProvider = providers[0]!) {
     defaultHarness: defaultProvider,
     finalizeCreatedSession: async () => undefined,
   };
-  const service: RoutingService = new HarnessSessionService(host);
-  return service;
+  return new HarnessSessionService(host);
 }
 
 it.each(['legacy', 'explicit'] as const)(
@@ -146,7 +147,7 @@ it('R1 positive control: a uniquely owned live approval still accepts explicit a
   expect(live.respond).toHaveBeenCalledTimes(2);
 });
 
-function browserEvents(service: RoutingService) {
+function browserEvents(service: HarnessSessionService) {
   const values: unknown[] = [];
   const barriers = new Map<string, () => void>();
   const handler = createHostSessionEventHandler({
@@ -179,8 +180,8 @@ function browserEvents(service: RoutingService) {
     },
   };
 }
-const wire = (sessionId: string, barrier?: string): SessionServiceEvent => ({
-  type: 'wire',
+const wire = (sessionId: string, barrier?: string) => ({
+  type: 'wire' as const,
   value: { type: 'session_deleted', sessionId, ...(barrier ? { barrier } : {}) },
 });
 

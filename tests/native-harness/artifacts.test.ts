@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadHarnesses } from '../../server/harnesses/load.js';
@@ -69,15 +69,29 @@ it('projects native artifacts without launching a cold provider from the Files p
     expect(artifacts.turns).toMatchObject([{ ask: 'Show [result](/api/artifacts/result.txt)', linked: [{ name: 'result.txt' }] }]);
     expect((await service.folderArtifacts(id)).sessions).toMatchObject([{ sessionId: id, title: 'Show [result](/api/artifacts/result.txt)', linked: [{ name: 'result.txt' }] }]);
     await host.registry.dispose();
-    cold = await loadHarnesses(deps, env);
+    // Observe a cold launch at the registration boundary without modifying
+    // the frozen driver or its methods. Count attempts, not just successes.
+    const log = join(root, 'opens');
+    const observer = join(root, 'observe.mjs');
+    await writeFile(log, '');
+    await writeFile(observer, `
+      import { appendFile } from 'node:fs/promises';
+      import example from ${JSON.stringify(new URL('./fixtures/external-harness.mjs', import.meta.url).href)};
+      export default host => example({ ...host, sessions: driver => host.sessions(Object.freeze({
+        ...driver, async open(input) {
+          await appendFile(${JSON.stringify(log)}, input.sessionId + '\\n');
+          return driver.open(input);
+        }
+      })) });
+    `);
+    cold = await loadHarnesses(deps, { PI_WEB_HARNESSES: JSON.stringify([observer]) });
     await cold.registry.initialize();
-    const open = vi.spyOn(cold.registry.adapters[0]!, 'open');
     const coldService = new HarnessSessionService(cold);
     expect((await coldService.artifacts(id)).turns).toEqual([]);
     expect((await coldService.folderArtifacts(id)).unlinked).toMatchObject([{ name: 'result.txt' }]);
-    expect(open).not.toHaveBeenCalled();
+    expect(await readFile(log, 'utf8')).toBe('');
     await coldService.open(id);
-    expect(open).toHaveBeenCalledOnce();
+    expect(await readFile(log, 'utf8')).toBe(`${id}\n`);
     expect((await coldService.artifacts(id)).turns).toHaveLength(1);
   } finally {
     await cold?.registry.dispose();
