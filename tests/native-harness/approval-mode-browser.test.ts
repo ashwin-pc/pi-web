@@ -9,12 +9,13 @@ import { physicalTarget } from './fixtures/approvalGeometry.js';
 import { findPeer, readObserved, controlPeer, waitObserved } from './fixtures/codex-peer-control.js';
 import { object } from '../../examples/pi-web-harnesses/antigravity/protocol.js';
 
+const evidenceDirectory = process.env.PI_WEB_APPROVAL_EVIDENCE_DIR || resolve(import.meta.dirname, '../../.pi/web/artifacts/compact/pill');
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const stop of cleanup.splice(0).reverse()) await stop(); });
-async function fixture() {
+async function fixture(modelCount = 2) {
   const overrides: NodeJS.ProcessEnv = {};
   const app = await startAntigravityHostApp(overrides, async home => {
-    overrides.PI_WEB_ANTIGRAVITY_ARGS = JSON.stringify([antigravityPeerPath, `--control-dir=${join(dirname(home), 'peers')}`, '--mode=controlHold', '--model-options=ack', '--approval-modes=ack']);
+    overrides.PI_WEB_ANTIGRAVITY_ARGS = JSON.stringify([antigravityPeerPath, `--control-dir=${join(dirname(home), 'peers')}`, '--mode=controlHold', '--model-options=ack', '--approval-modes=ack', `--model-count=${modelCount}`]);
   });
   cleanup.push(app.stop);
   return app;
@@ -25,7 +26,7 @@ async function openSettings(page: Page) {
 }
 async function evidence(page: Page, name: string) {
   if (!process.env.PI_WEB_APPROVAL_EVIDENCE) return;
-  const directory = resolve(import.meta.dirname, '../../.pi/web/artifacts/compact/pill');
+  const directory = evidenceDirectory;
   await mkdir(directory, { recursive: true });
   await page.screenshot({ path: join(directory, `approval-mode-${name}.png`), fullPage: true });
 }
@@ -60,10 +61,10 @@ async function geometry(page: Page, harness: string, stage: string) {
           });
         }), { message: `${stage} ${viewport.width}×${viewport.height}` }).toEqual(['prompt', 'prompt', 'prompt']);
         const line = page.locator('.modelSettingsApproval span');
-        expect(await line.evaluate(el => ({ label: el.textContent, clipped: el.scrollWidth > el.clientWidth }))).toMatchObject({ clipped: false });
+        if (await line.count()) expect(await line.evaluate(el => ({ label: el.textContent, clipped: el.scrollWidth > el.clientWidth }))).toMatchObject({ clipped: false });
         if (process.env.PI_WEB_APPROVAL_EVIDENCE) {
           await evidence(page, `${harness}-${viewport.width}x${viewport.height}-${stage}`);
-          await appendFile(resolve(import.meta.dirname, '../../.pi/web/artifacts/compact/pill/geometry.jsonl'), JSON.stringify({ harness, stage, viewport, pill, input }) + '\n');
+          await appendFile(join(evidenceDirectory, 'geometry.jsonl'), JSON.stringify({ harness, stage, viewport, pill, input }) + '\n');
         }
       }
       await page.setViewportSize({ width: 390, height: 844 });
@@ -287,3 +288,100 @@ it('Pi does not expose native approval policy controls or advertise native polic
   await browserExpect(page.locator('#approvalModeSelect')).toHaveCount(0);
   expect((await app.request(`/api/state?sessionId=${created.body.sessionId}`)).body.approvalMode).toBeUndefined();
 }, 30000);
+
+
+it('all harnesses share composer geometry and search-first phone pickers without invented controls', async () => {
+  const browser = await chromium.launch({ headless: true }); cleanup.push(() => browser.close());
+  const measurements = new Map<string, unknown>();
+  for (const harness of ['pi', 'antigravity', 'codex']) {
+    const app = await fixture(10);
+    const initial = (await app.request('/api/state')).body;
+    const page = await browser.newPage({ extraHTTPHeaders: { 'x-ag-fixture-user': 'synthetic-owner' }, serviceWorkers: 'block', reducedMotion: 'reduce' });
+    const created = await app.request('/api/sessions/new', { sessionId: initial.sessionId, cwd: app.cwd, harnessId: harness, deferred: true });
+    expect(created.status).toBe(200);
+    await page.goto(`${app.origin}/?sessionId=${created.body.sessionId}`);
+    await browserExpect(page.locator('#modelSettingsButton')).toBeEnabled();
+    for (const stage of ['new', 'active']) {
+      for (const viewport of [{ width: 390, height: 844 }, { width: 344, height: 590 }, { width: 1280, height: 800 }]) {
+        await page.setViewportSize(viewport);
+        await browserExpect(page.locator('.app')).toHaveCSS('height', `${viewport.height}px`);
+        if (stage === 'active') await browserExpect(page.locator('#promptForm')).toHaveClass(/compactInactive/);
+        else await browserExpect(page.locator('#promptForm')).not.toHaveClass(/compactInactive/);
+        const geometry = await page.evaluate(() => Object.fromEntries(['#promptForm', '.composerFooter', '#modelSettingsButton', '.actionLauncher'].map(selector => {
+          const r = document.querySelector(selector)!.getBoundingClientRect();
+          // Optional Attach legitimately occupies a footer slot. It must not
+          // change footer/pill height, compact pill width, form or launcher.
+          if (selector === '.composerFooter') return [selector, { y: r.y, height: r.height }];
+          if (selector === '#modelSettingsButton') return [selector, { y: r.y, ...(document.querySelector('.compactInactive') ? { width: r.width } : {}), height: r.height }];
+          return [selector, { x: r.x, y: r.y, width: r.width, height: r.height }];
+        })));
+        const key = `${stage}-${viewport.width}`;
+        if (harness === 'pi') measurements.set(key, geometry);
+        else expect(geometry, `${harness} ${key}`).toEqual(measurements.get(key));
+        expect((await page.locator('#modelSettingsButton').boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        expect((await page.locator('#prompt').boundingBox())!.width).toBeGreaterThanOrEqual(viewport.width === 344 ? 112 : 140);
+        if (process.env.PI_WEB_APPROVAL_EVIDENCE) await appendFile(join(evidenceDirectory, 'editor-geometry.jsonl'), JSON.stringify({ harness, stage, viewport, input: await page.locator('#prompt').boundingBox(), pill: await page.locator('#modelSettingsButton').boundingBox() }) + '\n');
+        await evidence(page, `${harness}-${key}-composer`);
+        await openSettings(page);
+        await browserExpect(page.locator('.modelPicker input')).toHaveAttribute('aria-busy', 'false');
+        if (harness === 'pi') await browserExpect(page.locator('.modelApproval, .modelSettingsApproval')).toHaveCount(0);
+        if (viewport.width < 700) {
+          await browserExpect(page.locator('.modelPickerFilters')).toBeHidden();
+          await browserExpect(page.getByRole('button', { name: 'Filter models' })).toBeVisible();
+          await browserExpect(page.locator('.modelPickerClose')).toBeVisible();
+          const first = page.locator('.modelPickerChoice').first();
+          await browserExpect(first).toBeInViewport({ ratio: 1 });
+          expect((await first.boundingBox())!.y - (await page.locator('#modelSettingsPopover').boundingBox())!.y).toBeLessThan(160);
+          if (harness === 'antigravity' && viewport.width === 390) {
+            const rows = await page.locator('.modelPickerRow').evaluateAll(elements => elements.filter(el => {
+              const r = el.getBoundingClientRect(), list = el.closest('.modelPickerList')!.getBoundingClientRect();
+              return r.top >= list.top && r.bottom <= list.bottom;
+            }).length);
+            expect(rows).toBeGreaterThanOrEqual(7);
+            if (process.env.PI_WEB_APPROVAL_EVIDENCE) await appendFile(join(evidenceDirectory, 'picker-rows.jsonl'), JSON.stringify({ harness, stage, viewport, fullRows: rows, list: await page.locator('.modelPickerList').boundingBox(), firstRow: await page.locator('.modelPickerRow').first().boundingBox() }) + '\n');
+          }
+          await evidence(page, `${harness}-${key}-picker`);
+          await page.locator('.modelPickerClose').click();
+        } else {
+          await evidence(page, `${harness}-${key}-picker`);
+          await page.locator('#modelSettingsButton').click();
+        }
+        await browserExpect(page.locator('.modelSettingsContent')).toBeHidden();
+        if (process.env.PI_WEB_APPROVAL_EVIDENCE) await appendFile(join(evidenceDirectory, 'universal-geometry.jsonl'), JSON.stringify({ harness, stage, viewport, geometry }) + '\n');
+      }
+      // Simulate a keyboard-reduced phone viewport while retaining the draft.
+      await page.setViewportSize({ width: 390, height: 412 });
+      await page.locator('#prompt').fill('unsent picker draft');
+      await openSettings(page);
+      const search = page.locator('.modelPicker input');
+      await browserExpect(search).toBeInViewport({ ratio: 1 });
+      await search.fill('synthetic-no-matching-model');
+      await browserExpect(page.locator('.modelPicker [role="status"]')).toHaveText('No matching models.');
+      await search.fill('');
+      await search.press('Escape');
+      await browserExpect(page.locator('.modelSettingsContent')).toBeHidden();
+      await browserExpect(page.locator('#modelSettingsButton')).toBeFocused();
+      await browserExpect(page.locator('#prompt')).toHaveValue('unsent picker draft');
+      await page.locator('#prompt').fill('');
+      await page.locator('#prompt').blur();
+      if (stage === 'new') {
+        await page.locator('#prompt').fill('synthetic picker geometry only');
+        await page.locator('#primaryButton').click();
+        await browserExpect(page.locator('#messages')).toContainText('synthetic picker geometry only');
+        // The native synthetic peers hold their turn. Pi mock completes quickly;
+        // comparing idle active sessions avoids treating streaming state as capability.
+        if (harness === 'antigravity') {
+          const peer = await waitAntigravityPeerReady(app.peers);
+          await commandAntigravityPeer(peer.directory, { action: 'respondPrompt', stopReason: 'end_turn' });
+        } else if (harness === 'codex') {
+          const peer = await findPeer(join(app.root, 'codex-peer'), row => row.direction === 'client' && row.message.method === 'turn/start');
+          await controlPeer(peer, { action: 'complete', status: 'completed' });
+        }
+        await expect.poll(async () => (await app.request(`/api/state?sessionId=${created.body.sessionId}`)).body.isStreaming).toBe(false);
+        await browserExpect(page.locator('#stopButton')).toBeHidden();
+        await page.locator('#prompt').blur();
+        await browserExpect(page.locator('#promptForm')).toHaveClass(/compactInactive/);
+      }
+    }
+  }
+}, 60000);

@@ -46,7 +46,7 @@ let thinkingLevel = 'high';
 const thoughtOptions = () => ({id:'thought_level',name:'Thinking level',type:'select',currentValue:thinkingLevel,options:[{value:'low',name:'Low'},{value:'high',name:'High'},...(option('thinking-options') === 'medium-on-b' && modelValue === 'synthetic-model-b' ? [{value:'medium',name:'Medium'}] : [])]});
 let modeValue = 'default';
 const modeChoices = [{value:'default',name:'Default'}, {value:'accept-edits',name:'Accept edits'}, {value:'plan',name:'Plan'}];
-const modelOptions = () => option('model-options') ? [...(option('approval-modes') ? [{ id:'mode',category:'mode',type:'select',currentValue:modeValue,options:modeChoices }] : []), { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: modelValue, options: [{ value: 'synthetic-model-a', name: 'Model A' }, { value: 'synthetic-model-b', name: 'Model B' }] }, ...(option('model-options') === 'ack' && !(option('thinking-options') === 'none-on-b' && modelValue === 'synthetic-model-b') ? [thoughtOptions()] : [])] : [];
+const modelOptions = () => option('model-options') ? [...(option('approval-modes') ? [{ id:'mode',category:'mode',type:'select',currentValue:modeValue,options:modeChoices }] : []), { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: modelValue, options: [{ value: 'synthetic-model-a', name: 'Model A' }, { value: 'synthetic-model-b', name: 'Model B' }, ...Array.from({ length: Math.max(0, Math.min(40, Number(option('model-count') ?? 2)) - 2) }, (_, i) => ({ value: `synthetic-model-${i + 3}`, name: `Model ${i + 3}` }))] }, ...(option('model-options') === 'ack' && !(option('thinking-options') === 'none-on-b' && modelValue === 'synthetic-model-b') ? [thoughtOptions()] : [])] : [];
 function send(frame) {
   const data = `${JSON.stringify(frame)}\n`;
   if (Buffer.byteLength(data) > MAX_FRAME) throw new Error('synthetic frame exceeds limit');
@@ -152,7 +152,7 @@ function receive(frame) {
       return result(id,{configOptions:modelOptions()});
     }
     if (params.sessionId !== sessionId || params.configId !== 'model' || !option('model-options')) return error(id, -32602, 'Unsupported model config');
-    if (option('model-options') === 'reject' || !['synthetic-model-a', 'synthetic-model-b'].includes(params.value)) return error(id, -32602, 'Synthetic model selection rejected');
+    if (option('model-options') === 'reject' || !modelOptions().find(option => option.id === 'model')?.options.some(option => option.value === params.value)) return error(id, -32602, 'Synthetic model selection rejected');
     if (option('model-options') === 'hold') return;
     if (option('model-options') === 'mismatch') return result(id, { configOptions: modelOptions() });
     if (option('model-options') === 'empty-ack') return result(id, { configOptions: [] });
