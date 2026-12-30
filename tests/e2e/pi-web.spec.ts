@@ -797,6 +797,12 @@ test.describe("composer layout", () => {
     await expect(page.locator(".modelPickerChoice")).toContainText("gpt-6.1-sol");
     await expect(search).toHaveValue("6.1");
     expect(refreshes).toBeGreaterThan(0);
+    if (page.viewportSize()!.width <= 700) {
+      const filters = page.getByRole("button", { name: "Filter models", exact: true });
+      await expect(filters).toHaveAttribute("aria-expanded", "false");
+      await filters.click();
+      await expect(filters).toHaveAttribute("aria-expanded", "true");
+    }
     await page.getByRole("button", { name: "Refresh models" }).click();
     await expect(page.locator("#modelSettingsPopover")).toBeVisible();
     await expect(search).toHaveValue("6.1");
@@ -821,6 +827,12 @@ test.describe("composer layout", () => {
     await page.getByRole("button", { name: "Next", exact: true }).click();
     await expect(page.locator(".modelPickerPagination")).toContainText("41–80 of 500");
     await expect(choices.first()).toBeFocused();
+    if (page.viewportSize()!.width <= 700) {
+      const filters = page.getByRole("button", { name: "Filter models", exact: true });
+      await expect(filters).toHaveAttribute("aria-expanded", "false");
+      await filters.click();
+      await expect(filters).toHaveAttribute("aria-expanded", "true");
+    }
     await providers.selectOption("provider-9");
     await expect(page.locator(".modelPickerPagination")).toContainText("1–40 of 50");
     await expect(choices.first()).toContainText("provider-9");
