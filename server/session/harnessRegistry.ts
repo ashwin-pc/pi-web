@@ -139,10 +139,20 @@ export class HarnessRegistry {
   const verifyReplay = coldOpen?.status === 'deferred' && b.nativeSession.status === 'resumable' &&
     typeof witness === 'string' && witness.length > 0 && witness.length <= 128 && !Object.values(b.admissions ?? {}).includes('pending');
   // A lost first execution predating witnesses requires independent native
-  // corroboration. Only explicit open may attempt it, never state, Send or a retry.
-  const recover = explicit && !!adapter.recoverInterrupted && coldOpen?.status === 'deferred' && !witness && !b.materializing &&
-    b.nativeSession.status === 'unavailable' && b.nativeSession.persistence === 'persistent' && !!b.firstMessage && b.firstMessage.length < 240 &&
-    !!b.firstSubmissionId && b.admissions?.[b.firstSubmissionId] === 'accepted' && Object.keys(b.admissions).length === 1 && !b.editReceipts;
+  // corroboration. Only explicit open (including saved-URL viewer bootstrap)
+  // may attempt it, never state, Send or a retry.
+  let recover = false;
+  if (explicit && adapter.recoverInterrupted && adapter.canRecoverInterrupted) {
+   try {
+    recover = adapter.canRecoverInterrupted(Object.freeze({
+     coldOpenStatus: coldOpen?.status, nativeStatus: b.nativeSession.status,
+     persistence: b.nativeSession.persistence, hasReplayWitness: !!witness,
+     materializing: !!b.materializing, firstMessage: b.firstMessage,
+     firstSubmissionAccepted: !!b.firstSubmissionId && b.admissions?.[b.firstSubmissionId] === 'accepted',
+     admissionCount: Object.keys(b.admissions ?? {}).length, hasEditReceipts: !!b.editReceipts,
+    })) === true;
+   } catch { /* An absent, invalid or failed policy never authorizes recovery. */ }
+  }
   if (coldOpen && coldOpen.status !== 'supported' && !verifyReplay && !recover) throw new SessionServiceError(`This ${adapter.harness.name} session is live-only in pi-web. Its original agent connection is no longer available, so it cannot be reopened here. Choose New session from Session actions to start a separate conversation. The original session has not been replaced.`, 501);
   let h: SessionHandle | undefined;
   try {
@@ -151,7 +161,7 @@ export class HarnessRegistry {
    if (verifyReplay || recover) {
     const state = h.state(), messages = await h.messages();
     if (state.phase !== 'idle' || state.activeExecution || state.pendingInteractions.length || state.nativeSession.status !== 'resumable' || !state.nativeSession.replayWitness || !messages.length ||
-        (recover ? messages.length !== 2 || messages[0]?.role !== 'user' || messages[0].text !== b.firstMessage || messages[1]?.role !== 'assistant' || !messages[1].interrupted : state.nativeSession.replayWitness !== witness)) throw new Error('Missing verified history');
+        (!recover && state.nativeSession.replayWitness !== witness)) throw new Error('Missing verified history');
    }
   } catch (error) {
    if (!verifyReplay && !recover) throw error;

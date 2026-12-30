@@ -37,6 +37,18 @@ export interface SessionHandle {
  retirementConfirmed?(): boolean;
  nativeOwnershipUnconfirmed?(): void;
 }
+/** Host-observed evidence only; no mutable binding or admission ledger escapes. */
+export interface InterruptedRecoveryEvidence {
+ readonly coldOpenStatus: string | undefined;
+ readonly nativeStatus: string;
+ readonly persistence: string;
+ readonly hasReplayWitness: boolean;
+ readonly materializing: boolean;
+ readonly firstMessage: string | undefined;
+ readonly firstSubmissionAccepted: boolean;
+ readonly admissionCount: number;
+ readonly hasEditReceipts: boolean;
+}
 export interface SessionAdapter {
  webIdentity: 'host'; harness: HarnessDescriptorDto;
  /** Read the installed native catalog and optional preselectable policies without creating a session. */
@@ -45,7 +57,11 @@ export interface SessionAdapter {
  prepareDraft?(input: AdapterCreateInput): Promise<SessionHandle>;
  create(input: AdapterCreateInput): Promise<SessionHandle>;
  open(input: AdapterOpenInput): Promise<SessionHandle>;
- /** Explicit reopen only: independently verify a lost first execution. Never create, prompt or grant. */
+ /** Explicit view/reopen eligibility only (including saved-URL viewer bootstrap).
+  * Missing, throwing or non-true policies fail closed. Evidence is immutable. */
+ canRecoverInterrupted?(evidence: Readonly<InterruptedRecoveryEvidence>): boolean;
+ /** Independently verify a lost first execution and its adapter-specific transcript
+  * before returning a resumable handle. Never create, prompt or grant. */
  recoverInterrupted?(input: AdapterOpenInput, firstMessage: string): Promise<SessionHandle>;
  list(cwd: string): Promise<AdapterSessionInfo[]>;
 }

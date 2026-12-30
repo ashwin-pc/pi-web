@@ -12,12 +12,12 @@ import fixture from './fixtures/antigravity-completed-tools.json' with { type: '
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const f of cleanup.splice(0).reverse()) await f(); });
-async function setup(fault = '') {
+async function setup(fault = '', policy?: 'absent' | 'throws' | 'invalid') {
  const root = await realpath(await mkdtemp(join(tmpdir(), 'ag-lost-'))), cwd = join(root, 'work');
  const id = randomUUID(), sessionId = randomUUID(), file = join(root,'bindings.json'), geminiDir = join(root, 'gemini');
  await mkdir(cwd); cleanup.push(() => rm(root, {recursive:true,force:true}));
  const args = [antigravityPeerPath, `--control-dir=${root}`, '--list', '--replay', `--replay-fault=${fault}`];
- const registry = () => { const r = new HarnessRegistry([createAntigravityAdapter({command:process.execPath,args,geminiDir,profileMode:'existing',appDataDir:'ag',cliDirName:'cli',logDir:join(root,'log'),startupTimeoutMs:1200})],file);cleanup.push(()=>r.dispose());return r; };
+ const registry = () => { const adapter = createAntigravityAdapter({command:process.execPath,args,geminiDir,profileMode:'existing',appDataDir:'ag',cliDirName:'cli',logDir:join(root,'log'),startupTimeoutMs:1200}); if(policy==='absent')delete adapter.canRecoverInterrupted; if(policy==='throws')adapter.canRecoverInterrupted=()=>{throw new Error('policy unavailable');}; if(policy==='invalid')adapter.canRecoverInterrupted=()=> 'yes' as unknown as boolean; const r = new HarnessRegistry([adapter],file);cleanup.push(()=>r.dispose());return r; };
  const logs=join(geminiDir,'ag','brain',sessionId,'.system_generated','logs');
  for(const dir of [geminiDir,join(geminiDir,'ag','cli'),logs,join(root,'log')]) await mkdir(dir,{recursive:true,mode:0o700});
  const firstMessage='Inspect the example',now=new Date().toISOString();
@@ -79,4 +79,11 @@ it('opens the interrupted session from a saved mobile URL and only sends a new d
 it.each(['changed','no-trace','missing-result','identity','pending','cwd','unsupported','partial','extra','foreign','request','rpc-error','hold'])('refuses %s without resubmission or replacement',async fault=>{
  const {r,id,file,binding,events}=await setup(fault);await expect(r.open(id)).rejects.toThrow();expect(JSON.parse(await readFile(file,'utf8')).bindings).toEqual([binding]);
  expect((await events()).filter(e=>['session_new','prompt_received','permission_response','session_closed'].includes(e))).toEqual([]);
+});
+
+it.each(['absent', 'throws', 'invalid'] as const)('fails closed with %s adapter recovery policy before starting a peer', async policy => {
+ const {r,id,file,binding,events}=await setup('', policy);
+ await expect(r.open(id)).rejects.toThrow(/live-only/);
+ expect(await events()).toEqual([]);
+ expect(JSON.parse(await readFile(file,'utf8')).bindings).toEqual([binding]);
 });
