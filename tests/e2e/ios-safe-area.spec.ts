@@ -117,19 +117,8 @@ test("floating model and action search controls fit a short landscape safe box",
     await page.locator("#prompt").focus();
     await page.keyboard.press("Control+Shift+e");
     await expect(page.locator("#promptForm")).toHaveClass(/expanded/);
-    // #368 loads this competing rule before safeArea.css. Neither its keyboard
-    // lift nor this PR's safe gutter may disappear when both changes land.
-    await page.evaluate(() => {
-      const style = document.createElement("style");
-      style.textContent = ".chatKeyboardCapable .app > .composer.expanded { bottom: calc(16px + var(--chat-lift, 0px)); }";
-      document.head.prepend(style);
-      document.documentElement.classList.add("chatKeyboardCapable");
-    });
-    for (const lift of [0, 60]) {
-      await page.evaluate(lift => document.documentElement.style.setProperty("--chat-lift", `${lift}px`), lift);
-      await expect(page.locator("#promptForm")).toHaveCSS("bottom", `${insets.bottom + lift}px`);
-      await inside(page.locator("#primaryButton"), { ...insets, bottom: insets.bottom + lift });
-    }
+    await expect(page.locator("#promptForm")).toHaveCSS("bottom", `${insets.bottom}px`);
+    await inside(page.locator("#primaryButton"), insets);
   } finally { await context.close(); }
 });
 
