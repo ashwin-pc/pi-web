@@ -40,6 +40,9 @@ function canonicalNative(value: unknown): string {
   return `{${Object.keys(row).sort().map(key => `${JSON.stringify(key)}:${canonicalNative(row[key])}`).join(",")}}`;
 }
 
+function isServiceRejection(error: unknown): error is CodexRpcError {
+  return error instanceof CodexRpcError && typeof error.code === 'number' && !error.ambiguous;
+}
 function requiredString(value: unknown, field: string): string {
   if (typeof value !== "string" || !value || value.length > 4_096) throw new CodexRpcError(`Invalid Codex ${field}`, "protocol");
   return value;
@@ -157,7 +160,7 @@ class CodexHandle implements SessionHandle {
         // No request ID exists on settings notifications. A timed-out operation
         // quarantines this transport: no later request can consume its late event.
         // Only disposing/reopening into an authoritative native resume reconciles.
-        const explicitRejection = error instanceof CodexRpcError && typeof error.code === "number" && !error.ambiguous && !settingsObserved;
+        const explicitRejection = isServiceRejection(error) && !settingsObserved;
         this.modelMutation = explicitRejection ? "idle" : "uncertain";
         if (!explicitRejection) this.snapshot.error = "Model update is uncertain; prompt, selection, model edits and deletion are blocked. Explicitly reopen this session to reconcile native settings.";
         this.emitState();
@@ -399,7 +402,7 @@ class CodexHandle implements SessionHandle {
       this.emitState();
       // A service refusal is conclusive only before any turn evidence for this
       // execution. A terminal event may already have cleared activeTurnId.
-      if (error instanceof CodexRpcError && typeof error.code === "number" && !error.ambiguous && !rpc.closed &&
+      if (isServiceRejection(error) && !rpc.closed &&
         ![...this.turns.values()].some((turn) => turn.executionId === input.executionId)) {
         throw new NativePromptRejectedError(diagnostic(error.message));
       }
@@ -425,7 +428,11 @@ class CodexHandle implements SessionHandle {
     try {
       await rpc.request("turn/interrupt", { threadId: this.nativeId(), turnId });
     } catch (error) {
-      if (this.snapshot.activeExecution?.id === expectedExecutionId && this.activeTurnId === turnId) {
+      if (isServiceRejection(error)) {
+        // This specific Stop did not take effect. New requests and an explicit
+        // retry are valid, but previously answered controls stay settled.
+        if (this.stoppedTurn === turnId) this.stoppedTurn = undefined;
+      } else if (this.snapshot.activeExecution?.id === expectedExecutionId && this.activeTurnId === turnId) {
         this.snapshot.executionControl = { status: "unconfirmed", operation: "interrupt", executionId: expectedExecutionId, nativeExecutionId: turnId,
           observedAt: new Date().toISOString(), error: diagnostic(error instanceof Error ? error.message : "Codex did not confirm Stop") };
         this.emitState();
