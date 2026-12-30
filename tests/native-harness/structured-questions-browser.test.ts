@@ -123,6 +123,14 @@ for (const width of [390, 1280])
     await web(panel.getByRole('textbox')).toHaveCount(0);
     await physicalTarget(page, page.locator('#stopButton'));
     await shot('pending');
+    // Zen hides the chat composer, not the header of a waiting form. Keep the
+    // original Stop action available without changing the reader's tab mode.
+    await page.locator('#zenButton').click();
+    await web(page.locator('body')).toHaveClass(/zenMode/);
+    await web(page.locator('#answerTitle')).toBeVisible();
+    await physicalTarget(page, page.locator('#stopButton'));
+    await web(question).toHaveAttribute('data-interaction-id', request.id);
+    await page.locator('#zenExitButton').click();
     await page.reload();
     await web(question).toHaveAttribute('data-interaction-id', request.id);
     await web(page.locator('#runtimeStatus')).toHaveText('Waiting for your answer');
