@@ -257,13 +257,7 @@ test.describe("zen mode", () => {
     await expectZen(page, false);
     await expect(prompt).toBeVisible();
     await expect(prompt).toHaveValue("Can you add image attachments?");
-    // Leaving Zen reveals a staged edit, not a navigation to an earlier branch.
-    await expect(page.locator(".composerEditNotice")).toContainText("Send starts a new branch");
-    await expect(page.locator(".message.system", { hasText: "Loaded an earlier prompt" })).toHaveCount(0);
-    await expect(user).toBeVisible();
-    await expect(page.locator(".message.assistant", { hasText: "Image attachment support" })).toBeVisible();
-    await page.getByRole("button", { name: "Cancel edit" }).click();
-    await expect(prompt).toHaveValue("");
+    await expect(page.locator(".message.system", { hasText: "Loaded an earlier prompt" })).toBeVisible();
   });
 
   test("it stays on across a reload and another session, and an empty session ends it", async ({ page }) => {

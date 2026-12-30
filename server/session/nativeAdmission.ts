@@ -38,7 +38,6 @@ export class NativeAdmission {
     readonly checkpoint: string,
     readonly retainReceipt: boolean,
     readonly firstMessage: string,
-    readonly fingerprint?: string,
   ) {}
 
   async send(handle: SessionHandle, message: string, sourceClientId?: string) {

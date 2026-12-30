@@ -18,7 +18,6 @@ import { HttpError } from "./server/shared/httpError.js";
 import { PreviewRequestError } from "./server/session/errors.js";
 import { sendNegotiatedJson } from "./server/shared/jsonResponse.js";
 import { PromptNotSubmittedError } from './server/session/promptNotSubmitted.js';
-import { parseEditTarget } from './server/session/historyEdit.js';
 import { referenceTranscriptImages } from "./server/session/transcriptImages.js";
 import { resolveWebHomePath } from "./server/shared/webHome.js";
 import { createSessionUiStateStore, SessionUiStateConflictError, SessionUiStatePreconditionError, SessionUiStateUnavailableError } from "./server/sessionUiState.js";
@@ -1085,12 +1084,6 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         return sendJson(res, 200, await sessionService.features(id).tree(id));
       }
 
-      if (method === "GET" && url.pathname === "/api/session/tree/edit") {
-        const id = resolveSessionId(url.searchParams.get('sessionId'));
-        const entryId = url.searchParams.get('entryId') || '';
-        return sendJson(res, 200, await sessionService.features(id).branchEdit(id, entryId));
-      }
-
       if (method === "POST" && url.pathname === "/api/session/tree/navigate") {
         const body = await readBody(req) as { sessionId?: unknown; targetId?: unknown; summarize?: unknown; customInstructions?: unknown; replaceInstructions?: unknown; label?: unknown };
         const requestedSessionId = resolveSessionId(body.sessionId);
@@ -1120,18 +1113,11 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         const requestedSessionId = resolveSessionId(url.searchParams.get("sessionId"));
         const target = await sessionService.identity(requestedSessionId);
         const messages = decorateMessages(await sessionService.messages(target.sessionId, scope), target.sessionFile);
-        // Edit guards describe this snapshot, not the historical message. Keep
-        // committed transcript rows stable when a later turn changes the guard.
-        const editTargets = new Map<string, NonNullable<(typeof messages)[number]['editTarget']>>();
-        for (const row of messages) if (row.entryId && row.editTarget) {
-          editTargets.set(row.entryId, row.editTarget);
-          delete row.editTarget;
-        }
         // Explicit compatibility opt-in for API clients that consume embedded images.
         const wireMessages = url.searchParams.get("images") === "inline" ? messages : referenceTranscriptImages(messages, target.sessionId);
         // Notices are not transcript entries; each names the entry it follows.
         const notices = scope ? [] : await sessionService.notices(target.sessionId);
-        return await sendNegotiatedJson(req, res, 200, { ok: true, messages: wireMessages, notices, ...(editTargets.size ? { editTargets: Object.fromEntries(editTargets) } : {}) });
+        return await sendNegotiatedJson(req, res, 200, { ok: true, messages: wireMessages, notices });
       }
 
       if (method === "POST" && url.pathname === "/api/notices/dismiss") {
@@ -1502,10 +1488,10 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         return sendJson(res, 201, { ok: true, attachment });
       }
 
-      if (method === "POST" && (url.pathname === "/api/prompt" || url.pathname === "/api/prompt/edit")) {
+      if (method === "POST" && url.pathname === "/api/prompt") {
         const body = await readBody(req) as { sessionId?: unknown; clientMessageId?: unknown; message?: unknown; mode?: unknown; attachments?: unknown; images?: unknown; waitFor?: unknown; commandEcho?: unknown; creationRevision?: unknown; expectedExecutionId?: unknown; editTarget?: unknown };
-        // Older servers must reject replacement requests, never treat them as appends.
-        const editTarget = parseEditTarget(url.pathname === '/api/prompt/edit', body);
+        // Never let a stale staged-edit client append a replacement as a new turn.
+        if (body.editTarget !== undefined) throw new SessionServiceError("Earlier-message replacement is unavailable", 409);
         if (body.waitFor !== undefined && body.waitFor !== "admission") throw new SessionServiceError("waitFor must be admission");
         const message = String(body.message || "").trim();
         const target = await sessionService.identity(resolveSessionId(body.sessionId));
@@ -1521,7 +1507,6 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         }
         const result = await sessionService.prompt(target.sessionId, {
           message,
-          ...(editTarget ? { editTarget } : {}),
           mode: body.mode === "followUp" ? "followUp" : "steer",
           ...(typeof body.expectedExecutionId === 'string' ? { expectedExecutionId: body.expectedExecutionId } : {}),
           attachments,

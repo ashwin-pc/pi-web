@@ -338,8 +338,9 @@ export function createConversationTree(options: {
   sessionState: SessionStateController;
   navigationGeneration: () => number;
   refreshMessages: () => Promise<void>;
+  addMessage: (role: "system", text: string, extraClass?: string) => void;
 }): ConversationTreeController {
-  const { state, elements, api, rightPanels, composer, sessionState, refreshMessages } = options;
+  const { state, elements, api, rightPanels, composer, sessionState, refreshMessages, addMessage } = options;
 
   let treeData: ConversationTreeResponse | null = null;
   let selectedId = "";
@@ -760,23 +761,8 @@ export function createConversationTree(options: {
     if (!scope.owns() || treeData?.sessionId !== scope.sessionId) return;
     statusPolicy.beginAction();
     setLoading(true);
+    setStatus(navigateOptions.summarize ? "Summarizing branch and navigating…" : "Navigating…");
     try {
-      if (!navigateOptions.summarize && editsPrompt(node)) {
-        // The selected branch need not be active. Read the complete original
-        // prompt without asking the SDK to move its leaf or run tree hooks.
-        setStatus("Loading prompt…");
-        const query = new URLSearchParams({ sessionId: scope.sessionId, entryId: node.id });
-        const res = await fetch(`/api/session/tree/edit?${query}`, { headers: api.headers() });
-        const data = await res.json().catch(() => ({}));
-        if (!scope.owns() || !isOpen() || selectedId !== node.id) return;
-        if (!res.ok || data.editTarget?.sessionId !== scope.sessionId || data.editTarget.effect !== 'branch' ||
-            typeof data.editTarget.reference !== 'string' || typeof data.text !== 'string') throw new Error(data.error || 'Could not load this prompt.');
-        setStatus("");
-        if (isMobileViewport()) setOpen(false);
-        composer.stageEdit(data.editTarget, data.text);
-        return;
-      }
-      setStatus(navigateOptions.summarize ? "Summarizing branch and navigating…" : "Navigating…");
       const request = sessionState.captureSnapshotRequest(scope.sessionId);
       const res = await fetch("/api/session/tree/navigate", {
         method: "POST",
@@ -805,7 +791,8 @@ export function createConversationTree(options: {
       if (!scope.owns()) return;
       await refreshTree();
       if (!scope.owns()) return;
-      setStatus("Moved to the selected point.");
+      if (typeof data.editorText === "string") addMessage("system", "Loaded an earlier prompt — edit and send to create a new branch.");
+      else setStatus("Moved to the selected point.");
       if (isMobileViewport()) setOpen(false);
     } catch (error) {
       if (scope.owns()) setStatus(error instanceof Error ? error.message : String(error), true);

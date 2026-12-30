@@ -9,12 +9,12 @@ import { ApprovalModes, applyApprovalMode } from './approvalModes.js';
 import { validQuestionResponse } from './native/questions.js';
 import { PreparedDrafts, type PreparedDraft } from './preparedDrafts.js';
 import { PromptNotSubmittedError } from './promptNotSubmitted.js';
-import { editFingerprint, editTargets, planEdit } from './historyEdit.js';
 import { createForAdmission, NativeAdmission, releaseRefusedAdmission } from './nativeAdmission.js';
 import { NativePromptRejectedError, type SessionAdapter, type SessionHandle } from './native/adapter.js';
 import type { NativeSessionRefDto, SessionSnapshotDto } from './native/dto.js';
 import type { BaseSessionStateDto, InteractionResponseDto, JsonValue, MessageDto, SessionInfoDto, SessionServiceEvent } from './dto.js';
 
+// Legacy replacement receipts are read-only compatibility evidence, never created here.
 interface Binding { editReceipts?: Record<string, string>; landing?: true; draft?: boolean; retired?: boolean; revision?: number; materializing?: boolean; firstSubmissionId?: string; draftModel?: import('./dto.js').ModelDto; admissions?: Record<string, 'pending' | 'accepted'>; selectedModel?: string; selectedThinkingLevel?: string; id: string; harnessId: string; nativeSession: NativeSessionRefDto; cwd: string; name?: string; firstMessage?: string; created: string; modified: string }
 type NativeInput = Omit<import('./dto.js').SessionPromptInput, 'mode'> & { mode?: string };
 interface FollowUps { after: string; ready: boolean; scheduled: boolean; items: NativeInput[] }
@@ -51,7 +51,7 @@ export class HarnessRegistry {
    if ((row.draft !== undefined && typeof row.draft !== 'boolean') || (row.retired !== undefined && typeof row.retired !== 'boolean') || (row.materializing !== undefined && typeof row.materializing !== 'boolean') || (row.draft && (!Number.isSafeInteger(row.revision) || row.revision < 0 || !row.admissions))) throw new Error('Invalid deferred session metadata');
    if (row.admissions !== undefined && (!row.admissions || typeof row.admissions !== 'object' || Array.isArray(row.admissions) || Object.keys(row.admissions).length > 4096 || Object.entries(row.admissions).some(([key, status]) => !key || key.length > 128 || !['pending', 'accepted'].includes(String(status))))) throw new Error('Invalid durable session admission ledger');
    if (row.editReceipts !== undefined && (!row.editReceipts || typeof row.editReceipts !== 'object' || Array.isArray(row.editReceipts) ||
-       Object.entries(row.editReceipts).some(([key, hash]) => row.admissions?.[key] !== 'accepted' || typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)))) throw new Error('Invalid edit receipt');
+       Object.entries(row.editReceipts).some(([key, hash]) => row.admissions?.[key] !== 'accepted' || typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)))) throw new Error('Invalid legacy edit receipt');
    if (row.firstSubmissionId !== undefined && (typeof row.firstSubmissionId !== 'string' || !row.firstSubmissionId || row.firstSubmissionId.length > 128 || !Object.prototype.hasOwnProperty.call(row.admissions || {}, row.firstSubmissionId))) throw new Error('Invalid first-admission receipt');
    if (row.selectedThinkingLevel !== undefined && (!row.selectedModel || typeof row.selectedThinkingLevel !== 'string' || !row.selectedThinkingLevel || row.selectedThinkingLevel.length > 128)) throw new Error('Invalid saved reasoning level');
    this.bindings.set(row.id, structuredClone(row));
@@ -359,7 +359,6 @@ export class HarnessRegistry {
  async messages(id: string, liveOnly = false): Promise<MessageDto[]> { return this.serial(id, async () => {
   if (this.isDraft(id) || (liveOnly && !this.live.has(id))) return [];
   const handle = await this.get(id), rows = await handle.messages(); const result: MessageDto[] = [];
-  const targets = editTargets(handle, rows);
   for (const row of rows) {
    const parts = row.parts ?? [], text = parts.filter(p => p.type === 'text').map(p => p.text).join('\n');
    const tools = parts.filter(p => p.type === 'toolCall');
@@ -371,7 +370,7 @@ export class HarnessRegistry {
          : p.status === 'completed' && !p.result ? { status: p.status } : {}) }
     : JSON.parse(JSON.stringify(p))) as JsonValue;
    const common = { entryId: row.id, text, content, ...(row.errorMessage ? { errorMessage: row.errorMessage } : {}) };
-   if (row.role === 'user') result.push({ role: 'user', ...common, ...(targets.has(row) ? { editTarget: targets.get(row) } : {}) });
+   if (row.role === 'user') result.push({ role: 'user', ...common });
    else result.push({ role: 'assistant', ...common, isError: row.status === 'error', ...(row.stopped ? { stopped: true } : {}), ...(row.interrupted ? { interrupted: true } : {}), toolCalls: tools.map(p => ({ id: p.toolCallId, toolName: p.toolName, args: p.args })) });
    for (const tool of tools) if (tool.result) {
     const text = tool.result.parts.map(p => p.type === 'text' ? p.text : '[image]').join('\n');
@@ -409,11 +408,6 @@ export class HarnessRegistry {
  }
  async prompt(id: string, input: NativeInput): Promise<{ sessionId: string; admission?: 'confirmed' }> {
   return this.serial(id, async () => {
-   if (input.editTarget?.effect === 'branch') throw new PromptNotSubmittedError('This edit cannot create a branch. Reload and choose the message again.');
-   if (input.editTarget && (input.editTarget.sessionId !== id || this.isDraft(id) || !input.clientMessageId || input.attachments.length ||
-       input.expectedExecutionId !== undefined || input.waitFor || input.creationRevision !== undefined || input.commandEcho || input.message.length > 64000)) {
-    throw new PromptNotSubmittedError('This message cannot replace a previous turn.', 400);
-   }
    if (input.expectedExecutionId !== undefined) {
     const h = this.live.get(id), state = h?.state();
     if (!h || !state?.activeExecution || state.activeExecution.id !== input.expectedExecutionId || state.phase !== 'running' || this.stopping.has(id) || this.quarantined.has(id) || this.invalidSelections.has(id)) throw new SessionServiceError('The active turn changed. Review your follow-up before sending.', 409);
@@ -436,13 +430,11 @@ export class HarnessRegistry {
  private async admit(id: string, input: NativeInput, executionId: string) {
    let b = this.binding(id);
    const receiptId = input.clientMessageId;
-   const fingerprint = input.editTarget ? editFingerprint(input.editTarget, input.message) : undefined;
    if (b.admissions) {
     // Legacy directly-created sessions still accept ordinary id-less sends.
     if (!receiptId && (b.draft || b.firstSubmissionId)) throw new SessionServiceError('A clientMessageId is required for deferred-session admission', 400);
     if (receiptId && b.admissions[receiptId] === 'accepted') {
-     const prior = b.editReceipts && Object.hasOwn(b.editReceipts, receiptId) ? b.editReceipts[receiptId] : undefined;
-     if (prior !== fingerprint) throw new PromptNotSubmittedError('That submission ID is already used for a different request. Check the conversation.');
+     if (b.editReceipts && Object.hasOwn(b.editReceipts, receiptId)) throw new PromptNotSubmittedError('That submission ID belongs to an unavailable earlier-message replacement. Check the conversation.');
      return { sessionId: id, admission: 'confirmed' as const };
     }
     if (Object.values(b.admissions).includes('pending') || b.materializing) throw new SessionServiceError('Previous admission is pending or uncertain; do not resubmit', 409);
@@ -477,11 +469,8 @@ export class HarnessRegistry {
     b = this.binding(id);
    }
    const h = await this.get(id); if (this.invalidSelections.has(id) || input.attachments.length || h.state().phase !== 'idle' || !input.message.trim() || this.quarantined.has(id)) throw new SessionServiceError('Native prompt requires an idle, reconciled session and plain text; no request submitted', 409);
-   // Editing uses the same serial lane, admission guard and prompt as an ordinary
-   // send. No native history changes merely because a user opened the editor.
-   const edit = input.editTarget ? await planEdit(h, input.editTarget) : undefined;
    if (b.nativeSession.replayWitness) {
-    // Invalidate before any native mutation, including a rewind. A process crash
+    // Invalidate before any native mutation. A process crash
     // must never turn yesterday's valid prefix into proof of today's history.
     await this.persist(rows => {
      const ref = rows.get(id)!.nativeSession;
@@ -489,26 +478,15 @@ export class HarnessRegistry {
      ref.status = 'live-only';
     });
    }
-   if (edit) {
-    try {
-     await edit.apply();
-     const state = validateHandle(h, this.expected(b));
-     if (state.phase !== 'idle' || state.activeExecution || state.pendingInteractions.length || state.modelMutation) throw new Error('Unexpected work after rewind');
-    } catch {
-     this.quarantined.add(id);
-     throw new PromptNotSubmittedError('Could not verify the history change. The replacement was not sent. Reopen the conversation to check its history.');
-    }
-   }
    // A deferred first send already reserved its ID before creating the owner.
    // Direct-created legacy sessions may lack a caller ID. Give the driver a
    // real correlation ID too, separate from the stale-execution guard.
    const checkpoint = receiptId ?? randomUUID();
    if (b.admissions?.[checkpoint] !== 'pending') await this.persist(rows => {
     const row = rows.get(id)!;
-    if (edit?.replacesFirst) delete row.firstMessage;
     row.admissions = { ...row.admissions, [checkpoint]: 'pending' };
    });
-   const dispatch = new NativeAdmission(id, executionId, checkpoint, !!receiptId, input.message.slice(0, 240), fingerprint);
+   const dispatch = new NativeAdmission(id, executionId, checkpoint, !!receiptId, input.message.slice(0, 240));
    return this.dispatchAdmitted(h, dispatch, input);
  }
  private async dispatchAdmitted(h: SessionHandle, dispatch: NativeAdmission, input: NativeInput) {
@@ -523,11 +501,11 @@ export class HarnessRegistry {
      throw error;
     }
     this.dispatches.delete(h);
-    // No native turn was started. Never discard another receipt, revert a
-    // completed rewind, or turn an already-created thread back into a draft.
+    // No native turn was started. Never discard another receipt or turn an
+    // already-created thread back into a draft.
     await this.persist(rows => releaseRefusedAdmission(rows.get(id)!, checkpoint));
     await this.publish(h);
-    throw new PromptNotSubmittedError(input.editTarget ? `The history changed but the replacement was refused. Check the conversation. ${error.message}` : error.message);
+    throw new PromptNotSubmittedError(error.message);
    }
    if (outcome !== 'confirmed') {
     if (outcome === 'invalid') this.dispatches.delete(h);
@@ -539,7 +517,7 @@ export class HarnessRegistry {
    return this.confirmAdmission(h, dispatch);
  }
  private async confirmAdmission(h: SessionHandle, dispatch: NativeAdmission) {
-   const { sessionId: id, checkpoint, firstMessage, fingerprint } = dispatch;
+   const { sessionId: id, checkpoint, firstMessage } = dispatch;
    this.dispatches.delete(h);
    try {
     await this.persist(rows => {
@@ -550,7 +528,6 @@ export class HarnessRegistry {
      b.nativeSession = structuredClone(validateHandle(h, this.expected(b)).nativeSession);
      if (dispatch.retainReceipt) b.admissions[checkpoint] = 'accepted';
      else delete b.admissions[checkpoint];
-     if (fingerprint) b.editReceipts = { ...b.editReceipts, [checkpoint]: fingerprint };
     });
     await this.publish(h); return { sessionId: id, admission: 'confirmed' as const };
    } catch { this.quarantined.add(id); throw new SessionServiceError('Native prompt may have been accepted but metadata persistence failed. Do not resubmit; explicitly reopen to reconcile.', 500); }

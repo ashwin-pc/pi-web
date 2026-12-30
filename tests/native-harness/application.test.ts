@@ -90,6 +90,19 @@ it('normal authenticated app selects mixed sessions, streams native output, guar
  await controlPeer(peer, { action: 'complete' });
  await expect.poll(async () => (await json(app.origin, `/api/state?sessionId=${nativeId}`)).isStreaming).toBe(false);
  await expect.poll(() => page.locator('#messages').innerText()).toContain('persisted controlled assistant');
+ // Native rewind remains a driver capability, not an exposed Edit action.
+ expect(await page.getByRole('button', { name: 'Edit message from here', exact: true }).count()).toBe(0);
+ expect(await page.locator('.composerEditNotice').count()).toBe(0);
+ const transcript = await json(app.origin, `/api/messages?sessionId=${nativeId}`);
+ expect(transcript.editTargets).toBeUndefined();
+ expect(transcript.messages.every((row: Record<string, unknown>) => row.editTarget === undefined)).toBe(true);
+ const replacement = { sessionId: nativeId, clientMessageId: 'unavailable-edit', message: 'must not replace', editTarget: { sessionId: nativeId, reference: 'stale' } };
+ for (const [path, status] of [['/api/prompt/edit', 404], ['/api/prompt', 409]] as const) {
+  const refused = await fetch(app.origin + path, { method: 'POST', headers: { ...headers, origin: app.origin }, body: JSON.stringify(replacement) });
+  expect(refused.status).toBe(status);
+ }
+ expect(await json(app.origin, `/api/messages?sessionId=${nativeId}`)).toEqual(transcript);
+ expect((await readObserved(peer)).filter(r => r.direction === 'client' && r.message.method === 'thread/revert')).toHaveLength(0);
  // Normal picker routes back to Pi without changing native identity or falling back.
  await openLauncherAction(page, 'New session');
  await page.locator('#sessionAgents').waitFor({ state: 'visible' });

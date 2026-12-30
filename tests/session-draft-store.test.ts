@@ -20,80 +20,16 @@ const quote = { id: 3, quote: "excerpt", question: "why?", sourceMessageId: "mes
 const attachment = { type: "file" as const, id: "file-1", name: "draft.png", mediaType: "image/png", bytes: 12, path: "/tmp/draft.png", contentUrl: "/api/attachments/file-1" };
 
 describe("session draft store", () => {
-  it("binds each visible composer text and target through another tab edits, cancellation and reload", () => {
-    const shared = new MemoryStorage(), tabA = new MemoryStorage(), tabB = new MemoryStorage();
-    const a = createSessionDraftStore(shared, tabA);
-    a.update("session", { text: "A unsent draft" }, true);
-    const b = createSessionDraftStore(shared, tabB);
-    b.stageEdit("session", { sessionId: "session", reference: "B-target" }, "B replacement");
-    expect(a.get("session")).toMatchObject({ text: "A unsent draft" });
-    expect(a.get("session").editing).toBeUndefined();
-    a.stageEdit("session", { sessionId: "session", reference: "A-target" }, "A replacement");
-    b.cancelEdit("session");
-    expect(a.get("session")).toMatchObject({ text: "A replacement", editing: { target: { reference: "A-target" }, previousText: "A unsent draft" } });
-    const reloadA = createSessionDraftStore(shared, tabA);
-    expect(reloadA.get("session")).toMatchObject({ text: "A replacement", editing: { target: { reference: "A-target" }, previousText: "A unsent draft" } });
-    reloadA.cancelEdit("session");
-    expect(reloadA.get("session").text).toBe("A unsent draft");
-    expect(reloadA.get("session").editing).toBeUndefined();
-  });
-  it("keeps replacement ownership and the unsent draft through reload and cancellation", () => {
-    const storage = new MemoryStorage(), tab = new MemoryStorage(), store = createSessionDraftStore(storage, tab);
-    store.update("a", { text: "unsent" }, true);
-    store.stageEdit("a", { sessionId: "a", reference: "opaque" }, "original");
-    const reopened = createSessionDraftStore(storage, tab);
-    expect(reopened.get("a")).toMatchObject({ text: "original", editing: { target: { sessionId: "a", reference: "opaque" }, previousText: "unsent" } });
-    expect(reopened.get("b").editing).toBeUndefined();
-    reopened.update("a", { text: "revised" }, true);
-    reopened.cancelEdit("a");
-    expect(reopened.get("a").text).toBe("unsent");
-    expect(reopened.get("a").editing).toBeUndefined();
-  });
-  it("keeps ordinary drafts shared and never stores staged edit semantics in shared storage", () => {
-    const shared = new MemoryStorage(), a = createSessionDraftStore(shared, new MemoryStorage()), b = createSessionDraftStore(shared, new MemoryStorage());
-    a.update("a", { text: "Shared draft" }, true);
-    expect(b.get("a").text).toBe("Shared draft");
-    a.stageEdit("a", { sessionId: "a", reference: "private-target" }, "Private replacement");
-    expect(b.get("a").text).toBe("Shared draft");
-    expect(b.get("a").editing).toBeUndefined();
-    expect(shared.getItem("pi-web-session-drafts-v1")).not.toContain("private-target");
-    b.update("a", { text: "Other tab normal draft" }, true);
-    expect(a.get("a").text).toBe("Private replacement");
-    a.update("a", { text: "Still private" }, true);
-    expect(b.get("a").text).toBe("Other tab normal draft");
-    a.cancelEdit("a");
-    expect(a.get("a").text).toBe("Shared draft");
-    b.update("a", { text: "Shared again" }, true);
-    expect(a.get("a").text).toBe("Shared again");
-  });
-  it('never enables destructive Send from shared storage or rewrites tab edits while typing an ordinary draft', () => {
-    const shared = new MemoryStorage(), tab = new MemoryStorage();
-    shared.setItem('pi-web-session-drafts-v1', JSON.stringify({ version: 1, sessions: { a: {
-      text: 'ordinary', editing: { target: { sessionId: 'a', reference: 'untrusted' }, previousText: 'earlier' },
+  it('ignores obsolete staged-edit metadata while retaining the ordinary shared draft', () => {
+    const storage = new MemoryStorage();
+    storage.setItem('pi-web-session-drafts-v1', JSON.stringify({ version: 1, sessions: { a: {
+      text: 'ordinary draft', editing: { target: { sessionId: 'a', reference: 'obsolete' }, previousText: 'earlier' },
     } } }));
-    const store = createSessionDraftStore(shared, tab);
-    expect(store.get('a').editing).toBeUndefined();
-    store.update('a', { text:'ordinary typing' }, true);
-    expect(tab.values.size).toBe(0);
-  });
-  it("keeps edit ownership in memory when sessionStorage is absent or throws", () => {
-    for (const tab of [undefined, { getItem() { throw new Error("unavailable"); }, setItem() { throw new Error("unavailable"); }, removeItem() {} }]) {
-      const shared = new MemoryStorage(), store = createSessionDraftStore(shared, tab);
-      store.update("a", { text: "Unsent" }, true);
-      store.stageEdit("a", { sessionId: "a", reference: "owned" }, "Replacement");
-      const other = createSessionDraftStore(shared, undefined);
-      other.update("a", { text: "External" }, true);
-      expect(store.get("a").editing?.target.reference).toBe("owned");
-      expect(store.get("a").text).toBe("Replacement");
-      store.cancelEdit("a");
-      expect(store.get("a").text).toBe("Unsent");
-    }
-  });
-  it("rejects edit targets owned by another session without changing the draft", () => {
-    const store = createSessionDraftStore(new MemoryStorage());
-    store.update("a", { text: "safe" }, true);
-    expect(() => store.stageEdit("a", { sessionId: "b", reference: "opaque" }, "wrong")).toThrow();
-    expect(store.get("a").text).toBe("safe");
+    const store = createSessionDraftStore(storage);
+    expect(store.get('a')).toMatchObject({ text: 'ordinary draft' });
+    expect(store.get('a')).not.toHaveProperty('editing');
+    store.update('a', { text: 'ordinary typing' }, true);
+    expect(storage.getItem('pi-web-session-drafts-v1')).not.toContain('obsolete');
   });
   it('retains native recovery without text, then clears only its receipt field without overwriting another tab', () => {
     const storage = new MemoryStorage(), first = createSessionDraftStore(storage), other = createSessionDraftStore(storage);
