@@ -28,7 +28,7 @@ export type ShapeName = keyof typeof shapes;
 
 export function shape(name: ShapeName, className = "") {
   const holder = document.createElement("template");
-  holder.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"${className ? ` class="${className}"` : ""}>${shapes[name]}</svg>`;
+  holder.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true" class="filesIcon${className ? ` ${className}` : ""}">${shapes[name]}</svg>`;
   return holder.content.firstElementChild as SVGSVGElement;
 }
 
