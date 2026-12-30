@@ -8,7 +8,7 @@ import { ScriptedHost } from '../../fixtures/scriptedHost.js';
 import { gate, text, tool } from '../../fixtures/scriptedModel.js';
 import { realCodexFixture } from '../real-codex-fixture.js';
 import { startAntigravityHostApp } from './antigravityHostApp.js';
-import { acceptedTurn, controlPeer, peerForThread, waitObserved, readObserved } from './codex-peer-control.js';
+import { acceptedTurn, assertApprovalCancelledBeforeStop, controlPeer, peerForThread, waitObserved, readObserved } from './codex-peer-control.js';
 import { antigravityPeerPath, commandAntigravityPeer, waitAntigravityPeerJournal, waitAntigravityPeerReady, readAntigravityPeerJournal } from './antigravityPeerControl.js';
 // The connection banner can be hidden before hydration. After Stop or reload,
 // realtime can replace HTTP-rendered cards. Inspect only the settled transcript.
@@ -211,15 +211,7 @@ export async function controlledDriver(harness: Harness, withTool: boolean | 'op
         };
         approvalCount = async () => (await readObserved(peer)).filter(row => row.direction === 'client' && row.message.id === 'shared-approval' && row.message.result).length;
         verifyDecision = async approved => { const rows = (await readObserved(peer)).filter(r => r.direction === 'client' && r.message.id === 'shared-approval' && r.message.result); expect(rows).toHaveLength(1); expect(rows[0]?.message.result).toEqual({ decision: approved ? 'accept' : 'decline' }); };
-        verifyCancellation = async () => {
-          // Stop settles the pending native approval before interrupting. A
-          // rejected interrupt must never strand a hidden, unanswered RPC.
-          const requests = (await readObserved(peer)).filter(row => row.direction === 'client').map(row => row.message);
-          const replies = requests.filter(message => message.id === 'shared-approval');
-          expect(replies).toHaveLength(1);
-          expect(replies[0].result).toEqual({ decision: 'cancel' });
-          expect(requests.indexOf(replies[0])).toBeLessThan(requests.findIndex(message => message.method === 'turn/interrupt'));
-        };
+        verifyCancellation = () => assertApprovalCancelledBeforeStop(peer, 'shared-approval', turn.turnId);
       } else {
         const peer = await waitAntigravityPeerReady(app.peers);
         complete = async () => {

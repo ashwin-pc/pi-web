@@ -2,7 +2,7 @@ import { it, expect } from 'vitest';
 import { chromium, expect as visible } from '@playwright/test';
 import { join } from 'node:path';
 import { startAntigravityHostApp } from './fixtures/antigravityHostApp.js';
-import { acceptedTurn, controlPeer, findPeer, readObserved, waitObserved } from './fixtures/codex-peer-control.js';
+import { acceptedTurn, assertApprovalCancelledBeforeStop, controlPeer, findPeer, readObserved, waitObserved } from './fixtures/codex-peer-control.js';
 import { physicalTarget } from './fixtures/approvalGeometry.js';
 
 // Exercise both sides of the merged composer through the normal server and its
@@ -77,12 +77,13 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'fol
         await physicalTarget(page, approval.getByRole('button', { name: choice, exact: true }));
       }
       const target = await physicalTarget(page, stop, 38); // Existing compact Stop contract, as in approval-layout coverage.
+      expect((await readObserved(peer)).filter(row => row.direction === 'client' && row.message.id === 'mixed-review')).toHaveLength(0);
       await page.touchscreen.tap(target.x, target.y);
       await waitObserved(peer, row => row.direction === 'client' && row.message.method === 'turn/interrupt');
       await controlPeer(peer, { action: 'complete' });
       await visible(stop).toBeHidden(); await visible(approval).toBeHidden();
       await visible(page.locator('#prompt')).toHaveValue('Native unsent follow-up');
-      expect((await readObserved(peer)).filter(row => row.direction === 'client' && row.message.id === 'mixed-review' && row.message.result)).toHaveLength(0);
+      await assertApprovalCancelledBeforeStop(peer, 'mixed-review', turn.turnId);
       await capture('after-stop');
       expect(errors).toEqual([]);
     } finally { await browser.close(); await app.stop(); }
