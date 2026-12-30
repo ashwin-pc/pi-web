@@ -117,7 +117,7 @@ describe.skipIf(process.platform === "win32")("post-close process-group signal m
   const pid = 2_000_000_000;
   const child = { pid } as ChildProcess;
   const fault = (code: string) => Object.assign(new Error(`kill ${code}`), { code });
-  const model = (signal: (value: NodeJS.Signals | number | undefined) => boolean) =>
+  const model = (signal: (value: Parameters<typeof process.kill>[1]) => ReturnType<typeof process.kill>) =>
     vi.spyOn(process, "kill").mockImplementation((target, value) => {
       expect(target).toBe(-pid);
       return signal(value);
