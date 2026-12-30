@@ -211,7 +211,15 @@ export async function controlledDriver(harness: Harness, withTool: boolean | 'op
         };
         approvalCount = async () => (await readObserved(peer)).filter(row => row.direction === 'client' && row.message.id === 'shared-approval' && row.message.result).length;
         verifyDecision = async approved => { const rows = (await readObserved(peer)).filter(r => r.direction === 'client' && r.message.id === 'shared-approval' && r.message.result); expect(rows).toHaveLength(1); expect(rows[0]?.message.result).toEqual({ decision: approved ? 'accept' : 'decline' }); };
-        verifyCancellation = async () => { expect(await approvalCount!()).toBe(0); }; // correlated terminal retires native-owned approval without a stale RPC answer
+        verifyCancellation = async () => {
+          // Stop settles the pending native approval before interrupting. A
+          // rejected interrupt must never strand a hidden, unanswered RPC.
+          const requests = (await readObserved(peer)).filter(row => row.direction === 'client').map(row => row.message);
+          const replies = requests.filter(message => message.id === 'shared-approval');
+          expect(replies).toHaveLength(1);
+          expect(replies[0].result).toEqual({ decision: 'cancel' });
+          expect(requests.indexOf(replies[0])).toBeLessThan(requests.findIndex(message => message.method === 'turn/interrupt'));
+        };
       } else {
         const peer = await waitAntigravityPeerReady(app.peers);
         complete = async () => {
