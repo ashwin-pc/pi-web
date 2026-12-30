@@ -1,94 +1,76 @@
-# Add a harness without rebuilding pi-web
+# Write an independent harness
 
-A harness module translates one agent's protocol into sessions, messages and decisions. It does not host a web server, render a custom composer, or require Pi. Use Node 24+ and a local installation of the pi-web version you intend to run. The harness API is a preview; pin and test the version before upgrading.
+A harness translates a provider protocol into pi-web sessions, messages and decisions. It is executable **server code**, not a sandboxed browser extension. Load only reviewed modules from operator-controlled absolute paths; never discover code in a workspace or accept a module path from the browser. Use Node 24+ and pin the pi-web version you test.
 
-**Only load reviewed code from a directory the operator controls.** A plugin is executable server code, not a sandboxed browser extension. It can read the server environment and files. Do not discover plugins from the active workspace, accept browser-supplied paths, forward the entire environment to a child, or log credentials.
+## Start with the tested external module
 
-## Start with a working module
+The checkout contains a standalone JavaScript [external fixture](../tests/native-harness/fixtures/external-harness.mjs). It imports only Node builtins and calls `host.sessions(driver)`. It writes deterministic synthetic conversations to `.external-example/` inside its workspace; **it is not an AI provider**. Its disk-backed replies demonstrate web/native identity, transcript publication and cold reopening, not inference, tools, approvals or Stop.
 
-In an isolated **operator** project with `@ashwin-pc/pi-web` installed locally, copy the shipped Codex example and change its registration to create a separate demonstration driver. Use a disposable workspace and an isolated, configured Codex profile. See [agent versions and setup](native-harnesses.md) first.
+From a pi-web source checkout, run:
 
 ```sh
-cp -R node_modules/@ashwin-pc/pi-web/examples/pi-web-harnesses/codex ./my-driver
-# Keep the copied .ts sources in an ES module scope, even in a CommonJS project.
-printf '%s\n' '{"type":"module"}' > ./my-driver/package.json
+npm ci --prefer-offline --no-audit --no-fund
+npm run build
+npm run test:harness-install
 ```
 
-Replace `my-driver/plugin.ts` with:
+The [installed-consumer runner](../tests/native-harness/installed-consumer.mjs) packs this checkout, installs the tarball into a temporary independent npm project with optional dependencies omitted, asserts that no Pi packages are installed, copies the fixture into that project, checks the public SDK, then exercises the installed CLI, browser and cold restart. It needs npm registry access or a populated cache and Playwright Chromium. Tests are not shipped in the npm package.
+
+To experiment separately, copy that fixture into an **operator project**, not a conversation workspace:
+
+```sh
+# Set PI_WEB_SOURCE to the source checkout; install the pinned pi-web package
+# locally in this operator project first (use --omit=optional for no Pi).
+cp "$PI_WEB_SOURCE/tests/native-harness/fixtures/external-harness.mjs" ./driver.mjs
+export PI_WEB_HARNESSES="$(node -p 'JSON.stringify([require("node:path").resolve("driver.mjs")])')"
+PI_WEB_CWD=/absolute/path/to/disposable-workspace ./node_modules/.bin/pi-web
+```
+
+Use an isolated web home and the normal authentication setup; see [operator setup](native-harnesses.md). Changing the fixture into a real integration means replacing its deterministic storage/replies with your provider's verified protocol, not renaming it and claiming provider support.
+
+## Public boundary
+
+Import types and runtime helpers only from `@ashwin-pc/pi-web/harnesses`; the optional checker is `@ashwin-pc/pi-web/harnesses/testing`. Do not import package-private `server/`, bundled drivers, a Pi SDK or source-tree aliases. A JavaScript driver needs no SDK runtime import unless it uses a helper. External modules resolve dependencies from their own installation, so keep pi-web locally resolvable there.
+
+Default-export a `HarnessPlugin`. During that factory call, register **one** driver and return the exact receipt from `host.sessions(driver)` (or a promise resolving to it). Do not register later or return your own host service. `host` and its environment snapshot are frozen. Drivers may also be frozen: the host binds its own facade without adding methods to, replacing methods on, or changing the prototype of your driver. Keep descriptors stable after registration.
+
+The minimal pattern is:
 
 ```ts
-import { commandArgs, type HarnessPlugin } from '@ashwin-pc/pi-web/harnesses';
-import { createCodexAdapter } from './index.js';
+import type { HarnessPlugin } from '@ashwin-pc/pi-web/harnesses';
+import { createDriver } from './driver.js'; // Your own protocol implementation.
 
-const plugin: HarnessPlugin = ({ env, sessions }) => {
-  const driver = createCodexAdapter({
-    registrationId: 'my-driver',
-    command: env.PI_WEB_CODEX_COMMAND,
-    args: commandArgs(env.PI_WEB_CODEX_ARGS, 'PI_WEB_CODEX_ARGS'),
-  });
-  driver.harness.name = 'My driver';
-  return sessions(driver);
-};
+const plugin: HarnessPlugin = (host) =>
+  host.sessions(Object.freeze(createDriver(host.env)));
 export default plugin;
 ```
 
-```sh
-export PI_WEB_HARNESSES="$(node -p 'JSON.stringify([require("node:path").resolve("my-driver/plugin.ts")])')"
-PI_WEB_CWD=/absolute/path/to/workspace ./node_modules/.bin/pi-web
-```
+`host.sessions` is the registration API for both identity policies:
 
-The ordinary workspace opens with this driver alone. No picker is needed. To also offer Pi, put `"pi"` second in the array and ensure the optional Pi dependencies are installed. Changing the registration ID does **not** migrate existing Codex conversations. Keep IDs stable and never reuse one for another agent or profile.
+- **`SessionAdapter`, `webIdentity: 'host'` — recommended for a new integration.** The host supplies durable web IDs, deferred first creation, binding persistence, routing, admission checkpoints and common controls. Implement `create`, `open` and `list`; return one `SessionHandle` per live native session. Preserve the host-supplied web `sessionId` in the handle and snapshot. Put the provider's separate ID in `nativeSession.sessionId`. Honor the supplied workspace. If using `onRegistered`, publish the same handle returned by `create`, never a second session.
+- **`IndexedAdapter`, `webIdentity: 'provider'` — for an existing durable index.** Your index already owns web IDs, admission, history and lifecycle. Implement its full public contract, including read-only `locate(id, cwd?)`: return a positive workspace claim only for an ID actually owned by that index, otherwise `undefined`. Never create a session or probe by opening an arbitrary ID to establish ownership. The selected default is not a fallback owner for an unknown ID. This policy does not receive the host-assigned binding/admission implementation.
 
-This example still speaks Codex. To support a different protocol, replace the adapter implementation. The [Antigravity example](../examples/pi-web-harnesses/antigravity/plugin.ts) uses ACP instead. Both import only local driver files, Node modules and the public API. A JavaScript plugin may also be a standalone `.mjs` file with no runtime import; `tests/native-harness/fixtures/external-harness.mjs` in the checkout demonstrates this with local deterministic replies. Tests are not shipped in the npm tarball. A global or `npx` installation does not automatically put pi-web on an external module's Node resolution path.
+Use a stable registration ID matching `^[a-z][a-z0-9_-]{0,63}$`, a display name, truthful availability, and `capabilities.harness === harness.id`. Installed names remain reserved even when disabled. Do not reuse an ID for a different provider or profile.
 
-## The two interfaces
+## Implement a host-assigned session
 
-The router uses `Harness` for every agent, including Pi. The Pi plugin also attaches private compatibility services for its existing JSONL store, IDs, SDK leases and extensions. Those services are not required or exported for new agents.
+- **Creation and recovery:** `create` creates exactly one native session. `open` restores the exact supplied native reference and original context **without a prompt**; reject if you cannot verify it. Declare `lifecycle.coldOpen` unsupported rather than return an empty replacement. `list` returns real native metadata, or `[]` with discovery unsupported; it does not automatically import provider conversations into the host drawer.
+- **Reads and events:** `state()` is a JSON snapshot and `messages()` is the current transcript. Use stable message/part IDs and actual tool arguments/results; omit unobserved usage or cost. Update reads before notifying subscribers, and return an unsubscribe function. Never expose credentials in errors or metadata.
+- **Dispatch:** use the supplied `executionId` as the web execution guard, separate from any native turn ID. Preserve `clientMessageId`. Return a receipt promptly with the exact session/execution IDs: `accepted` after native acknowledgement, `not-exposed` after successful dispatch on a protocol without acknowledgement, or `pending` when acceptance is uncertain. No dispatch receipt proves completion. Emit an exact correlated `execution_terminal` and idle state when the native execution actually settles.
+- **Admission fails closed:** timeouts, malformed receipts, transport loss and idle state alone do not prove rejection or permission to retry. Throw `NativePromptRejectedError` only for a definitive refusal **before execution starts**; otherwise retain uncertainty and never automatically replay a mutation. Live completion evidence must match the guarded execution. Optional `findAdmission(clientMessageId)` is a read-only, positive history check for explicit reopening: return one verified exact client/native execution match, or `undefined` for absent, duplicate or unverifiable evidence. Absence is not refusal. Unsupported recovery remains blocked, not silently replaced.
+- **Stop and retirement:** `interrupt(expectedExecutionId)` must refuse stale targets and claim settlement only from correlated terminal evidence. Cancel only interactions owned by that execution. A last-viewer disconnect is not cancellation. Implement idempotent, bounded `dispose()`; release only resources you own. Do not assert `retirementConfirmed()` until the owned native resources have really retired.
 
-An external plugin default-exports a `HarnessPlugin` factory. Return `host.sessions(adapter)` exactly once at startup. This builds the common `Harness` around your `SessionAdapter`. The host supplies durable web IDs, deferred creation, guarded first-send admission, session routing, model intent, local rename, a follow-up queue, authenticated interactions and realtime refresh. You supply native identity, protocol fidelity, execution and history. Do not return a hand-built service or call the factory later from a request.
+Advertise only observed capabilities. Setting a boolean cannot install a host route or grant Pi extension support, branching, compaction, steering or attachments. Optional native rewind methods likewise do not create an earlier-message Edit route. A catalog should read metadata without creating a dummy session or sending a dummy prompt; `prepareDraft` is explicit preparation of the **eventual** retained session, not discovery. See [model selection](native-model-selection.md).
 
-| Driver surface | Contract |
-| --- | --- |
-| `webIdentity`, `harness` | Use `'host'` and a stable ID matching `^[a-z][a-z0-9_-]{0,63}$`. The bundled names are reserved. Provide a name, enabled/available flags and truthful capabilities with `capabilities.harness === id`. Report unavailable dependencies without creating a conversation. |
-| `create(input)` | Create **one** session. Preserve the host's `sessionId` and workspace. Put the provider's ID in `nativeSession.sessionId`, never in place of the web ID. The host checks both before attaching. |
-| `open(input)` | Restore the exact native reference, original transcript and context without a prompt. Never substitute an empty session. If unverified, declare `lifecycle.coldOpen.status: 'unsupported'` and reject `open`. The UI warns before sending. |
-| `list(cwd)` | Enumerate real native metadata when supported, otherwise return `[]` and declare discovery unsupported. The ordinary drawer lists host bindings; implementing this method does not automatically import other provider conversations. |
-| `modelCatalog` or `prepareDraft` | Optional: read choices without starting a session, or explicitly prepare and retain the eventual session. Use handle `modelOperations` for acknowledged changes. Never discover choices with a dummy prompt. See [model selection](native-model-selection.md). |
+## Questions and approvals
 
-### Implement a `SessionHandle`
+With `capabilities.interactions`, keep the owning execution active and publish each request in `pendingInteractions` **before** emitting `interaction`. Retain the native RPC/request/execution mapping privately. Remove the request before emitting `interaction_resolved`; a browser refresh must not answer or cancel it.
 
-1. `state()` returns a JSON snapshot; `messages()` returns the current transcript. Start idle. Use stable message/part IDs and real tool names, arguments, results and diffs. Omit unobserved cost or usage rather than substituting zero. Never send secrets in snapshots, errors or tool metadata.
-2. `subscribe(listener)` returns an unsubscribe function. Update the snapshot and messages **before** notifying listeners. The host refreshes from those reads. Emit `runtime_observed`, transcript updates and an `execution_terminal` tied to the exact execution ID. A successful terminal **and** idle state allow the next queued message to run.
-3. `prompt(input)` uses the supplied `executionId` as the host guard, separate from any native turn ID. Preserve the user's `clientMessageId`. Return a dispatch receipt promptly rather than waiting for the whole response. Echo the exact web session and execution IDs. Use `accepted` for a native acknowledgement, `not-exposed` only after successful dispatch on a protocol without one, and `pending` for uncertain acceptance. None implies turn completion. A `pending` receipt leaves the admission locked until the same live owner reports an exact `execution_terminal` (success, failure or interruption). A final user item echoing the supplied `clientMessageId` can link a late-started turn to its terminal via the same execution and native turn IDs. A mismatched receipt, lost owner or idle state alone cannot confirm delivery. Throw `NativePromptRejectedError` from `@ashwin-pc/pi-web/harnesses` **only** for a definitive refusal before a turn starts; the host removes that checkpoint and permits a deliberate new send. Other errors stay uncertain without that independent completion evidence. Never automatically retry a mutation.
-4. `interrupt(expectedExecutionId)` must refuse stale targets. Report settlement only on a correlated terminal. Publish pending interactions in state; `respondInteraction` resolves only the current owner’s request, once. A last-viewer disconnect is not cancellation. Implement `cancelInteractions` and bounded, idempotent `dispose()` for actual retirement. Release only resources the driver owns.
+- Questions use `source: 'clarify'`, `kind: 'question'`, opaque question/option IDs, `timeout` in milliseconds and an ISO `expiresAt`. Support only schemas you can represent faithfully; do not expose secrets or executable schemas. Responses carry `{sessionId, id, answers, textAnswers?}`; cancellation is separately `{sessionId, id, cancelled: true}`. Use `validQuestionResponse(request, response)` and independently recheck the native owner, execution, expiry and transport. Reply to the original native request, never by calling `prompt`.
+- Approvals use `source: 'approval'`, complete review context and explicit request-local `choices`. The common UI sends `{sessionId, id, choiceID}` and offers only choices it can safely represent without secondary confirmation. Clarification answers never grant authority. Set and enforce native cancellation/expiry behavior in your driver; an expired request must not become approval.
 
-Capabilities are not a way to install new server operations. A managed driver currently has plain-text turns, host follow-ups, model controls, transcript, questions and request-local choices. It cannot add Pi SDK extensions, branching, steering, compaction or attachments by setting booleans. Keep unsupported flags false. A portable application/tool API is a separate concern.
+## Prove the integration
 
-### Questions and approvals
+Use `checkSessionAdapter` from the testing export against a controlled peer and disposable workspace. It creates and disposes **one session** to check identity, idle/empty state, JSON reads, subscription and cleanup. It sends no prompt and proves neither inference nor recovery; do not run it against a real provider as a harmless metadata probe.
 
-Expose `capabilities.interactions`, keep the turn active and publish a fresh `InteractionRequestDto` in `pendingInteractions` before emitting `interaction`. Use opaque request, question and option IDs; retain the mapping to the native RPC and owning execution in the driver. `GET /api/interactions?sessionId=…` reads the live snapshot without opening a process. On settlement, remove the request before emitting `interaction_resolved`. A web refresh is not a native disconnect.
-
-- A question has `source: 'clarify'`, `kind: 'question'`, `questions`, `timeout` (milliseconds) and an ISO `expiresAt`. A question without `options` accepts text. Use `multiline`, `placeholder` or `initialValue` for an editor; `multiple`, `minSelections`, `maxSelections` and `allowFreeText` for choices. `required` defaults to true. Use ordinary text only; reject secret, unsupported and executable schemas.
-- `POST /api/interactions/respond` carries `{sessionId, id, answers, textAnswers?}`. `answers` maps question ID to option ID, option ID array (multi-select) or text (no options). `textAnswers` maps a choice question ID to a custom alternative, never a single-choice ID **and** its alternative. `{sessionId, id, cancelled: true}` is a separate cancellation, not an empty answer. Use `validQuestionResponse(request, response)` from `@ashwin-pc/pi-web/harnesses` and independently recheck session, native request, execution, expiry and transport. Reply to the original RPC; never call `prompt` to answer a structured question.
-- An approval uses `source: 'approval'`, complete review context and explicit `choices`. The shared UI only offers request-local decisions without secondary confirmation. It sends `{sessionId, id, choiceID}`. Never use clarification answers to grant authority.
-
-### Optional history operations
-
-The browser and HTTP host do not expose managed earlier-message Edit or destructive replacement. Optional `SessionHandle.rewind(reference)` and `operationTargets.edit` are standalone driver capabilities, independent of Pi tree navigation; advertising them does not install a host route. The Codex example retains direct native rewind checks for eligible paginated histories. A driver must validate authoritative native history, rewind to before the selected turn without sending a prompt, and verify the exact retained prefix. This is not a supported end-user workflow.
-
-**Conditional recovery:** if some conversations can be verified but not all, declare `lifecycle.coldOpen.status: 'deferred'` and give a short user-facing `reason`. Set `nativeSession.status: 'resumable'` with an opaque, nonsecret `replayWitness` (1–128 characters) only after complete, settled history. Invalidate it on mutation, loss or unsupported content. The host persists the reference, clears a previous witness before dispatch, and passes it back to `open` only for eligible sessions without a pending admission. Compare the entire ordered replay with that witness before publishing anything; never copy the supplied witness onto a new or partial history. Require unchanged native and web identity, workspace, idle state and a nonempty transcript. Missing receipts do **not** authorize probing arbitrary IDs. See [Antigravity replay](antigravity.md#verified-restart-recovery).
-
-## Test in layers
-
-Use the exported checker against a **controlled peer and disposable profile**, not a live provider:
-
-```ts
-import { checkSessionAdapter } from '@ashwin-pc/pi-web/harnesses/testing';
-await checkSessionAdapter(adapter, { cwd: isolatedWorkspace });
-```
-
-It opens and disposes **one real empty session**, which may leave native files. It verifies web and native identity, workspace, idle state, JSON serialization, empty history, subscription and cleanup. It sends no prompt and does not prove inference, decisions, Stop or recovery.
-
-Then run the installed CLI with only your plugin. Use normal authentication and a scripted provider. Verify one visible turn, actual tool outcomes, guarded Stop and a follow-up, then reload. For cold-open support, stop the server, start it over the same storage, open the same web ID, compare nonempty history, and check the next model request includes original context without replay. Test missing history and disabled registrations too. See the [compatibility matrix](harness-compatibility.md) for the distinction between browser evidence and installed-agent evidence.
-
-In the pi-web checkout, `npm run build` then `npm run test:harness-install` packs the current project, installs it in a fresh npm consumer with **no Pi packages**, resolves both public exports and drives the external test plugin through the shipped CLI, Chromium and a cold restart. This check needs npm registry access or a populated cache and Playwright Chromium. The normal unit suite separately runs the same browser assertions with Pi imports denied in the source server.
+Then test real protocol behavior with a synthetic peer: first dispatch and refusal, uncertain admission, duplicate/missing history, exact-ID Stop, interaction expiry, transport loss and disposal. For claimed cold-open support, restart over the same storage, restore the same nonempty transcript and verify the next request carries the original context without replay. Exercise your independent module against the **packed package**, not source aliases. The external fixture and installed-consumer test above establish that packaging boundary, not compatibility with any real provider.
