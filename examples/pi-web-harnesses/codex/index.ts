@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { approvalChoices, approvalMode } from './approval-mode.js';
 import { codexProtocolProfile, incompleteHistory, validatePublicThreadEnvelope, type CodexProtocolProfile } from './profiles.js';
-import { findNativeExecutable, NativePromptRejectedError } from '@ashwin-pc/pi-web/harnesses';
+import { codexQuestions, type CodexQuestionForm } from './questions.js';
+import { DEFAULT_APPROVAL_TIMEOUT_MS, findNativeExecutable, NativePromptRejectedError, validQuestionResponse } from '@ashwin-pc/pi-web/harnesses';
 import type { AdapterCreateInput, AdapterOpenInput, AdapterPromptInput, AdapterSessionInfo, ModelDto, ModelOperations, SessionAdapter, SessionHandle } from '@ashwin-pc/pi-web/harnesses';
 import { jsonRoundTrip, type ActiveExecutionDto, type HarnessCapabilitiesDto, type InteractionRequestDto, type InteractionResponseDto, type InterruptReceiptDto, type JsonValue, type MessageDto, type MessagePartDto, type NativeSessionRefDto, type PromptReceiptDto, type SessionServiceEvent, type SessionSnapshotDto, type TranscriptMessageDto } from '@ashwin-pc/pi-web/harnesses';
 import { codexApproval, unsupportedControlResponse, type CodexApproval } from "./approvals.js";
@@ -20,6 +21,7 @@ const capabilities: HarnessCapabilitiesDto = {
 };
 export interface CodexAdapterOptions extends Omit<CodexLaunchOptions, "cwd"> {
   interactionTimeoutMs?: number;
+  questionTimeoutMs?: number;
   /** Metadata observation deadline; expiration quarantines, never admits another mutation. */
   modelNotificationTimeoutMs?: number;
   /** Trusted host registration identity; never changes native auth/config/policy. */
@@ -27,7 +29,7 @@ export interface CodexAdapterOptions extends Omit<CodexLaunchOptions, "cwd"> {
 }
 type Turn = { executionId?: string; status: "inProgress" | "completed" | "interrupted" | "failed" };
 type Item = { native: NativeObject; timestamp?: string; completed: boolean };
-type PendingControl = { native: NativeRequest; turnId: string; approval: CodexApproval; request: InteractionRequestDto; timer: ReturnType<typeof setTimeout> };
+type PendingControl = { native: NativeRequest; turnId: string; approval?: CodexApproval; question?: CodexQuestionForm; request: InteractionRequestDto; timer: ReturnType<typeof setTimeout> };
 const requestKey = (id: RpcId): string => `${typeof id}:${id}`;
 const emptyStats = (): SessionSnapshotDto["stats"] => ({ userMessages: 0, assistantMessages: 0, toolResults: 0, totalMessages: 0 });
 const paginatedHistoryCaps = { pages: 32, turns: 256, items: 4096, bytes: 2 * 1024 * 1024, cursorBytes: 4 * 1024, deadlineMs: 10_000 } as const;
@@ -38,6 +40,9 @@ function canonicalNative(value: unknown): string {
   return `{${Object.keys(row).sort().map(key => `${JSON.stringify(key)}:${canonicalNative(row[key])}`).join(",")}}`;
 }
 
+function isServiceRejection(error: unknown): error is CodexRpcError {
+  return error instanceof CodexRpcError && typeof error.code === 'number' && !error.ambiguous;
+}
 function requiredString(value: unknown, field: string): string {
   if (typeof value !== "string" || !value || value.length > 4_096) throw new CodexRpcError(`Invalid Codex ${field}`, "protocol");
   return value;
@@ -89,6 +94,7 @@ class CodexHandle implements SessionHandle {
   private nextTurnModel?: string;
   private nextTurnEffort?: string;
   private nextTurnApproval?: string;
+  private stoppedTurn?: string;
   async setApprovalMode(mode: string): Promise<void> {
     if (this.profile?.version !== '0.166.0') throw new Error('Approval policy selection is unsupported for this Codex profile');
     if (!approvalChoices.some(choice => choice.id === mode)) throw new Error('Unsupported Codex approval policy');
@@ -154,7 +160,7 @@ class CodexHandle implements SessionHandle {
         // No request ID exists on settings notifications. A timed-out operation
         // quarantines this transport: no later request can consume its late event.
         // Only disposing/reopening into an authoritative native resume reconciles.
-        const explicitRejection = error instanceof CodexRpcError && typeof error.code === "number" && !error.ambiguous && !settingsObserved;
+        const explicitRejection = isServiceRejection(error) && !settingsObserved;
         this.modelMutation = explicitRejection ? "idle" : "uncertain";
         if (!explicitRejection) this.snapshot.error = "Model update is uncertain; prompt, selection, model edits and deletion are blocked. Explicitly reopen this session to reconcile native settings.";
         this.emitState();
@@ -402,7 +408,7 @@ class CodexHandle implements SessionHandle {
       this.emitState();
       // A service refusal is conclusive only before any turn evidence for this
       // execution. A terminal event may already have cleared activeTurnId.
-      if (error instanceof CodexRpcError && typeof error.code === "number" && !error.ambiguous && !rpc.closed &&
+      if (isServiceRejection(error) && !rpc.closed &&
         ![...this.turns.values()].some((turn) => turn.executionId === input.executionId)) {
         throw new NativePromptRejectedError(diagnostic(error.message));
       }
@@ -417,12 +423,24 @@ class CodexHandle implements SessionHandle {
     if (!execution || execution.id !== expectedExecutionId || !turnId || this.turns.get(turnId)?.status !== "inProgress") {
       throw new Error("The Codex execution is no longer active; refresh before interrupting");
     }
+    if (this.stoppedTurn === turnId) throw new Error("Stop was already requested for this Codex execution; wait for native termination");
+    // Fence first: settling a blocking question must not recursively interrupt.
+    // Always settle native RPCs, even if interrupt is subsequently rejected.
+    // Native still owns termination; an interrupt ACK is not a terminal event.
+    this.stoppedTurn = turnId;
+    for (const [id, control] of this.controls) {
+      if (control.turnId === turnId) this.cancelControl(id, 'cancelled');
+    }
     try {
       await rpc.request("turn/interrupt", { threadId: this.nativeId(), turnId });
     } catch (error) {
-      if (error instanceof CodexRpcError && error.ambiguous && this.snapshot.activeExecution?.id === expectedExecutionId && this.activeTurnId === turnId) {
+      if (isServiceRejection(error)) {
+        // This specific Stop did not take effect. New requests and an explicit
+        // retry are valid, but previously answered controls stay settled.
+        if (this.stoppedTurn === turnId) this.stoppedTurn = undefined;
+      } else if (this.snapshot.activeExecution?.id === expectedExecutionId && this.activeTurnId === turnId) {
         this.snapshot.executionControl = { status: "unconfirmed", operation: "interrupt", executionId: expectedExecutionId, nativeExecutionId: turnId,
-          observedAt: new Date().toISOString(), error: diagnostic(error.message) };
+          observedAt: new Date().toISOString(), error: diagnostic(error instanceof Error ? error.message : "Codex did not confirm Stop") };
         this.emitState();
       }
       throw error;
@@ -432,7 +450,15 @@ class CodexHandle implements SessionHandle {
 
   respondInteraction(response: InteractionResponseDto): boolean {
     const pending = this.controls.get(response.id);
-    if (!pending || response.sessionId !== this.sessionId || typeof response.choiceID !== "string"
+    if (pending?.question) {
+      if (!validQuestionResponse(pending.request, response)) return false;
+      if (!this.rpc || this.rpc.closed || this.activeTurnId !== pending.turnId || this.turns.get(pending.turnId)?.status !== 'inProgress') return false;
+      if (response.cancelled === true) { this.cancelControl(response.id, 'cancelled'); return true; }
+      try { this.rpc.respond(pending.native.id, pending.question.encode(response)); } catch { return false; }
+      this.removeControl(response.id, 'responded');
+      return true;
+    }
+    if (!pending?.approval || response.sessionId !== this.sessionId || typeof response.choiceID !== "string"
       || Object.keys(response).some((key) => !["id", "sessionId", "choiceID", "confirmation"].includes(key))) return false;
     if (Date.parse(pending.request.expiresAt!) <= Date.now()) { this.cancelControl(response.id, "expired"); return false; }
     if (!this.rpc || this.rpc.closed || this.activeTurnId !== pending.turnId || this.turns.get(pending.turnId)?.status !== "inProgress") return false;
@@ -609,8 +635,8 @@ class CodexHandle implements SessionHandle {
       this.snapshot.phase = this.threadStatus === "active" ? "settling" : this.threadStatus === "systemError" ? "error" : "idle";
     }
     this.snapshot.isStreaming = this.snapshot.phase === "running";
-    this.snapshot.activity = this.controls.size || this.activeFlags.includes("waitingOnApproval") ? "waiting-approval"
-      : this.activeFlags.includes("waitingOnUserInput") ? "waiting-input"
+    this.snapshot.activity = [...this.controls.values()].some(control => !!control.approval) || this.activeFlags.includes("waitingOnApproval") ? "waiting-approval"
+      : [...this.controls.values()].some(control => !!control.question) || this.activeFlags.includes("waitingOnUserInput") ? "waiting-input"
       : this.snapshot.isRetrying ? "retrying"
       : this.snapshot.phase === "idle" || this.snapshot.phase === "error" ? "idle" : "working";
     this.emitState();
@@ -912,12 +938,30 @@ class CodexHandle implements SessionHandle {
       return;
     }
     const turnId = typeof params?.turnId === "string" ? params.turnId : undefined;
+    if (turnId && turnId === this.stoppedTurn) {
+      this.rpc?.reject(native.id, 'This turn is stopping; no decision was made', -32600);
+      return;
+    }
     const matches = params?.threadId === this.snapshot.nativeSession.sessionId && turnId === this.activeTurnId && !!turnId;
     const item = turnId && typeof params?.itemId === "string" ? this.items.get(itemMessageId(turnId, params.itemId)) : undefined;
+    const question = matches && this.profile.version === '0.166.0' ? codexQuestions(native) : undefined;
+    if (question && turnId) {
+      const id = randomUUID();
+      const timeout = this.options.questionTimeoutMs ?? 600_000;
+      if (!Number.isInteger(timeout) || timeout < 1 || timeout > 2147483647) { this.rejectControl(native, true); return; }
+      const request: InteractionRequestDto = { id, sessionId: this.sessionId, source: 'clarify', kind: 'question',
+        title: 'Codex needs your input', questions: question.questions, payload: { harness: this.harnessId },
+        timeout, expiresAt: new Date(Date.now() + timeout).toISOString() };
+      const timer = setTimeout(() => this.cancelControl(id, 'expired'), timeout); timer.unref?.();
+      this.controls.set(id, { native, turnId, question, request, timer });
+      this.nativeControlIds.set(requestKey(native.id), id);
+      this.emit({ type: 'interaction', request }); this.reconcile();
+      return;
+    }
     const approval = matches ? codexApproval(native, item?.native, this.profile?.version) : undefined;
     if (!matches || !approval) { this.rejectControl(native, matches); return; }
     const id = randomUUID();
-    const timeout = this.options.interactionTimeoutMs ?? 120_000;
+    const timeout = this.options.interactionTimeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS;
     const request: InteractionRequestDto = { id, sessionId: this.sessionId, source: "approval", kind: "approval", title: approval.title,
       body: approval.description, presentation: approval.presentation, payload: { harness: this.harnessId, ...(item && turnId ? { messageId: itemMessageId(turnId, String(item.native.id)) } : {}) },
       choices: approval.choices,
@@ -951,8 +995,22 @@ class CodexHandle implements SessionHandle {
   private cancelControl(id: string, reason: "expired" | "cancelled" | "disposed"): void {
     const pending = this.controls.get(id);
     if (!pending) return;
-    try { if (!this.rpc?.closed) this.rpc?.respond(pending.native.id, pending.approval.dismiss); } catch { /* Process loss still clears UI state. */ }
-    if (pending.approval.dismiss.decision === "cancel") this.noteCancelledItem(pending);
+    try {
+      if (!this.rpc?.closed) {
+        if (pending.question) {
+          this.rpc?.reject(pending.native.id, 'User input was cancelled; no answer supplied', -32600);
+          const execution = this.snapshot.activeExecution;
+          if (execution && pending.question.blocking && reason !== 'disposed' && this.stoppedTurn !== pending.turnId && this.activeTurnId === pending.turnId && this.turns.get(pending.turnId)?.status === 'inProgress') {
+            this.removeControl(id, reason);
+            void this.interrupt(execution.id).catch(() => {
+              if (this.activeTurnId === pending.turnId) this.emit({ type: 'error', sessionId: this.sessionId, error: 'Could not confirm cancellation. Check this turn before continuing.' });
+            });
+            return;
+          }
+        } else if (pending.approval) this.rpc?.respond(pending.native.id, pending.approval.dismiss);
+      }
+    } catch { /* Process loss still clears UI state. */ }
+    if (pending.approval?.dismiss.decision === "cancel") this.noteCancelledItem(pending);
     this.removeControl(id, reason);
   }
   private noteCancelledItem(pending: PendingControl): void {

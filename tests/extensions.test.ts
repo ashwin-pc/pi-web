@@ -301,6 +301,59 @@ describe("bundled extension path discovery", () => {
     expect(emitted.at(-1)).toMatchObject({ type: "web_contributions_changed" });
   });
 
+  it("keeps Pi questions session-bound and pending until valid answers, cancellation, or expiry", async () => {
+    const emitted: any[] = [];
+    const bridge = createWebUiBridge({
+      emit: (value) => emitted.push(value), clientCount: () => 1,
+      withWorkLease: (_session: any, _label: string, operation: () => Promise<any>) => operation(),
+      createNewSession: async () => ({}), sessionCwd: () => process.cwd(), state: () => ({}),
+    });
+    let ui: any;
+    await bridge.bind({ sessionId: "session", sessionFile: "/tmp/session.jsonl",
+      bindExtensions: async (options: any) => { ui = options.uiContext; } });
+    const answer = ui.select("Choose", ["one", "two"]);
+    const request = bridge.interactions("session")[0];
+    expect(request).toMatchObject({ source: "clarify", kind: "question", sessionFile: "/tmp/session.jsonl" });
+    expect(bridge.interactions("other")).toEqual([]);
+    request.title = "mutated";
+    expect(bridge.interactions("session")[0].title).toBe("Choose");
+    const response = { id: request.id, sessionId: "session", answers: { answer: request.questions![0].options![1].id } };
+    expect(bridge.respond(request.id, { ...response, sessionId: "other" })).toBe(false);
+    expect(bridge.respond(request.id, { ...response, answers: { answer: "invented" } })).toBe(false);
+    expect(bridge.respond(request.id, response)).toBe(true);
+    await expect(answer).resolves.toBe("two");
+    expect(bridge.respond(request.id, response)).toBe(false);
+    expect(emitted.at(-1)).toEqual({ type: "interactions_changed", sessionId: "session" });
+    const confirmation = ui.confirm("Allow?", "Run tool");
+    const approval = bridge.interactions("session")[0];
+    expect(bridge.respond(approval.id, { id: approval.id, sessionId: "session", choiceID: "allow" })).toBe(false);
+    expect(bridge.respond(approval.id, { id: approval.id, sessionId: "session", choiceID: approval.choices![0].id, answers: { answer: "grant" } })).toBe(false);
+    expect(bridge.respond(approval.id, { id: approval.id, confirmed: true, answers: {} })).toBe(false);
+    expect(bridge.respond(approval.id, { id: approval.id, sessionId: "session", choiceID: approval.choices![0].id })).toBe(true);
+    await expect(confirmation).resolves.toBe(true);
+    await expect(ui.input("Unsafe permission text", "", { blockedKind: "permission" })).resolves.toBeUndefined();
+    expect(bridge.interactions("session")).toEqual([]);
+    const permission = ui.select("Permission", ["Allow once", "Deny"], { blockedKind: "permission" });
+    const permissionRequest = bridge.interactions("session")[0];
+    expect(permissionRequest).toMatchObject({ source: "approval", kind: "permission" });
+    expect(permissionRequest.questions).toBeUndefined();
+    expect(bridge.respond(permissionRequest.id, { sessionId: "session", answers: { answer: "Allow once" } })).toBe(false);
+    expect(bridge.respond(permissionRequest.id, { id: permissionRequest.id, sessionId: "session", cancelled: true })).toBe(true);
+    await expect(permission).resolves.toBeUndefined();
+    const controller = new AbortController();
+    const cancelled = ui.input("Value", "", { signal: controller.signal });
+    const stale = bridge.interactions("session")[0];
+    controller.abort();
+    await expect(cancelled).resolves.toBeUndefined();
+    expect(bridge.respond(stale.id, { sessionId: "session", answers: { answer: "late" } })).toBe(false);
+    const editor = ui.editor("Edit", "prefill");
+    expect(bridge.interactions("session")[0].questions![0]).toMatchObject({ multiline: true, initialValue: "prefill" });
+    bridge.cancelPendingInteractions("other");
+    expect(bridge.interactions("session")).toHaveLength(1);
+    bridge.cancelPendingInteractions("session");
+    await expect(editor).resolves.toBeUndefined();
+  });
+
   it("uses the generic interaction request/respond envelope for extension dialogs", async () => {
     let ui: any;
     const emitted: any[] = [];

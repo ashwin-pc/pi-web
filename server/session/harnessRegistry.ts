@@ -6,6 +6,7 @@ import { validateHandle, type ExpectedIdentity } from '../harnesses/identity.js'
 import { SessionServiceError } from './errors.js';
 import { sessionTitle } from './title.js';
 import { ApprovalModes, applyApprovalMode } from './approvalModes.js';
+import { validQuestionResponse } from './native/questions.js';
 import { PreparedDrafts, type PreparedDraft } from './preparedDrafts.js';
 import { PromptNotSubmittedError } from './promptNotSubmitted.js';
 import { editFingerprint, editTargets, planEdit } from './historyEdit.js';
@@ -356,7 +357,8 @@ export class HarnessRegistry {
    // This is display content, not a fabricated Pi SDK message/event.
    const content = parts.map(p => p.type === 'toolCall'
     ? { type: p.type, id: p.toolCallId, toolName: p.toolName, args: p.args,
-        ...(p.status === 'completed' && !p.result ? { status: p.status } : {}) }
+        ...(p.presentation?.kind === 'inline-question' && !p.result ? { status: p.status, presentation: p.presentation.kind }
+         : p.status === 'completed' && !p.result ? { status: p.status } : {}) }
     : JSON.parse(JSON.stringify(p))) as JsonValue;
    const common = { entryId: row.id, text, content, ...(row.errorMessage ? { errorMessage: row.errorMessage } : {}) };
    if (row.role === 'user') result.push({ role: 'user', ...common, ...(targets.has(row) ? { editTarget: targets.get(row) } : {}) });
@@ -635,13 +637,21 @@ export class HarnessRegistry {
   finally { await this.publish(h); }
   return { sessionId: id };
  }); }
- async interactions(id: string) { return this.serial(id, async () => this.isDraft(id) ? [] : (await this.get(id)).state().pendingInteractions); }
+ // Pending requests belong to a live process; reading this list must never
+ // spawn a native process, prepare a draft or reconstruct a previous request.
+ async interactions(id: string) {
+  if (this.closing || this.quarantined.has(id) || this.stopping.has(id)) return [];
+  return this.live.get(id)?.state().pendingInteractions.filter(request => request.sessionId === id) ?? [];
+ }
  respond(response: InteractionResponseDto) {
-  if (typeof response.sessionId !== 'string' || !this.owns(response.sessionId)) return false;
+  if (this.closing || typeof response.sessionId !== 'string' || !this.owns(response.sessionId)) return false;
   const handle = this.live.get(response.sessionId), request = handle?.state().pendingInteractions.find(r => r.id === response.id);
-  const choice = request?.choices?.find(c => c.id === response.choiceID);
+  if (!handle || !request || request.sessionId !== response.sessionId || this.quarantined.has(response.sessionId) || this.stopping.has(response.sessionId)) return false;
+  if (request.source === 'clarify') return validQuestionResponse(request, response) && handle.respondInteraction(response);
+  if (request.source !== 'approval' || typeof response.choiceID !== 'string' || Object.keys(response).some(key => !['id', 'sessionId', 'choiceID'].includes(key))) return false;
+  const choice = request.choices?.find(c => c.id === response.choiceID);
   if (!choice || choice.confirmation || (choice.persistence && choice.persistence !== 'request')) return false;
-  return handle!.respondInteraction(response);
+  return handle.respondInteraction(response);
  }
  async dispose() { this.closing = true; this.followUps.clear(); this.stopping.clear(); const prepared = this.prepared.dispose(); for (const unsubscribe of this.subscriptions.values()) unsubscribe(); this.subscriptions.clear(); await Promise.allSettled([...this.queues.values()]); await Promise.allSettled([...this.live.values()].map(h => h.dispose())); this.live.clear(); this.policies.clear(); await prepared; await this.writing; }
 }

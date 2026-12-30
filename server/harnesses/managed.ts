@@ -28,6 +28,10 @@ export function managedHarness(adapter: SessionAdapter, registry: HarnessRegistr
       if (waitFor) throw new SessionServiceError('Wait for idle is not supported; observe completion', 501);
       return registry.stop(session, expected);
     },
+    interactions: async session => {
+      const { sessionFile } = registry.identity(session);
+      return (await registry.interactions(session)).map(request => ({ ...request, sessionFile }));
+    },
     respondInteraction: response => registry.respond(response),
     rename: (session, name) => registry.rename(session, name),
     delete: async session => {

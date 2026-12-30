@@ -11,6 +11,7 @@ import { bindCompactInactiveAction } from "../composer/compactInteractions.js";
 
 export type ModelSettings = {
   init: () => void;
+  close: () => void;
   updateSummary: () => void;
   updateThinkingOptions: (levels?: string[]) => void;
   populateModelSelect: (models: any[], activeKey: string) => void;
@@ -512,6 +513,7 @@ export function createModelSettings(options: {
 
   return {
     init,
+    close: () => setModelSettingsOpen(false),
     updateSummary,
     updateThinkingOptions,
     populateModelSelect,

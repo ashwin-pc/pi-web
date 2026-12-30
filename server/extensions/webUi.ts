@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import type { InteractionRequestDto } from "../session/views.js";
+import { DEFAULT_APPROVAL_TIMEOUT_MS } from "../session/native/dto.js";
+import { toInteractionRequest, parseDialogResponse, validDialogResponseEnvelope, type DialogMethod, type DialogPayload, type PendingDialog } from "./dialogInteractions.js";
 import { artifactFilterCanMatch, artifactKinds, artifactMatches, normalizeArtifactFilter } from "../shared/artifactMatching.js";
 import type { ExtensionUIDialogOptions, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import type { PiWebArtifactDeriveOptions, PiWebArtifactAction, PiWebArtifactPreview, PiWebContribution, PiWebFabAction, PiWebFooter, PiWebGitTab, PiWebHeaderAction, PiWebPanel, PiWebRegisterSettingsResult, PiWebSettingsRegistration, PiWebStoredSettings, PiWebTitleBarItem, PiWebUi } from "../../src/extensions.js";
@@ -63,7 +66,7 @@ const plainExtensionTheme = {
   colors: new Proxy({}, { get: (_tokens, token) => typeof token === "string" ? { kind: "rgb", r: 128, g: 128, b: 128 } : undefined }),
 };
 
-type PendingInteractionRequest = {
+type PendingInteractionRequest = PendingDialog & {
   resolve: (response: Record<string, unknown>) => void;
   cleanup: () => void;
 };
@@ -734,18 +737,24 @@ function broadcastInteractionRequest(value: any, method: string, payload: Record
 
 function requestInteraction<T>(
   value: any,
-  method: string,
-  payload: Record<string, unknown>,
+  method: DialogMethod,
+  payload: DialogPayload,
   opts: ExtensionUIDialogOptions | undefined,
   defaultValue: T,
   parse: (response: Record<string, unknown>) => T,
 ): Promise<T> {
-  if (opts?.signal?.aborted || deps.clientCount() === 0) return Promise.resolve(defaultValue);
+  if (opts?.signal?.aborted || deps.clientCount() === 0 || (opts?.blockedKind === "permission" && method !== "select" && method !== "confirm")) return Promise.resolve(defaultValue);
 
   return deps.withWorkLease(value, `extension-interaction:${method}`, () => new Promise<T>((resolvePromise) => {
     const id = randomUUID();
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
-    const timeoutMs = opts?.timeout ?? 120_000;
+    const approval = method === "confirm" || (method === "select" && opts?.blockedKind === "permission");
+    const timeoutMs = opts?.timeout ?? (approval ? DEFAULT_APPROVAL_TIMEOUT_MS : 120_000);
+    const request = toInteractionRequest(method, payload, opts, {
+      id, sessionId: value.sessionId, sessionFile: value.sessionFile,
+      timeout: timeoutMs, expiresAt: new Date(Date.now() + timeoutMs).toISOString(),
+    });
+    let settled = false;
 
     const cleanup = () => {
       if (timeoutId) clearTimeout(timeoutId);
@@ -753,7 +762,10 @@ function requestInteraction<T>(
       pendingInteractionRequests.delete(id);
     };
     const finish = (result: T) => {
+      if (settled) return;
+      settled = true;
       cleanup();
+      deps.emit({ type: "interactions_changed", sessionId: value.sessionId });
       resolvePromise(result);
     };
     const onAbort = () => finish(defaultValue);
@@ -763,6 +775,7 @@ function requestInteraction<T>(
     timeoutId.unref?.();
 
     pendingInteractionRequests.set(id, {
+      request, method, payload,
       cleanup,
       resolve: (response) => finish(parse(response)),
     });
@@ -1218,12 +1231,25 @@ async function bindWebExtensions(value: any) {
   function respond(id: string, response: Record<string, unknown>): boolean {
     const pending = pendingInteractionRequests.get(id);
     if (!pending) return false;
-    pending.resolve(response);
+    if (!validDialogResponseEnvelope(pending, response)) return false;
+    if (Date.parse(pending.request.expiresAt!) <= Date.now()) {
+      pending.resolve({ cancelled: true });
+      return false;
+    }
+    const parsed = parseDialogResponse(pending, response);
+    if (!parsed.valid) return false;
+    pending.resolve(parsed.response);
     return true;
   }
 
-  function cancelPendingInteractions() {
-    for (const pending of [...pendingInteractionRequests.values()]) pending.resolve({ cancelled: true });
+  function cancelPendingInteractions(sessionId?: string) {
+    for (const pending of [...pendingInteractionRequests.values()]) {
+      if (sessionId === undefined || pending.request.sessionId === sessionId) pending.resolve({ cancelled: true });
+    }
+  }
+
+  function interactions(sessionId: string): InteractionRequestDto[] {
+    return structuredClone([...pendingInteractionRequests.values()].filter((pending) => pending.request.sessionId === sessionId).map((pending) => pending.request));
   }
 
   return {
@@ -1240,6 +1266,7 @@ async function bindWebExtensions(value: any) {
     invokeComposerCapture,
     captureRegistration,
     respond,
+    interactions,
     cancelPendingInteractions,
     runtimeErrors: (value: object) => [...(extensionRuntimeErrors.get(value) || [])],
     registerSettings: (session: any, schema: PiWebSettingsRegistration) => registerSessionSettings(session, schema),

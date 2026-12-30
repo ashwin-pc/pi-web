@@ -625,6 +625,7 @@ export function projectSessionState(targetSession: PiWebSession, cwd: string): B
       bash: true,
       extensions: true,
       interactions: true,
+      interactionChoices: true,
     },
     isStreaming: targetSession.isStreaming,
     isRetrying: sessionIsRetrying(targetSession),

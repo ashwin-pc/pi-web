@@ -67,7 +67,8 @@ test("an extension command's answer stays where it was said, through later turns
 });
 
 test("warnings and errors are marked, and a web address in a notice is a safe link", async ({ page }) => {
-  page.on("dialog", (dialog) => void dialog.accept("http://127.0.0.1:8912/callback?code=abc"));
+  const dialogs: string[] = [];
+  page.on("dialog", async (dialog) => { dialogs.push(dialog.type()); await dialog.dismiss(); });
   await page.goto("/");
   await send(page, "/mock-extension warn");
   await expect(notices(page).nth(1)).toHaveClass(/notice--warning/);
@@ -86,8 +87,17 @@ test("warnings and errors are marked, and a web address in a notice is a safe li
   await expect(link).toHaveAttribute("rel", "noopener noreferrer");
   // The sentence's full stop is not part of the address.
   await expect(notices(page).nth(5)).toContainText("state=abc123.");
+
+  const panel = page.getByRole("region", { name: "Agent questions and approvals" });
+  const callback = panel.getByRole("textbox", { name: /Waiting for sign-in to "github"/ });
+  await expect(callback).toHaveValue("");
+  await callback.fill("http://127.0.0.1:8912/callback?code=abc");
+  await expect(notices(page)).toHaveCount(6);
+  await panel.getByRole("button", { name: "Submit answer", exact: true }).click();
+  await expect(panel).toBeHidden();
   await expect(notices(page).last()).toContainText('Signed in to MCP server "github" (12 tools).');
   await expect(notices(page)).toHaveCount(7);
+  expect(dialogs).toEqual([]);
 });
 
 test("a notice said in the middle of a run survives the rebuild that ends the run", async ({ page }) => {

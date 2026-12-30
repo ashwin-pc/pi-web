@@ -1,5 +1,5 @@
 import type { HarnessCapabilitiesDto as DriverCapabilities, JsonValue, ModelDto, SessionOperationTargetDto } from './native/dto.js';
-export type { JsonPrimitive, JsonValue, ModelDto } from './native/dto.js';
+export type { JsonPrimitive, JsonValue, ModelDto, InteractionQuestionDto, InteractionResponseDto } from './native/dto.js';
 
 export type ToolDiffDto = { format: 'unified' } | { format: 'edit'; change: { path: string; oldText: string | null; newText: string } };
 
@@ -213,24 +213,11 @@ export interface ModelsResultDto {
 
 export interface InteractionChoiceDto { id: string; label: string; persistence?: string; confirmation?: { title: string; body: string; confirmLabel: string } }
 export interface InteractionPresentationDto { summary?: string; command?: string; sections?: Array<{ label: string; text: string }> }
-export interface InteractionRequestDto {
-  title?: string;
-  body?: string;
+/** Web views attach the session file and accept legacy extension presentations. */
+export interface InteractionRequestDto extends Omit<import('./native/dto.js').InteractionRequestDto, 'choices' | 'presentation'> {
+  sessionFile: string;
   choices?: InteractionChoiceDto[];
   presentation?: InteractionPresentationDto;
-  id: string;
-  source: "extension" | "approval" | "clarify" | "sudo" | "secret";
-  kind: string;
-  payload: { [key: string]: JsonValue };
-  sessionId: string;
-  sessionFile: string;
-  timeout: number;
-}
-
-export interface InteractionResponseDto {
-  id: string;
-  cancelled?: boolean;
-  [key: string]: JsonValue | undefined;
 }
 
 export interface DeleteSessionResultDto {

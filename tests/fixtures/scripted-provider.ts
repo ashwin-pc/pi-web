@@ -331,6 +331,16 @@ export default function scriptedProvider(pi: ExtensionAPI): void {
   pi.on("tool_call", async (event, ctx) => {
     log({ ...event }, ctx);
     const script = scriptFor(ctx.sessionManager.getSessionId());
+    if (script?.uiQuestions) {
+      if (!ctx.hasUI || ctx.signal?.aborted) return { block: true, reason: 'Question fixture unavailable' };
+      const selected = await ctx.ui.select('Choose a fixture option', ['First option', 'Second option'], { signal: ctx.signal });
+      const input = await ctx.ui.input('Enter fixture text', 'Fixture placeholder', { signal: ctx.signal });
+      const edited = await ctx.ui.editor('Edit fixture text', 'prefilled first\nprefilled second');
+      const empty = await ctx.ui.editor('Empty fixture editor', 'erase me');
+      const cancelled = await ctx.ui.input('Cancel fixture input', 'Do not submit', { signal: ctx.signal });
+      log({ type: 'ui_questions_response', selected, input, edited, empty, cancelled: cancelled === undefined }, ctx);
+      return { block: true, reason: 'Question-only fixture: no tool execution' };
+    }
     if (event.toolName === 'bash' && script?.reviewBash !== undefined) {
       const signal = ctx.signal;
       if (!ctx.hasUI || signal?.aborted || event.input.command !== script.reviewBash) {

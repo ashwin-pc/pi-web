@@ -33,6 +33,8 @@ export type ComposerController = {
   startDictation: (key: string) => void;
   /** Whether the Send button would accept a submission right now. */
   canSubmit: () => boolean;
+  /** Park the chat editor while a live request owns the reply surface. */
+  setAnswering: (answering: boolean) => void;
   syncCompactState: () => void;
   stopStreaming: () => Promise<void>;
   updatePrimaryAction: () => void;
@@ -223,21 +225,38 @@ export function createComposer(options: {
     if (clearRecovered) { elements.promptEl.value = ''; promptRevision += 1; }
   }
 
+  let answering = false;
+  function setAnswering(active: boolean) {
+    if (answering === active) return;
+    answering = active;
+    // Keep the original editor, draft, staged edit and attachments intact.
+    // Request fields belong to their live row, never to the chat draft store.
+    if (active) {
+      composerCapture.cancel();
+      hideSlashCommands();
+      setDragOver(false);
+      drafts.flush();
+    }
+    elements.formEl.classList.toggle('answering', active);
+    updatePrimaryAction();
+    updateCompactInactive();
+  }
+
   function updatePrimaryAction() {
     reconcilePendingSubmission();
     const editing = drafts.get(ownedSessionId).editing;
     renderEditNotice(editing);
-    elements.promptEl.disabled = editInFlight.has(ownedSessionId);
+    elements.promptEl.disabled = answering || editInFlight.has(ownedSessionId);
     elements.formEl.classList.toggle("editingEarlierMessage", !!editing);
     const capabilities = activeSessionState(state)?.capabilities;
     // The shortcut registry reads these same controls; CSS alone cannot block it.
-    elements.attachButton.hidden = !!editing || capabilities?.attachments === false;
-    elements.queueToggle.hidden = !!editing || capabilities?.queue === false;
+    elements.attachButton.hidden = answering || !!editing || capabilities?.attachments === false;
+    elements.queueToggle.hidden = answering || !!editing || capabilities?.queue === false;
     const hasInput = !!elements.promptEl.value.trim() || !editing && (state.attachedImages.length > 0 || contextAttachments.length > 0 || quoteReplies.hasDrafts());
     const initialRealtimeReady = state.initialSyncComplete && state.wsHasOpened;
     const runtime = sessionRuntime(state);
     const canSendWhileRunning = capabilities?.queue !== false;
-    elements.primaryButton.disabled = editInFlight.has(ownedSessionId) || !!editing && (runtime.isRunning || runtime.isStreaming || runtime.isRetrying || runtime.isCompacting) || !hasInput || !initialRealtimeReady || activeSessionState(state)?.creationLocked === true || activeSessionState(state)?.modelSelectionInvalid === true || elements.formEl.dataset?.modelSelectionPending === 'true' || runtime.isRunning && !canSendWhileRunning;
+    elements.primaryButton.disabled = elements.promptEl.disabled || !!editing && (runtime.isRunning || runtime.isStreaming || runtime.isRetrying || runtime.isCompacting) || !hasInput || !initialRealtimeReady || activeSessionState(state)?.creationLocked === true || activeSessionState(state)?.modelSelectionInvalid === true || elements.formEl.dataset?.modelSelectionPending === 'true' || runtime.isRunning && !canSendWhileRunning;
     elements.primaryButton.title = initialRealtimeReady ? "Send" : "Connecting live updates…";
     elements.stopButton.style.display = runtime.isStreaming || runtime.isRetrying ? "" : "none";
   }
@@ -253,7 +272,7 @@ export function createComposer(options: {
   }
 
   function applyCompactInactive(compact: boolean) {
-    elements.formEl.classList.toggle("compactInactive", compact);
+    elements.formEl.classList.toggle("compactInactive", !answering && compact);
   }
 
   function updateCompactInactive() {
@@ -333,7 +352,7 @@ export function createComposer(options: {
 
   function slashCommandQuery() {
     const value = elements.promptEl.value;
-    if (drafts.get(ownedSessionId).editing) return undefined;
+    if (answering || drafts.get(ownedSessionId).editing) return undefined;
     if (!value.startsWith("/") || state.attachedImages.length > 0 || contextAttachments.length > 0) return undefined;
     const withoutSlash = value.slice(1);
     if (/\s/.test(withoutSlash) || withoutSlash.includes("\n")) return undefined;
@@ -706,6 +725,7 @@ export function createComposer(options: {
 
     elements.formEl.addEventListener("submit", async (event) => {
       event.preventDefault();
+      if (answering) return;
       reconcilePendingSubmission();
       const activeRuntime = sessionRuntime(state);
       if (activeSessionState(state)?.creationLocked || activeSessionState(state)?.modelSelectionInvalid || elements.formEl.dataset?.modelSelectionPending === 'true') return;
@@ -769,6 +789,8 @@ export function createComposer(options: {
             : undefined;
         }
 
+        // A question can arrive while the command catalog is loading.
+        if (answering || sessionId !== ownedSessionId) return;
         if (!commandInfo || commandInfo.source === "web") {
           composerCapture.cancel();
           elements.promptEl.value = "";
@@ -989,12 +1011,14 @@ export function createComposer(options: {
     elements.formEl.addEventListener("dragenter", (event) => {
       if (!hasDraggedFiles(event)) return;
       event.preventDefault();
+      if (answering) return;
       dragDepth += 1;
       setDragOver(true);
     });
     elements.formEl.addEventListener("dragover", (event) => {
       if (!hasDraggedFiles(event)) return;
       event.preventDefault();
+      if (answering) return;
       if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
       setDragOver(true);
     });
@@ -1008,7 +1032,7 @@ export function createComposer(options: {
       event.preventDefault();
       dragDepth = 0;
       setDragOver(false);
-      void attachFiles(Array.from(event.dataTransfer?.files || []));
+      if (!answering) void attachFiles(Array.from(event.dataTransfer?.files || []));
     });
 
     const consumeCompactStopClick = bindCompactInactiveAction(elements.stopButton, elements.formEl, () => {
@@ -1052,14 +1076,16 @@ export function createComposer(options: {
     init,
     addContextAttachment,
     setCaptureContributions: (contributions) => composerCapture.setContributions(contributions, ownedSessionId),
-    canDictate: () => composerCapture.hasContributions(),
+    canDictate: () => !answering && composerCapture.hasContributions(),
     startDictation: (key) => {
+      if (answering) return;
       reveal();
       // The capture controls live in the footer, which a compact composer hides.
       applyCompactInactive(false);
       composerCapture.startKey(key);
     },
     canSubmit: () => { updatePrimaryAction(); return !elements.primaryButton.disabled; },
+    setAnswering,
     syncCompactState: updateCompactInactive,
     renderAttachments,
     switchSession,

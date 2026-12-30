@@ -36,6 +36,8 @@ export interface Script {
   toolDelays?: Record<string, number>;
   /** Require confirmation for this exact bash command; block all others in the session. */
   reviewBash?: string;
+  /** Test-only sequence of real SDK UI API calls, never model-generated UI. */
+  uiQuestions?: boolean;
   compactOn?: readonly string[];
   echoGate?: string;
   terminateTool?: boolean;

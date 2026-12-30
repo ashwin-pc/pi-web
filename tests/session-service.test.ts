@@ -810,7 +810,7 @@ describe("LocalSessionService contract", () => {
     expect(service.lifecycleSnapshot().liveSessions[0]?.leases).toEqual([]);
   });
 
-  it("Stop does not fence rename/model/prompt/navigation while an unanswered confirm is alive", async () => {
+  it("Stop cancels unanswered confirm and permits rename/model/prompt/navigation", async () => {
     const { service, fixture, initial } = await fixtureService({ clientCount: 1 });
     const events: SessionServiceEvent[] = []; service.subscribe(event => events.push(event));
     const answer = fixture.extensionOptions.uiContext.confirm("Allow?", "Keep waiting", { timeout: 120_000 });
@@ -824,8 +824,9 @@ describe("LocalSessionService contract", () => {
     await service.abort(initial.sessionId, "idle");
     await service.navigate(initial.sessionId, "call", {});
     await service.prompt(initial.sessionId, { message: "new task", mode: "steer", attachments: [] });
-    expect(service.respondInteraction({ id: interaction.request.id, confirmed: true })).toBe(true);
-    await expect(answer).resolves.toBe(true);
+    expect(service.respondInteraction({ id: interaction.request.id, confirmed: true })).toBe(false);
+    await expect(answer).resolves.toBe(false);
+    expect(service.interactions(initial.sessionId)).toEqual([]);
     expect(service.lifecycleSnapshot().liveSessions[0]?.leases).toEqual([]);
   });
 
@@ -851,18 +852,58 @@ describe("LocalSessionService contract", () => {
     expect(service.lifecycleSnapshot().liveSessions[0]?.leases).toEqual([]);
   });
 
-  it("denies timed-out and disconnected interactions through the service boundary", async () => {
+  it("retains pending approvals beyond the last viewer's lease, without extending question deadlines", async () => {
+    vi.useFakeTimers();
+    const day = 86_400_000;
+    let clients = 1;
+    const { service, fixture, initial } = await fixtureService({ clientCount: () => clients });
+    service.acquireViewer(initial.sessionId, 'phone');
+    const connection = service.connectViewer('phone')!;
+    const ui = fixture.extensionOptions.uiContext;
+    const answer = ui.confirm('Run command?', 'Review command');
+    const selection = ui.select('Other permission', ['Allow', 'Deny'], { blockedKind: 'permission' });
+    const text = ui.input('Question');
+    const pending = () => service.interactions(initial.sessionId);
+    const [confirm, select, question] = pending();
+    expect(question.timeout).toBe(120_000);
+    for (const approval of [confirm, select]) {
+      expect(approval).toMatchObject({ source: 'approval', timeout: 7 * day, expiresAt: new Date(Date.now() + 7 * day).toISOString() });
+    }
+    clients = 0;
+    service.disconnectViewer(connection);
+    await vi.advanceTimersByTimeAsync(6 * day);
+    expect(service.viewerSession('phone')).toBeNull();
+    await expect(text).resolves.toBeUndefined();
+    expect(pending()).toEqual([confirm, select]);
+    expect(service.hasActiveWorkForPath(initial.sessionFile)).toBe(true);
+    clients = 1;
+    const reply = { id: confirm.id, sessionId: initial.sessionId, choiceID: confirm.choices![0].id };
+    expect(service.respondInteraction(reply)).toBe(true);
+    expect(service.respondInteraction(reply)).toBe(false);
+    await expect(answer).resolves.toBe(true);
+    await vi.advanceTimersByTimeAsync(day);
+    await expect(selection).resolves.toBeUndefined();
+    expect(service.respondInteraction({ id: select.id, value: 'Allow' })).toBe(false);
+    expect(pending()).toEqual([]);
+    expect(service.hasActiveWorkForPath(initial.sessionFile)).toBe(false);
+  });
+
+  it("denies Pi requests created with no browser but keeps an existing request until its own deadline", async () => {
     vi.useFakeTimers();
     let clients = 1;
-    const { service, fixture } = await fixtureService({ clientCount: () => clients });
-    const timedOut = fixture.extensionOptions.uiContext.confirm("Timed", "Wait", { timeout: 10 });
-    await vi.advanceTimersByTimeAsync(10);
-    await expect(timedOut).resolves.toBe(false);
-
-    const disconnected = fixture.extensionOptions.uiContext.confirm("Disconnected", "Wait", { timeout: 1_000 });
+    const { service, fixture, initial } = await fixtureService({ clientCount: () => clients });
+    const ui = fixture.extensionOptions.uiContext;
+    const timedOut = ui.confirm("Timed", "Wait", { timeout: 10 });
+    const [pending] = service.interactions(initial.sessionId);
     clients = 0;
-    service.cancelInteractions();
-    await expect(disconnected).resolves.toBe(false);
+    await expect(ui.confirm("Disconnected", "No viewer")).resolves.toBe(false);
+    await expect(ui.select("Permission", ["Allow", "Deny"], { blockedKind: "permission" })).resolves.toBeUndefined();
+    await vi.advanceTimersByTimeAsync(9);
+    expect(service.interactions(initial.sessionId)).toEqual([pending]);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(timedOut).resolves.toBe(false);
+    expect(service.interactions(initial.sessionId)).toEqual([]);
+    expect(service.respondInteraction({ id: pending.id, confirmed: true })).toBe(false);
   });
 
   it("carries unknown harness events through the service and host wire unchanged", async () => {

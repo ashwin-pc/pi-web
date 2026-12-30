@@ -12,7 +12,7 @@ class PiHarness extends LocalSessionService implements Harness {
   readonly descriptor = {
     id: 'pi', name: 'Pi', enabled: true, available: true, deferred: false,
     capabilities: { harness: 'pi', models: true, attachments: true, queue: true, steering: true, followUp: true,
-      thinkingLevel: true, tree: true, compaction: true, retry: true, bash: true, extensions: true, interactions: true },
+      thinkingLevel: true, tree: true, compaction: true, retry: true, bash: true, extensions: true, interactions: true, interactionChoices: true },
   };
   start() { return this.initialize(); }
   async identity(id: string) {

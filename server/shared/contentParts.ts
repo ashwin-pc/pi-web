@@ -11,7 +11,9 @@ export function readContentPart(part: unknown): ContentPart | undefined {
     const text = typeof value.thinking === "string" ? value.thinking : typeof value.text === "string" ? value.text : typeof value.content === "string" ? value.content : "";
     return text.trim() ? { kind: "thinking", text: text.trim() } : undefined;
   }
-  if (value.type !== "toolCall") return;
+  // Keep the call in the transcript, but don't duplicate its native question
+  // as an active spinner or an empty result card on subsequent refreshes.
+  if (value.type !== "toolCall" || value.presentation === "inline-question") return;
   return {
     kind: "tool", id: typeof value.id === "string" ? value.id : undefined,
     ...(value.status === "completed" ? { status: value.status } : {}),

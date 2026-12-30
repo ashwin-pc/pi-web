@@ -1,3 +1,4 @@
+import { strict as assert } from "node:assert";
 import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -17,6 +18,17 @@ export async function readObserved(peer: CodexPeer): Promise<PeerObservation[]> 
     try { return [JSON.parse(line) as PeerObservation]; }
     catch { return []; } // An append may be in progress. The next read includes the complete line.
   });
+}
+
+/** Stop must not strand a hidden approval RPC even if the interrupt fails. */
+export async function assertApprovalCancelledBeforeStop(peer: CodexPeer, requestId: string, turnId: string): Promise<void> {
+  const requests = (await readObserved(peer)).filter(row => row.direction === 'client').map(row => row.message);
+  const replies = requests.filter(message => message.id === requestId);
+  const interrupts = requests.filter(message => message.method === 'turn/interrupt' && message.params.turnId === turnId);
+  assert.equal(replies.length, 1);
+  assert.deepEqual(replies[0].result, { decision: 'cancel' });
+  assert.equal(interrupts.length, 1);
+  assert.ok(requests.indexOf(replies[0]) < requests.indexOf(interrupts[0]));
 }
 
 export async function waitObserved(

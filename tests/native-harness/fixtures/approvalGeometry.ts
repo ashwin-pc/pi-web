@@ -16,7 +16,9 @@ export async function physicalTarget(page: Page, control: Locator, minimumHeight
     const box = { x: r.x, y: r.y, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
     const viewport = { left: v?.offsetLeft ?? 0, top: v?.offsetTop ?? 0, width: v?.width ?? innerWidth, height: v?.height ?? innerHeight };
     const hit = [.25, .5, .75].every(f => { const target = document.elementFromPoint(r.x + r.width * f, r.y + r.height / 2); return !!target && element.contains(target); });
-    const bar = document.querySelector('.sessionBar')?.getBoundingClientRect();
+    // Zen removes the tab strip from layout; its empty rect at (0, 0) is not an occluder.
+    const tabs = document.querySelector('.sessionBar');
+    const bar = tabs && getComputedStyle(tabs).display !== 'none' ? tabs.getBoundingClientRect() : undefined;
     const fab = document.querySelector('[aria-label="Open session actions"]')?.getBoundingClientRect();
     const fabOverlap = fab ? Math.max(0, Math.min(r.right, fab.right) - Math.max(r.left, fab.left)) * Math.max(0, Math.min(r.bottom, fab.bottom) - Math.max(r.top, fab.top)) : 0;
     return { box, viewport, hit, fabOverlap, tabTop: bar?.top ?? innerHeight, scroll: [scrollX, scrollY] };

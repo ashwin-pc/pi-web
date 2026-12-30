@@ -1,6 +1,7 @@
 /* Zen mode: only the transcript stays on screen. See app/zenMode.ts.
    The overview keeps its own chrome, so every rule is scoped to the conversation. */
-body.zenMode:not([data-main-view="overview"]) .app > :is(#pendingMessages, #waitingSessions, #composerSuggestions, #promptForm, #extensionFooter, #sessionBar),
+/* A live question owns its heading and Stop button in the otherwise parked composer. */
+body.zenMode:not([data-main-view="overview"]) .app > :is(#pendingMessages, #waitingSessions, #composerSuggestions, #promptForm:not(.answering), #extensionFooter, #sessionBar),
 /* A connection problem is not chrome: the header returns for as long as it has one to report. */
 body.zenMode:not([data-main-view="overview"]) .app > #statusBar:not(:has(#connectionStatus:not([hidden]))) {
   display: none !important;

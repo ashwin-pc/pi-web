@@ -259,7 +259,8 @@ export interface ToolCallPartDto extends MessagePartBaseDto {
   startedAt?: string;
   /** Explicit display policy; never an SDK/native execution event or permission. */
   presentation?: {
-    kind?: "edit-diff" | "unified-diff" | "bash-execution";
+    /** An inline question is already shown in the adjacent native assistant text. */
+    kind?: "edit-diff" | "unified-diff" | "bash-execution" | "inline-question";
     textLimit?: number;
     result?: { path: string; oldText: string | null; newText: string };
     heartbeat?: number;
@@ -462,11 +463,21 @@ export interface InteractionQuestionDto {
   id: string;
   label: string;
   description?: string;
-  options?: Array<{ id: string; label: string }>;
+  options?: Array<{ id: string; label: string; description?: string }>;
   multiple?: boolean;
   required?: boolean;
   allowFreeText?: boolean;
+  minSelections?: number;
+  maxSelections?: number;
+  minLength?: number;
+  maxLength?: number;
+  multiline?: boolean;
+  placeholder?: string;
+  initialValue?: string;
 }
+
+/** One week for a human decision, not a grant or a timeout for other dialogs. */
+export const DEFAULT_APPROVAL_TIMEOUT_MS = 7 * 24 * 60 * 60 * 1_000;
 
 export interface InteractionRequestDto {
   id: string;
@@ -490,7 +501,10 @@ export interface InteractionResponseDto {
   sessionId?: string;
   choiceID?: string;
   confirmation?: { choiceID: string };
+  /** Question ID → opaque selected option ID(s), or plain text for a text field. */
   answers?: Record<string, string | string[]>;
+  /** Typed alternatives are distinct from choice IDs, even for numeric text. */
+  textAnswers?: Record<string, string>;
   cancelled?: boolean;
   [key: string]: JsonValue | undefined;
 }

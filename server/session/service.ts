@@ -871,6 +871,7 @@ export class LocalSessionService implements SessionService {
 
   async abort(sessionId: string, waitFor?: "idle") {
     const value = await this.require(sessionId);
+    this.webUiBridge.cancelPendingInteractions(sessionId);
     if (waitFor === "idle") {
       await this.waitForSettlement(this.abortSession(value, true).then(async () => {
         const entry = this.liveSessions.get(sessionPathKey(value));
@@ -964,8 +965,8 @@ export class LocalSessionService implements SessionService {
     return this.require(sessionId).then((value) => this.webUiBridge.invokePanel(value, input));
   }
 
+  interactions(sessionId: string): InteractionRequestDto[] { return this.webUiBridge.interactions(sessionId); }
   respondInteraction(response: InteractionResponseDto) { return this.webUiBridge.respond(response.id, response); }
-  cancelInteractions() { this.webUiBridge.cancelPendingInteractions(); }
 
   private extensionStatusFor(value: PiWebSession, status: ReturnType<NonNullable<NonNullable<PiWebSession["resourceLoader"]>["getStatus"]>>) {
     const loadedExtensions = (value.resourceLoader?.getExtensions?.().extensions || []).flatMap(extension => {
@@ -1443,6 +1444,7 @@ export class LocalSessionService implements SessionService {
     }
     this.responsePreviews.disposeSession(entry.session.sessionId);
     await entry.handle.dispose(reason);
+    this.webUiBridge.cancelPendingInteractions(value.sessionId);
     this.webUiBridge.releaseSessionSettings(value);
     this.liveSessions.delete(key);
     this.pendingPromptCorrelations.delete(key);

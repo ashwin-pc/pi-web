@@ -10,7 +10,8 @@ export const assistantText='SYNTHETIC_AG_HOST_ASSISTANT_OK';
 export interface LoopbackRequest {method:string;path:string;first:boolean;followup:boolean;assistant:boolean;firstCount:number;followupCount:number;assistantCount:number;roles:unknown[]}
 /** Documented custom Gemini endpoint, not Google/provider impersonation. No real
  * credentials, external traffic, native profile inspection or ACP injection. */
-export async function realAntigravityLoopback(command=join(homedir(),'.local/share/pi-antigravity-cli-test/bin/agy')){
+export async function realAntigravityLoopback(command=join(homedir(),'.local/share/pi-antigravity-cli-test/bin/agy'),
+ reply?:(request:Record<string,unknown>)=>Record<string,unknown>[]){
  if(process.platform!=='darwin')throw Error('Real Antigravity offline fixture requires macOS sandbox-exec');
  const root=await realpath(await mkdtemp(join(tmpdir(),'real-ag-host-')));
  const paths=Object.fromEntries(['home','workspace','profile','logs','config','data','cache','state','tmp'].map(n=>[n,join(root,n)]));
@@ -24,7 +25,8 @@ export async function realAntigravityLoopback(command=join(homedir(),'.local/sha
   const raw=Buffer.concat(chunks).toString('utf8');let body:Record<string,unknown>={};try{body=JSON.parse(raw);}catch{}
   requests.push({method:req.method??'',path:new URL(req.url??'/','http://127.0.0.1').pathname,first:raw.includes(firstText),followup:raw.includes(followupText),assistant:raw.includes(assistantText),firstCount:raw.split(firstText).length-1,followupCount:raw.split(followupText).length-1,assistantCount:raw.split(assistantText).length-1,roles:Array.isArray(body.contents)?body.contents.map(v=>v?.role):[]});
   if(req.method!=='POST'||!req.url?.includes(':streamGenerateContent')){res.writeHead(404);res.end();return;}
-  const packet={candidates:[{index:0,content:{role:'model',parts:[{text:assistantText}]},finishReason:'STOP'}],usageMetadata:{promptTokenCount:1,candidatesTokenCount:1,totalTokenCount:2},modelVersion:'synthetic-loopback'};
+  const parts=reply?.(body)??[{text:assistantText}];
+  const packet={candidates:[{index:0,content:{role:'model',parts},finishReason:'STOP'}],usageMetadata:{promptTokenCount:1,candidatesTokenCount:1,totalTokenCount:2},modelVersion:'synthetic-loopback'};
   const data=`data: ${JSON.stringify(packet)}\n\n`;res.writeHead(200,{'content-type':'text/event-stream','content-length':Buffer.byteLength(data)});res.end(data);
  });
  let disposed:Promise<void>|undefined;
