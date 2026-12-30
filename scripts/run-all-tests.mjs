@@ -10,7 +10,7 @@ const bin = (name) => `node_modules/.bin/${name}${isWin ? ".cmd" : ""}`;
 
 const args = process.argv.slice(2);
 for (const arg of args) {
-  if (!["--e2e-only", "--skip-build"].includes(arg) && !/^--e2e-group=(mobile|tablet|desktop)$/.test(arg)) {
+  if (!["--e2e-only", "--skip-build"].includes(arg) && !/^--e2e-group=(mobile|tablet|desktop)$/.test(arg) && !/^--e2e-part=[1-9]\d*\/[1-9]\d*$/.test(arg)) {
     throw new Error(`Unknown argument: ${arg}`);
   }
 }
@@ -20,6 +20,13 @@ const e2eGroup = groups[0]?.split("=")[1];
 const e2eOnly = args.includes("--e2e-only");
 const skipBuild = args.includes("--skip-build");
 if (e2eGroup && !e2eOnly) throw new Error("--e2e-group requires --e2e-only");
+// CI can split one device group across several machines. Each machine runs
+// PI_WEB_E2E_SHARDS shards, so part 2/3 with two shards runs shards 3/6 and 4/6.
+const parts = args.filter(arg => arg.startsWith("--e2e-part="));
+if (parts.length > 1) throw new Error("Specify --e2e-part only once");
+if (parts.length && !e2eGroup) throw new Error("--e2e-part requires --e2e-group");
+const [e2ePart, e2eParts] = parts.length ? parts[0].split("=")[1].split("/").map(Number) : [1, 1];
+if (e2ePart > e2eParts) throw new Error("--e2e-part must not exceed the number of parts");
 // One long-lived process per viewport avoids repeated browser/server startup and
 // retry-trace contention. CI can still opt into shards when it has more capacity.
 const e2eShards = Number(process.env.PI_WEB_E2E_SHARDS || 1);
@@ -27,9 +34,11 @@ const e2eConcurrency = Number(process.env.PI_WEB_E2E_CONCURRENCY || 4);
 if (!Number.isInteger(e2eShards) || e2eShards < 1 || !Number.isInteger(e2eConcurrency) || e2eConcurrency < 1) {
   throw new Error("E2E shards and concurrency must be positive integers");
 }
+const totalShards = e2eShards * e2eParts;
+const firstShard = (e2ePart - 1) * e2eShards;
 // Independent worktrees can run the whole matrix without sharing server ports.
 const portOffset = Number(process.env.PI_WEB_E2E_PORT_OFFSET || 0);
-if (!Number.isInteger(portOffset) || portOffset < 0 || Math.max(11_076 + portOffset, 10_776 + portOffset + (e2eShards - 1) * 10) > 65_535) {
+if (!Number.isInteger(portOffset) || portOffset < 0 || Math.max(11_076 + portOffset, 10_776 + portOffset + (totalShards - 1) * 10) > 65_535) {
   throw new Error("PI_WEB_E2E_PORT_OFFSET must keep all E2E ports between 1024 and 65535");
 }
 
@@ -41,16 +50,18 @@ const e2eProjects = [
 ];
 
 // CI groups partition this canonical plan; desktop also owns the auth and
-// isolated fixtures. Default local runs still execute the entire plan.
-const selectedProjects = e2eProjects.filter(project => !e2eGroup || project.name === e2eGroup || (e2eGroup === "desktop" && project.name === "auth"));
+// isolated fixtures, which its last part runs. Default local runs still execute the entire plan.
+const ownsConditionalTasks = !e2eGroup || (e2eGroup === "desktop" && e2ePart === e2eParts);
+const selectedProjects = e2eProjects.filter(project => project.name === "auth" ? ownsConditionalTasks : !e2eGroup || project.name === e2eGroup);
 const e2eTasks = selectedProjects.flatMap((project) =>
   Array.from({ length: project.name === "auth" ? 1 : e2eShards }, (_, index) => {
-    const shard = index + 1;
+    const shardIndex = firstShard + index;
+    const shard = shardIndex + 1;
     return {
-      name: project.name === "auth" || e2eShards === 1 ? `e2e:${project.name}` : `e2e:${project.name}:${shard}/${e2eShards}`,
+      name: project.name === "auth" || totalShards === 1 ? `e2e:${project.name}` : `e2e:${project.name}:${shard}/${totalShards}`,
       command: bin("playwright"),
-      args: ["test", "--reporter=list,html", `--project=${project.name}`, ...(project.name === "auth" ? [] : [`--shard=${shard}/${e2eShards}`])],
-      env: { PLAYWRIGHT_PORT: String(project.basePort + portOffset + index * 10), PI_WEB_E2E_AUTH: project.name === "auth" ? "1" : "0", PI_WEB_E2E_ISOLATED: "0" },
+      args: ["test", "--reporter=list,html", `--project=${project.name}`, ...(project.name === "auth" ? [] : [`--shard=${shard}/${totalShards}`])],
+      env: { PLAYWRIGHT_PORT: String(project.basePort + portOffset + (project.name === "auth" ? 0 : shardIndex * 10)), PI_WEB_E2E_AUTH: project.name === "auth" ? "1" : "0", PI_WEB_E2E_ISOLATED: "0" },
       kind: "e2e",
     };
   }),
@@ -204,7 +215,7 @@ async function runE2eTasks() {
   // Preserve local failure semantics: finish in-flight shards, but do not
   // launch conditional auth/isolated work after a required shard has failed.
   if (failed) return false;
-  return !e2eGroup || e2eGroup === "desktop"
+  return ownsConditionalTasks
     ? runPhase([isolatedE2eTask], preflightTasks.length)
     : true;
 
