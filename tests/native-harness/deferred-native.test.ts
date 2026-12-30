@@ -56,16 +56,31 @@ it('first admission and empty configuration share one ownership fence', async ()
  await expect(other.registry.prompt(b.sessionId, { message: 'stale configuration', attachments: [], clientMessageId: 'one', creationRevision: 0 })).rejects.toThrow('configuration changed');
  expect(await other.requests('thread/start')).toHaveLength(0);
 });
-it('failed materialization remains locked across reload and never silently creates or submits again', async () => {
+it('a refused setup leaves the unsent draft editable across reload without replaying a stale Send', async () => {
  const f = await fixture({ PI_WEB_CODEX_PEER_START_FAILURE: '1' }); const empty = await f.registry.createDraft('codex', f.root);
  const input = { message: 'attempt once', attachments: [], clientMessageId: 'first', creationRevision: empty.creationRevision };
- await expect(f.registry.prompt(empty.sessionId, input)).rejects.toBeTruthy();
+ await expect(f.registry.prompt(empty.sessionId, input)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/configuration blocked/i) });
  expect(await f.requests('thread/start')).toHaveLength(1); expect(await f.requests('turn/start')).toHaveLength(0);
+ await f.registry.dispose();
  const cold = new HarnessRegistry([f.adapter], f.file); await cold.initialize(); cleanups.push(() => cold.dispose());
- expect((await cold.state(empty.sessionId)).creationLocked).toBe(true);
- await expect(cold.prompt(empty.sessionId, { ...input, clientMessageId: 'retry' })).rejects.toThrow('pending or uncertain');
- await expect(cold.configureDraft(empty.sessionId, 'codex', f.folder)).rejects.toThrow('no longer editable');
- expect(await f.requests('thread/start')).toHaveLength(1);
+ const draft = await cold.state(empty.sessionId);
+ expect(draft).toMatchObject({ isCreationDraft: true, creationLocked: false, creationRevision: 1 });
+ expect(draft.creationSubmission).toBeUndefined();
+ await expect(cold.prompt(empty.sessionId, input)).rejects.toThrow('configuration changed');
+ await expect(cold.configureDraft(empty.sessionId, 'codex', f.folder, draft.creationRevision)).resolves.toMatchObject({ cwd: f.folder });
+ await cold.discardDraft(empty.sessionId);
+ expect(cold.list()).toEqual([]);
+ expect(await f.requests('thread/start')).toHaveLength(1); expect(await f.requests('turn/start')).toHaveLength(0);
+});
+it('a returned handle with invalid identity is not a proven pre-creation refusal', async () => {
+ const f = await fixture(); const draft = await f.registry.createDraft('codex', f.root);
+ const create = f.adapter.create.bind(f.adapter);
+ f.adapter.create = input => create({ ...input, sessionId: 'substituted-owner' });
+ const send = { message: 'never submit', attachments: [], clientMessageId: 'once', creationRevision: draft.creationRevision };
+ await expect(f.registry.prompt(draft.sessionId, send)).rejects.toThrow('identity');
+ expect((await f.registry.state(draft.sessionId)).creationLocked).toBe(true);
+ await expect(f.registry.prompt(draft.sessionId, send)).rejects.toThrow('pending or uncertain');
+ expect(await f.requests('thread/start')).toHaveLength(1); expect(await f.requests('turn/start')).toHaveLength(0);
 });
 it('a failed accepted-receipt checkpoint cannot replay a native prompt after reopening', async () => {
  const f = await fixture(); const empty = await f.registry.createDraft('codex', f.root);

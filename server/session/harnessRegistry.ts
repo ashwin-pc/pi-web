@@ -9,6 +9,7 @@ import { ApprovalModes, applyApprovalMode } from './approvalModes.js';
 import { PreparedDrafts, type PreparedDraft } from './preparedDrafts.js';
 import { PromptNotSubmittedError } from './promptNotSubmitted.js';
 import { editFingerprint, editTargets, planEdit } from './historyEdit.js';
+import { createForAdmission, releaseRefusedAdmission } from './nativeAdmission.js';
 import { NativePromptRejectedError, type SessionAdapter, type SessionHandle } from './native/adapter.js';
 import type { NativeSessionRefDto, SessionSnapshotDto } from './native/dto.js';
 import type { BaseSessionStateDto, InteractionResponseDto, JsonValue, MessageDto, SessionInfoDto, SessionServiceEvent } from './dto.js';
@@ -436,7 +437,14 @@ export class HarnessRegistry {
     }
     await this.persist(rows => { const row = rows.get(id)!; row.materializing = true; row.firstSubmissionId = receiptId; row.admissions = { ...row.admissions, [receiptId!]: 'pending' }; });
     const retained = this.prepared.take(id);
-    const h = await this.accepted(retained?.handle ?? await this.adapter(b.harnessId).create({ sessionId: id, cwd: b.cwd }), this.expected(b));
+    const owner = retained?.handle ?? await createForAdmission(
+     this.adapter(b.harnessId), { sessionId: id, cwd: b.cwd }, async () => {
+      await this.persist(rows => releaseRefusedAdmission(rows.get(id)!, receiptId!));
+      const draft = this.draftState(this.binding(id));
+      this.emit({ type: 'wire', value: { type: 'state_changed', ...draft } as unknown as JsonValue });
+     },
+    );
+    const h = await this.accepted(owner, this.expected(b));
     try {
      await this.persist(rows => { const row = rows.get(id)!; row.nativeSession = structuredClone(h.state().nativeSession); row.draft = false; delete row.materializing; delete row.draftModel; });
      this.policies.forget(id);
@@ -484,11 +492,7 @@ export class HarnessRegistry {
     if (!NativePromptRejectedError.is(error)) throw error;
     // No native turn was started. Never discard another receipt, revert a
     // completed rewind, or turn an already-created thread back into a draft.
-    await this.persist(rows => {
-     const row = rows.get(id)!;
-     delete row.admissions![checkpoint];
-     if (row.firstSubmissionId === checkpoint) delete row.firstSubmissionId;
-    });
+    await this.persist(rows => releaseRefusedAdmission(rows.get(id)!, checkpoint));
     await this.publish(h);
     throw new PromptNotSubmittedError(edit ? `The history changed but the replacement was refused. Check the conversation. ${error.message}` : error.message);
    }
