@@ -1001,10 +1001,7 @@ export function createMessageList(options: {
 
   function setThinkingBodyCollapsed(body: HTMLElement, toggle: HTMLButtonElement, collapsed: boolean) {
     body.classList.toggle("collapsed", collapsed);
-    toggle.textContent = "";
-    toggle.setAttribute("aria-label", collapsed ? "Show thinking" : "Hide thinking");
-    toggle.title = collapsed ? "Show thinking" : "Hide thinking";
-    toggle.setAttribute("aria-expanded", String(!collapsed));
+    updateThinkingCompactToggle(toggle, collapsed);
   }
 
   function ensureThinkingCollapseToggle(card: HTMLDivElement, body: HTMLElement) {
