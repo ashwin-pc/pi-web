@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HarnessRegistry } from '../../server/session/harnessRegistry.js';
 import { PromptNotSubmittedError } from '../../server/session/promptNotSubmitted.js';
+import { NativeAdmission } from '../../server/session/nativeAdmission.js';
 import { createCodexAdapter } from '../../examples/pi-web-harnesses/codex/index.js';
 import { controlPeer, findPeer, peerForThread, readObserved, waitObserved } from './fixtures/codex-peer-control.js';
 
@@ -59,6 +60,92 @@ it('a deferred turn/start timeout never reports accepted, clears recovery or rep
   const cold = await load();
   await expect(cold.prompt(id, { ...input, clientMessageId: 'different' })).rejects.toThrow('pending or uncertain');
   expect((await readObserved(peer)).filter(row => row.message.method === 'turn/start')).toHaveLength(1);
+});
+
+it.each(['terminal before timeout', 'terminal after timeout', 'start after timeout'])(
+  'a correlated native completion settles an uncertain first send without replay: %s', async timing => {
+    const { registry, id, input, root, binding, load, adapter } = await fixture('defer');
+    const create = adapter.create.bind(adapter);
+    let observed!: () => void;
+    const completed = new Promise<void>(resolve => { observed = resolve; });
+    adapter.create = async options => {
+      const handle = await create(options);
+      handle.subscribe(event => { if (event.type === 'execution_terminal') observed(); });
+      return handle;
+    };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const result = Promise.allSettled([registry.prompt(id, input)]);
+    const peer = await findPeer(root);
+    const request = await waitObserved(peer, row => row.direction === 'client' && row.message.method === 'turn/start');
+    const start = async () => {
+      await controlPeer(peer, { action: 'accept', requestId: request.message.id, reply: false });
+      await waitObserved(peer, row => row.message.method === 'item/completed' && row.message.params.item.clientId === input.clientMessageId);
+    };
+    if (timing !== 'start after timeout') await start();
+    if (timing === 'terminal before timeout') {
+      await controlPeer(peer, { action: 'complete' });
+      await completed; // Journal writes alone don't prove the host processed the event.
+    }
+    await vi.advanceTimersByTimeAsync(10_001);
+    vi.useRealTimers();
+    const [outcome] = await result;
+    if (timing === 'terminal before timeout') {
+      expect(outcome).toMatchObject({ status: 'fulfilled', value: { admission: 'confirmed' } });
+    } else {
+      expect(outcome).toMatchObject({ status: 'rejected', reason: { status: 409 } });
+      if (timing === 'start after timeout') await start();
+      await expect.poll(async () => (await registry.messages(id)).map(m => m.text)).toContain(input.message);
+      expect((await registry.state(id)).creationLocked).toBe(true);
+      await controlPeer(peer, { action: 'complete' });
+    }
+    await expect.poll(async () => (await registry.state(id)).creationLocked).toBe(false);
+    expect((await binding()).admissions).toEqual({ initial: 'accepted' });
+    expect((await binding()).firstMessage).toBe(input.message);
+    await expect(registry.prompt(id, input)).resolves.toMatchObject({ admission: 'confirmed' });
+    await controlPeer(peer, { action: 'configure', prompt: 'accept' });
+    const next = { message: 'continue deliberately', clientMessageId: 'next', attachments: [] };
+    await expect(registry.prompt(id, next)).resolves.toMatchObject({ admission: 'confirmed' });
+    await controlPeer(peer, { action: 'complete' });
+    await expect.poll(() => registry.runtime(id).isRunning).toBe(false);
+    await registry.dispose();
+    const cold = await load();
+    await expect(cold.prompt(id, input)).resolves.toMatchObject({ admission: 'confirmed' });
+    expect((await readObserved(peer)).filter(row => row.direction === 'client' && row.message.method === 'turn/start')).toHaveLength(2);
+  },
+);
+
+it('legacy direct sends have an actual correlation ID and no permanent extra receipt after late completion', async () => {
+  const { registry, root, binding } = await fixture('defer');
+  const { sessionId: id } = await registry.create('codex', root);
+  const peer = await peerForThread(root, (await binding()).nativeSession.sessionId);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const result = Promise.allSettled([registry.prompt(id, { message: 'without an ID', attachments: [] })]);
+  const request = await waitObserved(peer, row => row.direction === 'client' && row.message.method === 'turn/start');
+  const key = request.message.params.clientUserMessageId;
+  expect(key).toEqual(expect.any(String));
+  await vi.advanceTimersByTimeAsync(10_001);
+  vi.useRealTimers();
+  expect(await result).toMatchObject([{ status: 'rejected', reason: { status: 409 } }]);
+  expect((await binding()).admissions).toEqual({ [key]: 'pending' });
+  await controlPeer(peer, { action: 'accept', requestId: request.message.id, reply: false });
+  await controlPeer(peer, { action: 'complete', status: 'interrupted' });
+  await expect.poll(async () => (await registry.state(id)).creationLocked).toBe(false);
+  expect((await binding()).admissions).toEqual({});
+  await controlPeer(peer, { action: 'configure', prompt: 'accept' });
+  await expect(registry.prompt(id, { message: 'next', attachments: [] })).resolves.toMatchObject({ admission: 'confirmed' });
+});
+
+it('never uses loss, foreign, wrong-turn, or unrelated terminal observations as acceptance', () => {
+  const dispatch = new NativeAdmission('one', 'host', 'client', true, 'prompt');
+  expect(dispatch.defer('native')).toBe(false);
+  const terminal = { sessionId: 'one', executionId: 'host', nativeExecutionId: 'native', outcome: 'succeeded' as const, observedAt: new Date().toISOString() };
+  for (const different of [
+    { sessionId: 'other' }, { executionId: 'next' }, { outcome: 'unknown' as const },
+    { outcome: 'incomplete' as const }, { outcome: 'lost' as const }, { nativeExecutionId: 'other' },
+  ]) {
+    expect(dispatch.observe({ type: 'execution_terminal', terminal: { ...terminal, ...different } })).toBe(false);
+    expect(dispatch.proven()).toBe(false);
+  }
 });
 
 it('a definitive refusal releases only that checkpoint; retry stays on the same native thread', async () => {

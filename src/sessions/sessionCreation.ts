@@ -38,10 +38,12 @@ export function createSessionCreation(options: {
  const node = () => typeof document === 'undefined' ? undefined : document.getElementById?.('harnessSelect') as HTMLSelectElement | null;
  let rail: HTMLDivElement | undefined, returnFocus = false;
  const buttons = new Map<string, HTMLButtonElement>();
+ // Only the pre-catalog legacy UI may infer Pi; a catalog is not session ownership.
+ const owner = (view: SessionViewState | undefined) => view?.harnessId || view?.capabilities?.harness || (!harnesses.length ? 'pi' : undefined);
  function editable(view: SessionViewState | undefined) {
-  const id = view?.harnessId || view?.capabilities?.harness || 'pi';
+  const id = owner(view);
   const empty = view?.stats?.conversationMessages === 0 && !view.runtime?.isRunning && !view.runtime?.isStreaming;
-  return !view?.creationLocked && empty && !!(view?.isCreationDraft || harnesses.find(h => h.id === id)?.deferred === false);
+  return !!id && !view?.creationLocked && empty && !!(view?.isCreationDraft || harnesses.find(h => h.id === id)?.deferred === false);
  }
  function focusPrompt() {
   // Pointer activation returns typing focus using the app's shared touch-keyboard policy.
@@ -75,7 +77,7 @@ export function createSessionCreation(options: {
  }
  function refresh() {
   const select = node(); if (!select) return;
-  const view = options.view(), id = view?.harnessId || view?.capabilities?.harness || 'pi';
+  const view = options.view(), id = owner(view);
   const descriptor = harnesses.find(h => h.id === id);
   // Preserve the original lower-case Pi prompt, including for older servers.
   // The selected session, not the last New choice, owns this label.
@@ -85,7 +87,7 @@ export function createSessionCreation(options: {
   const canEdit = editable(view), show = canEdit && harnesses.filter(selectable).length >= 2;
   const segmented = !!rail && show && harnesses.length <= 3;
   select.hidden = !show || segmented;
-  select.disabled = busy || !canEdit; select.value = id;
+  select.disabled = busy || !canEdit; select.value = id || '';
   if (rail) rail.hidden = !segmented;
   const notice = document.getElementById('harnessLifetime');
   if (notice) {
@@ -123,7 +125,7 @@ export function createSessionCreation(options: {
     select.replaceChildren(...harnesses.map(h => { const option = document.createElement('option'); option.value = h.id; option.textContent = h.name; option.disabled = !selectable(h); option.title = h.unavailableReason || ''; return option; }));
     select.onchange = () => {
      const view = options.view(), selected = select.value;
-     if (busy || !editable(view) || !view?.cwd || selected === (view.harnessId || view.capabilities?.harness || 'pi') || !harnesses.some(h => h.id === selected && selectable(h))) { refresh(); return; }
+     if (busy || !editable(view) || !view?.cwd || selected === owner(view) || !harnesses.some(h => h.id === selected && selectable(h))) { refresh(); return; }
      remembered = selected; try { localStorage.setItem(choiceKey, selected); } catch {}
      busy = true; const form = document.getElementById('promptForm'); if (form) form.inert = true; refresh();
      void options.configure(selected, view.cwd).catch(error => options.onError(error instanceof Error ? error.message : String(error))).finally(() => {

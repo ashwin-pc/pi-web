@@ -45,7 +45,8 @@ it('explicitly reopens the bound interrupted native first turn, with no invented
  expect((await events()).filter(e=>['session_new','prompt_received','permission_response','session_closed'].includes(e))).toEqual([]);
  await next.prompt(id,{message:'What did you find?',mode:'prompt',attachments:[],clientMessageId:'two'});
  await expect.poll(async()=> (await next.messages(id)).filter(m=>m.role==='user').map(m=>m.text)).toEqual(['Inspect the example','What did you find?']);
- expect((await events()).filter(e=>e==='prompt_received')).toHaveLength(1);
+ // Local optimistic history does not prove the native process received the follow-up.
+ await expect.poll(async()=> (await events()).filter(e=>e==='prompt_received')).toHaveLength(1);
  await expect.poll(async()=> JSON.parse(await readFile(file,'utf8')).bindings[0].nativeSession.replayWitness).toMatch(/^interrupted:v2:/);
  await next.dispose();const last=registry();await last.initialize();await last.open(id);expect((await last.messages(id))[1]).toMatchObject({interrupted:true});
 });
