@@ -19,7 +19,7 @@ async function host(root: string, reusePort?: number) {
  const child = spawn(process.execPath, ['--import', join(project, 'node_modules/tsx/dist/loader.mjs'), join(project, 'server.ts')], { cwd: join(root, 'workspace'), detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'], env: {
   PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: join(root, 'home'), USERPROFILE: join(root, 'home'), TMPDIR: join(root, 'tmp'), NODE_ENV: 'test', TSX_TSCONFIG_PATH: join(project, 'tsconfig.json'), PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1',
   PI_CODING_AGENT_DIR: join(root, 'agent'), PI_WEB_HOME: join(root, 'web'), PI_WEB_CWD: join(root, 'workspace'), PI_WEB_DEV: '0', PI_WEB_MOCK: '1', HOST: '127.0.0.1', PORT: String(port),
-  PI_WEB_AUTH_MODE: 'external', PI_WEB_AUTH_TRUSTED_HEADER: 'x-native-fixture-user', PI_WEB_MULTI_HARNESS: '1', PI_WEB_CODEX_COMMAND: process.execPath, PI_WEB_CODEX_ARGS: JSON.stringify([join(import.meta.dirname, 'fixtures/codex-0166-app-server-peer.mjs')]), PI_WEB_CODEX_PEER_DIR: root, PI_WEB_CODEX_PEER_COMPLETE_HISTORY_TOOL: '1',
+  PI_WEB_AUTH_MODE: 'external', PI_WEB_AUTH_TRUSTED_HEADER: 'x-native-fixture-user', PI_WEB_HARNESSES: '["pi","codex","antigravity"]', PI_WEB_CODEX_COMMAND: process.execPath, PI_WEB_CODEX_ARGS: JSON.stringify([join(import.meta.dirname, 'fixtures/codex-0166-app-server-peer.mjs')]), PI_WEB_CODEX_PEER_DIR: root, PI_WEB_CODEX_PEER_COMPLETE_HISTORY_TOOL: '1',
  } });
  for (const channel of ['stdout', 'stderr'] as const) child[channel].on('data', d => { output = (output + d).slice(-64_000); });
  const closed = new Promise<void>(r => child.once('close', () => r())); let stopped = false;

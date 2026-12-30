@@ -34,16 +34,12 @@ async function main() {
   const { tsImport } = await import('tsx/esm/api');
   const { harnessSpecifiers } = await tsImport('../server/harnesses/config.ts', import.meta.url);
   const selectedHarnesses = harnessSpecifiers(process.env);
+  const { installedHarnesses } = await tsImport('../server/bundled/manifest.ts', import.meta.url);
   // Forward only documented operator startup configuration, never arbitrary
   // PI_WEB_* credentials or another instance's routing/storage overrides.
-  const harnessEnvKeys = [
-    'PI_WEB_HARNESSES', 'PI_WEB_MULTI_HARNESS',
-    'PI_WEB_CODEX_COMMAND', 'PI_WEB_CODEX_ARGS',
-    'PI_WEB_ANTIGRAVITY_COMMAND', 'PI_WEB_ANTIGRAVITY_ARGS',
-    'PI_WEB_ANTIGRAVITY_PROFILE_MODE', 'PI_WEB_ANTIGRAVITY_GEMINI_DIR',
-    'PI_WEB_ANTIGRAVITY_APP_DATA_DIR', 'PI_WEB_ANTIGRAVITY_CLI_DIR_NAME',
-    'PI_WEB_ANTIGRAVITY_LOG_DIR',
-  ];
+  const harnessEnvKeys = ['PI_WEB_HARNESSES', ...new Set(
+    [...installedHarnesses.values()].flatMap(entry => entry.instance?.forwardEnv ?? []),
+  )];
   await run('tmux', ['-V']); // Fail before creating state if tmux is unavailable.
   const exists = () => run('tmux', ['has-session', '-t', target]).then(() => true, () => false);
   if (await exists()) throw new Error(`Instance ${name} is already running; stop it first.`);
@@ -62,9 +58,9 @@ async function main() {
     }
     cwd = worktree;
   }
-  if (!args.includes('--mock') && selectedHarnesses.includes('pi')) {
+  if (!args.includes('--mock')) {
     const source = process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent');
-    for (const file of ['auth.json', 'models.json']) {
+    for (const file of new Set(selectedHarnesses.flatMap(name => installedHarnesses.get(name)?.instance?.seedFiles ?? []))) {
       // Seed once; never overwrite credentials refreshed by this instance.
       try { await copyFile(join(source, file), join(agentHome, file), constants.COPYFILE_EXCL); }
       catch (error) { if (error.code !== 'ENOENT' && error.code !== 'EEXIST') throw error; }

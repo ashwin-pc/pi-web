@@ -122,7 +122,7 @@ it.each(viewports)('immediate New has one segmented agent row above workspace; f
 }, 40_000);
 
 it.each(viewports)('Pi-only New stays immediate and folder selection preserves text on $name', async viewport => {
- const app = await startAntigravityHostApp({ PI_WEB_MULTI_HARNESS: '0' }); cleanups.push(app.stop); const chosen = join(app.cwd, 'pi-folder'); await mkdir(chosen);
+ const app = await startAntigravityHostApp({ PI_WEB_HARNESSES: '["pi"]' }); cleanups.push(app.stop); const chosen = join(app.cwd, 'pi-folder'); await mkdir(chosen);
  const initial = (await app.request('/api/state')).body;
  const browser = await chromium.launch({ headless: true }); cleanups.push(() => browser.close());
  const page = await browser.newPage({ viewport, isMobile: viewport.name === 'mobile', hasTouch: viewport.name === 'mobile', extraHTTPHeaders: { 'x-ag-fixture-user': 'synthetic-owner' }, serviceWorkers: 'block' });

@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
+import { installedHarnesses } from "./bundled/manifest.js";
 import { harnessSpecifiers } from "./harnesses/config.js";
 
 export const manualRuntimeRestartMessage = "Full application restart required; nothing has been stopped. Wait for all active turns to finish, then stop and start pi-web using its original terminal or service manager. A child restart cannot load updated supervisor code.";
@@ -10,7 +11,7 @@ export const manualRuntimeRestartMessage = "Full application restart required; n
 /** Loaded supervisor dependencies only; child-only updates remain restartable.
  * Keep this list aligned with supervisor.ts and its transitive runtime imports. */
 export const supervisorDependencyFiles = [
-  "supervisor.ts", "server/runtimePreflight.ts", "src/webHome.ts", "server/harnesses/config.ts",
+  "supervisor.ts", "server/runtimePreflight.ts", "src/webHome.ts", "server/harnesses/config.ts", "server/bundled/manifest.ts",
   "server/shared/httpProxy.ts", "server/shared/upgradeProxy.ts", "server/shared/webHome.ts",
   "server/tunnelSocket.ts",
   ...["kernel", "config", "admission", "origin", "proxy", "supervisorPeer", "ip", "passwordWork", "storeLock", "hostPolicy"]
@@ -25,7 +26,7 @@ export async function runtimeFingerprint(root: string): Promise<string> {
   // optional lockfile (which npm does not ship).
   const selection = harnessSpecifiers();
   hash.update(JSON.stringify(selection)).update("\0");
-  for (const name of [...(selection.includes("pi") ? ["@earendil-works/pi-coding-agent"] : []), "tsx"]) {
+  for (const name of [...new Set(selection.flatMap(name => installedHarnesses.get(name)?.dependencies ?? [])), "tsx"]) {
     let version: string | undefined;
     // Read the installed manifest via Node's search paths: ESM-only packages
     // need not export either a require entry point or their package.json.

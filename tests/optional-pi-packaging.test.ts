@@ -22,7 +22,7 @@ it.each(['pi-coding-agent', 'pi-ai'])('keeps the Pi package %s optional in both 
 it.each(['["codex"]', '["/trusted/adapter.ts"]', '["pi"]', undefined])("CLI only runs Pi onboarding when Pi is selected: %s", async selection => {
   const root = await mkdtemp(join(tmpdir(), "pi-web-cli-"));
   roots.push(root);
-  for (const file of ["bin/pi-web.js", "server/harnesses/config.ts"]) {
+  for (const file of ["bin/pi-web.js", "server/harnesses/config.ts", "server/bundled/manifest.ts"]) {
     await mkdir(dirname(join(root, file)), { recursive: true });
     await copyFile(file, join(root, file));
   }
