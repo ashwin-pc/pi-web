@@ -196,7 +196,7 @@ export function createModelSettings(options: {
       details.append(summary, description, context);
       section.append(field, details);
       const content = popover.querySelector('.modelSettingsContent') || popover;
-      content.prepend(section);
+      content.append(section);
     }
     const select = section.querySelector('select')!;
     const details = section.querySelector('details')!;

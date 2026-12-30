@@ -416,13 +416,14 @@ describe("compact inactive composer styling", () => {
     expect(css).toContain("radial-gradient(ellipse at center, rgba(255,255,255,.07)");
     expect(css).toContain("border-radius: 999px");
     expect(css).toContain(`${compactSelector} textarea {`);
-    expect(css).toContain("height: 38px");
+    expect(css).toContain("--composer-control-size: 44px;");
+    expect(css).toContain("height: 52px;");
   });
 
   it("keeps model, thinking, attachment, and active stop controls available", () => {
     expect(css).toContain(`${compactSelector} .modelSettingsButton {`);
-    expect(css).toContain("width: fit-content;");
-    expect(css).toContain("display: inline-flex;");
+    expect(css).toContain("width: var(--pill-width);");
+    expect(css).toContain("grid-template-columns: minmax(0, 1fr);");
     expect(css).toContain("justify-content: flex-start;");
     expect(css).toContain(".modelSettingsModelName,");
     expect(css).toContain(".modelSettingsCurrent {");
@@ -439,7 +440,13 @@ describe("compact inactive composer styling", () => {
 
   it("preserves model label width and thinking icon in compact mobile layout", () => {
     const responsiveCss = readFileSync(new URL("../src/styles/responsive.css", import.meta.url), "utf8");
-    expect(responsiveCss).toContain(`${compactSelector} .modelControl {\n    flex: 0 1 auto;\n    width: fit-content;\n    max-width: clamp(104px, 34vw, 170px);\n  }`);
+    expect(css).toContain("--pill-width: clamp(112px, 31vw, 120px);");
+    expect(responsiveCss).not.toContain(`${compactSelector} .modelControl {`);
+    const approvalCss = readFileSync(new URL("../src/styles/modelApproval.css", import.meta.url), "utf8");
+    expect(approvalCss).not.toMatch(/--composer-(?:footer-height|action-size|control-size):/);
+    expect(approvalCss).not.toContain("margin-right: 56px");
+    expect(css).toContain("--composer-footer-height: 44px;");
+    expect(css).toContain("--composer-action-size: 44px;");
     expect(responsiveCss).toContain(".modelSettingsThinking {\n    display: inline-flex;\n  }");
     expect(responsiveCss).toContain(".modelSettingsThinkingText {");
   });

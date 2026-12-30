@@ -106,6 +106,47 @@ for (const mobile of [false, true]) for (const harness of ['codex', 'antigravity
     await openSettings(page);
     const select = page.locator('.modelSettingsContent #approvalModeSelect');
     await browserExpect(select).toBeVisible();
+    if (!mobile) {
+      // Desktop follows DOM order; phone grid placement must not hide a regression.
+      const order = await page.locator('.modelSettingsContent').evaluate(content => {
+        const summary = content.querySelector('.modelSettingsCurrent')!;
+        const picker = content.querySelector('.modelPicker')!;
+        const approval = content.querySelector('.modelApproval')!;
+        return {
+          summaryBeforeResults: Boolean(summary.compareDocumentPosition(picker) & Node.DOCUMENT_POSITION_FOLLOWING),
+          resultsBeforePolicy: Boolean(picker.compareDocumentPosition(approval) & Node.DOCUMENT_POSITION_FOLLOWING),
+          policyBelowResults: approval.getBoundingClientRect().top >= picker.getBoundingClientRect().bottom,
+        };
+      });
+      expect(order).toEqual({ summaryBeforeResults: true, resultsBeforePolicy: true, policyBelowResults: true });
+      const colors = await page.locator('.modelSettingsApproval').evaluate(label => {
+        const root = document.documentElement;
+        const before = getComputedStyle(label).color;
+        const saved = ['--text', '--muted'].map(name => [name, root.style.getPropertyValue(name)]);
+        try {
+          root.style.setProperty('--text', '#e8f5ff');
+          root.style.setProperty('--muted', '#9cc7dc');
+          const after = getComputedStyle(label).color;
+          const canvas = document.createElement('canvas');
+          const context = canvas.getContext('2d')!;
+          const luminance = (color: string) => {
+            context.fillStyle = color; context.fillRect(0, 0, 1, 1);
+            const values = [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).map(value => {
+              const channel = value / 255;
+              return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
+            });
+            return values[0]! * .2126 + values[1]! * .7152 + values[2]! * .0722;
+          };
+          // #333 is lighter than either supported dark composer surface.
+          const surface = luminance('#333333');
+          return { before, after, contrast: [before, after].map(color => (luminance(color) + .05) / (surface + .05)) };
+        } finally {
+          for (const [name, value] of saved) value ? root.style.setProperty(name!, value) : root.style.removeProperty(name!);
+        }
+      });
+      expect(colors.after).not.toBe(colors.before);
+      for (const contrast of colors.contrast) expect(contrast).toBeGreaterThanOrEqual(4.5);
+    }
     await browserExpect(page.getByRole('combobox', { name: 'Approval profile', exact: true })).toBeVisible();
     await expect.poll(async () => (await state()).approvalMode?.choices?.length ?? 0).toBeGreaterThan(0);
     const before = (await state()).approvalMode;

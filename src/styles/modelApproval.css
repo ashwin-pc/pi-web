@@ -16,39 +16,16 @@
 .modelApproval select:focus-visible, .modelApproval summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* One target for the whole model, including its permission policy. */
-.modelSettingsApproval { display: flex; align-items: center; gap: 3px; min-width: 0; color: #bebcb7; font-size: 10.5px; font-weight: 500; line-height: 1.2; }
+.modelSettingsApproval { display: flex; align-items: center; gap: 3px; min-width: 0; color: color-mix(in srgb, var(--text) 70%, var(--muted)); font-size: 10.5px; font-weight: 500; line-height: 1.2; }
 .modelSettingsApproval svg { width: 12px; height: 12px; flex: none; color: color-mix(in srgb, var(--accent) 65%, var(--muted)); }
 .modelSettingsApproval span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.composer { --composer-footer-height: 44px; --composer-action-size: 44px; }
-.composerFooter .modelSettingsButton { height: 44px; min-height: 44px; gap: 4px; }
 .modelSettingsButton[data-approvals="true"] .modelSettingsLabel { gap: 3px; }
-.composer.compactInactive:not(:has(#prompt:focus)):not(.expanded) {
-  --pill-width: clamp(112px, 31vw, 120px);
-  --composer-control-size: 44px;
-  min-height: 52px; height: 52px;
-}
-.composer.compactInactive:not(:has(#prompt:focus)):not(.expanded) .modelControl {
-  flex: 0 0 var(--pill-width); width: var(--pill-width); max-width: var(--pill-width);
-}
-.composer.compactInactive:not(:has(#prompt:focus)):not(.expanded) .modelSettingsButton {
-  position: relative; display: grid; grid-template-columns: minmax(0, 1fr);
-  width: 100%; min-height: 44px; height: 44px; padding: 4px 7px 4px 9px;
-}
 .composer.compactInactive:not(.expanded) .modelSettingsButton .modelSettingsThinking {
   position: absolute; right: 6px; bottom: 6px; transform: scale(.8);
 }
 .composer.compactInactive:not(.expanded) .modelSettingsButton:not([data-approvals="true"]) .modelSettingsThinking { inset-block: 0; }
 .composer.compactInactive:not(.expanded) .modelSettingsButton:has(.modelSettingsThinking:not([hidden])) .modelSettingsApproval,
 .composer.compactInactive:not(.expanded) .modelSettingsButton:not([data-approvals="true"]):has(.modelSettingsThinking:not([hidden])) .modelSettingsLabel { padding-right: 14px; }
-.composer.compactInactive:not(:has(#prompt:focus)):not(.expanded) #prompt { height: 44px; padding: 11px 2px 11px 12px; }
-
-/* Borrow six pixels from the gap to the launcher for a full-sized Stop
-   target without narrowing the editor or moving the launcher itself. */
-@media (max-width: 640px) {
-  .composer.compactInactive:not(.expanded) { margin-right: 56px; }
-  .composer.compactInactive:not(.expanded) .actionLauncher { right: -48px; }
-}
-
 /* All phone pickers lead with search; optional session controls follow. */
 .modelPickerFilterToggle, .modelPickerClose, .modelPickerFilters button svg { display: none; }
 @media (max-width: 700px) {
