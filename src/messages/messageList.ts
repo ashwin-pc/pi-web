@@ -1,5 +1,5 @@
 import { assistantParts, messagePresentation, retryGroupPresentation, terminalFailureOwnsFinalAssistantError, transcriptRuntimeState } from "../../server/shared/transcriptPresentation.js";
-import { createMessagePresentation, createThinkingPresentation, renderThinkingBody } from "./presentation.js";
+import { createMessagePresentation, createThinkingPresentation, renderThinkingBody, thinkingBodyCollapses } from "./presentation.js";
 import type { ApiHeaders } from "../app/api.js";
 import { iconElement, type IconName } from "../app/icons.js";
 import { sessionCitationFromHref, type AttachedImage, type Role, type SessionCitation } from "../app/types.js";
@@ -959,7 +959,10 @@ export function createMessageList(options: {
     const subtitle = card.querySelector<HTMLElement>(".toolCardSubtitle");
     if (body) {
       renderThinkingBody(body, displayText);
-      if (!streaming && (displayText.length > 1200 || displayText.split("\n").length > 16)) body.classList.add("collapsed");
+      if (!streaming && thinkingBodyCollapses(text)) body.classList.add("collapsed");
+      // A clipped body always needs a way to open it, also when it was clipped
+      // only after streaming ended and the card was built without a toggle.
+      if (body.classList.contains("collapsed")) ensureThinkingCollapseToggle(card, body);
     }
     if (subtitle) {
       const words = thinkingWordCount(displayText);
@@ -996,6 +999,29 @@ export function createMessageList(options: {
     if (toggle) updateThinkingCompactToggle(toggle, collapsed);
   }
 
+  function setThinkingBodyCollapsed(body: HTMLElement, toggle: HTMLButtonElement, collapsed: boolean) {
+    body.classList.toggle("collapsed", collapsed);
+    updateThinkingCompactToggle(toggle, collapsed);
+  }
+
+  function ensureThinkingCollapseToggle(card: HTMLDivElement, body: HTMLElement) {
+    const existing = card.querySelector<HTMLButtonElement>(":scope > .toolCardCollapseToggle");
+    if (existing) {
+      setThinkingBodyCollapsed(body, existing, body.classList.contains("collapsed"));
+      return;
+    }
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "toolCardCollapseToggle";
+    setThinkingBodyCollapsed(body, toggle, true);
+    body.addEventListener("click", () => setThinkingBodyCollapsed(body, toggle, !body.classList.contains("collapsed")));
+    toggle.addEventListener("click", (event) => {
+      event.stopPropagation();
+      setThinkingBodyCollapsed(body, toggle, !body.classList.contains("collapsed"));
+    });
+    card.append(toggle);
+  }
+
   function addThinkingCard(text: string, streaming = false) {
     invalidatePendingRefreshes();
     const { element: card, header, body, toggle } = createThinkingPresentation(text, streaming);
@@ -1014,26 +1040,6 @@ export function createMessageList(options: {
     });
 
     updateThinkingCardText(card, text, streaming);
-
-    if (body.classList.contains("collapsed")) {
-      const toggle = document.createElement("button");
-      toggle.type = "button";
-      toggle.className = "toolCardCollapseToggle";
-      const setCollapsed = (collapsed: boolean) => {
-        body.classList.toggle("collapsed", collapsed);
-        toggle.textContent = "";
-        toggle.setAttribute("aria-label", collapsed ? "Show thinking" : "Hide thinking");
-        toggle.title = collapsed ? "Show thinking" : "Hide thinking";
-        toggle.setAttribute("aria-expanded", String(!collapsed));
-      };
-      setCollapsed(true);
-      body.addEventListener("click", () => setCollapsed(!body.classList.contains("collapsed")));
-      toggle.addEventListener("click", (event) => {
-        event.stopPropagation();
-        setCollapsed(!body.classList.contains("collapsed"));
-      });
-      card.append(toggle);
-    }
 
     messagesEl.append(card);
     activity.schedule();

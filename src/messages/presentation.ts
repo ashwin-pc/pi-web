@@ -1,4 +1,4 @@
-import { thinkingTextSegments } from "./content.js";
+import { cleanThinkingText, thinkingTextSegments } from "./content.js";
 
 /** Presentation only. Ownership, streaming policy, actions, media and scrolling stay in controllers. */
 export function createMessagePresentation(role: string, extraClass = "", entryId?: string) {
@@ -52,12 +52,18 @@ export function renderThinkingBody(body: HTMLElement, text: string) {
   }
 }
 
+/** Whether a finished thinking body is long enough to start clipped. Judged on the text as displayed. */
+export function thinkingBodyCollapses(text: string) {
+  const displayText = cleanThinkingText(text);
+  return displayText.length > 1200 || displayText.split("\n").length > 16;
+}
+
 export function createThinkingPresentation(text: string, streaming: boolean, readonly = false) {
   const element = document.createElement("div"); element.className = `toolCard toolCard--thinking toolCard--compactCollapsed${streaming ? " toolCard--thinkingStreaming" : ""}`;
   element.classList.toggle("toolCard--thinkingEmpty", !text.trim());
   const { header, toggle } = createActivityHeader("thinking", "", { readonly, emptySubtitle: true });
   const body = document.createElement("pre");
-  body.className = `toolCardBody${!readonly && !streaming && (text.length > 1200 || text.split("\n").length > 16) ? " collapsed" : ""}`;
+  body.className = `toolCardBody${!readonly && !streaming && thinkingBodyCollapses(text) ? " collapsed" : ""}`;
   renderThinkingBody(body, text); element.append(header, body);
   return { element, header, body, toggle };
 }

@@ -948,7 +948,10 @@ export function createMockHarness(options: MockSessionOptions) {
           broadcastPiEvent({ type: "message_end", message: abortedMessage });
         } else if (withThinking) {
           const thinkingHeading = "**Inspecting request**\n\n";
-          const thinkingBody = "First I will inspect the request and decide what to answer.";
+          const longThinking = /long thinking/i.test(message);
+          const thinkingBody = longThinking
+            ? Array.from({ length: 40 }, (_, line) => `First I will inspect the request and decide what to answer, line ${line + 1}.`).join("\n")
+            : "First I will inspect the request and decide what to answer.";
           const thinking = `${thinkingHeading}${thinkingBody}`;
           const finalText = "Final answer after thinking.";
           broadcastPiEvent({ type: "message_update", assistantMessageEvent: { type: "thinking_start", contentIndex: 0 } });
@@ -956,6 +959,8 @@ export function createMockHarness(options: MockSessionOptions) {
           broadcastPiEvent({ type: "message_update", assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: thinkingBody } });
           if (!(await waitForMockRun(800))) return;
           broadcastPiEvent({ type: "message_update", assistantMessageEvent: { type: "thinking_end", contentIndex: 0, content: thinking } });
+          // Long thinking keeps the run going after the thinking ends, like an agent moving on to a tool call.
+          if (longThinking && !(await waitForMockRun(15_000))) return;
           broadcastPiEvent({ type: "message_update", assistantMessageEvent: { type: "text_start", contentIndex: 1 } });
           broadcastPiEvent({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 1, delta: finalText } });
           broadcastPiEvent({ type: "message_update", assistantMessageEvent: { type: "text_end", contentIndex: 1, content: finalText } });
