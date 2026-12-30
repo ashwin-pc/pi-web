@@ -528,7 +528,11 @@ export function createSessions(options: {
 
   async function selectSessionCwd(cwd: string) {
     const active = state.sessionsById[state.currentSessionId];
-    if (active?.isCreationDraft) return configureEmptySession(active.harnessId || active.capabilities?.harness || 'pi', cwd);
+    if (active?.isCreationDraft) {
+      const harnessId = active.harnessId || active.capabilities?.harness;
+      if (!harnessId) return;
+      return configureEmptySession(harnessId, cwd);
+    }
     const originView = state.mainView;
     let sessionId = state.currentSessionId;
     if (originView.kind !== "conversation" || !sessionId) return;

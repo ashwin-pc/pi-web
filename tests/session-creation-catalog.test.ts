@@ -1,4 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { readFile } from 'node:fs/promises';
+import { transpileModule } from 'typescript';
 import { createSessionCreation, validCreationHarness } from '../src/sessions/sessionCreation.js';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -70,9 +72,9 @@ function pickerDom() {
  vi.stubGlobal('HTMLSelectElement', Element);
  return { document, chooser, inner, workspace, select, prompt, form, notice, rail: () => document.getElementById('sessionAgents') };
 }
-async function setupPicker(catalog: any[] = [pi, codex]) {
+async function setupPicker(catalog: any[] = [pi, codex], defaultHarnessId = 'pi') {
  const dom = pickerDom();
- vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ defaultHarnessId: 'pi', harnesses: catalog }) })));
+ vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ defaultHarnessId, harnesses: catalog }) })));
  const view: any = { harnessId: 'pi', cwd: '/workspace', isCreationDraft: true, stats: { conversationMessages: 0 }, runtime: {} };
  const configure = vi.fn(async (id: string) => { view.harnessId = id; });
  const onError = vi.fn();
@@ -169,6 +171,42 @@ it.each([0, 1])('returns desktop prompt focus only after pointer activation (det
  rail()!.children[1].onclick!({ detail });
  await vi.waitFor(() => expect(select.disabled).toBe(false));
  expect(prompt.focus).toHaveBeenCalledTimes(detail);
+});
+
+it.each([true, false])('does not assign Pi or edit an existing ownerless view with a Pi-free catalog (draft %s)', async isCreationDraft => {
+ const external = { id: 'external', name: 'External', available: true, deferred: false };
+ const { view, creation, select, rail, prompt, configure } = await setupPicker([codex, external], 'codex');
+ delete view.harnessId; view.isCreationDraft = isCreationDraft;
+ creation.refresh();
+ expect(await creation.selectedHarness()).toBe('codex');
+ expect(prompt.placeholder).toBe('Ask…');
+ expect(select.disabled).toBe(true);
+ expect(rail()!.hidden).toBe(true);
+ rail()!.children[1].onclick!({ detail: 0 });
+ expect(configure).not.toHaveBeenCalled();
+ view.capabilities = { harness: 'codex' }; view.isCreationDraft = true;
+ creation.refresh();
+ expect(prompt.placeholder).toBe('Ask Codex…');
+ expect(select.disabled).toBe(false);
+});
+
+it('retains the legacy Pi prompt without a catalog', () => {
+ const { prompt } = pickerDom();
+ const creation = createSessionCreation({ api: { headers: () => ({}) } as any, view: () => undefined, configure: async () => {}, onError: () => {} });
+ creation.refresh();
+ expect(prompt.placeholder).toBe('Ask pi…');
+ expect(creation.selectedHarness()).toBe('pi');
+});
+
+it.each([undefined, 'codex'])('never substitutes Pi when changing the folder of a draft owned by %s', async harnessId => {
+ const source = await readFile(new URL('../src/sessions/sessionDrawer.ts', import.meta.url), 'utf8');
+ const body = source.slice(source.indexOf('  async function selectSessionCwd('), source.indexOf('  function openFolderPicker('));
+ const javascript = transpileModule(body + '\nreturn selectSessionCwd;', {}).outputText;
+ const configure = vi.fn(async () => {});
+ const selectCwd = new Function('state', 'configureEmptySession', javascript)({ currentSessionId: 'draft', sessionsById: { draft: { isCreationDraft: true, harnessId } } }, configure);
+ await selectCwd('/new-workspace');
+ if (harnessId) expect(configure).toHaveBeenCalledExactlyOnceWith(harnessId, '/new-workspace');
+ else expect(configure).not.toHaveBeenCalled();
 });
 
 it('preserves the legacy Pi-default new-session wire shape', async () => {
