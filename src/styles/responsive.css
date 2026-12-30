@@ -20,7 +20,7 @@
 
 @media (min-width: 701px) and (max-width: 1100px) {
   .app {
-    padding-top: 10px;
+    padding-top: max(10px, var(--safe-top));
   }
 }
 
@@ -28,12 +28,12 @@
   .app {
     height: var(--app-height);
     min-height: 0;
-    padding: 10px 0;
-    padding-bottom: max(10px, env(safe-area-inset-bottom));
+    padding: max(10px, var(--safe-top)) var(--safe-right) max(10px, var(--safe-bottom)) var(--safe-left);
   }
   .composer {
     margin: 0 10px;
-    margin-bottom: max(0px, env(safe-area-inset-bottom));
+    /* The app owns the bottom inset once, below both composer and tabs. */
+    margin-bottom: 0;
   }
   .message.user { margin: 12px 10px 12px 0; }
 

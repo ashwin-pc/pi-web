@@ -1141,15 +1141,11 @@
   background: var(--accent);
 }
 
-/* When the quick bar is visible, remove the composer's mobile safe-area margin
-   so there's no gap between the composer and the bar */
+/* Keep tabs flush with the composer, but above the home indicator. */
 body.hasPinnedSessions .app {
-  padding-bottom: 0;
+  padding-bottom: var(--safe-bottom);
 }
 @media (max-width: 700px) {
-  body.hasPinnedSessions .app {
-    padding-bottom: 0;
-  }
   body.hasPinnedSessions .composer {
     margin-bottom: 0;
   }
@@ -1278,7 +1274,7 @@ body.hasPinnedSessions .app {
 body[data-main-view="overview"] :is(#messages,#emptyCwdChooser,#pendingMessages,#waitingSessions,#promptForm,.extensionFooter,#statusTitle,#statusPath,#copySessionLinkButton,#activityStatus,#headerActions) { display:none !important }
 .sessionLaneDrawerBackdrop { grid-column:1;grid-row:2 / 6;position:relative;min-height:0;min-width:0;display:flex;justify-content:center;align-items:stretch;background:var(--bg);transition:none }
 .sessionLaneDrawerBackdrop.open { background:var(--bg) }
-.sessionLaneDrawer { box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;background:var(--panel);width:100%;max-width:none;height:100%;max-height:none;border:0;border-radius:0;box-shadow:none;transform:none;opacity:1;transition:none;padding:0 0 env(safe-area-inset-bottom) }
+.sessionLaneDrawer { box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;background:var(--panel);width:100%;max-width:none;height:100%;max-height:none;border:0;border-radius:0;box-shadow:none;transform:none;opacity:1;transition:none;padding:0 0 var(--safe-bottom) }
 .sessionLaneDrawer>header { display:flex;align-items:center;gap:10px;padding:8px 12px;flex-shrink:0 }
 .sessionLaneDrawer>header h2 { margin:0;font-size:16px }
 .sessionLaneDrawer>header button { padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--panel);color:var(--text) }

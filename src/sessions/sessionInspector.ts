@@ -1,7 +1,7 @@
 import type { SessionLaneId, SessionMarkerColorId } from "../app/types.js";
 import { iconElement } from "../app/icons.js";
 import { closeWindowPicker, openWindowPicker, type WindowChoice } from "./windowPicker.js";
-import { appTop } from "../app/elements.js";
+import { safeAreaBounds } from "../app/safeArea.js";
 
 export type SessionInspectorItem = {
   sessionId: string;
@@ -101,10 +101,12 @@ export function buildSessionInspector(options: InspectorOptions) {
     backdrop.append(card); document.body.append(backdrop);
 
     requestAnimationFrame(() => {
-      const rect = card.getBoundingClientRect(); const margin = 8;
-      const left = Math.max(margin, Math.min(window.innerWidth - rect.width - margin, clientX - rect.width / 2));
-      // Below the pointer when it fits, else above it; never above the app's top edge.
-      const top = clientY + rect.height + 8 <= window.innerHeight ? clientY + 8 : Math.max(appTop() + margin, clientY - rect.height - 8);
+      const bounds = safeAreaBounds(8);
+      card.style.maxHeight = `${Math.max(0, bounds.bottom - bounds.top)}px`;
+      card.style.overflowY = "auto";
+      const rect = card.getBoundingClientRect();
+      const left = Math.max(bounds.left, Math.min(bounds.right - rect.width, clientX - rect.width / 2));
+      const top = Math.max(bounds.top, Math.min(bounds.bottom - rect.height, clientY + rect.height + 8 <= bounds.bottom ? clientY + 8 : clientY - rect.height - 8));
       card.style.left = `${left}px`; card.style.top = `${top}px`; backdrop?.classList.add("open");
     });
     backdrop.addEventListener("pointerdown", (event) => { if (event.target === backdrop) close(); });

@@ -4,6 +4,7 @@ import "./components/diff.css";
 import "./git/git.css";
 import "./files/files.css";
 import "./styles/appLayout.css";
+import "./styles/safeArea.css";
 import "./styles/debugDiagnostics.css";
 import "highlight.js/styles/github-dark.css";
 import { createApiClient } from "./app/api.js";

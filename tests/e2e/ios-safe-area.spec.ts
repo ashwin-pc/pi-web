@@ -1,0 +1,118 @@
+import { devices, expect, test, type BrowserContextOptions, type Locator, type Page } from "@playwright/test";
+import { seedSessionUiState } from "./helpers/sessionUiState.js";
+
+// CI keeps its Chromium install; the same maintained assertions can also run
+// locally with PI_WEB_IOS_WEBKIT=1 after `npx playwright install webkit`.
+test.use({ browserName: process.env.PI_WEB_IOS_WEBKIT === "1" ? "webkit" : "chromium" });
+test.beforeEach(async ({}, info) => { test.skip(info.project.name !== "desktop", "This spec owns its device matrix"); });
+
+type Insets = { top: number; right: number; bottom: number; left: number };
+const none: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
+const screens: { name: string; options: BrowserContextOptions; insets: Insets }[] = [
+  { name: "iPhone portrait", options: devices["iPhone 15 Pro"], insets: { ...none, top: 59, bottom: 34 } },
+  { name: "iPhone landscape", options: devices["iPhone 15 Pro landscape"], insets: { top: 0, right: 59, bottom: 21, left: 59 } },
+  { name: "inner portrait", options: { viewport: { width: 832, height: 750 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true }, insets: { ...none, top: 24, bottom: 20 } },
+  { name: "inner landscape", options: { viewport: { width: 750, height: 832 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true }, insets: { ...none, left: 24, right: 24 } },
+  { name: "cover portrait", options: { viewport: { width: 411, height: 960 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true }, insets: { ...none, top: 24, bottom: 20 } },
+  { name: "cover landscape", options: { viewport: { width: 960, height: 411 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true }, insets: { ...none, left: 24, right: 24, bottom: 20 } },
+  { name: "desktop", options: { viewport: { width: 1440, height: 900 }, hasTouch: false, isMobile: false }, insets: none },
+];
+
+async function open(page: Page) {
+  await page.request.post("/api/mock/reset");
+  await page.request.patch("/api/settings", { data: { appearance: { density: "comfortable" }, composer: { expanded: false } } });
+  await seedSessionUiState(page, { lanes: ["mock-current", "mock-older"].map(sessionId => ({ sessionId, lane: "pinned", since: "2026-01-01T00:00:00.000Z" })) });
+  await page.goto("/");
+  await expect(page.locator("#prompt")).toBeVisible();
+  await expect(page.locator("#connectionStatus")).toBeHidden();
+}
+
+async function emulateInsets(page: Page, insets: Insets) {
+  // env() is zero in headless browsers. Only override the production hook:
+  // neither this stylesheet nor the test adds any padding of its own.
+  await page.evaluate(insets => {
+    for (const [edge, size] of Object.entries(insets)) document.documentElement.style.setProperty(`--safe-${edge}`, `${size}px`);
+  }, insets);
+}
+
+async function inside(locator: Locator, insets: Insets) {
+  await expect(locator).toBeVisible();
+  const box = await locator.boundingBox();
+  const viewport = locator.page().viewportSize()!;
+  expect(box!.x).toBeGreaterThanOrEqual(insets.left - 1);
+  expect(box!.y).toBeGreaterThanOrEqual(insets.top - 1);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width - insets.right + 1);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(viewport.height - insets.bottom + 1);
+}
+
+for (const screen of screens) {
+  test(`${screen.name}: text stays readable and chrome stays outside safe insets`, async ({ browser, baseURL }) => {
+    const context = await browser.newContext({ ...screen.options, baseURL, serviceWorkers: "block", extraHTTPHeaders: { "x-pi-web-test-client-intent": "ios-safe-area" } });
+    const page = await context.newPage();
+    try {
+      await open(page);
+      const mobile = Boolean(screen.options.hasTouch);
+      const meta = await page.locator('meta[name="viewport"]').getAttribute("content");
+      expect(meta).toContain("viewport-fit=cover");
+      expect(meta).toContain("interactive-widget=resizes-content");
+      expect(meta).not.toMatch(/maximum-scale|user-scalable/);
+      await expect(page.locator("#prompt")).toHaveCSS("font-size", mobile ? "16px" : "15px");
+      const idleHeight = await page.locator("#promptForm").evaluate(el => el.getBoundingClientRect().height);
+      await page.locator("#prompt").fill("A short message");
+      await emulateInsets(page, screen.insets);
+      await inside(page.locator("#sessionButton"), screen.insets);
+      await inside(page.locator("#zenButton"), screen.insets);
+      await inside(page.locator("#primaryButton"), screen.insets);
+      await inside(page.locator(".sessionBarTab").first(), screen.insets);
+      await expect(page.locator("#prompt")).toHaveCSS("line-height", "22.5px");
+      expect(idleHeight).toBeLessThanOrEqual(100);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+      await page.locator("#sessionButton").click();
+      await inside(page.locator("#sessionCloseButton"), screen.insets);
+      await inside(page.locator(".sessionDrawerSearch"), screen.insets);
+      await expect(page.locator(".sessionDrawerSearch")).toHaveCSS("font-size", mobile ? "16px" : "12px");
+      await page.locator('.sessionItem[data-session-id="mock-older"] .sessionItemActionsBtn').click();
+      await inside(page.locator(".sessionActionsMenu"), screen.insets);
+      await page.keyboard.press("Escape");
+      await page.locator("#sessionCloseButton").click();
+
+      await page.evaluate(() => document.dispatchEvent(new CustomEvent("pi-web-open-settings", { detail: { scope: "preferences", page: "identity" } })));
+      await inside(page.locator("#settingsCloseButton"), screen.insets);
+      await expect(page.locator("#identityName")).toBeVisible();
+      if (mobile) {
+        const fonts = await page.locator('#settingsPanel input:not([type="checkbox"]):not([type="range"]):not([type="color"]):not([type="file"]), #settingsPanel textarea, #settingsPanel select').evaluateAll(inputs => inputs.map(input => ({ id: input.id, font: Number.parseFloat(getComputedStyle(input).fontSize) })));
+        expect(fonts.length).toBeGreaterThan(5);
+        expect(fonts.filter(input => input.font < 16)).toEqual([]);
+      }
+      await page.locator("#settingsCloseButton").click();
+      await page.locator("#statusTitle").click();
+      await expect(page.locator(".statusTitleInput")).toHaveCSS("font-size", mobile ? "16px" : "12px");
+      await page.keyboard.press("Escape");
+    } finally { await context.close(); }
+  });
+}
+
+test("linked quote input and floating editor respect landscape cutouts", async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ ...devices["iPhone 15 Pro landscape"], baseURL, serviceWorkers: "block", extraHTTPHeaders: { "x-pi-web-test-client-intent": "ios-safe-area" } });
+  const page = await context.newPage();
+  const insets = { top: 0, right: 59, bottom: 21, left: 59 };
+  try {
+    await open(page);
+    await emulateInsets(page, insets);
+    const paragraph = page.locator(".message.assistant .body p").filter({ hasText: "Image attachment support" }).first();
+    await paragraph.scrollIntoViewIfNeeded();
+    await paragraph.evaluate(paragraph => {
+      const range = document.createRange(); range.selectNodeContents(paragraph);
+      getSelection()!.removeAllRanges(); getSelection()!.addRange(range);
+      paragraph.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+    });
+    const reply = page.getByRole("button", { name: "Reply", exact: true });
+    await inside(reply, insets);
+    await reply.click();
+    const input = page.getByRole("textbox", { name: "Question for quote 1" });
+    await expect(input).toHaveCSS("font-size", "16px");
+    await inside(page.locator(".quoteFootnote.open"), insets);
+    await inside(page.getByRole("button", { name: "Confirm question" }), insets);
+  } finally { await context.close(); }
+});

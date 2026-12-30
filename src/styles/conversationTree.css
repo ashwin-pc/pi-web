@@ -392,7 +392,7 @@
     border-top: 1px solid var(--border);
     border-radius: 22px 22px 0 0;
     box-shadow: 0 -18px 60px rgba(0,0,0,.42);
-    padding: 14px max(12px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    padding: 14px max(12px, var(--safe-right)) max(14px, var(--safe-bottom)) max(12px, var(--safe-left));
   }
 
   .conversationTreeControls {

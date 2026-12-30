@@ -1,7 +1,8 @@
 import type { ApiClient } from "../app/api.js";
 import { createSessionOverview } from "./sessionOverview.js";
 import { renderSessionActivity } from "./sessionActivity.js";
-import { appTop, type AppElements } from "../app/elements.js";
+import { type AppElements } from "../app/elements.js";
+import { safeAreaBounds } from "../app/safeArea.js";
 import { iconElement, setIcon, type IconName } from "../app/icons.js";
 import { blurActiveEditableOnMobile } from "../app/focus.js";
 import type { RightPanelHandle, RightPanelManager } from "../layout/rightPanel.js";
@@ -1264,12 +1265,13 @@ export function createSessions(options: {
   function positionSessionMenu(menu: HTMLElement, anchor: HTMLElement) {
     const rect = anchor.getBoundingClientRect();
     const menuRect = menu.getBoundingClientRect();
-    const margin = 8;
-    const left = Math.min(Math.max(margin, rect.right - menuRect.width), window.innerWidth - menuRect.width - margin);
+    const bounds = safeAreaBounds(8);
+    menu.style.maxHeight = `${Math.max(0, bounds.bottom - bounds.top)}px`;
+    const left = Math.max(bounds.left, Math.min(rect.right - menuRect.width, bounds.right - menuRect.width));
     const below = rect.bottom + 4;
-    const top = below + menuRect.height <= window.innerHeight - margin
-      ? below
-      : Math.max(appTop() + margin, rect.top - menuRect.height - 4);
+    const top = below + menuRect.height <= bounds.bottom
+      ? Math.max(bounds.top, below)
+      : Math.max(bounds.top, rect.top - menuRect.height - 4);
     menu.style.left = `${left}px`;
     menu.style.top = `${top}px`;
   }

@@ -1,3 +1,5 @@
+import { safeAreaBounds } from "../app/safeArea.js";
+
 type QuoteSurface = { mark: HTMLElement; pin: HTMLButtonElement; note: HTMLDivElement };
 
 /** Keep all interactive quote UI out of Markdown, table and SVG layout trees. */
@@ -14,11 +16,7 @@ export function createQuoteReplyPositioning(messages: HTMLElement, getReferences
     const edge = 12;
     // Fixed coordinates use layout-viewport space; the keyboard/pinch zoom can
     // leave only an offset portion of that space visible.
-    const viewport = window.visualViewport;
-    const viewportLeft = (viewport?.offsetLeft || 0) + edge;
-    const viewportTop = (viewport?.offsetTop || 0) + edge;
-    const viewportRight = (viewport?.offsetLeft || 0) + (viewport?.width || innerWidth) - edge;
-    const bottom = (viewport?.offsetTop || 0) + (viewport?.height || innerHeight) - edge;
+    const { left: viewportLeft, top: viewportTop, right: viewportRight, bottom } = safeAreaBounds(edge);
     const transcriptNoteTop = Math.max(viewportTop, transcript.top + edge);
     const transcriptNoteBottom = Math.min(bottom, transcript.bottom - edge);
     const references = [...getReferences()].sort((a, b) => a.mark.compareDocumentPosition(b.mark) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);

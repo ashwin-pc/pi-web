@@ -1,5 +1,5 @@
 import { iconElement, type IconName } from "../app/icons.js";
-import { appTop } from "../app/elements.js";
+import { safeAreaBounds } from "../app/safeArea.js";
 
 export type WindowChoice = { id: string; name: string; icon: IconName; count?: number };
 
@@ -105,17 +105,19 @@ export function openWindowPicker({ anchor, label, choices, selected, align = "st
   // the list takes the height it needs and lies over its anchor. Either way it stays on the screen and scrolls inside itself.
   const rect = anchor.getBoundingClientRect();
   // The app's top edge, not the window's: nothing may open over what sits above the app.
-  const top = appTop();
-  const below = window.innerHeight - rect.bottom - gap - margin, above = rect.top - top - gap - margin;
-  const want = Math.min(picker.scrollHeight, tallest, window.innerHeight - top - 2 * margin);
+  const bounds = safeAreaBounds(margin);
+  const top = bounds.top;
+  const below = bounds.bottom - rect.bottom - gap, above = rect.top - top - gap;
+  const want = Math.min(picker.scrollHeight, tallest, bounds.bottom - top);
   const up = below < want && above > below; const room = up ? above : below;
   const height = room >= Math.min(want, comfortable) ? Math.min(want, room) : want;
   picker.style.maxHeight = `${height}px`;
+  picker.style.maxWidth = `${Math.max(0, bounds.right - bounds.left)}px`;
   const width = picker.offsetWidth;
-  picker.style.left = `${Math.max(margin, Math.min(window.innerWidth - width - margin, align === "end" ? rect.right - width : rect.left))}px`;
+  picker.style.left = `${Math.max(bounds.left, Math.min(bounds.right - width, align === "end" ? rect.right - width : rect.left))}px`;
   // Hanging from its bottom edge keeps a list that opens upwards against its anchor while it is narrowed.
-  if (up) picker.style.bottom = `${window.innerHeight - Math.max(rect.top - gap, top + margin + height)}px`;
-  else picker.style.top = `${Math.min(rect.bottom + gap, window.innerHeight - margin - height)}px`;
+  if (up) picker.style.bottom = `${window.innerHeight - Math.max(rect.top - gap, top + height)}px`;
+  else picker.style.top = `${Math.max(top, Math.min(rect.bottom + gap, bounds.bottom - height))}px`;
 
   window.addEventListener("keydown", onKeyDown, true); document.addEventListener("pointerdown", onPointerDown, true); window.addEventListener("resize", onResize);
   picker.addEventListener("focusout", onFocusOut);

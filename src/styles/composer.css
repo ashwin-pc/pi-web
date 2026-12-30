@@ -1014,7 +1014,7 @@ button:disabled:hover { border-color: var(--border); }
   position: fixed;
   left: calc(var(--app-layout-left-width, 0px) + (100vw - var(--app-layout-left-width, 0px) - var(--app-layout-right-width, 0px)) / 2);
   right: auto;
-  bottom: calc(72px + max(0px, env(safe-area-inset-bottom)));
+  bottom: calc(72px + max(0px, var(--safe-bottom)));
   width: min(960px, calc(100vw - var(--app-layout-left-width, 0px) - var(--app-layout-right-width, 0px) - 32px));
   box-sizing: border-box;
   transform: translateX(-50%);

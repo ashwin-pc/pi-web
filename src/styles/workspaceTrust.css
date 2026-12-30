@@ -1,8 +1,8 @@
 .workspaceTrustNotice {
   position: fixed;
   z-index: 24;
-  right: max(16px, env(safe-area-inset-right));
-  bottom: max(118px, calc(env(safe-area-inset-bottom) + 100px));
+  right: max(16px, var(--safe-right));
+  bottom: max(118px, calc(var(--safe-bottom) + 100px));
   width: min(560px, calc(100vw - 32px));
   max-height: min(420px, calc(var(--app-height) - 140px));
   padding: 14px;
@@ -69,8 +69,8 @@
 
 @media (max-width: 480px), (max-height: 480px) {
   .workspaceTrustNotice {
-    right: max(8px, env(safe-area-inset-right));
-    bottom: max(82px, calc(env(safe-area-inset-bottom) + 70px));
+    right: max(8px, var(--safe-right));
+    bottom: max(82px, calc(var(--safe-bottom) + 70px));
     width: calc(100vw - 16px);
     max-height: calc(var(--app-height) - 96px);
     padding: 12px;

@@ -343,8 +343,8 @@ body.artifactPreviewDocument {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  height: calc(56px + env(safe-area-inset-top));
-  padding: env(safe-area-inset-top) calc(12px + env(safe-area-inset-right)) 0 calc(12px + env(safe-area-inset-left));
+  height: calc(56px + var(--safe-top));
+  padding: var(--safe-top) calc(12px + var(--safe-right)) 0 calc(12px + var(--safe-left));
   border-bottom: 1px solid color-mix(in srgb, var(--border), transparent 35%);
   box-sizing: border-box;
   background: color-mix(in srgb, var(--panel) 90%, transparent);
@@ -387,7 +387,7 @@ body.artifactPreviewDocument {
 }
 .diagramViewerCanvas {
   position: absolute;
-  inset: calc(56px + env(safe-area-inset-top)) 0 0;
+  inset: calc(56px + var(--safe-top)) 0 0;
   overflow: hidden;
   overscroll-behavior: none;
   touch-action: none;

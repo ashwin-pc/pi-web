@@ -4,7 +4,7 @@ import { deviceCountLabel, deviceListModel, type DeviceSignIn } from "./deviceLi
 import type { SettingsSearchResult } from "./settingsSearch.js";
 import { createRestartSettings } from "./restartSettings.js";
 import { extensionInventoryRows, type ExtensionInventoryStatus } from "./extensionInventory.js";
-import { appTop } from "../app/elements.js";
+import { safeAreaBounds } from "../app/safeArea.js";
 
 export type ExtensionLoadStatus = ExtensionInventoryStatus & {
   state: "loading" | "ready" | "degraded";
@@ -184,11 +184,12 @@ export function createSystemStatus(options: {
       return;
     }
     const rect = trigger.getBoundingClientRect();
-    const left = Math.min(Math.max(8, rect.left), window.innerWidth - card.offsetWidth - 8);
-    const bottom = rect.width ? Math.max(8, window.innerHeight - rect.top + 8) : 56;
+    const bounds = safeAreaBounds(8);
+    const left = Math.max(bounds.left, Math.min(rect.left, bounds.right - card.offsetWidth));
+    const bottom = Math.max(window.innerHeight - bounds.bottom, rect.width ? Math.max(8, window.innerHeight - rect.top + 8) : 56);
     card.style.left = `${left}px`;
     card.style.bottom = `${bottom}px`;
-    card.style.maxHeight = `${Math.max(100, window.innerHeight - appTop() - bottom - 8)}px`;
+    card.style.maxHeight = `${Math.max(0, window.innerHeight - bounds.top - bottom)}px`;
   }
 
   function notifyServerVisibility() {
