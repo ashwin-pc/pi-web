@@ -44,7 +44,6 @@ export interface SessionService {
   navigate(sessionId: string, targetId: string, options: Record<string, unknown>): Promise<NavigationResult>;
   interactions(sessionId: string): InteractionRequestDto[];
   respondInteraction(response: InteractionResponseDto): boolean;
-  cancelInteractions(): void;
   invokeContribution(sessionId: string, input: Record<string, unknown>): Promise<Record<string, unknown>>;
   invokeHeaderAction(sessionId: string, key: unknown): Promise<Record<string, unknown>>;
   invokeArtifactAction(sessionId: string, input: Record<string, unknown>): Promise<Record<string, unknown>>;

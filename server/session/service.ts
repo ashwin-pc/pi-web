@@ -929,7 +929,6 @@ export class LocalSessionService implements SessionService {
 
   interactions(sessionId: string): InteractionRequestDto[] { return this.webUiBridge.interactions(sessionId); }
   respondInteraction(response: InteractionResponseDto) { return this.webUiBridge.respond(response.id, response); }
-  cancelInteractions() { this.webUiBridge.cancelPendingInteractions(); }
 
   private extensionStatusFor(value: PiWebSession, loader: ResilientResourceLoader) {
     const status = loader.getStatus();

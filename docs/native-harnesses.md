@@ -63,7 +63,7 @@ Reloading or returning to the session retrieves **unresolved requests**, not a s
 
 ### Return to an approval
 
-Pending approvals in Antigravity, Codex and Pi wait **seven days** by default. You can close the browser and return to the same session. The request and its original deadline remain with the live owner; the first valid response settles it for all viewers. Review the operation again before you approve it. Waiting is never consent, and expiry grants nothing.
+An approval that is already pending waits up to **seven days** by default. You can close the browser and return to the same session. Antigravity and Codex can start waiting with no browser connected. Pi needs a browser connected when the extension asks; otherwise the call returns its default immediately (deny for confirmation), with nothing to resume. The request and its original deadline remain with the live owner; the first valid response settles it for all viewers. Review the operation again before you approve it. Waiting is never consent, and expiry grants nothing.
 
 An adapter or extension can specify a different timeout. Stop, cancellation, a native decision or loss of the agent connection can end the wait earlier. The session may stay busy and hold resources while waiting. This is not a persistent queue: restarting the server or agent can lose a pending decision.
 

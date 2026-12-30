@@ -842,18 +842,22 @@ describe("LocalSessionService contract", () => {
     expect(service.hasActiveWorkForPath(initial.sessionFile)).toBe(false);
   });
 
-  it("denies timed-out and disconnected interactions through the service boundary", async () => {
+  it("denies Pi requests created with no browser but keeps an existing request until its own deadline", async () => {
     vi.useFakeTimers();
     let clients = 1;
-    const { service, fixture } = await fixtureService({ clientCount: () => clients });
-    const timedOut = fixture.extensionOptions.uiContext.confirm("Timed", "Wait", { timeout: 10 });
-    await vi.advanceTimersByTimeAsync(10);
-    await expect(timedOut).resolves.toBe(false);
-
-    const disconnected = fixture.extensionOptions.uiContext.confirm("Disconnected", "Wait", { timeout: 1_000 });
+    const { service, fixture, initial } = await fixtureService({ clientCount: () => clients });
+    const ui = fixture.extensionOptions.uiContext;
+    const timedOut = ui.confirm("Timed", "Wait", { timeout: 10 });
+    const [pending] = service.interactions(initial.sessionId);
     clients = 0;
-    service.cancelInteractions();
-    await expect(disconnected).resolves.toBe(false);
+    await expect(ui.confirm("Disconnected", "No viewer")).resolves.toBe(false);
+    await expect(ui.select("Permission", ["Allow", "Deny"], { blockedKind: "permission" })).resolves.toBeUndefined();
+    await vi.advanceTimersByTimeAsync(9);
+    expect(service.interactions(initial.sessionId)).toEqual([pending]);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(timedOut).resolves.toBe(false);
+    expect(service.interactions(initial.sessionId)).toEqual([]);
+    expect(service.respondInteraction({ id: pending.id, confirmed: true })).toBe(false);
   });
 
   it("carries unknown harness events through the service and host wire unchanged", async () => {
