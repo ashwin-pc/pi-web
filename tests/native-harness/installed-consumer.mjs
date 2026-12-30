@@ -2,7 +2,7 @@
 // production dependency tree, never a link to the checkout's node_modules.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFile, lstat, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -12,13 +12,36 @@ const dir = await mkdtemp(join(tmpdir(), 'pi-web-consumer-'));
 try {
   const [pack] = JSON.parse(execFileSync(process.execPath, [npm, 'pack', '--json', '--pack-destination', dir], { encoding: 'utf8' }));
   await writeFile(join(dir, 'package.json'), JSON.stringify({ private: true, type: 'module' }));
-  execFileSync(process.execPath, [npm, 'install', '--omit=dev', '--omit=optional', '--no-audit', '--no-fund', '--prefer-offline', join(dir, pack.filename)], { cwd: dir, stdio: 'inherit' });
+  const nodeTypes = JSON.parse(await readFile(resolve('package.json'), 'utf8')).devDependencies['@types/node'];
+  execFileSync(process.execPath, [npm, 'install', '--omit=dev', '--omit=optional', '--no-audit', '--no-fund', '--prefer-offline', join(dir, pack.filename), `@types/node@${nodeTypes}`], { cwd: dir, stdio: 'inherit' });
   const modules = join(dir, 'node_modules');
   assert.ok(!(await lstat(join(modules, '@ashwin-pc/pi-web'))).isSymbolicLink());
   const tree = execFileSync(process.execPath, [npm, 'ls', '--all', '--parseable'], { cwd: dir, encoding: 'utf8' });
   assert.match(tree, /@ashwin-pc[/\\]pi-web$/m);
   assert.doesNotMatch(tree, /@earendil-works[/\\]pi-/);
   await copyFile(join(import.meta.dirname, 'fixtures/external-harness.mjs'), join(dir, 'external-harness.mjs'));
+  // Typecheck an independent indexed provider against the actual packed SDK.
+  // Use the consumer's compiler/declarations, with no source aliases or Pi SDK.
+  await copyFile(join(import.meta.dirname, 'fixtures/indexed-consumer.ts'), join(dir, 'indexed-consumer.ts'));
+  execFileSync(process.execPath, [join(modules, 'typescript/bin/tsc'), '--noEmit', '--strict', '--target', 'ES2022', '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--types', 'node', 'indexed-consumer.ts'], { cwd: dir, stdio: 'inherit' });
+  execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '--eval', `
+    import assert from 'node:assert/strict';
+    import plugin from './indexed-consumer.ts';
+    let driver;
+    const receipt = Symbol();
+    assert.equal(plugin({ sessions: value => { driver = value; return receipt; } }), receipt);
+    assert.equal(driver.webIdentity, 'provider');
+    assert.equal(await driver.locate('not-owned'), undefined);
+    const { sessionId } = await driver.start();
+    const before = await driver.state(sessionId);
+    assert.deepEqual(await driver.locate(sessionId), { cwd: before.cwd });
+    assert.deepEqual(await driver.messages(sessionId), []);
+    assert.deepEqual(await driver.prompt(sessionId, { message: 'Synthetic typed consumer', mode: 'prompt', attachments: [] }), { sessionId, admission: 'confirmed' });
+    assert.equal((await driver.open(sessionId)).stats.conversationMessages, 2);
+    assert.equal((await driver.messages(sessionId))[1].role, 'assistant');
+    assert.equal((await driver.list())[0].id, sessionId);
+    await assert.rejects(driver.open('not-owned'), /Unknown synthetic indexed session/);
+  `], { cwd: dir, stdio: 'inherit' });
   // Resolve public exports in Node from the consumer, outside Vitest aliases.
   execFileSync(process.execPath, ['--input-type=module', '--eval', `
     import assert from 'node:assert/strict';
