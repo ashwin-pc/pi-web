@@ -1,5 +1,5 @@
 import { assistantParts, messagePresentation, retryGroupPresentation, terminalFailureOwnsFinalAssistantError, transcriptRuntimeState } from "../../server/shared/transcriptPresentation.js";
-import { createMessagePresentation, createThinkingPresentation, renderThinkingBody } from "./presentation.js";
+import { createMessagePresentation, createThinkingPresentation, renderThinkingBody, thinkingBodyCollapses } from "./presentation.js";
 import type { ApiHeaders } from "../app/api.js";
 import { iconElement, type IconName } from "../app/icons.js";
 import { sessionCitationFromHref, type AttachedImage, type Role, type SessionCitation } from "../app/types.js";
@@ -959,11 +959,10 @@ export function createMessageList(options: {
     const subtitle = card.querySelector<HTMLElement>(".toolCardSubtitle");
     if (body) {
       renderThinkingBody(body, displayText);
-      if (!streaming && (displayText.length > 1200 || displayText.split("\n").length > 16)) {
-        body.classList.add("collapsed");
-        // A card that streamed in long has no toggle yet; without one the clipped text cannot be opened.
-        ensureThinkingCollapseToggle(card, body);
-      }
+      if (!streaming && thinkingBodyCollapses(text)) body.classList.add("collapsed");
+      // A clipped body always needs a way to open it, also when it was clipped
+      // only after streaming ended and the card was built without a toggle.
+      if (body.classList.contains("collapsed")) ensureThinkingCollapseToggle(card, body);
     }
     if (subtitle) {
       const words = thinkingWordCount(displayText);
