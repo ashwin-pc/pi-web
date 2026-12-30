@@ -31,7 +31,7 @@
 @media (max-width: 700px) {
   .composer .modelSettingsPopover {
     border-radius: 20px; padding: 6px 12px 2px; width: calc(100vw - 20px);
-    max-height: calc(min(100dvh, var(--app-height)) - 100px);
+    max-height: calc(min(100dvh - var(--app-top), var(--app-height)) - 100px);
     background: color-mix(in srgb, var(--panel-2) 96%, var(--text));
   }
   .modelSettingsContent { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 0 10px; }
