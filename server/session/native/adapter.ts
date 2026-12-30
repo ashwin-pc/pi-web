@@ -1,6 +1,16 @@
 // A driver implements one handle per live session. host.sessions(driver) adds
 // the shared draft, routing, persistence, execution and admission behavior.
 import type { ApprovalModeDto, HarnessDescriptorDto, InteractionResponseDto, InterruptReceiptDto, MessageDto, NativeSessionRefDto, PromptInputDto, PromptReceiptDto, SessionServiceEvent, SessionSnapshotDto, ModelsResultDto } from './dto.js';
+// Installed plugins may load the built SDK while the host runs from source.
+const refusal = Symbol.for('@ashwin-pc/pi-web/NativePromptRejectedError');
+/** The native owner explicitly refused this prompt without starting it.
+ * Never use for timeouts, lost responses, invalid receipts or partial acceptance. */
+export class NativePromptRejectedError extends Error {
+ readonly [refusal] = true;
+ static is(error: unknown): error is NativePromptRejectedError {
+  return error instanceof Error && Reflect.get(error, refusal) === true;
+ }
+}
 export interface AdapterPromptInput extends PromptInputDto { executionId: string }
 export interface AdapterCreateInput { cwd: string; sessionId?: string; persistence?: 'persistent' | 'ephemeral'; signal?: AbortSignal; onRegistered?(handle: SessionHandle): void }
 export interface AdapterOpenInput { sessionId: string; cwd: string; nativeSession: NativeSessionRefDto }

@@ -5,7 +5,7 @@ import type { BaseSessionStateDto, DeleteSessionResultDto, HarnessCapabilitiesDt
 import type { SessionNoticeDto } from '../session/notices.js';
 
 export { validateHandle, type ExpectedIdentity } from './identity.js';
-export type * from '../session/native/adapter.js';
+export * from '../session/native/adapter.js';
 export * from '../session/native/dto.js';
 export { validQuestionResponse } from '../session/native/questions.js';
 export type * as Views from '../session/views.js';

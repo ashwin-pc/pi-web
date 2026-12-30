@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { approvalChoices, approvalMode } from './approval-mode.js';
 import { codexProtocolProfile, incompleteHistory, validatePublicThreadEnvelope, type CodexProtocolProfile } from './profiles.js';
 import { codexQuestions, type CodexQuestionForm } from './questions.js';
-import { DEFAULT_APPROVAL_TIMEOUT_MS, findNativeExecutable, validQuestionResponse } from '@ashwin-pc/pi-web/harnesses';
+import { DEFAULT_APPROVAL_TIMEOUT_MS, findNativeExecutable, NativePromptRejectedError, validQuestionResponse } from '@ashwin-pc/pi-web/harnesses';
 import type { AdapterCreateInput, AdapterOpenInput, AdapterPromptInput, AdapterSessionInfo, ModelDto, ModelOperations, SessionAdapter, SessionHandle } from '@ashwin-pc/pi-web/harnesses';
 import { jsonRoundTrip, type ActiveExecutionDto, type HarnessCapabilitiesDto, type InteractionRequestDto, type InteractionResponseDto, type InterruptReceiptDto, type JsonValue, type MessageDto, type MessagePartDto, type NativeSessionRefDto, type PromptReceiptDto, type SessionServiceEvent, type SessionSnapshotDto, type TranscriptMessageDto } from '@ashwin-pc/pi-web/harnesses';
 import { codexApproval, unsupportedControlResponse, type CodexApproval } from "./approvals.js";
@@ -397,6 +397,12 @@ class CodexHandle implements SessionHandle {
       }
       this.snapshot.error = diagnostic(error instanceof Error ? error.message : "Codex rejected the prompt");
       this.emitState();
+      // A service refusal is conclusive only before any turn evidence for this
+      // execution. A terminal event may already have cleared activeTurnId.
+      if (error instanceof CodexRpcError && typeof error.code === "number" && !error.ambiguous && !rpc.closed &&
+        ![...this.turns.values()].some((turn) => turn.executionId === input.executionId)) {
+        throw new NativePromptRejectedError(diagnostic(error.message));
+      }
       throw error;
     } finally { this.submitting = undefined; }
   }
