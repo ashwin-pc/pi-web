@@ -8,6 +8,9 @@ export type PendingSend = {
   attachments: FileAttachment[];
   /** Quote replies stay in the session draft until the send is confirmed. */
   quoteIds: number[];
+  /** The browser tab that sent it, and when. */
+  tabId: string;
+  sentAt: number;
   /** The text was put back in the draft without knowing whether it was sent. */
   restored?: boolean;
 };
@@ -19,8 +22,11 @@ function valid(value: unknown): value is PendingSend {
   const send = value as Partial<PendingSend>;
   return typeof send.clientMessageId === "string" && Boolean(send.clientMessageId)
     && typeof send.sessionId === "string" && Boolean(send.sessionId)
-    && typeof send.text === "string" && Array.isArray(send.attachments) && Array.isArray(send.quoteIds);
+    && typeof send.text === "string" && Array.isArray(send.attachments) && Array.isArray(send.quoteIds)
+    && typeof send.tabId === "string" && typeof send.sentAt === "number";
 }
+
+export type PendingSends = ReturnType<typeof createPendingSends>;
 
 type PendingSendStorage = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
 
@@ -35,14 +41,14 @@ export function createPendingSends(getStorage: () => PendingSendStorage = () => 
     save(send: PendingSend) {
       try { getStorage().setItem(keyPrefix + send.clientMessageId, JSON.stringify(send)); } catch { /* Without storage the text is lost on reload, as before a send. */ }
     },
-    /** Returns false when it was already gone, for example because another tab settled it. */
-    remove(clientMessageId: string) {
+    get(clientMessageId: string): PendingSend | undefined {
       try {
-        const storage = getStorage();
-        const kept = storage.getItem(keyPrefix + clientMessageId) !== null;
-        storage.removeItem(keyPrefix + clientMessageId);
-        return kept;
-      } catch { return false; }
+        const value: unknown = JSON.parse(getStorage().getItem(keyPrefix + clientMessageId) || "null");
+        return valid(value) ? value : undefined;
+      } catch { return undefined; }
+    },
+    remove(clientMessageId: string) {
+      try { getStorage().removeItem(keyPrefix + clientMessageId); } catch { /* Storage is unavailable, so nothing was kept. */ }
     },
     all(): PendingSend[] {
       const sends: PendingSend[] = [];

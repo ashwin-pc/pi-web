@@ -1497,6 +1497,7 @@ const server = createServer(withAccessLog(async (req, res, url) => {
             attachments,
             clientMessageId,
             sourceClientId,
+            onRejected: () => promptReceipts.reject(clientMessageId),
             ...(body.waitFor === "admission" ? { waitFor: "admission" as const } : {}),
             ...(body.commandEcho === true && message.startsWith("/") && attachments.length === 0 ? { commandEcho: true as const } : {}),
           });

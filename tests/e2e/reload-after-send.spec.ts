@@ -136,3 +136,39 @@ for (const received of [true, false]) {
     else await expect(page.locator("#attachments")).toContainText("notes.txt");
   });
 }
+
+// Web Locks need a secure context, so they are missing on plain HTTP addresses.
+for (const locks of ["with", "without"]) {
+  test(`a second tab leaves a message alone while the first is still sending it (${locks} web locks)`, async ({ page, context }) => {
+    if (locks === "without") {
+      await context.addInitScript(() => Object.defineProperty(navigator, "locks", { value: undefined }));
+      await page.reload();
+      await expect(page.locator("#connectionStatus")).toBeHidden();
+    }
+    let requested!: () => void;
+    const sending = new Promise<void>(resolve => { requested = resolve; });
+    let release!: () => void;
+    const released = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/api/prompt", async route => { requested(); await released; await route.continue(); });
+    await sendWithAttachment(page);
+    await sending;
+
+    const second = await context.newPage();
+    const asked: string[] = [];
+    second.on("request", request => { if (request.url().includes("/api/prompt/receipt?")) asked.push(request.url()); });
+    await second.goto("/");
+    await expect(second.locator("#connectionStatus")).toBeHidden();
+    release();
+    await expect(second.locator(".message.user", { hasText: message })).toHaveCount(1);
+    await expect(second.locator("#prompt")).toHaveValue("");
+    expect(asked).toEqual([]);
+
+    await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith("pi-web-pending-send")))).toEqual([]);
+    for (const tab of [page, second]) {
+      await tab.reload();
+      await expect(tab.locator("#connectionStatus")).toBeHidden();
+      await expect(tab.locator("#prompt")).toHaveValue("");
+      await expect(tab.locator("#attachments")).not.toContainText("notes.txt");
+    }
+  });
+}

@@ -10,13 +10,12 @@ import { openImagePreview } from "../components/imageActions.js";
 import { createAttachmentPreviews } from "./attachmentPreviews.js";
 import { bindCompactInactiveAction, isCompactInactiveComposer } from "./compactInteractions.js";
 import type { QuoteRepliesController, QuoteReplySubmission } from "../quotes/quoteReplies.js";
-import { createPendingSends } from "../drafts/pendingSends.js";
+import { createPendingSends, type PendingSend } from "../drafts/pendingSends.js";
+import { createSendRecovery, putInFront } from "../drafts/sendRecovery.js";
 import type { SessionDraftStore } from "../drafts/sessionDraftStore.js";
 import { capturedTextInsertion, createComposerCapture, type ComposerCaptureDescriptor } from "./composerCapture.js";
 
 const restoreFocusStorageKey = "pi-web-composer-restore-focus";
-/** The server answers once it has handled the send, which can include opening a saved session. */
-const receiptTimeoutMs = 15_000;
 
 export type ComposerController = {
   init: () => void;
@@ -78,8 +77,16 @@ export function createComposer(options: {
   let pendingSteering: string[] = [];
   let pendingFollowUp: string[] = [];
   const optimisticUserMessages = new Set<string>();
-  const pendingSends = createPendingSends();
-  withdrawUncertainDrafts();
+  const sendRecovery = createSendRecovery({
+    pendingSends: createPendingSends(),
+    drafts,
+    headers: api.headers,
+    restore: restoreUnsent,
+    confirm: ({ sessionId, text, quoteIds }) => {
+      if (quoteIds.length) quoteReplies.commitSubmission({ sessionId, message: text, attachments: [], referenceIds: quoteIds });
+    },
+  });
+  sendRecovery.withdraw();
   let ownedSessionId = "";
   let promptRevision = 0;
   const attachmentPreviews = createAttachmentPreviews({
@@ -217,18 +224,15 @@ export function createComposer(options: {
     drafts.discard(ownedSessionId, ["text"]);
   }
 
-  /**
-   * Puts a message that was not sent back into its session's composer. Text
-   * written since then stays; `keepBoth` puts the unsent text in front of it.
-   */
-  function restoreUnsent(sessionId: string, unsent: { text: string; attachments: FileAttachment[] }, keepBoth = false) {
-    const draft = drafts.get(sessionId);
-    const text = !draft.text ? unsent.text : keepBoth && unsent.text ? `${unsent.text}\n\n${draft.text}` : draft.text;
+  /** Puts a message that was not sent back into its session's composer. */
+  function restoreUnsent(unsent: PendingSend, newerDraft: "keep-both" | "keep-newer") {
+    const draft = drafts.get(unsent.sessionId);
+    const text = newerDraft === "keep-both" ? putInFront(unsent.text, draft.text) : draft.text || unsent.text;
     const attachments = [...unsent.attachments, ...draft.attachments.filter((attachment) => !unsent.attachments.some(({ id }) => id === attachment.id))];
-    drafts.update(sessionId, { text, attachments }, true);
-    if (ownedSessionId !== sessionId) return;
+    drafts.update(unsent.sessionId, { text, attachments }, true);
+    if (ownedSessionId !== unsent.sessionId) return;
     state.attachedImages = attachments;
-    if (!elements.promptEl.value || keepBoth) {
+    if (elements.promptEl.value !== text) {
       // A capture may have started against the empty post-submit editor.
       // Invalidate its snapshot before restoring the failed submission so
       // a late transcript cannot splice itself into that restored text.
@@ -236,54 +240,9 @@ export function createComposer(options: {
       elements.promptEl.value = text;
       promptRevision += 1;
     }
-  }
-
-  /** Asks whether the server accepted a send. Undefined means it could not be asked. */
-  async function askReceipt(clientMessageId: string): Promise<boolean | undefined> {
-    try {
-      const response = await fetch(`/api/prompt/receipt?${new URLSearchParams({ clientMessageId })}`, {
-        headers: api.headers(),
-        signal: AbortSignal.timeout(receiptTimeoutMs),
-      });
-      const { accepted } = await response.json() as { accepted?: unknown };
-      return response.ok && typeof accepted === "boolean" ? accepted : undefined;
-    } catch { return undefined; }
-  }
-
-  /**
-   * Takes back text that an earlier page restored without knowing whether it
-   * was sent, so it is not shown before the server has been asked. Text that
-   * was edited since then is the user's own draft and stays.
-   */
-  function withdrawUncertainDrafts() {
-    for (const send of pendingSends.all()) {
-      const draft = drafts.get(send.sessionId);
-      if (!send.restored || draft.text !== send.text) continue;
-      const sentIds = new Set(send.attachments.map(({ id }) => id));
-      drafts.update(send.sessionId, { text: "", attachments: draft.attachments.filter(({ id }) => !sentIds.has(id)) }, true);
-      pendingSends.save({ ...send, restored: false });
-    }
-  }
-
-  /** Settles sends that a reload or a closed tab cut off before the server answered. */
-  async function settlePendingSends() {
-    await Promise.all(pendingSends.all().map(async (send) => {
-      const accepted = await askReceipt(send.clientMessageId);
-      // Another tab may have settled this send in the meantime.
-      const unsettled = pendingSends.remove(send.clientMessageId);
-      if (accepted) {
-        if (send.quoteIds.length) quoteReplies.commitSubmission({ sessionId: send.sessionId, message: send.text, attachments: [], referenceIds: send.quoteIds });
-        return;
-      }
-      if (!unsettled) return;
-      if (accepted === undefined) pendingSends.save({ ...send, restored: true });
-      if (send.restored) return;
-      restoreUnsent(send.sessionId, send, true);
-      if (ownedSessionId !== send.sessionId) return;
-      renderAttachments();
-      updatePrimaryAction();
-      updateCompactInactive();
-    }));
+    renderAttachments();
+    updatePrimaryAction();
+    updateCompactInactive();
   }
 
   function settlePromptFocusAfterSubmit() {
@@ -790,25 +749,13 @@ export function createComposer(options: {
         addMessage("user", message || "", "", attachments);
       }
 
-      // Kept until the server has said whether it got the message, so that the
-      // next page can ask if this one is reloaded first.
       const pendingSend = { clientMessageId, sessionId, text: rawMessage, attachments: submittedAttachments, quoteIds: quoteSubmission?.referenceIds || [] };
-      pendingSends.save(pendingSend);
-      let outcomeUnknown = false;
       try {
-        const res = await fetch("/api/prompt", {
+        await sendRecovery.track(pendingSend, () => fetch("/api/prompt", {
           method: "POST",
           headers: api.headers(),
           body: JSON.stringify({ sessionId, clientMessageId, message, mode: state.queueMode, attachments, ...(extensionCommand ? { commandEcho: true } : {}) }),
-        }).catch(async (error: unknown) => {
-          // Only the answer is missing. The message itself may have arrived.
-          const accepted = await askReceipt(clientMessageId);
-          if (accepted) return new Response();
-          outcomeUnknown = accepted === undefined;
-          throw error;
-        });
-        if (!res.ok) throw new Error(await res.text());
-        pendingSends.remove(clientMessageId);
+        }));
         if (quoteSubmission) quoteReplies.commitSubmission(quoteSubmission);
         updatePrimaryAction();
         // Only collapse the draft that was sent, never a new draft (or another
@@ -828,13 +775,9 @@ export function createComposer(options: {
           }
         }
       } catch (error) {
-        // A page that is being reloaded also ends up here in some browsers,
-        // unable to ask. The next page then takes the text back and asks again.
-        if (outcomeUnknown) pendingSends.save({ ...pendingSend, restored: true });
-        else pendingSends.remove(clientMessageId);
+        // The text and files are back in the composer by now.
         optimisticUserMessages.delete(clientMessageId);
         sessionState.replaceRuntime(sessionId, runtimeTransition.previous);
-        restoreUnsent(sessionId, { text: rawMessage, attachments: submittedAttachments });
         if (ownedSessionId === sessionId) {
           if (contextAttachments.length === 0) contextAttachments = contexts;
           rememberContextAttachments(sessionId);
@@ -992,7 +935,7 @@ export function createComposer(options: {
     });
 
     if (state.currentSessionId) switchSession(state.currentSessionId);
-    void settlePendingSends();
+    void sendRecovery.settle();
 
     let restoreFocus = false;
     try {

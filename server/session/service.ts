@@ -1601,6 +1601,7 @@ export class LocalSessionService implements SessionService {
       });
     }, true).then(() => tracking.finish()).catch((error) => {
       tracking.finish(error);
+      if (tracking.rejected) input.onRejected?.();
       if (!tracking.queuedCancellation) {
         if (!this.deps.sessionFactory?.isMock && input.clientMessageId) this.forgetPromptCorrelation(sessionPathKey(value), input.clientMessageId);
         this.emitError(value, error, input.clientMessageId);

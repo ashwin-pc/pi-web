@@ -67,6 +67,20 @@ describe("generic prompt admission and settled interruption", () => {
     expect(service.hasActiveWorkForPath(raw.sessionFile)).toBe(false);
   });
 
+  it("reports a prompt the SDK turned down after the request was answered, but not a failed run", async () => {
+    const { raw, service } = await fixture();
+    const onRejected = vi.fn();
+    const { waitFor: _waitFor, ...browserPrompt } = { ...prompt, onRejected };
+    raw.prompt = vi.fn(async (_text, options) => { options?.preflightResult?.("started"); throw new Error("provider failed"); });
+    await expect(service.prompt(raw.sessionId, browserPrompt)).resolves.toEqual({ sessionId: "parent" });
+    await vi.waitFor(() => expect(service.hasActiveWorkForPath(raw.sessionFile)).toBe(false));
+    expect(onRejected).not.toHaveBeenCalled();
+
+    raw.prompt = vi.fn(async () => { throw new Error("no model available"); });
+    await expect(service.prompt(raw.sessionId, browserPrompt)).resolves.toEqual({ sessionId: "parent" });
+    await vi.waitFor(() => expect(onRejected).toHaveBeenCalledTimes(1));
+  });
+
   it("does not fabricate admission if a prompt settles without the SDK callback", async () => {
     const { raw, service } = await fixture();
     raw.prompt = vi.fn(async () => {});
