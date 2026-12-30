@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SessionHandle } from "../../server/session/native/adapter.js";
 import { jsonRoundTrip, type SessionServiceEvent, type ToolCallPartDto } from "../../server/session/native/dto.js";
 import { createCodexAdapter, type CodexAdapterOptions } from "../../examples/pi-web-harnesses/codex/index.js";
