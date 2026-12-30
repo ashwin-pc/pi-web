@@ -56,6 +56,10 @@ export class Projection {
   private current?: TranscriptMessageDto;
   private offered?: ToolCallPartDto;
   private question?: Question;
+  private carriedQuestion?: Question;
+  private revisions: TranscriptMessageDto[] = [];
+  questionDrifted = false;
+  takeRevisions(): TranscriptMessageDto[] { return this.revisions.splice(0); }
   private scope = randomUUID();
   private sequence = 0;
 
@@ -104,6 +108,7 @@ export class Projection {
 
   begin(executionId: string, prompt: string, clientMessageId?: string): TranscriptMessageDto {
     this.validateAdmission();
+    this.carriedQuestion = undefined;
     const candidate: TranscriptMessageDto = {
       role: 'user', id: `local:${this.scope}:${this.sequence + 1}`, executionId,
       text: prompt, parts: [{ type: 'text', id: 'text', text: prompt }],
@@ -115,7 +120,23 @@ export class Projection {
   update(update: Row, executionId: string): TranscriptMessageDto | undefined {
     const kind = text(update.sessionUpdate, 'update kind', 128);
     if (['available_commands_update', 'usage_update', 'session_info_update', 'current_mode_update', 'config_option_update'].includes(kind)) return;
-    if (this.question) return this.resumeQuestion(this.question, update, executionId);
+    if (this.question) {
+      const resumed = this.resumeQuestion(this.question, update, executionId);
+      if (resumed) return resumed;
+    }
+    // A late native completion still belongs to the original call, never to a
+    // synthetic tool in the answer's assistant row. Ownership lasts this prompt.
+    if (this.carriedQuestion && kind === 'tool_call' && update.toolCallId === this.carriedQuestion.call.toolCallId) throw new AcpError('Duplicate ACP carried tool');
+    if (this.carriedQuestion && kind === 'tool_call_update' && update.toolCallId === this.carriedQuestion.call.toolCallId) {
+      const { message, call } = this.carriedQuestion;
+      const next = { ...message, parts: [...message.parts] };
+      const { value } = this.stageTool(update, kind, next, call);
+      const current = this.current;
+      const revised = this.commit(next, { previous: message, active: false, terminal: true });
+      this.current = current;
+      this.carriedQuestion = { message: revised, call: value };
+      return revised;
+    }
     const previous = this.current;
     const candidate: TranscriptMessageDto = previous ? { ...previous, parts: [...previous.parts] } : {
       role: 'assistant', isError: false, id: `local:${this.scope}:${this.sequence + 1}`,
@@ -144,20 +165,49 @@ export class Projection {
 
   /** Only the immediately following explicit prompt can advance this one call.
    * It revises the original assistant row, not the answer's assistant message. */
-  private resumeQuestion({ message, call }: Question, update: Row, executionId: string): TranscriptMessageDto {
+  private resumeQuestion({ message, call }: Question, update: Row, executionId: string): TranscriptMessageDto | undefined {
     const answer = this.messages.at(-1);
     if (answer?.role !== 'user' || answer.executionId !== executionId || this.messages.at(-2) !== message ||
         update.sessionUpdate !== 'tool_call_update' || update.toolCallId !== call.toolCallId ||
         update.name !== call.toolName || update.kind !== 'other' || !isDeepStrictEqual(update.rawInput, call.args) ||
         !isDeepStrictEqual(update.args, call.args) ||
         (call.status === 'pending' ? update.status !== 'in_progress' : update.status !== 'completed' && update.status !== 'failed')) {
-      throw new AcpError('Unexpected ACP question continuation');
+      // Drift is recoverable, malformed native data is not. Validate before
+      // changing the old row so corruption retains the ordinary fail-closed path.
+      const kind = update.sessionUpdate;
+      if (kind === 'tool_call' || kind === 'tool_call_update') {
+        const same = update.toolCallId === call.toolCallId;
+        if (same && kind === 'tool_call') throw new AcpError('Duplicate ACP carried tool');
+        this.stageTool(update, kind, same ? { ...message, parts: [...message.parts] } : { ...message, parts: [] }, same ? call : undefined);
+      } else if (kind === 'agent_message_chunk' || kind === 'agent_thought_chunk') {
+        const content = object(update.content);
+        if (!content || content.type !== 'text' || typeof content.text !== 'string') throw new AcpError('Unsupported ACP message content');
+        if (update.messageId !== undefined) text(update.messageId, 'message id', 512);
+      } else throw new AcpError('Unsupported ACP execution update');
+      this.interruptQuestion();
+      return;
     }
     const next = { ...message, parts: [...message.parts] };
     const { value } = this.stageTool(update, 'tool_call_update', next, call);
     const revised = this.commit(next, { previous: message, active: false, terminal: true });
     this.question = value.status === 'running' ? { message: revised, call: value } : undefined;
     return revised;
+  }
+
+  private interruptQuestion(): void {
+    const question = this.question;
+    if (!question) return;
+    const { message, call } = question;
+    const cancelled = { ...call, status: 'cancelled' as const };
+    const current = this.current;
+    const revised = this.commit({ ...message, status: 'interrupted',
+      parts: message.parts.map(part => part === call ? cancelled : part) },
+    { previous: message, active: false, terminal: true });
+    this.current = current;
+    this.question = undefined;
+    this.carriedQuestion = { message: revised, call: cancelled };
+    this.questionDrifted = true;
+    this.revisions.push(revised);
   }
 
   private stageTool(update: Row, kind: string, candidate: TranscriptMessageDto, carried?: ToolCallPartDto): ToolChange {
@@ -221,16 +271,8 @@ export class Projection {
 
   finish(reason: string): TranscriptMessageDto | undefined {
     if (typeof reason !== 'string' || Buffer.byteLength(reason) > 256 || !terminalReasons.has(reason)) throw new AcpError('Invalid ACP terminal metadata');
-    if (this.question) {
-      // A second terminal without the matching native updates is not success.
-      if (reason !== 'cancelled' && reason !== 'transport_failure') throw new AcpError('Missing ACP question continuation');
-      const { message, call } = this.question;
-      if (reason === 'cancelled') {
-        const parts = message.parts.map(p => p === call ? { ...call, status: 'cancelled' as const } : p);
-        this.commit({ ...message, parts }, { previous: message, active: false, terminal: true });
-      }
-      this.question = undefined;
-    }
+    if (this.question) this.interruptQuestion();
+    this.carriedQuestion = undefined;
     return this.finalize(reason);
   }
 

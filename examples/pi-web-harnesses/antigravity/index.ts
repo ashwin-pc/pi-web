@@ -226,13 +226,17 @@ class AntigravityHandle implements SessionHandle {
     if(this.restoring){this.restoring.update(update);return;}
     if(!replayableUpdate(update)||update.status==='failed')this.invalidateWitness(true);
     const execution=this.snapshot.activeExecution?.id;if(!execution)throw new AcpError('ACP content outside active prompt');
-    const message=this.projection.update(update,execution);if(message)this.emit({type:'message_replace',sessionId:this.sessionId,message,final:message.executionId!==execution});
+    const message=this.projection.update(update,execution);this.flushQuestionRevisions();if(message)this.emit({type:'message_replace',sessionId:this.sessionId,message,final:message.executionId!==execution});
+  }
+  private flushQuestionRevisions():void{
+    if(this.projection.questionDrifted)this.invalidateWitness(true);
+    for(const message of this.projection.takeRevisions())this.emit({type:'message_replace',sessionId:this.sessionId,message,final:true});
   }
   private terminal(executionId:string,reason:string):void{
     if(this.snapshot.activeExecution?.id!==executionId||this.retiring)throw new AcpError('Stale ACP terminal');
     // An inline question is a complete assistant message but unfinished work.
     // Never let a pre-existing queued follow-up become its answer.
-    const incomplete=this.questions.size>0||this.projection.hasUnfinishedTools();const message=this.projection.finish(reason);if(message)this.emit({type:'message_replace',sessionId:this.sessionId,message,final:true});
+    const incomplete=this.questions.size>0||this.projection.hasUnfinishedTools();const message=this.projection.finish(reason);this.flushQuestionRevisions();if(message)this.emit({type:'message_replace',sessionId:this.sessionId,message,final:true});
     this.cancelInteractions('disconnect');this.snapshot.activeExecution=undefined;this.snapshot.phase='idle';this.snapshot.activity='idle';this.snapshot.isStreaming=false;this.snapshot.outputStreaming=false;
     if(reason==='end_turn'&&!incomplete)this.refreshWitness();else this.invalidateWitness(true);
     this.emit({type:'execution_terminal',terminal:{sessionId:this.sessionId,executionId,outcome:reason==='cancelled'?'interrupted':reason==='end_turn'&&!incomplete?'succeeded':reason==='refusal'?'failed':'incomplete',observedAt:new Date().toISOString()}});this.stateEvent();
@@ -263,7 +267,7 @@ class AntigravityHandle implements SessionHandle {
   cancelInteractions(reason:'timeout'|'disconnect'|'disposed'):void{for(const q of [...this.questions.values()])this.resolveQuestion(q,{action:'cancel'},reason==='timeout'?'expired':reason==='disposed'?'disposed':'cancelled');for(const c of [...this.controls.values()])this.resolveControl(c,undefined,reason==='timeout'?'expired':reason==='disposed'?'disposed':'cancelled');}
   private unavailable(error:string):void{
     this.invalidateWitness(true);
-    const execution=this.snapshot.activeExecution?.id;this.cancelInteractions('disconnect');const message=this.projection.finish('transport_failure');if(message)this.emit({type:'message_replace',sessionId:this.sessionId,message,final:true});
+    const execution=this.snapshot.activeExecution?.id;this.cancelInteractions('disconnect');const message=this.projection.finish('transport_failure');this.flushQuestionRevisions();if(message)this.emit({type:'message_replace',sessionId:this.sessionId,message,final:true});
     this.snapshot.activeExecution=undefined;this.snapshot.phase='unavailable';this.snapshot.activity='idle';this.snapshot.nativeSession.status='unavailable';this.snapshot.isStreaming=false;this.snapshot.outputStreaming=false;this.snapshot.error=error;
     if(execution)this.emit({type:'execution_terminal',terminal:{sessionId:this.sessionId,executionId:execution,outcome:'lost',observedAt:new Date().toISOString()}});this.stateEvent();
   }

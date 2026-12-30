@@ -166,3 +166,51 @@ it('fails closed for foreign sessions and unsupported schemas without a pending 
   });
   expect(s.handle.state().pendingInteractions).toEqual([]);
 });
+
+// Legacy inline questions are display evidence, not a continuation protocol guarantee.
+it.each(['thought', 'message', 'args', 'terminal', 'running-terminal'])('keeps the same native process usable after legacy question drift: %s', async drift => {
+  const s = await setup();
+  const args = { questions: [{ question: 'Which fruit?', options: ['Apple', 'Plum'] }] };
+  const frame = (status: string, sessionUpdate = 'tool_call_update') => ({
+    sessionUpdate, toolCallId: 'legacy', name: 'ask_question', kind: 'other', status, args, rawInput: args,
+  });
+  const emit = (update: Record<string, unknown>) => commandAntigravityPeer(s.peer.directory, { action: 'emitUpdate', update });
+  await emit(frame('in_progress', 'tool_call'));
+  await emit(frame('pending'));
+  await emit({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\nWhich fruit?\n- [1] Apple\n- [2] Plum\n' } });
+  await commandAntigravityPeer(s.peer.directory, { action: 'respondPrompt' });
+  await expect.poll(() => s.handle.state().phase).toBe('idle');
+  const original = (await s.handle.messages())[1]!;
+  expect(original.parts![0]).toMatchObject({ status: 'pending', presentation: { kind: 'inline-question' } });
+  await s.handle.prompt({ executionId: 'answer', message: 'Plum', mode: 'prompt', attachments: [] });
+  if (drift === 'thought' || drift === 'message') {
+    await emit({ sessionUpdate: drift === 'thought' ? 'agent_thought_chunk' : 'agent_message_chunk', content: { type: 'text', text: 'Considering the answer' } });
+  } else if (drift === 'args') {
+    const changed = { ...args, annotation: 'native normalization' };
+    await emit({ ...frame('in_progress'), args: changed, rawInput: changed });
+  } else if (drift === 'running-terminal') await emit(frame('in_progress'));
+  if (drift === 'thought' || drift === 'message') {
+    await expect.poll(async () => (await s.handle.messages())[1]!.parts![0]).toMatchObject({ status: 'cancelled' });
+    // A valid late completion must still revise the original row, even while
+    // the new answer has its own streaming assistant message.
+    await emit({ ...frame('completed'), rawOutput: { accepted: 'Plum' } });
+  }
+  await commandAntigravityPeer(s.peer.directory, { action: 'respondPrompt' });
+  await expect.poll(() => s.handle.state().phase).toBe('idle');
+  const revised = (await s.handle.messages())[1]!;
+  expect(revised).toMatchObject({ id: original.id, executionId: 'run', status: 'interrupted' });
+  expect(revised.parts![0]).toMatchObject({ toolCallId: 'legacy', status: drift === 'thought' || drift === 'message' ? 'completed' : drift === 'args' ? 'running' : 'cancelled' });
+  if (drift !== 'thought' && drift !== 'message') expect(revised.parts![0]).not.toHaveProperty('result');
+  expect(s.events.some(e => e.type === 'message_replace' && e.message.id === original.id && e.message.status === 'interrupted')).toBe(true);
+  expect(s.handle.state().nativeSession.replayWitness).toBeUndefined();
+  expect(s.handle.state().pendingInteractions).toEqual([]);
+  await s.handle.prompt({ executionId: 'follow-up', message: 'Continue normally', mode: 'prompt', attachments: [] });
+  await emit({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Still the same native conversation' } });
+  await commandAntigravityPeer(s.peer.directory, { action: 'respondPrompt' });
+  await expect.poll(() => s.handle.state().phase).toBe('idle');
+  expect((await s.handle.messages()).at(-1)).toMatchObject({ text: 'Still the same native conversation', status: 'completed' });
+  expect(s.handle.state().nativeSession.replayWitness).toBeUndefined();
+  const journal = await readAntigravityPeerJournal(s.peer.directory);
+  expect(journal.filter(e => e.event === 'prompt_received')).toHaveLength(3);
+  expect(journal.filter(e => e.event === 'frame_received' && (e.frame as { method?: string }).method === 'initialize')).toHaveLength(1);
+});
