@@ -170,6 +170,14 @@ textarea {
   font: inherit;
 }
 textarea:focus { border-bottom-color: var(--accent); }
+@supports (-webkit-touch-callout: none) {
+  @media (pointer: coarse) {
+    #prompt {
+      /* Keep the original 15px × 1.5 line box and the 38px idle pill. */
+      line-height: 22.5px;
+    }
+  }
+}
 .expandButton {
   display: none;
   position: absolute;
@@ -287,7 +295,7 @@ textarea:focus { border-bottom-color: var(--accent); }
 }
 .composer.expanded {
   position: fixed;
-  inset: calc(var(--app-top) + 16px) 16px 16px;
+  inset: calc(var(--app-top) + max(16px, var(--safe-top))) max(16px, var(--safe-right)) max(16px, var(--safe-bottom)) max(16px, var(--safe-left));
   z-index: 10;
   margin: 0;
   border-radius: 20px;
@@ -573,7 +581,6 @@ html[data-model-transition] .jumpToLatestButton { visibility: hidden; }
     0 0 28px rgba(0, 0, 0, .22);
 }
 .modelSettingsPopover {
-  max-height: calc(100dvh - var(--app-top) - 120px);
   /* Keep settings, model rows, and pagination in one scrollable surface. */
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -1016,6 +1023,8 @@ button:disabled:hover { border-color: var(--border); }
   right: auto;
   bottom: calc(72px + max(0px, var(--safe-bottom)));
   width: min(960px, calc(100vw - var(--app-layout-left-width, 0px) - var(--app-layout-right-width, 0px) - 32px));
+  max-width: calc(100vw - var(--app-layout-left-width, 0px) - var(--app-layout-right-width, 0px) - max(16px, var(--safe-left)) - max(16px, var(--safe-right)));
+  max-height: calc(100dvh - var(--app-top) - max(120px, calc(var(--safe-top) + 72px + var(--safe-bottom))));
   box-sizing: border-box;
   transform: translateX(-50%);
 }

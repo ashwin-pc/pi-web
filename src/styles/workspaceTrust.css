@@ -4,6 +4,7 @@
   right: max(16px, var(--safe-right));
   bottom: max(118px, calc(var(--safe-bottom) + 100px));
   width: min(560px, calc(100vw - 32px));
+  max-width: calc(100vw - max(8px, var(--safe-left)) - max(8px, var(--safe-right)));
   max-height: min(420px, calc(var(--app-height) - 140px));
   padding: 14px;
   overflow: auto;

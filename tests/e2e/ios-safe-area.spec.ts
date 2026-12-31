@@ -8,11 +8,12 @@ test.beforeEach(async ({}, info) => { test.skip(info.project.name !== "desktop",
 
 type Insets = { top: number; right: number; bottom: number; left: number };
 const none: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
-const screens: { name: string; options: BrowserContextOptions; insets: Insets }[] = [
-  { name: "iPhone portrait", options: devices["iPhone 15 Pro"], insets: { ...none, top: 59, bottom: 34 } },
-  { name: "iPhone landscape", options: devices["iPhone 15 Pro landscape"], insets: { top: 0, right: 59, bottom: 21, left: 59 } },
-  { name: "inner portrait", options: { viewport: { width: 832, height: 750 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true }, insets: { ...none, top: 24, bottom: 20 } },
-  { name: "inner landscape", options: { viewport: { width: 750, height: 832 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true }, insets: { ...none, left: 24, right: 24 } },
+const screens: { name: string; options: BrowserContextOptions; insets: Insets; ios?: boolean }[] = [
+  { name: "iPhone portrait", options: devices["iPhone 15 Pro"], insets: { ...none, top: 59, bottom: 34 }, ios: true },
+  { name: "iPhone landscape", options: devices["iPhone 15 Pro landscape"], insets: { top: 0, right: 59, bottom: 21, left: 59 }, ios: true },
+  { name: "Android phone", options: devices["Pixel 5"], insets: none },
+  { name: "inner landscape", options: { viewport: { width: 832, height: 750 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true }, insets: { ...none, left: 24, right: 24 } },
+  { name: "inner portrait", options: { viewport: { width: 750, height: 832 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true }, insets: { ...none, top: 24, bottom: 20 } },
   { name: "cover portrait", options: { viewport: { width: 411, height: 960 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true }, insets: { ...none, top: 24, bottom: 20 } },
   { name: "cover landscape", options: { viewport: { width: 960, height: 411 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true }, insets: { ...none, left: 24, right: 24, bottom: 20 } },
   { name: "desktop", options: { viewport: { width: 1440, height: 900 }, hasTouch: false, isMobile: false }, insets: none },
@@ -25,6 +26,33 @@ async function open(page: Page) {
   await page.goto("/");
   await expect(page.locator("#prompt")).toBeVisible();
   await expect(page.locator("#connectionStatus")).toBeHidden();
+}
+
+async function emulateIOSFontSupport(page: Page) {
+  const guarded = await page.evaluate(() => {
+    const blocks: string[] = [];
+    const read = (rules: CSSRuleList) => {
+      for (const rule of Array.from(rules)) {
+        if (rule instanceof CSSSupportsRule && rule.conditionText.includes("-webkit-touch-callout")) {
+          for (const child of Array.from(rule.cssRules)) {
+            if (!(child instanceof CSSMediaRule) || !child.conditionText.includes("pointer: coarse")) throw new Error("iOS text rules must also require a coarse pointer");
+            blocks.push(child.cssText);
+          }
+        } else if ("cssRules" in rule) read((rule as CSSGroupingRule).cssRules);
+      }
+    };
+    for (const sheet of Array.from(document.styleSheets)) read(sheet.cssRules);
+    return { supported: CSS.supports("-webkit-touch-callout", "none"), blocks };
+  });
+  expect(guarded.blocks.length).toBeGreaterThan(0);
+  expect(guarded.blocks.join("\n")).toMatch(/textarea[\s\S]*font-size: 16px/);
+  expect(guarded.blocks.join("\n")).toMatch(/#prompt[\s\S]*line-height: 22.5px/);
+  if (!guarded.supported) {
+    // Chromium cannot emulate this WebKit feature. First prove its native
+    // branch stays unchanged, then activate only the production guarded rules.
+    await expect(page.locator("#prompt")).toHaveCSS("font-size", "15px");
+    await page.addStyleTag({ content: guarded.blocks.join("\n") });
+  }
 }
 
 async function emulateInsets(page: Page, insets: Insets) {
@@ -56,12 +84,13 @@ for (const screen of screens) {
     const page = await context.newPage();
     try {
       await open(page);
-      const mobile = Boolean(screen.options.hasTouch);
+      const ios = Boolean(screen.ios);
+      if (ios) await emulateIOSFontSupport(page);
       const meta = await page.locator('meta[name="viewport"]').getAttribute("content");
       expect(meta).toContain("viewport-fit=cover");
       expect(meta).toContain("interactive-widget=resizes-content");
       expect(meta).not.toMatch(/maximum-scale|user-scalable/);
-      await expect(page.locator("#prompt")).toHaveCSS("font-size", mobile ? "16px" : "15px");
+      await expect(page.locator("#prompt")).toHaveCSS("font-size", ios ? "16px" : "15px");
       const idleHeight = await page.locator("#promptForm").evaluate(el => el.getBoundingClientRect().height);
       await page.locator("#prompt").fill("A short message");
       await emulateInsets(page, screen.insets);
@@ -76,7 +105,7 @@ for (const screen of screens) {
       await page.locator("#sessionButton").click();
       await inside(page.locator("#sessionCloseButton"), screen.insets);
       await inside(page.locator(".sessionDrawerSearch"), screen.insets);
-      await expect(page.locator(".sessionDrawerSearch")).toHaveCSS("font-size", mobile ? "16px" : "12px");
+      await expect(page.locator(".sessionDrawerSearch")).toHaveCSS("font-size", ios ? "16px" : "12px");
       await page.locator('.sessionItem[data-session-id="mock-older"] .sessionItemActionsBtn').click();
       await inside(page.locator(".sessionActionsMenu"), screen.insets);
       await page.keyboard.press("Escape");
@@ -85,14 +114,19 @@ for (const screen of screens) {
       await page.evaluate(() => document.dispatchEvent(new CustomEvent("pi-web-open-settings", { detail: { scope: "preferences", page: "identity" } })));
       await inside(page.locator("#settingsCloseButton"), screen.insets);
       await expect(page.locator("#identityName")).toBeVisible();
-      if (mobile) {
+      if (ios) {
         const fonts = await page.locator('#settingsPanel input:not([type="checkbox"]):not([type="range"]):not([type="color"]):not([type="file"]), #settingsPanel textarea, #settingsPanel select').evaluateAll(inputs => inputs.map(input => ({ id: input.id, font: Number.parseFloat(getComputedStyle(input).fontSize) })));
         expect(fonts.length).toBeGreaterThan(5);
         expect(fonts.filter(input => input.font < 16)).toEqual([]);
+      } else {
+        // These are origin/main's compact Chromium sizes, including on Android.
+        await expect(page.locator("#settingsSearchInput")).toHaveCSS("font-size", "12px");
+        await expect(page.locator("#settingAccentColorInput")).toHaveCSS("font-size", "12px");
+        expect(await page.locator("#identityName").evaluate(input => Number.parseFloat(getComputedStyle(input).fontSize))).toBeCloseTo(13.3333, 2);
       }
       await page.locator("#settingsCloseButton").click();
       await page.locator("#statusTitle").click();
-      await expect(page.locator(".statusTitleInput")).toHaveCSS("font-size", mobile ? "16px" : "12px");
+      await expect(page.locator(".statusTitleInput")).toHaveCSS("font-size", ios ? "16px" : "12px");
       await page.keyboard.press("Escape");
     } finally { await context.close(); }
   });
@@ -104,6 +138,7 @@ test("floating model and action search controls fit a short landscape safe box",
   const insets = { top: 0, right: 59, bottom: 21, left: 59 };
   try {
     await open(page);
+    await emulateIOSFontSupport(page);
     await emulateInsets(page, insets);
     await page.locator("#prompt").focus();
     await page.locator("#modelSettingsButton").click();
@@ -144,6 +179,7 @@ test("linked quote input and floating editor respect landscape cutouts", async (
   const insets = { top: 0, right: 59, bottom: 21, left: 59 };
   try {
     await open(page);
+    await emulateIOSFontSupport(page);
     await emulateInsets(page, insets);
     const paragraph = page.locator(".message.assistant .body p").filter({ hasText: "Image attachment support" }).first();
     await paragraph.scrollIntoViewIfNeeded();

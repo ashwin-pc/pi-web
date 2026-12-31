@@ -163,3 +163,15 @@ body {
 :where(dialog:modal)::backdrop {
   top: var(--app-top);
 }
+
+/* iOS Safari zooms focused fields below 16px. This single global floor must
+   survive component font shorthands; Android and desktop keep their own sizes. */
+@supports (-webkit-touch-callout: none) {
+  @media (pointer: coarse) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="hidden"]),
+    textarea,
+    select {
+      font-size: 16px !important;
+    }
+  }
+}

@@ -174,10 +174,10 @@
 }
 .webHeaderActionPopover {
   position: fixed;
-  top: calc(var(--app-top) + 30px);
-  right: 8px;
+  top: calc(var(--app-top) + max(30px, var(--safe-top)));
+  right: max(8px, var(--safe-right));
   z-index: 80;
-  width: min(420px, calc(100vw - 16px));
+  width: min(420px, calc(100vw - max(8px, var(--safe-left)) - max(8px, var(--safe-right))));
   max-height: min(58vh, 420px);
   display: flex;
   flex-direction: column;

@@ -387,7 +387,7 @@ body.artifactPreviewDocument {
 }
 .diagramViewerCanvas {
   position: absolute;
-  inset: calc(56px + var(--safe-top)) 0 0;
+  inset: calc(56px + var(--safe-top)) var(--safe-right) var(--safe-bottom) var(--safe-left);
   overflow: hidden;
   overscroll-behavior: none;
   touch-action: none;
@@ -851,7 +851,12 @@ a.artifactPreviewAction { color: var(--muted); text-decoration: none; }
 .message.system { align-self: center; max-width: 100%; background: transparent; color: var(--muted); margin: 8px 0; }
 .citationQuoteDialog {
   width: min(560px, calc(100vw - 28px));
-  max-height: min(70vh, 520px);
+  max-width: calc(100vw - max(14px, var(--safe-left)) - max(14px, var(--safe-right)));
+  max-height: min(70vh, 520px, calc(100dvh - var(--app-top) - max(16px, var(--safe-top)) - max(16px, var(--safe-bottom))));
+  top: calc(var(--app-top) + var(--safe-top));
+  right: var(--safe-right);
+  bottom: var(--safe-bottom);
+  left: var(--safe-left);
   padding: 0;
   border: 1px solid var(--border);
   border-radius: 12px;
