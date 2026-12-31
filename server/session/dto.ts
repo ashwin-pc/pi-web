@@ -99,7 +99,7 @@ type MessageDtoBase = {
 };
 
 export type MessageDto = MessageDtoBase & (
-  | { role: "user"; isError?: boolean }
+  | { role: "user"; isError?: boolean; presentation?: import("./promptPresentation.js").PromptPresentation }
   | { role: "assistant"; toolCalls?: Array<{ id?: string; toolName: string; args: JsonValue; startedAt?: string }>; isError: boolean }
   | { role: "system"; isError?: boolean }
   | { role: "toolResult"; toolCallId?: string; toolName?: string; toolArgs?: JsonValue; isError: boolean }
@@ -251,6 +251,8 @@ export interface SessionPromptInput {
   waitFor?: "admission";
   /** Set by a browser that submits an extension command: record the command line as a notice. */
   commandEcho?: true;
+  /** Server-authenticated provenance; never supplied directly by request JSON. */
+  presentation?: import("./promptPresentation.js").TrustedPromptPresentation;
 }
 
 export interface SessionService {
