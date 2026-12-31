@@ -20,10 +20,14 @@
   border-left: 1px solid var(--border);
   background: var(--tree-panel-bg);
   box-shadow: -18px 0 60px rgba(0,0,0,.35);
-  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
 }
 
-/* The desktop tree retains its existing 16px outer gutter. */
+/* Full-screen panels are vertically flush in browser mode, but the tree keeps
+   its normal horizontal gutter. Use the safe inset instead when it is larger. */
+.conversationTreePanel.appSidePanel {
+  padding: var(--safe-top) max(16px, var(--safe-right)) var(--safe-bottom) max(16px, var(--safe-left));
+}
+
 @media (min-width: 1025px) {
   .conversationTreePanel.appSidePanel {
     padding: max(16px, var(--safe-top)) max(16px, var(--safe-right)) max(16px, var(--safe-bottom)) max(16px, var(--safe-left));
@@ -391,6 +395,11 @@
 }
 
 @media (max-width: 700px) {
+  .conversationTreePanel.appSidePanel {
+    padding-right: max(12px, var(--safe-right));
+    padding-left: max(12px, var(--safe-left));
+  }
+
   .conversationTreePanel {
     inset: auto 0 0 0;
     width: 100vw;

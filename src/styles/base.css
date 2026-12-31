@@ -164,8 +164,10 @@ body {
   top: var(--app-top);
 }
 
-/* iOS Safari zooms focused fields below 16px. This single global floor must
-   survive component font shorthands; Android and desktop keep their own sizes. */
+/* The one global priority exception is a platform floor, not component styling:
+   iOS Safari zooms any focused field whose computed size is below 16px.
+   Component font: inherit shorthands would otherwise reset this floor.
+   Android and desktop keep their own sizes. */
 @supports (-webkit-touch-callout: none) {
   @media (pointer: coarse) {
     input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="hidden"]),

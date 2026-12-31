@@ -12,6 +12,7 @@ const screens: { name: string; options: BrowserContextOptions; insets: Insets; i
   { name: "iPhone portrait", options: devices["iPhone 15 Pro"], insets: { ...none, top: 59, bottom: 34 }, ios: true },
   { name: "iPhone landscape", options: devices["iPhone 15 Pro landscape"], insets: { top: 0, right: 59, bottom: 21, left: 59 }, ios: true },
   { name: "Android phone", options: devices["Pixel 5"], insets: none },
+  { name: "Android phone full height", options: { ...devices["Pixel 5"], viewport: { width: 393, height: 851 } }, insets: none },
   { name: "inner landscape", options: { viewport: { width: 832, height: 750 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true }, insets: { ...none, left: 24, right: 24 } },
   { name: "inner portrait", options: { viewport: { width: 750, height: 832 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true }, insets: { ...none, top: 24, bottom: 20 } },
   { name: "cover portrait", options: { viewport: { width: 411, height: 960 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true }, insets: { ...none, top: 24, bottom: 20 } },
@@ -51,7 +52,11 @@ async function emulateIOSFontSupport(page: Page) {
     // Chromium cannot emulate this WebKit feature. First prove its native
     // branch stays unchanged, then activate only the production guarded rules.
     await expect(page.locator("#prompt")).toHaveCSS("font-size", "15px");
+    const nativeFields = await page.evaluateHandle(() => Array.from(document.querySelectorAll("input, textarea, select")).map(element => ({ element, font: Number.parseFloat(getComputedStyle(element).fontSize) })));
     await page.addStyleTag({ content: guarded.blocks.join("\n") });
+    const shrunk = await nativeFields.evaluate(fields => fields.filter(field => field.element.isConnected && Number.parseFloat(getComputedStyle(field.element).fontSize) < field.font).map(field => ({ id: field.element.id, before: field.font, after: getComputedStyle(field.element).fontSize })));
+    await nativeFields.dispose();
+    expect(shrunk).toEqual([]);
   }
 }
 
@@ -128,6 +133,19 @@ for (const screen of screens) {
       await page.locator("#statusTitle").click();
       await expect(page.locator(".statusTitleInput")).toHaveCSS("font-size", ios ? "16px" : "12px");
       await page.keyboard.press("Escape");
+
+      await page.keyboard.press("Control+k");
+      await page.locator(".commandPaletteInput").fill("Conversation tree");
+      await page.getByRole("option", { name: /^Conversation tree/ }).click();
+      const tree = page.locator(".conversationTreePanel");
+      const width = page.viewportSize()!.width;
+      const horizontal = width <= 700 ? 12 : 16;
+      const vertical = width >= 1025 ? 16 : 0;
+      const gutters = { top: vertical, right: horizontal, bottom: vertical, left: horizontal };
+      for (const edge of ["top", "right", "bottom", "left"] as const) {
+        await expect(tree).toHaveCSS(`padding-${edge}`, `${Math.max(gutters[edge], screen.insets[edge])}px`);
+      }
+      await inside(tree.locator(".conversationTreeCloseButton"), screen.insets);
     } finally { await context.close(); }
   });
 }
