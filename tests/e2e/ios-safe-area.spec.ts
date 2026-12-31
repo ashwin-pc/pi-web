@@ -150,6 +150,35 @@ for (const screen of screens) {
   });
 }
 
+test("citation dialogs preserve native zero-inset sizing and still honor cutouts", async ({ browser, baseURL }) => {
+  for (const height of [727, 851]) {
+    const context = await browser.newContext({ ...devices["Pixel 5"], viewport: { width: 393, height }, baseURL, serviceWorkers: "block", extraHTTPHeaders: { "x-pi-web-test-client-intent": "ios-safe-area" } });
+    const page = await context.newPage();
+    try {
+      await page.route("**/api/session/reference?*", route => route.fulfill({ json: { entries: [{ text: "Saved before compaction.", truncated: false }] } }));
+      await open(page);
+      await page.goto("/?sessionId=mock-current&entryId=gone-entry");
+      const dialog = page.locator(".citationQuoteDialog");
+      await expect(dialog).toBeVisible();
+      const nativeWidth = await dialog.evaluate(element => {
+        const native = document.createElement("dialog");
+        Object.assign(native.style, { width: "min(560px, calc(100vw - 28px))", padding: "0", borderWidth: "1px", fontSize: getComputedStyle(element).fontSize });
+        document.body.append(native);
+        native.showModal();
+        const width = native.getBoundingClientRect().width;
+        native.close();
+        native.remove();
+        return width;
+      });
+      await expect(dialog).toHaveCSS("width", `${nativeWidth}px`);
+      const insets = { ...none, left: 59, right: 59, bottom: 21 };
+      await emulateInsets(page, insets);
+      await expect(dialog).toHaveCSS("width", `${Math.min(nativeWidth, 393 - insets.left - insets.right)}px`);
+      await inside(dialog, insets);
+    } finally { await context.close(); }
+  }
+});
+
 test("floating model and action search controls fit a short landscape safe box", async ({ browser, baseURL }) => {
   const context = await browser.newContext({ ...devices["iPhone 15 Pro landscape"], baseURL, serviceWorkers: "block", extraHTTPHeaders: { "x-pi-web-test-client-intent": "ios-safe-area" } });
   const page = await context.newPage();

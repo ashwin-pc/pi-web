@@ -850,8 +850,8 @@ a.artifactPreviewAction { color: var(--muted); text-decoration: none; }
 }
 .message.system { align-self: center; max-width: 100%; background: transparent; color: var(--muted); margin: 8px 0; }
 .citationQuoteDialog {
-  width: min(560px, calc(100vw - 28px));
-  max-width: calc(100vw - max(14px, var(--safe-left)) - max(14px, var(--safe-right)));
+  /* Keep the native dialog max-width; bound this width by the safe box too. */
+  width: min(560px, calc(100vw - max(14px, var(--safe-left)) - max(14px, var(--safe-right))));
   max-height: min(70vh, 520px, calc(100dvh - var(--app-top) - max(16px, var(--safe-top)) - max(16px, var(--safe-bottom))));
   top: calc(var(--app-top) + var(--safe-top));
   right: var(--safe-right);
