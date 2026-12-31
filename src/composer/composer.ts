@@ -935,6 +935,7 @@ export function createComposer(options: {
     });
 
     if (state.currentSessionId) switchSession(state.currentSessionId);
+    window.addEventListener("pagehide", () => sendRecovery.leave());
     void sendRecovery.settle();
 
     let restoreFocus = false;

@@ -8,9 +8,9 @@ export type PendingSend = {
   attachments: FileAttachment[];
   /** Quote replies stay in the session draft until the send is confirmed. */
   quoteIds: number[];
-  /** The browser tab that sent it, and when. */
-  tabId: string;
   sentAt: number;
+  /** The page that sent it no longer waits for the answer: it is gone, or it gave up. */
+  over?: boolean;
   /** The text was put back in the draft without knowing whether it was sent. */
   restored?: boolean;
 };
@@ -23,7 +23,7 @@ function valid(value: unknown): value is PendingSend {
   return typeof send.clientMessageId === "string" && Boolean(send.clientMessageId)
     && typeof send.sessionId === "string" && Boolean(send.sessionId)
     && typeof send.text === "string" && Array.isArray(send.attachments) && Array.isArray(send.quoteIds)
-    && typeof send.tabId === "string" && typeof send.sentAt === "number";
+    && typeof send.sentAt === "number";
 }
 
 export type PendingSends = ReturnType<typeof createPendingSends>;

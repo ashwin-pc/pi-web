@@ -3,29 +3,13 @@ import type { SessionDraftStore } from "./sessionDraftStore.js";
 
 /** The server answers once it has handled the send, which can include opening a saved session. */
 const receiptTimeoutMs = 15_000;
-/** Without Web Locks, how long another tab's send is taken to be in progress. */
-const otherTabMs = 120_000;
-const tabIdKey = "pi-web-send-tab-id";
+/** Without Web Locks, how long a send is taken to be in progress unless its page said that it was leaving. */
+const inProgressMs = 120_000;
 /** Between an unsent message and the newer draft it is put in front of. */
 const separator = "\n\n";
 
 type Outcome = "accepted" | "refused" | "unknown";
 type Locks = Pick<LockManager, "request">;
-
-/** Survives a reload. A duplicated tab starts with a copy of it, so it does not identify a page on its own. */
-function currentTabId() {
-  try {
-    const id = sessionStorage.getItem(tabIdKey) || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    sessionStorage.setItem(tabIdKey, id);
-    return id;
-  } catch { return ""; }
-}
-
-/** Whether this page replaced an earlier one in the same tab, which is therefore gone. */
-function isReload() {
-  const [navigation] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
-  return navigation?.type === "reload";
-}
 
 /**
  * Decides what happens to a message when its page is reloaded, or loses its
@@ -46,12 +30,10 @@ export function createSendRecovery(options: {
   confirm: (send: PendingSend) => void;
   /** Web Locks need a secure context, so they are missing on plain HTTP addresses. */
   locks?: Locks;
-  tabId?: string;
-  reloaded?: boolean;
 }) {
   const { pendingSends, drafts, headers, restore, confirm } = options;
   const locks = "locks" in options ? options.locks : globalThis.navigator?.locks;
-  const tabId = options.tabId ?? currentTabId();
+  const inProgress = new Map<string, PendingSend>();
   const lockName = (id: string) => `pi-web-pending-send:${id}`;
 
   async function ask(clientMessageId: string): Promise<Outcome> {
@@ -72,7 +54,7 @@ export function createSendRecovery(options: {
       restore(send, "keep-newer");
       // A page that is being reloaded also ends up here in some browsers, unable
       // to ask. The record then lets the next page take the text back and ask again.
-      if (outcome === "unknown") pendingSends.save({ ...send, restored: true });
+      if (outcome === "unknown") pendingSends.save({ ...send, restored: true, over: true });
       else pendingSends.remove(send.clientMessageId);
       throw error;
     };
@@ -103,21 +85,30 @@ export function createSendRecovery(options: {
     }
     // Text that could not be withdrawn was edited or removed by the user.
     if (!send.restored) restore(send, "keep-both");
-    if (outcome === "unknown") pendingSends.save({ ...send, restored: true });
+    if (outcome === "unknown") pendingSends.save({ ...send, restored: true, over: true });
     else pendingSends.remove(send.clientMessageId);
   }
 
   return {
     /** Sends a message, and rejects once it has been put back if it was not accepted. */
-    track(message: Omit<PendingSend, "tabId" | "sentAt" | "restored">, post: () => Promise<Response>): Promise<void> {
-      const send: PendingSend = { ...message, tabId, sentAt: Date.now() };
+    track(message: Omit<PendingSend, "sentAt" | "over" | "restored">, post: () => Promise<Response>): Promise<void> {
+      const send: PendingSend = { ...message, sentAt: Date.now() };
       let release!: () => void;
       const over = new Promise<void>((resolve) => { release = resolve; });
       // Requested before the record exists, so no other page can be first. The
       // browser releases it when this page goes away. The send does not wait for it.
       locks?.request(lockName(send.clientMessageId), () => over).catch(() => undefined);
       pendingSends.save(send);
-      return deliver(send, post).finally(release);
+      inProgress.set(send.clientMessageId, send);
+      return deliver(send, post).finally(() => {
+        inProgress.delete(send.clientMessageId);
+        release();
+      });
+    },
+
+    /** Tells the next page, when this one goes away, that it can settle these sends at once. */
+    leave() {
+      for (const send of inProgress.values()) pendingSends.save({ ...send, over: true });
     },
 
     /**
@@ -147,8 +138,8 @@ export function createSendRecovery(options: {
           await locks.request(lockName(send.clientMessageId), () => settleAbandoned(send));
           return;
         }
-        const senderIsGone = send.tabId === tabId && (options.reloaded ?? isReload());
-        const remaining = senderIsGone ? 0 : send.sentAt + otherTabMs - Date.now();
+        // A page that crashed could not say that it was leaving.
+        const remaining = send.over ? 0 : send.sentAt + inProgressMs - Date.now();
         if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
         await settleAbandoned(send);
       }));

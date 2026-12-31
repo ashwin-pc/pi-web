@@ -23,7 +23,7 @@ beforeAll(() => {
 
 const file = { type: "file" as const, id: "file-1", name: "notes.txt", mediaType: "text/plain", bytes: 5, path: "/tmp/notes.txt", contentUrl: "/api/attachments/file-1" };
 const message = { clientMessageId: "one", sessionId: "a", text: "hello", attachments: [file], quoteIds: [2] };
-const send = (clientMessageId: string): PendingSend => ({ ...message, clientMessageId, tabId: "tab", sentAt: 1 });
+const send = (clientMessageId: string): PendingSend => ({ ...message, clientMessageId, sentAt: 1 });
 
 describe("pending sends", () => {
   it("keeps the sends of several tabs apart from each other and from other data", () => {
@@ -72,11 +72,11 @@ function browser({ withLocks = true } = {}) {
     },
     /** A page that is gone no longer holds its locks. */
     closePages() { held.clear(); },
-    openPage(tabId: string, reloaded = false) {
+    openPage() {
       const drafts = createSessionDraftStore(storage);
       const confirm = vi.fn();
       const recovery = createSendRecovery({
-        pendingSends: createPendingSends(() => storage), drafts, headers: () => ({}), confirm, tabId, reloaded, locks: withLocks ? locks : undefined,
+        pendingSends: createPendingSends(() => storage), drafts, headers: () => ({}), confirm, locks: withLocks ? locks : undefined,
         restore: (unsent, newerDraft) => {
           const draft = drafts.get(unsent.sessionId);
           drafts.update(unsent.sessionId, {
@@ -96,7 +96,7 @@ const offline = async () => { throw new TypeError("Failed to fetch"); };
 describe("send recovery", () => {
   it("forgets a send the server answered, and restores one it refused", async () => {
     const tabs = browser();
-    const page = tabs.openPage("1");
+    const page = tabs.openPage();
     await page.recovery.track(message, async () => new Response());
     expect(page.drafts.get("a").text).toBe("");
     await expect(page.recovery.track(message, async () => new Response("no session", { status: 404 }))).rejects.toThrow("no session");
@@ -108,7 +108,7 @@ describe("send recovery", () => {
   it.each([[true, ""], [false, "hello"]])("asks when only the answer was lost: accepted=%s", async (accepted, text) => {
     const tabs = browser();
     tabs.serverSays(accepted);
-    const page = tabs.openPage("1");
+    const page = tabs.openPage();
     const tracked = page.recovery.track(message, offline);
     if (accepted) await tracked; else await expect(tracked).rejects.toThrow("Failed to fetch");
     expect(page.drafts.get("a").text).toBe(text);
@@ -117,10 +117,10 @@ describe("send recovery", () => {
 
   it.each([true, false])("settles a send whose page is gone: accepted=%s", async (accepted) => {
     const tabs = browser();
-    void tabs.openPage("1").recovery.track(message, never);
+    void tabs.openPage().recovery.track(message, never);
     tabs.closePages();
     tabs.serverSays(accepted);
-    const next = tabs.openPage("1");
+    const next = tabs.openPage();
     await next.recovery.settle();
     expect(next.drafts.get("a").text).toBe(accepted ? "" : "hello");
     expect(next.confirm).toHaveBeenCalledTimes(accepted ? 1 : 0);
@@ -131,12 +131,12 @@ describe("send recovery", () => {
     vi.useFakeTimers();
     try {
       const tabs = browser({ withLocks });
-      const first = tabs.openPage("1");
+      const first = tabs.openPage();
       let answer!: (response: Response) => void;
       const sending = first.recovery.track(message, () => new Promise((resolve) => { answer = resolve; }));
       // The server has not seen the message yet, so asking now would give the wrong answer.
       tabs.serverSays(false);
-      const second = tabs.openPage("2");
+      const second = tabs.openPage();
       const settling = second.recovery.settle();
       await vi.advanceTimersByTimeAsync(30_000);
       expect(fetch).not.toHaveBeenCalled();
@@ -151,30 +151,35 @@ describe("send recovery", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it("without web locks, settles at once after a reload but not in a duplicated tab", async () => {
+  it("without web locks, settles at once when the sending page said it was leaving, and later when it crashed", async () => {
     vi.useFakeTimers();
     try {
       const tabs = browser({ withLocks: false });
-      void tabs.openPage("1").recovery.track(message, never);
+      const first = tabs.openPage();
+      void first.recovery.track(message, never);
+      first.recovery.leave();
       tabs.serverSays(false);
-      const duplicate = tabs.openPage("1");
-      void duplicate.recovery.settle();
-      await vi.advanceTimersByTimeAsync(30_000);
-      expect(duplicate.drafts.get("a").text).toBe("");
+      const next = tabs.openPage();
+      await next.recovery.settle();
+      expect(next.drafts.get("a").text).toBe("hello");
 
-      const reloaded = tabs.openPage("1", true);
-      await reloaded.recovery.settle();
-      expect(reloaded.drafts.get("a").text).toBe("hello");
-      await vi.advanceTimersByTimeAsync(120_000);
-      expect(duplicate.drafts.get("a").text).toBe("hello");
+      next.drafts.discard("a");
+      void tabs.openPage().recovery.track(message, never);
+      const later = tabs.openPage();
+      const settling = later.recovery.settle();
+      await vi.advanceTimersByTimeAsync(110_000);
+      expect(later.drafts.get("a").text).toBe("");
+      await vi.advanceTimersByTimeAsync(10_000);
+      await settling;
+      expect(later.drafts.get("a").text).toBe("hello");
     } finally { vi.useRealTimers(); }
   });
 
   it("does not restore a send that turns out to be settled once the server has answered", async () => {
     const tabs = browser();
-    void tabs.openPage("1").recovery.track(message, never);
+    void tabs.openPage().recovery.track(message, never);
     tabs.closePages();
-    const next = tabs.openPage("2");
+    const next = tabs.openPage();
     vi.stubGlobal("fetch", async () => {
       tabs.pendingSends.remove(message.clientMessageId);
       return Response.json({ ok: true, accepted: false });
@@ -185,25 +190,25 @@ describe("send recovery", () => {
 
   it("lets only one of several pages restore an abandoned send", async () => {
     const tabs = browser();
-    void tabs.openPage("1").recovery.track({ ...message, attachments: [] }, never);
+    void tabs.openPage().recovery.track({ ...message, attachments: [] }, never);
     tabs.closePages();
     tabs.serverSays(false);
-    const pages = [tabs.openPage("2"), tabs.openPage("3")];
+    const pages = [tabs.openPage(), tabs.openPage()];
     await Promise.all(pages.map(({ recovery }) => recovery.settle()));
-    expect(tabs.openPage("4").drafts.get("a").text).toBe("hello");
+    expect(tabs.openPage().drafts.get("a").text).toBe("hello");
   });
 
   it.each([true, false])("parts restored text from a newer draft once the server can be asked: accepted=%s", async (accepted) => {
     const tabs = browser();
-    void tabs.openPage("1").recovery.track(message, never);
+    void tabs.openPage().recovery.track(message, never);
     tabs.closePages();
-    const offlinePage = tabs.openPage("1");
+    const offlinePage = tabs.openPage();
     offlinePage.drafts.update("a", { text: "newer" }, true);
     await offlinePage.recovery.settle();
     expect(offlinePage.drafts.get("a").text).toBe("hello\n\nnewer");
 
     tabs.serverSays(accepted);
-    const next = tabs.openPage("1");
+    const next = tabs.openPage();
     expect(next.drafts.get("a")).toMatchObject({ text: "newer", attachments: [] });
     await next.recovery.settle();
     expect(next.drafts.get("a").text).toBe(accepted ? "newer" : "hello\n\nnewer");
@@ -212,11 +217,11 @@ describe("send recovery", () => {
 
   it("keeps restored text that the user has edited", async () => {
     const tabs = browser();
-    const page = tabs.openPage("1");
+    const page = tabs.openPage();
     await expect(page.recovery.track(message, offline)).rejects.toThrow();
     page.drafts.update("a", { text: "hello, edited" }, true);
     tabs.serverSays(true);
-    const next = tabs.openPage("1");
+    const next = tabs.openPage();
     await next.recovery.settle();
     expect(next.drafts.get("a").text).toBe("hello, edited");
     expect(tabs.pendingSends.all()).toEqual([]);
