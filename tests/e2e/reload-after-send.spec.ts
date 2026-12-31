@@ -138,6 +138,24 @@ for (const received of [true, false]) {
 }
 
 // Web Locks need a secure context, so they are missing on plain HTTP addresses.
+for (const received of [true, false]) {
+  test(`without web locks, a reload settles a message that was ${received ? "" : "not "}received`, async ({ page }) => {
+    await page.addInitScript(() => Object.defineProperty(navigator, "locks", { value: undefined }));
+    await page.reload();
+    await expect(page.locator("#connectionStatus")).toBeHidden();
+    let requested!: () => void;
+    const sending = new Promise<void>(resolve => { requested = resolve; });
+    await page.route("**/api/prompt", async route => { if (received) await route.fetch(); requested(); });
+    await sendWithAttachment(page);
+    await sending;
+    await page.reload();
+
+    await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith("pi-web-pending-send")))).toEqual([]);
+    await expect(page.locator("#prompt")).toHaveValue(received ? "" : message);
+    await expect(page.locator(".message.user", { hasText: message })).toHaveCount(received ? 1 : 0);
+  });
+}
+
 for (const locks of ["with", "without"]) {
   test(`a second tab leaves a message alone while the first is still sending it (${locks} web locks)`, async ({ page, context }) => {
     if (locks === "without") {

@@ -12,13 +12,19 @@ const separator = "\n\n";
 type Outcome = "accepted" | "refused" | "unknown";
 type Locks = Pick<LockManager, "request">;
 
-/** Survives a reload but is not shared with other tabs. */
+/** Survives a reload. A duplicated tab starts with a copy of it, so it does not identify a page on its own. */
 function currentTabId() {
   try {
     const id = sessionStorage.getItem(tabIdKey) || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
     sessionStorage.setItem(tabIdKey, id);
     return id;
   } catch { return ""; }
+}
+
+/** Whether this page replaced an earlier one in the same tab, which is therefore gone. */
+function isReload() {
+  const [navigation] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+  return navigation?.type === "reload";
 }
 
 /**
@@ -41,6 +47,7 @@ export function createSendRecovery(options: {
   /** Web Locks need a secure context, so they are missing on plain HTTP addresses. */
   locks?: Locks;
   tabId?: string;
+  reloaded?: boolean;
 }) {
   const { pendingSends, drafts, headers, restore, confirm } = options;
   const locks = "locks" in options ? options.locks : globalThis.navigator?.locks;
@@ -140,7 +147,8 @@ export function createSendRecovery(options: {
           await locks.request(lockName(send.clientMessageId), () => settleAbandoned(send));
           return;
         }
-        const remaining = send.tabId === tabId ? 0 : send.sentAt + otherTabMs - Date.now();
+        const senderIsGone = send.tabId === tabId && (options.reloaded ?? isReload());
+        const remaining = senderIsGone ? 0 : send.sentAt + otherTabMs - Date.now();
         if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
         await settleAbandoned(send);
       }));

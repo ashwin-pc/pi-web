@@ -72,11 +72,11 @@ function browser({ withLocks = true } = {}) {
     },
     /** A page that is gone no longer holds its locks. */
     closePages() { held.clear(); },
-    openPage(tabId: string) {
+    openPage(tabId: string, reloaded = false) {
       const drafts = createSessionDraftStore(storage);
       const confirm = vi.fn();
       const recovery = createSendRecovery({
-        pendingSends: createPendingSends(() => storage), drafts, headers: () => ({}), confirm, tabId, locks: withLocks ? locks : undefined,
+        pendingSends: createPendingSends(() => storage), drafts, headers: () => ({}), confirm, tabId, reloaded, locks: withLocks ? locks : undefined,
         restore: (unsent, newerDraft) => {
           const draft = drafts.get(unsent.sessionId);
           drafts.update(unsent.sessionId, {
@@ -148,6 +148,25 @@ describe("send recovery", () => {
       await settling;
       expect(fetch).not.toHaveBeenCalled();
       expect(second.drafts.get("a").text).toBe("");
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("without web locks, settles at once after a reload but not in a duplicated tab", async () => {
+    vi.useFakeTimers();
+    try {
+      const tabs = browser({ withLocks: false });
+      void tabs.openPage("1").recovery.track(message, never);
+      tabs.serverSays(false);
+      const duplicate = tabs.openPage("1");
+      void duplicate.recovery.settle();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(duplicate.drafts.get("a").text).toBe("");
+
+      const reloaded = tabs.openPage("1", true);
+      await reloaded.recovery.settle();
+      expect(reloaded.drafts.get("a").text).toBe("hello");
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(duplicate.drafts.get("a").text).toBe("hello");
     } finally { vi.useRealTimers(); }
   });
 
