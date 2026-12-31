@@ -643,6 +643,30 @@ test("does not delete destination quote drafts during a fast session switch", as
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("pi-web-session-drafts-v1") || "{}").sessions?.["mock-older"]?.quoteReplies)).toEqual(destinationDraft);
 });
 
+test("sent quote replies do not come back when the page reloads before the answer", async ({ page }) => {
+  let received!: () => void;
+  const reachedServer = new Promise<void>((resolve) => { received = resolve; });
+  await page.route("**/api/prompt", async (route) => { await route.fetch(); received(); });
+  await page.goto("/");
+  await expect(page.locator("#connectionStatus")).toBeHidden();
+  await selectAssistantExcerpt(page, "Image attachment support");
+  await page.getByRole("button", { name: "Reply", exact: true }).click();
+  const question = page.getByRole("textbox", { name: "Question for quote 1" });
+  await question.fill("Explain this attachment support");
+  await question.press("Enter");
+  await expect(page.locator("#primaryButton")).toBeEnabled();
+  await page.locator("#primaryButton").click();
+  await reachedServer;
+  await page.reload();
+
+  await expect(page.locator(".message.user").last()).toContainText("Explain this attachment support");
+  await expect(page.locator(".quoteReplySummaryButton")).toBeHidden();
+  await expect(page.locator("#primaryButton")).toBeDisabled();
+  await page.reload();
+  await expect(page.locator(".message.user").last()).toContainText("Explain this attachment support");
+  await expect(page.locator(".quoteReplySummaryButton")).toBeHidden();
+});
+
 test("links questions to multiple assistant responses and sends structured quote pairs", async ({ page }) => {
   await page.goto("/");
   await page.locator("#prompt").fill("Create another response");

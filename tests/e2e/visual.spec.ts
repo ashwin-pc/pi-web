@@ -485,8 +485,8 @@ test.describe("visual regression", () => {
         await mockGitApi(page); await openLauncherAction(page, "Session details"); await page.locator("#sessionInfoGit").click(); await page.locator(".gitExtensionTab", { hasText: "GitHub" }).click();
       }
       if (scene === "suggested-reply") {
-        // Reloading while the send is still in flight counts as a failed send:
-        // the composer restores the text as a draft, which hides suggestions.
+        // Reload only once the answer is saved: the suggestion is derived from
+        // it when the session opens.
         const accepted = page.waitForResponse((response) => response.url().endsWith("/api/prompt") && response.request().method() === "POST");
         await sendPrompt(page, "Help me prepare the launch brief.");
         expect((await accepted).ok()).toBe(true);

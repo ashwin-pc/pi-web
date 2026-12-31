@@ -10,6 +10,8 @@ import { openImagePreview } from "../components/imageActions.js";
 import { createAttachmentPreviews } from "./attachmentPreviews.js";
 import { bindCompactInactiveAction, isCompactInactiveComposer } from "./compactInteractions.js";
 import type { QuoteRepliesController, QuoteReplySubmission } from "../quotes/quoteReplies.js";
+import { createPendingSends, type PendingSend } from "../drafts/pendingSends.js";
+import { createSendRecovery, putInFront } from "../drafts/sendRecovery.js";
 import type { SessionDraftStore } from "../drafts/sessionDraftStore.js";
 import { capturedTextInsertion, createComposerCapture, type ComposerCaptureDescriptor } from "./composerCapture.js";
 
@@ -75,6 +77,16 @@ export function createComposer(options: {
   let pendingSteering: string[] = [];
   let pendingFollowUp: string[] = [];
   const optimisticUserMessages = new Set<string>();
+  const sendRecovery = createSendRecovery({
+    pendingSends: createPendingSends(),
+    drafts,
+    headers: api.headers,
+    restore: restoreUnsent,
+    confirm: ({ sessionId, text, quoteIds }) => {
+      if (quoteIds.length) quoteReplies.commitSubmission({ sessionId, message: text, attachments: [], referenceIds: quoteIds });
+    },
+  });
+  sendRecovery.withdraw();
   let ownedSessionId = "";
   let promptRevision = 0;
   const attachmentPreviews = createAttachmentPreviews({
@@ -210,6 +222,27 @@ export function createComposer(options: {
 
   function clearDraft() {
     drafts.discard(ownedSessionId, ["text"]);
+  }
+
+  /** Puts a message that was not sent back into its session's composer. */
+  function restoreUnsent(unsent: PendingSend, newerDraft: "keep-both" | "keep-newer") {
+    const draft = drafts.get(unsent.sessionId);
+    const text = newerDraft === "keep-both" ? putInFront(unsent.text, draft.text) : draft.text || unsent.text;
+    const attachments = [...unsent.attachments, ...draft.attachments.filter((attachment) => !unsent.attachments.some(({ id }) => id === attachment.id))];
+    drafts.update(unsent.sessionId, { text, attachments }, true);
+    if (ownedSessionId !== unsent.sessionId) return;
+    state.attachedImages = attachments;
+    if (elements.promptEl.value !== text) {
+      // A capture may have started against the empty post-submit editor.
+      // Invalidate its snapshot before restoring the failed submission so
+      // a late transcript cannot splice itself into that restored text.
+      composerCapture.cancel();
+      elements.promptEl.value = text;
+      promptRevision += 1;
+    }
+    renderAttachments();
+    updatePrimaryAction();
+    updateCompactInactive();
   }
 
   function settlePromptFocusAfterSubmit() {
@@ -716,13 +749,13 @@ export function createComposer(options: {
         addMessage("user", message || "", "", attachments);
       }
 
+      const pendingSend = { clientMessageId, sessionId, text: rawMessage, attachments: submittedAttachments, quoteIds: quoteSubmission?.referenceIds || [] };
       try {
-        const res = await fetch("/api/prompt", {
+        await sendRecovery.track(pendingSend, () => fetch("/api/prompt", {
           method: "POST",
           headers: api.headers(),
           body: JSON.stringify({ sessionId, clientMessageId, message, mode: state.queueMode, attachments, ...(extensionCommand ? { commandEcho: true } : {}) }),
-        });
-        if (!res.ok) throw new Error(await res.text());
+        }));
         if (quoteSubmission) quoteReplies.commitSubmission(quoteSubmission);
         updatePrimaryAction();
         // Only collapse the draft that was sent, never a new draft (or another
@@ -742,24 +775,10 @@ export function createComposer(options: {
           }
         }
       } catch (error) {
+        // The text and files are back in the composer by now.
         optimisticUserMessages.delete(clientMessageId);
         sessionState.replaceRuntime(sessionId, runtimeTransition.previous);
-        const failedDraft = drafts.get(sessionId);
-        const restoredAttachments = [...submittedAttachments, ...failedDraft.attachments.filter((attachment) => !submittedAttachments.some(({ id }) => id === attachment.id))];
-        drafts.update(sessionId, {
-          text: failedDraft.text || rawMessage,
-          attachments: restoredAttachments,
-        }, true);
         if (ownedSessionId === sessionId) {
-          state.attachedImages = restoredAttachments;
-          if (!elements.promptEl.value) {
-            // A capture may have started against the empty post-submit editor.
-            // Invalidate its snapshot before restoring the failed submission so
-            // a late transcript cannot splice itself into that restored text.
-            composerCapture.cancel();
-            elements.promptEl.value = rawMessage;
-            promptRevision += 1;
-          }
           if (contextAttachments.length === 0) contextAttachments = contexts;
           rememberContextAttachments(sessionId);
           renderAttachments();
@@ -916,6 +935,8 @@ export function createComposer(options: {
     });
 
     if (state.currentSessionId) switchSession(state.currentSessionId);
+    window.addEventListener("pagehide", () => sendRecovery.leave());
+    void sendRecovery.settle();
 
     let restoreFocus = false;
     try {
