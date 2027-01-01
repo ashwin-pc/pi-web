@@ -189,6 +189,13 @@ async function client(message) {
     multiAgentVersion: null, additionalSpeedTiers: [], serviceTiers: [], defaultServiceTier: null,
     supportedReasoningEfforts: [{ reasoningEffort: "low", description: "Low" }, { reasoningEffort: "medium", description: "Medium" }], defaultReasoningEffort: "low", inputModalities: ["text"], supportsPersonality: false }], nextCursor: null });
   if (method === "account/read") return response(id, { account: { type: "amazonBedrock" }, requiresOpenaiAuth: false });
+  if (method === "config/read") {
+    const scenario = JSON.parse(process.env.PI_WEB_CODEX_GUIDANCE_CONFIG ?? '{"config":{},"origins":{}}');
+    if (scenario === "unsupported") return reject(id, "synthetic private diagnostic", -32601);
+    if (scenario === "closed") return process.exit(0);
+    if (scenario === "error") return reject(id, "synthetic private diagnostic", -32000);
+    return response(id, scenario);
+  }
   if (method === "thread/start") {
     const thread = { id: randomUUID(), sessionId: null, forkedFromId: null, parentThreadId: null, preview: "", ephemeral: Boolean(params.ephemeral),
       environments: null, extra: null, section: null, sectionEnteredAt: null, projectId: null, recencyAt: null,

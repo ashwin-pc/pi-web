@@ -97,5 +97,9 @@ class SyntheticIndex implements IndexedAdapter {
   }
 }
 
-const plugin: HarnessPlugin = host => host.sessions(new SyntheticIndex());
+const plugin: HarnessPlugin = host => {
+  const guidance: string = host.guidance;
+  if (!guidance.includes('/api/artifacts/')) throw Error('Missing host guidance');
+  return host.sessions(new SyntheticIndex());
+};
 export default plugin;

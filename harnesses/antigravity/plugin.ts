@@ -2,13 +2,14 @@ import { commandArgs } from '../_shared/launch.js';
 import type { HarnessPlugin } from '@ashwin-pc/pi-web/harnesses';
 import { createAntigravityAdapter } from './index.js';
 
-const antigravity: HarnessPlugin = ({ env, sessions }) => {
+const antigravity: HarnessPlugin = ({ env, guidance, sessions }) => {
   const profileMode = env.PI_WEB_ANTIGRAVITY_PROFILE_MODE;
   if (profileMode !== undefined && profileMode !== 'managed' && profileMode !== 'existing') {
     throw new Error('PI_WEB_ANTIGRAVITY_PROFILE_MODE must be managed or existing');
   }
   return sessions(
     createAntigravityAdapter({
+      guidance,
       command: env.PI_WEB_ANTIGRAVITY_COMMAND,
       args: commandArgs(env.PI_WEB_ANTIGRAVITY_ARGS, 'PI_WEB_ANTIGRAVITY_ARGS'),
       profileMode,

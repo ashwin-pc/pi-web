@@ -1,4 +1,4 @@
-import { initialize } from './initialize.js';
+import { guidanceParams, initialize } from './initialize.js';
 import { AntigravityHistory } from './history.js';
 import { AntigravityInteractions } from './interactions.js';
 import { jsonRoundTrip } from '../_shared/jsonRoundTrip.js';
@@ -136,6 +136,7 @@ export class AntigravityHandle implements SessionHandle {
           ...(restore ? { sessionId: restore.sessionId } : {}),
           cwd: input.cwd,
           mcpServers: [],
+          ...guidanceParams(initialized, this.options.guidance, !!restore),
         },
         this.options.startupTimeoutMs ?? 15000,
       );

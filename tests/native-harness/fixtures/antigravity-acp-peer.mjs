@@ -95,9 +95,22 @@ function receive(frame) {
     if (initialized) return error(id, -32600, 'Already initialized');
     initialized = true;
     journal('initialize', { clientCapabilities: params.clientCapabilities, clientInfo: params.clientInfo });
-    result(id, { protocolVersion: config.protocolVersion, agentInfo: { name: 'synthetic-acp-peer', version: 'test-only' }, agentCapabilities: { loadSession: replay && option('load-support') !== 'false', promptCapabilities: { image: false, audio: false, embeddedContext: false }, sessionCapabilities: replay && option('load-support') !== 'false' ? { load: {}, ...(list ? { list: {} } : {}) } : {} }, authMethods: [] });
+    const loadSession = replay && option('load-support') !== 'false';
+    const guidance = option('guidance');
+    const standard = guidance === 'standard' ? {} : guidance === 'both' ? { mode: { override: {} } } : guidance === 'malformed' ? [] : undefined;
+    const vendor = ['vendor', 'both'].includes(guidance) ? true : guidance === 'malformed' ? 'true' : undefined;
+    result(id, {
+      protocolVersion: config.protocolVersion, agentInfo: { name: 'synthetic-acp-peer', version: 'test-only' },
+      agentCapabilities: {
+        loadSession, promptCapabilities: { image: false, audio: false, embeddedContext: false },
+        sessionCapabilities: { ...(loadSession ? { load: {}, ...(list ? { list: {} } : {}) } : {}), systemPrompt: standard },
+        ...(vendor !== undefined ? { _meta: { antigravity: { systemPrompt: { append: vendor } } } } : {}),
+      }, authMethods: [],
+    });
   } else if (!initialized) error(id, -32600, 'Initialize first');
-  else if (method === 'session/list' && list) {
+  else if (option('reject-guidance') === method && (params.systemPrompt || params._meta?.antigravity?.systemPrompt)) {
+    return error(id, -32602, 'Synthetic guidance rejection');
+  } else if (method === 'session/list' && list) {
     journal('session_list', {cwd:params.cwd});
     // Deliberately ignore the cwd, like the installed peer. The host must filter.
     const sessions = readdirSync(rootArg).filter(p => p.startsWith('listed-')).map(p => JSON.parse(readFileSync(join(rootArg,p),'utf8')));

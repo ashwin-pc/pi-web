@@ -5,6 +5,7 @@ import type { HarnessHost, HarnessPlugin, SessionAdapter, IndexedAdapter } from 
 import type { Provider } from './provider.js';
 import { WebExtensionPorts, type PlatformOptions } from './platform.js';
 import { bindDriver } from './bindDriver.js';
+import { webGuidance } from './guidance.js';
 import { HarnessRegistry } from '../session/harnessRegistry.js';
 
 type Driver = SessionAdapter | IndexedAdapter;
@@ -70,6 +71,7 @@ export async function loadHarnesses(deps: HostDependencies, env = process.env) {
     globalCwd: deps.globalCwd,
     appDir: deps.appDir,
     agentDir: deps.agentDir,
+    guidance: webGuidance,
   };
   for (const specifier of harnessSpecifiers(env)) {
     const driver = await register(specifier, context);

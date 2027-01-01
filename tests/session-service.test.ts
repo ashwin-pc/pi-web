@@ -183,6 +183,7 @@ function fixtureSession(cwd: string, id = "current", path = join(cwd, `${id}.jso
 }
 
 type FixtureServiceOptions = {
+  guidance?: string;
   invalidateArtifactPreview?: LocalSessionServiceDependencies["invalidateArtifactPreview"];
   modelRuntime?: LocalSessionServiceDependencies["modelRuntime"];
   isMock?: boolean;
@@ -214,6 +215,7 @@ async function fixtureService(options: FixtureServiceOptions = {}) {
     remove: options.remove,
   };
   const deps: LocalSessionServiceDependencies = {
+    guidance: options.guidance,
     invalidateArtifactPreview: options.invalidateArtifactPreview,
     modelRuntime: options.modelRuntime || {} as LocalSessionServiceDependencies["modelRuntime"],
     sessionFactory: factory,
@@ -443,6 +445,24 @@ describe("LocalSessionService contract", () => {
     expect(context.capturedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });
 
+  it("attributes only the exact pathless host guidance to pi-web", async () => {
+    const guidance = "Host presentation conventions";
+    const { service, initial } = await fixtureService({ guidance });
+    const operator = "Operator notes about pi-web-attachments-v2";
+    (initial as any).systemPrompt = `${operator}\n${guidance}`;
+    for (const path of [undefined, "/project/APPEND_SYSTEM.md"]) {
+      initial.resourceLoader = {
+        getAppendSystemPrompt: () => [operator, guidance],
+        getAppendSystemPromptSources: () => path ? [{ path: "/operator/APPEND_SYSTEM.md" }, { path }] : [],
+      };
+      const { provenance } = await service.context(initial.sessionId);
+      expect(provenance.spans.map(({ source }) => source.kind)).toEqual([
+        "append-prompt", "unknown", path ? "append-prompt" : "pi-web",
+      ]);
+      expect(provenance.spans.at(-1)?.source.path).toBe(path);
+    }
+  });
+
   it("attributes observable prompt fragments and leaves gaps unknown", async () => {
     const { service, initial } = await fixtureService();
     (initial as any).systemPrompt = "core😀\nContext body\nTool guidance\ntail";
@@ -663,10 +683,14 @@ describe("LocalSessionService contract", () => {
     unsubscribe();
   });
 
-  it("keeps eight true externals including direct preview lifecycle and scoped extension transport", async () => {
+  it("limits the session service to its eight existing dependencies plus host guidance text", async () => {
     const source = await readFile(new URL("../server/session/service.ts", import.meta.url), "utf8");
     const body = source.slice(source.indexOf("export interface LocalSessionServiceDependencies"), source.indexOf("}\n\ntype WorkLeaseKind"));
-    expect(body.match(/^  \w+[^\n]*;/gm)).toHaveLength(8);
+    expect([...body.matchAll(/^  (\w+)[^\n]*;/gm)].map(([, name]) => name).sort()).toEqual([
+      "additionalExtensionPaths", "clientCount", "extensionHttp", "globalCwd", "guidance",
+      "invalidateArtifactPreview", "modelRuntime", "sessionConfig", "sessionFactory",
+    ]);
+    expect(body).toContain("guidance?: string;");
     expect(body).toContain("invalidateArtifactPreview?");
     expect(body).toContain("extensionHttp?");
     expect(body).not.toContain("decorateState");

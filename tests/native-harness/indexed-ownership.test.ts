@@ -20,7 +20,7 @@ async function fixture() {
       await writeFile(
         path,
         `export default host => {
-      if (!Object.isFrozen(host) || Object.keys(host).sort().join() !== 'agentDir,appDir,env,globalCwd,sessions') throw Error('privileged host');
+      if (!Object.isFrozen(host) || Object.keys(host).sort().join() !== 'agentDir,appDir,env,globalCwd,guidance,sessions') throw Error('privileged host');
       const id = '${id}', cwd = host.globalCwd();
       const harness = { id, name: id, capabilities: { harness: id }, available: true, enabled: true };
       const state = async sessionId => ({ sessionId, cwd, sessionFile: id + ':' + sessionId, capabilities: harness.capabilities });

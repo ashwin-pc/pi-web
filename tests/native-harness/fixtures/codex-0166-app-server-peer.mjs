@@ -73,6 +73,7 @@ function client(message) {
   if (!initialized) return reject(id, 'Not initialized');
   if (method === 'initialized') return;
   if (method === 'thread/list') return reply(id, { data: [], nextCursor: null, backwardsCursor: null });
+  if (method === 'config/read') return reply(id, JSON.parse(process.env.PI_WEB_CODEX_GUIDANCE_CONFIG ?? '{"config":{},"origins":{}}'));
   if (method === 'thread/start') {
     const create = () => {
       if (process.env.PI_WEB_CODEX_PEER_START_FAILURE === '1') return reject(id, 'Synthetic native configuration blocked');

@@ -41,9 +41,13 @@ import type { HarnessPlugin } from '@ashwin-pc/pi-web/harnesses';
 import { createDriver } from './driver.js'; // Your own protocol implementation.
 
 const plugin: HarnessPlugin = (host) =>
-  host.sessions(Object.freeze(createDriver(host.env)));
+  host.sessions(Object.freeze(createDriver({ env: host.env, guidance: host.guidance })));
 export default plugin;
 ```
+
+`HarnessHost.guidance` is a read-only string shared by both driver kinds. It contains the installed [web UI instructions](../contexts/web-ui.md) and locations of pi-web's extension documentation and examples. It is available at registration without opening any conversation. Plugins that ignore the new field keep working; typed hosts and test doubles constructing a `HarnessHost` must now supply it.
+
+Pass it through your provider's supported **additive** system or developer instruction channel, preserving native defaults and operator rules. Apply it once when starting the session, and on reconnect only if the protocol requires it. If there is no safe channel, leave it out. Never turn it into a user message, a profile or project file, a permission grant, or a synthetic turn. It doesn't enable tools, attachments or extension support. Workspace files, user input and tool results do not belong in this channel.
 
 `host.sessions` is the registration API for both identity policies:
 
@@ -60,6 +64,8 @@ Indexed providers can explicitly annotate every required signature using these *
 | `prompt` input | `IndexedSessionPromptInput` |
 
 Import them from `@ashwin-pc/pi-web/harnesses`, alongside `IndexedAdapter`. These are the indexed/web-view shapes, not the native handle's snapshot, message or prompt shapes. In particular, `MessageDto` remains the native-driver message type; use `IndexedMessageDto` for an indexed provider. No private-path import or Pi dependency is needed. The [independent indexed consumer](../tests/native-harness/fixtures/indexed-consumer.ts) implements the complete interface with explicit annotations and is typechecked against packed declarations by `npm run test:harness-install`; it is a synthetic in-memory fixture, not a provider.
+
+`IndexedSessionPromptInput.onRejected` is an optional **in-process callback**, not part of the user message. If the agent definitively refuses a prompt after `prompt` has returned, call it to invalidate the browser's in-memory receipt. Do not forward it to a provider, persist it, or use it for an uncertain outcome or a failure after execution started.
 
 Use a stable registration ID matching `^[a-z][a-z0-9_-]{0,63}$`, a display name, truthful availability, and `capabilities.harness === harness.id`. Installed names remain reserved even when disabled. Do not reuse an ID for a different provider or profile.
 
