@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { useTranscriptDensity } from "./helpers/transcriptDensity.js";
 
 test.beforeEach(async ({ page }) => {
   await page.request.post("/api/mock/reset");
@@ -21,8 +22,19 @@ test("streams assistant thinking parts as separate cards", async ({ page }) => {
   await expect(page.locator(".message.assistant").last()).toContainText("Final answer after thinking.");
   await expect(page.locator(".message.assistant").last()).not.toContainText("First I will inspect");
 });
+
 test("long thinking can be opened as soon as it ends, while the run goes on", async ({ page }) => {
+  await checkThinkingExpansion(page, "comfortable");
+});
+
+test("compact thinking opens from its header and expands fully while the run goes on", async ({ page }) => {
+  await checkThinkingExpansion(page, "compact");
+});
+
+async function checkThinkingExpansion(page: Page, density: "comfortable" | "compact") {
+  await useTranscriptDensity(page, density);
   await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("data-density", density);
   await page.locator("#prompt").fill("please show a long thinking card");
   await page.locator("#primaryButton").click();
 
@@ -36,6 +48,13 @@ test("long thinking can be opened as soon as it ends, while the run goes on", as
   const toggle = card.locator(".toolCardCollapseToggle");
   await expect(body).toHaveClass(/collapsed/);
   await expect(toggle).toHaveCount(1);
+  if (density === "compact") {
+    const header = card.locator(".toolCardExpandToggle");
+    await expect(toggle).toBeHidden();
+    await expect(header).toHaveAttribute("aria-expanded", "false");
+    await header.click();
+    await expect(header).toHaveAttribute("aria-expanded", "true");
+  }
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(toggle).toBeVisible();
 
@@ -52,4 +71,4 @@ test("long thinking can be opened as soon as it ends, while the run goes on", as
   // Stop the held run so it does not answer into the next test.
   await page.locator("#stopButton").click();
   await expect(page.locator("#stopButton")).toBeHidden();
-});
+}

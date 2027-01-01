@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { useTranscriptDensity } from "./helpers/transcriptDensity.js";
 
 const oneLineScript = 'const a = await tools.read({path:"a.txt"}); await tools.bash({command:"sleep 1; echo \'done; really\'"}); const b = await tools.read({path:"b.txt"}); const reversed = await tools.mcp__text__reverse({text:"abc"}); text({a,b,reversed}); text("plain words; not JSON");';
 
@@ -187,8 +188,9 @@ test("a call stays on one compact line however long its tool name and arguments 
 });
 
 test("compact density folds the card to its summary line and opens to the same sections", async ({ page }) => {
-  await page.request.patch("/api/settings", { data: { appearance: { density: "compact" } } });
+  await useTranscriptDensity(page, "compact");
   await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("data-density", "compact");
   await send(page, "codemode script");
   await expect(page.locator(".message.assistant").last()).toContainText("The script finished.");
 
