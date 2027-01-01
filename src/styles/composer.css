@@ -1047,7 +1047,6 @@ button:disabled:hover { border-color: var(--border); }
 /* Borrow six pixels from the launcher gap for full-sized compact controls. */
 @media (max-width: 640px) {
   .composer.compactInactive:not(.expanded) { margin-right: 56px; }
-  .composer.compactInactive:not(.expanded) .actionLauncher { right: -48px; }
 }
 .composer.compactInactive:not(:has(#prompt:focus)):not(.expanded) #attachButton {
   background: transparent;
