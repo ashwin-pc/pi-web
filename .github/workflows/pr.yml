@@ -179,7 +179,7 @@ jobs:
   # them separately keeps the package checks out of the browser suite's budget.
   native:
     name: Native harness tests
-    runs-on: macos-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
@@ -188,7 +188,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - run: npm ci
-      - run: npx playwright install chromium
+      - run: npx playwright install --with-deps chromium
       - run: npm run build
       - run: npm run test:native-harness
 

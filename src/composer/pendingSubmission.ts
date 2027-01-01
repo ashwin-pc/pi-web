@@ -13,22 +13,36 @@ export function createPendingSubmission(options: {
 }) {
   const { drafts, receipt } = options;
 
-  function reconcile() {
+  // A switch back to a session is not a reload: this page still owns the POST.
+  const inFlight = new Set<string>();
+
+  // A receipt and the HTTP response can arrive in either order, including
+  // while another session owns the editor. Settle only the matching snapshot.
+  function complete(sessionId: string, id: string, outcome: "accepted" | "rejected") {
+    const draft = drafts.get(sessionId), pending = draft.pendingSubmission;
+    if (pending?.id !== id) return;
     const prompt = options.prompt();
-    if (!prompt.sessionId) return;
-    const draft = drafts.get(prompt.sessionId), pending = draft.pendingSubmission;
-    const accepted = receipt(prompt.sessionId);
-    if (!pending || accepted?.id !== pending.id || accepted.status !== "accepted") return;
-    const clearRecovered = pending.restored && draft.text === pending.text && prompt.text === pending.text;
-    drafts.update(prompt.sessionId, {
+    const current = prompt.sessionId === sessionId;
+    const clearRecovered = outcome === "accepted" && pending.restored && draft.text === pending.text
+      && (!current || prompt.text === pending.text);
+    drafts.update(sessionId, {
       pendingSubmission: undefined,
       ...(clearRecovered ? {
         text: "",
         attachments: draft.attachments.filter(({ id }) => !pending.attachments?.some((item) => item.id === id)),
       } : {}),
     }, true);
-    options.confirm?.(prompt.sessionId, pending.text, pending.quoteIds || []);
-    if (clearRecovered) options.clearPrompt();
+    if (clearRecovered && current) options.clearPrompt();
+    return pending;
+  }
+
+  function reconcile() {
+    const { sessionId } = options.prompt();
+    if (!sessionId) return;
+    const submission = receipt(sessionId);
+    if (submission?.status !== "accepted") return;
+    const pending = complete(sessionId, submission.id, "accepted");
+    if (pending) options.confirm?.(sessionId, pending.text, pending.quoteIds || []);
   }
 
   function persistText(sessionId: string, text: string, immediate: boolean) {
@@ -40,7 +54,7 @@ export function createPendingSubmission(options: {
     const draft = drafts.get(sessionId);
     const pending = draft.pendingSubmission;
     const accepted = receipt(sessionId);
-    if (pending && !draft.text && !(accepted?.id === pending.id && accepted.status === "accepted")) {
+    if (pending && !inFlight.has(pending.id) && !draft.text && !(accepted?.id === pending.id && accepted.status === "accepted")) {
       const attachments = [...(pending.attachments || []), ...draft.attachments.filter(({ id }) => !pending.attachments?.some((attachment) => attachment.id === id))];
       drafts.update(sessionId, { text: pending.text, attachments, pendingSubmission: { ...pending, restored: true } }, true);
       return drafts.get(sessionId);
@@ -59,14 +73,10 @@ export function createPendingSubmission(options: {
     return id;
   }
 
-  function complete(sessionId: string, id: string) {
-    if (drafts.get(sessionId).pendingSubmission?.id === id) drafts.update(sessionId, { pendingSubmission: undefined }, true);
-  }
-
   function accepted(sessionId: string, id: string, creationRevision: number | undefined) {
     const submission = receipt(sessionId);
     if (creationRevision === undefined || submission?.id !== id || submission.status !== "accepted") return false;
-    complete(sessionId, id);
+    complete(sessionId, id, "accepted");
     return true;
   }
 
@@ -81,13 +91,18 @@ export function createPendingSubmission(options: {
   }
 
   async function submit(sessionId: string, id: string, post: () => Promise<Response>) {
-    const response = await post();
-    if (!response.ok) {
-      const error = new PromptSubmissionError(await response.text());
-      if (error.notSubmitted) complete(sessionId, id);
-      throw error;
+    inFlight.add(id);
+    try {
+      const response = await post();
+      if (!response.ok) {
+        const error = new PromptSubmissionError(await response.text());
+        if (error.notSubmitted) complete(sessionId, id, "rejected");
+        throw error;
+      }
+      complete(sessionId, id, "accepted");
+    } finally {
+      inFlight.delete(id);
     }
-    complete(sessionId, id);
   }
 
   return { reconcile, persistText, restore, begin, complete, accepted, recover, submit };

@@ -3,7 +3,7 @@ import { chromium, expect as browserExpect, type Page } from '@playwright/test';
 import { dirname, join, resolve } from 'node:path';
 import { mkdir, appendFile } from 'node:fs/promises';
 import { startAntigravityHostApp } from './fixtures/antigravityHostApp.js';
-import { holdDraftCatalog } from './fixtures/composerReady.js';
+import { holdDraftCatalog, submitWithHeldPrompt } from './fixtures/composerReady.js';
 import { antigravityPeerPath, commandAntigravityPeer, readAntigravityPeerJournal, waitAntigravityPeerReady, waitAntigravityPeerJournal } from './fixtures/antigravityPeerControl.js';
 import { physicalTarget } from './fixtures/approvalGeometry.js';
 import { findPeer, readObserved, controlPeer, waitObserved } from './fixtures/codex-peer-control.js';
@@ -413,35 +413,17 @@ it('all harnesses share composer geometry and search-first phone pickers without
       await page.locator('#prompt').fill('');
       await page.locator('#prompt').blur();
       if (stage === 'new') {
-        let releasePrompt!: () => void;
-        let promptIntercepted!: () => void;
-        const promptHeld = new Promise<void>(resolve => { releasePrompt = resolve; });
-        const promptReached = new Promise<void>(resolve => { promptIntercepted = resolve; });
-        if (harness === 'pi') await page.route('**/api/prompt', async route => {
-          promptIntercepted();
-          await promptHeld;
-          await route.continue();
+        const streaming = async () => (await app.request(`/api/state?sessionId=${created.body.sessionId}`)).body.isStreaming;
+        const text = 'synthetic picker geometry only';
+        await submitWithHeldPrompt(page, text, async () => {
+          // Neither the optimistic user bubble nor a pre-dispatch idle read proves completion.
+          await browserExpect(page.locator('#messages')).toContainText(text);
+          expect(await streaming(), `${harness}: pre-dispatch idle`).toBe(false);
+          await browserExpect(page.locator('#stopButton'), `${harness}: optimistic Stop`).toBeVisible();
         });
-        const promptResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/prompt' && response.request().method() === 'POST');
-        await page.locator('#prompt').fill('synthetic picker geometry only');
-        await page.locator('#primaryButton').click();
-        await browserExpect(page.locator('#messages')).toContainText('synthetic picker geometry only');
-        if (harness === 'pi') {
-          await promptReached;
-          // Exercise the optimistic window deterministically: the server is
-          // still idle while the browser correctly offers Stop for the send.
-          // Neither that idle state nor the user bubble proves completion.
-          try {
-            expect((await app.request(`/api/state?sessionId=${created.body.sessionId}`)).body.isStreaming, `${harness}: pre-dispatch idle`).toBe(false);
-            await browserExpect(page.locator('#stopButton'), `${harness}: optimistic Stop`).toBeVisible();
-          } finally { releasePrompt(); }
-        }
-        expect((await promptResponse).ok(), `${harness}: prompt acknowledged`).toBe(true);
-        // Native peers hold their turns: prove host admission before completing
-        // them, so a pre-dispatch idle read cannot settle this test.
+        // Native peers hold their turns. Confirm admission before asking them to complete.
         if (harness !== 'pi') {
-          await expect.poll(async () => (await app.request(`/api/state?sessionId=${created.body.sessionId}`)).body.isStreaming,
-            { message: `${harness}: admitted active turn` }).toBe(true);
+          await expect.poll(streaming, { message: `${harness}: admitted active turn` }).toBe(true);
           await browserExpect(page.locator('#stopButton'), `${harness}: admitted Stop`).toBeVisible();
         }
         if (harness === 'antigravity') {
@@ -454,8 +436,7 @@ it('all harnesses share composer geometry and search-first phone pickers without
           const peer = await findPeer(join(app.root, 'codex-peer'), row => row.direction === 'client' && row.message.method === 'turn/start');
           await controlPeer(peer, { action: 'complete', status: 'completed' });
         }
-        await expect.poll(async () => (await app.request(`/api/state?sessionId=${created.body.sessionId}`)).body.isStreaming,
-          { message: `${harness}: completed turn idle` }).toBe(false);
+        await expect.poll(streaming, { message: `${harness}: completed turn idle` }).toBe(false);
         await browserExpect(page.locator('#stopButton'), `${harness}: completed Stop`).toBeHidden();
         await page.locator('#prompt').blur();
         await browserExpect(page.locator('#promptForm')).toHaveClass(/compactInactive/);
