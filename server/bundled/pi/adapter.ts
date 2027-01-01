@@ -24,6 +24,7 @@ export async function createPiAdapter(host: HarnessHost) {
     clientCount: ports.clientCount,
     invalidateArtifactPreview: ports.invalidateArtifactPreview,
     extensionHttp: ports.extensionHttp,
+    guidance: host.guidance,
     globalCwd: host.globalCwd,
     modelRuntime,
     additionalExtensionPaths: (cwd, trusted) => [

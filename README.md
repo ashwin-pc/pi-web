@@ -52,7 +52,7 @@ It keeps the surrounding work visible—sessions, rich artifacts, files, diagram
 
 - Every-device UI: a responsive experience for phone, tablet, and desktop browsers
 - Minimal by design: a focused agent UI, not a full IDE replacement
-- Self-aware: pi-web injects web UI context so sessions understand artifacts, images, restarts, and browser-specific behavior
+- Shared UI guidance: every harness receives the same conventions for artifacts, links, attachments and rich replies
 - Code-review friendly: inspect tool output, edits, Git status, commits, and diffs
 - Session-oriented: organize ongoing work with reorderable pinned tabs, drawers, colors, filters, metadata, and conversation navigation
 - Rich output: preview artifacts and open Mermaid diagrams in a full-screen viewer
@@ -185,9 +185,11 @@ The **Changes** view of the Files panel (`G`) shows repo status, commit history,
 
 Existing Sync can execute a child repository's clean filter in some submodule layouts. That risk predates this PR. PR #266 implements workspace trust, but does not gate Git Sync. A separate follow-up can use its trust model so untrusted workspaces refuse Sync or neutralize their filters, while trusted workspaces retain normal Sync behavior. PR #258 does not add that integration.
 
-### Self-aware pi context
+### Shared web UI guidance
 
-`contexts/web-ui.md` is injected into agent sessions so pi understands pi-web behavior such as artifact links, image rendering, and supervised restarts. Bundled pi extensions add pi-web defaults, including automatic session naming from the first prompt.
+Every [harness](docs/harness-authoring.md) receives the same [web guidance](contexts/web-ui.md). For example, an agent can save `.pi/web/artifacts/demo.html` in the conversation folder and reply with `[Open demo](/api/artifacts/demo.html)` to show an interactive preview. Ordinary workspace links are not automatically converted. [Instruction support varies by agent](docs/native-harnesses.md#shared-web-guidance); start a new conversation to pick up changes on agents that keep their original instructions.
+
+Bundled Pi extensions add Pi-specific defaults, including automatic session naming from the first prompt.
 
 ### pi-web extensions
 

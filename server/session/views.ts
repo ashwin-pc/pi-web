@@ -238,6 +238,8 @@ export interface SessionPromptInput {
   clientMessageId?: string;
   sourceClientId?: string;
   waitFor?: "admission";
+  /** Called when the agent turns the prompt down, which can be after `prompt` has returned. */
+  onRejected?: () => void;
   /** Set by a browser that submits an extension command: record the command line as a notice. */
   commandEcho?: true;
 }

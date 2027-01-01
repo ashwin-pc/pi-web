@@ -1,0 +1,57 @@
+name: macOS screenshots
+
+# The README and website publish the macOS baselines, but PR checks compare only
+# the Linux ones. This catches macOS baselines that a merged change left behind.
+# To check a branch before merging, run it by hand from the Actions tab.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  screenshots:
+    runs-on: macos-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright browsers
+        run: npx playwright install chromium
+
+      - name: Build
+        run: npm run build
+
+      - name: Compare macOS screenshots
+        run: >-
+          npx playwright test
+          tests/e2e/visual.spec.ts
+          tests/e2e/minimal-visual.spec.ts
+          tests/e2e/overview-preview-visual.spec.ts
+          --project=mobile --project=tablet --project=desktop
+          --reporter=list,html
+
+      - name: Upload Playwright evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-screenshots
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7

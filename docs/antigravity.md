@@ -18,6 +18,12 @@ export PI_WEB_ANTIGRAVITY_GEMINI_DIR="$HOME/.pi-web-antigravity"
 
 A fresh managed profile needs the user's normal native authentication setup; this host never signs in automatically.
 
+## Web guidance
+
+When `initialize` advertises `agentCapabilities.sessionCapabilities.systemPrompt` as an object, pi-web uses [ACP append mode](https://agentclientprotocol.com/protocol/v1/session-setup#system-prompt) on `session/new` and `session/load`. It never selects override. Otherwise, if the peer explicitly advertises `_meta.antigravity.systemPrompt.append: true` under `agentCapabilities` (observed on 1.5.14), pi-web sends the same text as `_meta.antigravity.systemPrompt.append` **only on `session/new`**. Some versions [stack duplicate instructions on load](https://github.com/robbin/paseo-antigravity/issues/19). Persistence across reload, compaction and upgrades depends on the agent; older sessions may not have the guidance. The vendor extension's [classification and metering](https://github.com/google-antigravity/antigravity-cli/issues/2037) are not verified by pi-web.
+
+Without either capability, startup continues without this extra context. A rejected setup is not retried automatically. No instructions are sent through `session/prompt` or `session/list`.
+
 ## Trusted startup configuration
 
 All configuration is captured at server startup, never accepted from browser requests:

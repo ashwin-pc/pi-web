@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { expectPrefix } from "./fixtures/scriptedAssertions.js";
+import { webGuidance } from "../server/harnesses/guidance.js";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import {
   ScriptedHost,
@@ -64,6 +65,7 @@ describe("normal CLI real SDK HTTP foundations", () => {
       expect(host.requests()).toEqual([]);
       expect(state.model).toMatchObject({ provider: PROVIDER, id: MODEL });
       const context = await host.get(`/api/session/context?sessionId=${id}`);
+      expect(String(context.systemPrompt).split(webGuidance)).toHaveLength(2);
       const paths = rows(record(context.resources).extensions).map(
         (row) => row.path,
       );

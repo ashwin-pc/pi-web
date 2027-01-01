@@ -740,3 +740,27 @@ test("an artifact opened in a tab of its own works, but not as pi-web", async ({
     await expect(body(page).locator("iframe").contentFrame().getByRole("button")).toHaveText("Ready");
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+test("only the panel's own icons have the size of an icon; drawings keep theirs", async ({ page }) => {
+  const { contents } = await routeFiles(page);
+  contents[`${artifactRoot}/report.md`] = "# Plan\n\n```mermaid\nflowchart LR\n  A[Read the plan] --> B[Build it] --> C[Check it]\n```\n";
+  await page.request.post("/api/mock/state", { data: { webContributions: [{ version: 1, key: "chart", slot: "git-tab", kind: "rendered", title: "Chart", label: "Chart" }] } });
+  await page.route("**/api/web-contributions/invoke", (route) => route.fulfill({ json: { ok: true, html: '<svg id="chart" width="120" height="80"><rect width="120" height="80" fill="teal"/></svg>' } }));
+  await page.goto("/");
+  await openFiles(page);
+  await session(page, "report.md").click();
+  const diagram = body(page).locator(".mermaidDiagram > svg");
+  await expect(diagram).toBeVisible({ timeout: 15_000 });
+  expect((await diagram.boundingBox())!.width).toBeGreaterThan(150);
+  const icons = await page.locator("#filesPanel").evaluate((panel) => [...panel.querySelectorAll("button svg, a svg")]
+    .filter((icon) => icon.getClientRects().length && !icon.closest("#artifactBrowserPreviewBody"))
+    .map((icon) => icon.getBoundingClientRect().width));
+  expect(icons.length).toBeGreaterThan(4);
+  expect(Math.max(...icons)).toBeLessThanOrEqual(15);
+
+  await toList(page);
+  await page.locator("#filesChangesLens").click();
+  await page.locator(".gitExtensionTab").click();
+  const chart = (await page.locator("#chart").boundingBox())!;
+  expect([chart.width, chart.height]).toEqual([120, 80]);
+});

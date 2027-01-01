@@ -88,6 +88,7 @@ export interface LocalSessionConfiguration {
 }
 
 export interface LocalSessionServiceDependencies {
+  guidance?: string;
   invalidateArtifactPreview?(sessionId: string, key?: string): void;
   extensionHttp?: Pick<import("../auth/extensionHttp.js").ExtensionHttpRegistry, "createClient" | "revokeOwner">;
   modelRuntime: ModelRuntime;
@@ -355,6 +356,7 @@ export class LocalSessionService implements SessionService {
     this.settingsStore = deps.sessionConfig.settingsStore ?? createSettingsStore(resolveWebHomePath("pi-web-settings.json", join(getAgentDir(), "pi-web-settings.json"), process.env.PI_WEB_SETTINGS_FILE));
     this.knownSessionCwds.add(resolve(deps.globalCwd()));
     this.productionFactory = new PiSessionFactory({
+      guidance: deps.guidance,
       noSession: this.noSession,
       modelRuntime: deps.modelRuntime,
       additionalExtensionPaths: (cwd, projectTrusted) => deps.additionalExtensionPaths(cwd, projectTrusted),
@@ -557,7 +559,7 @@ export class LocalSessionService implements SessionService {
     const appendSources = loader?.getAppendSystemPromptSources?.() || [];
     appendValues.forEach((text, index) => {
       const path = appendSources[index]?.path;
-      const isWeb = !path && (text.includes("pi-web extension documentation") || text.includes("pi-web-attachments-v2"));
+      const isWeb = !path && text === this.deps.guidance;
       addCandidate(text, isWeb ? "pi-web" : "append-prompt", isWeb ? "pi-web injected context" : path || `Append prompt ${index + 1}`, path);
     });
     const provenance = projectPromptProvenance(value.systemPrompt, candidates);
@@ -1631,6 +1633,7 @@ export class LocalSessionService implements SessionService {
       });
     }, true).then(() => tracking.finish()).catch((error) => {
       tracking.finish(error);
+      if (tracking.rejected) input.onRejected?.();
       if (!tracking.queuedCancellation) {
         if (!this.deps.sessionFactory?.isMock && input.clientMessageId) this.forgetPromptCorrelation(sessionPathKey(value), input.clientMessageId);
         this.emitError(value, error, input.clientMessageId);

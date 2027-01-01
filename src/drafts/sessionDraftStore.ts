@@ -12,7 +12,7 @@ export type StoredQuoteDraft = {
 
 export type SessionDraft = {
   /** Recovery only; never automatically submitted. */
-  pendingSubmission?: { id: string; text: string; restored?: boolean };
+  pendingSubmission?: { id: string; text: string; restored?: boolean; attachments?: FileAttachment[]; quoteIds?: number[] };
   text: string;
   attachments: FileAttachment[];
   quoteReplies: StoredQuoteDraft[];
@@ -69,11 +69,20 @@ export function createSessionDraftStore(storage: DraftStorage = localStorage) {
   }
 
   function normalize(value: Partial<SessionDraft> | undefined): SessionDraft {
+    const pending = value?.pendingSubmission;
     return {
       text: typeof value?.text === "string" ? value.text : "",
       attachments: Array.isArray(value?.attachments) ? value.attachments.filter(validAttachment) : [],
       quoteReplies: Array.isArray(value?.quoteReplies) ? value.quoteReplies.filter(validQuote) : [],
-      ...(value?.pendingSubmission && typeof value.pendingSubmission.id === 'string' && value.pendingSubmission.id.length <= 128 && typeof value.pendingSubmission.text === 'string' ? { pendingSubmission: { id: value.pendingSubmission.id, text: value.pendingSubmission.text, restored: value.pendingSubmission.restored === true } } : {}),
+      ...(pending && typeof pending.id === "string" && pending.id.length <= 128 && typeof pending.text === "string" ? {
+        pendingSubmission: {
+          id: pending.id,
+          text: pending.text,
+          restored: pending.restored === true,
+          attachments: Array.isArray(pending.attachments) ? pending.attachments.filter(validAttachment) : [],
+          quoteIds: Array.isArray(pending.quoteIds) ? pending.quoteIds.filter(Number.isSafeInteger) : [],
+        },
+      } : {}),
     };
   }
 

@@ -11,6 +11,7 @@ The shared tests run through the ordinary authenticated app. Pi uses the actual 
 | User outcome | Pi | Codex | Antigravity |
 | --- | --- | --- | --- |
 | New session, choose folder, preserve text | Yes | Yes, deferred | Yes, deferred |
+| [Shared web guidance](native-harnesses.md#shared-web-guidance) without modifying user text | SDK system append | New thread, if operator instructions can be preserved | Advertised ACP append on new/load or vendor append on new |
 | First-message model choice, change next turn, repair stale choice | Yes | Staged until turn start | Prepared session and native acknowledgement |
 | Thinking selector | Model-dependent | Advertised reasoning efforts | Advertised `thought_level` |
 | Send, stream, see one user message and expandable tools | Yes | Yes | Yes |
@@ -31,6 +32,7 @@ The shared tests run through the ordinary authenticated app. Pi uses the actual 
 
 ### What the checks establish
 
+- `context.test.ts` checks package-relative, immutable host delivery to both driver kinds. `pi-session-factory.test.ts`, `codex-guidance.test.ts` and `antigravity-guidance.test.ts` check instruction delivery and preservation. `web-guidance-browser.test.ts` uses a scripted ACP reply and an actual workspace artifact to exercise authenticated, sandboxed HTML in chat, in its own tab and after cold reopen. These checks do not establish live model compliance, vendor persistence or pricing.
 - `tests/native-harness/conformance*.test.ts` exercises shared user outcomes. `fixtures/conformanceDriver.ts` provisions the SDK or protocol peer and translates model events and receipts. `mixed-composer-navigation.test.ts` switches between a mock Pi suggestion and a pending native decision, including overview, reload, independent drafts and a touch-accessible Stop. `session-creation.test.ts` covers the Pi-only path and first-send guards. `native-registration.test.ts` checks disabled-owner behavior with saved bindings.
 - `host-ownership.test.ts` covers first-entry defaults, retired IDs, deletion and ticketed WebSocket reconnect. `indexed-ownership.test.ts` reverses two independent defaults and rejects conflicting claims. `binding-ledger.test.ts` checks migration and draft retirement; `native-admission-reopen.test.ts` exercises [exact-ID recovery](native-harnesses.md#if-a-send-is-uncertain) and refusal without replay. `harness-ui-capabilities.test.ts` checks a restart warning for a single registered harness and extension health while switching between a non-Pi default and Pi. `harness-host.test.ts` drives the same standalone JavaScript driver from source with Pi imports forbidden and, in the separate install check, through an actual shipped CLI without Pi. The external fixture tests host behavior, not compatibility with a third-party provider.
 - Stopping requires a terminal observation, not an HTTP acknowledgement. Pi keeps explicit Stop provenance in memory without rewriting the SDK log. After SDK unload or restart an earlier abort can return to ordinary interruption recovery. Partial text, reload and successful same-session follow-up are tested separately from cold history restoration.

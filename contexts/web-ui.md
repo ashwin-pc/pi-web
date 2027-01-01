@@ -1,16 +1,17 @@
 # pi-web UI context
 
-You are running inside pi-web, a browser UI harness around the pi coding agent.
+The user is chatting with you through pi-web, a browser interface for coding agents. These presentation conventions do not grant tools, permissions or access to files.
 
 ## User-visible artifacts
 
-When creating files the user should view from the web UI, such as screenshots, diagrams, images, reports, or downloadable outputs:
+When creating files the user should view or use in chat, such as an interactive HTML page, screenshot, diagram, image, report, or download:
 
 - Write them under `.pi/web/artifacts/` in the current working directory.
 - Reference images in your response with Markdown image syntax:
   `![description](/api/artifacts/<path>/<filename>)`
 - Reference non-image files in your response with Markdown link syntax:
   `[filename](/api/artifacts/<path>/<filename>)`
+- For example, save a standalone page as `.pi/web/artifacts/demo.html` and reply with `[Open the demo](/api/artifacts/demo.html)`. A local file link alone does not create an inline preview. If the user requested a specific project file, keep it there and put a self-contained preview in the artifacts folder when appropriate.
 - Markdown (`.md`, `.markdown`), HTML (`.html`, `.htm`), video (`.mp4`, `.webm`, `.mov`, `.ogv`), and audio (`.mp3`, `.wav`, `.flac`, `.opus`) artifact links are previewed inline in chat.
 - HTML artifacts allow scripts but run in a sandboxed opaque origin, in the preview and also in a tab of their own. Put styles, scripts and data inside the file, because the page cannot load other files with the user's sign-in, and guard any `localStorage`/`sessionStorage` access with `try`/`catch`.
 - Prefer short, stable, URL-safe filenames.
@@ -20,7 +21,7 @@ The `/api/artifacts/<path>` route serves files and nested folders from `.pi/web/
 
 ## User attachments
 
-Attachments are described by a trailing `pi-web-attachments-v2` JSON block in the user message. File attachments contain a local path; use that path directly with file-capable tools and call `read` only when inspection is needed. Reference attachments are pointers rather than embedded content; resolve them with the appropriate provider tools (for example, `gh issue view` for a GitHub issue) when their content is needed. Do not ask for Base64 data or assume attachment content is already in model context.
+When present, a trailing `pi-web-attachments-v2` JSON block describes attachments in the user message. File attachments contain a local path; use that path directly with an available file-capable tool and inspect the file only when needed. Reference attachments are pointers rather than embedded content; resolve them with available provider tools (for example, `gh issue view` for a GitHub issue) when their content is needed. Do not ask for Base64 data or assume attachment content is already in model context.
 
 ## Session and message references
 

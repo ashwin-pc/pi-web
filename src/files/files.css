@@ -46,7 +46,9 @@
 .filesIconButton { display: grid; place-items: center; flex: none; width: 28px; height: 28px; min-height: 28px; padding: 0; border: 0; border-radius: 6px; color: var(--muted); background: transparent; }
 .filesIconButton:hover:not(:disabled), .filesIconButton[aria-pressed="true"] { color: var(--text); background: color-mix(in srgb, var(--text) 9%, transparent); }
 .filesIconButton:disabled { opacity: .3; }
-.filesPanel svg { flex: none; width: 15px; height: 15px; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+/* Only the panel's own icons. The panel also shows drawings that have a size of their own: the
+   lines of the history, diagrams in a document, and what an extension draws. */
+.filesIcon { flex: none; width: 15px; height: 15px; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 
 .filesActions { display: flex; align-items: center; flex: none !important; gap: 1px; margin-left: auto; padding-left: 4px; }
 .filesActions .filesIconButton { width: 26px; height: 26px; min-height: 26px; }

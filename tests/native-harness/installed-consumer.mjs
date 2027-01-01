@@ -29,7 +29,9 @@ try {
     import plugin from './indexed-consumer.ts';
     let driver;
     const receipt = Symbol();
-    assert.equal(plugin({ sessions: value => { driver = value; return receipt; } }), receipt);
+    import { readFileSync } from 'node:fs';
+    const guidance = readFileSync('./node_modules/@ashwin-pc/pi-web/contexts/web-ui.md', 'utf8');
+    assert.equal(plugin(Object.freeze({ guidance, sessions: value => { driver = value; return receipt; } })), receipt);
     assert.equal(driver.webIdentity, 'provider');
     assert.equal(await driver.locate('not-owned'), undefined);
     const { sessionId } = await driver.start();

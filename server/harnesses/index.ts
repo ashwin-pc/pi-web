@@ -56,6 +56,9 @@ export interface HarnessHost {
   readonly globalCwd: () => string;
   readonly appDir: string;
   readonly agentDir: string;
+  /** Packaged pi-web UI guidance for the provider's additive instruction channel.
+   * Preserve native instructions; never prepend this to user text or replay it as a turn. */
+  readonly guidance: string;
   sessions(driver: SessionAdapter | IndexedAdapter): symbol;
 }
 export type HarnessPlugin = (host: HarnessHost) => symbol | Promise<symbol>;

@@ -75,6 +75,40 @@ async function selectAssistantExcerpt(page: Page, text: string) {
   }, text);
 }
 
+test("phone linked reply summary stays above the focused translated composer", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await selectAssistantExcerpt(page, "Image attachment support");
+  await page.getByRole("button", { name: "Reply", exact: true }).click();
+  await page.getByRole("textbox", { name: "Question for quote 1" }).fill("Explain this detail");
+  await page.getByRole("button", { name: "Confirm question" }).click();
+  await page.locator("#prompt").focus();
+  // Exercise the containing block created even by a zero-distance translate,
+  // then a real keyboard lift, without requiring a platform virtual keyboard.
+  await page.evaluate(() => {
+    document.documentElement.classList.add("chatKeyboardOverlay");
+    const composer = document.querySelector<HTMLElement>(".composer")!;
+    composer.style.transition = "none";
+    composer.style.translate = "0 calc(-1 * var(--chat-lift))";
+    document.documentElement.style.setProperty("--chat-lift", "0px");
+    document.querySelector<HTMLButtonElement>(".quoteReplySummaryButton")!.click();
+  });
+  const popover = page.locator(".quoteReplySummaryPopover");
+  await expect(popover).toBeVisible();
+  await page.locator("#prompt").focus();
+  for (const lift of [0, 240]) {
+    await page.evaluate((lift) => document.documentElement.style.setProperty("--chat-lift", `${lift}px`), lift);
+    await expect(page.locator("#prompt")).toBeFocused();
+    const summary = await page.locator(".quoteReplySummaryButton").boundingBox();
+    const bounds = await popover.boundingBox();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
+    expect(bounds!.y).toBeGreaterThanOrEqual(0);
+    expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(summary!.y);
+    expect(summary!.y - bounds!.y - bounds!.height).toBeLessThanOrEqual(8);
+  }
+});
+
 test("period replies to a live selection without waiting for the toolbar", async ({ page }) => {
   await page.goto("/");
   await page.locator("#prompt").blur();
@@ -607,6 +641,30 @@ test("does not delete destination quote drafts during a fast session switch", as
   await page.waitForTimeout(1_100);
 
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("pi-web-session-drafts-v1") || "{}").sessions?.["mock-older"]?.quoteReplies)).toEqual(destinationDraft);
+});
+
+test("sent quote replies do not come back when the page reloads before the answer", async ({ page }) => {
+  let received!: () => void;
+  const reachedServer = new Promise<void>((resolve) => { received = resolve; });
+  await page.route("**/api/prompt", async (route) => { await route.fetch(); received(); });
+  await page.goto("/");
+  await expect(page.locator("#connectionStatus")).toBeHidden();
+  await selectAssistantExcerpt(page, "Image attachment support");
+  await page.getByRole("button", { name: "Reply", exact: true }).click();
+  const question = page.getByRole("textbox", { name: "Question for quote 1" });
+  await question.fill("Explain this attachment support");
+  await question.press("Enter");
+  await expect(page.locator("#primaryButton")).toBeEnabled();
+  await page.locator("#primaryButton").click();
+  await reachedServer;
+  await page.reload();
+
+  await expect(page.locator(".message.user").last()).toContainText("Explain this attachment support");
+  await expect(page.locator(".quoteReplySummaryButton")).toBeHidden();
+  await expect(page.locator("#primaryButton")).toBeDisabled();
+  await page.reload();
+  await expect(page.locator(".message.user").last()).toContainText("Explain this attachment support");
+  await expect(page.locator(".quoteReplySummaryButton")).toBeHidden();
 });
 
 test("links questions to multiple assistant responses and sends structured quote pairs", async ({ page }) => {

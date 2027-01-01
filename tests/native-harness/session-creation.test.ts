@@ -6,6 +6,7 @@ import { startAntigravityHostApp } from './fixtures/antigravityHostApp.js';
 import { expectAgentSelectionReady, holdDraftCatalog } from './fixtures/composerReady.js';
 import { openLauncherAction } from '../e2e/helpers/actionLauncher.js';
 import { validCreationHarness } from '../../src/sessions/sessionCreation.js';
+import { webGuidance } from '../../server/harnesses/guidance.js';
 import { acceptedTurn, controlPeer, findPeer, peerForThread, readObserved } from './fixtures/codex-peer-control.js';
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
@@ -102,7 +103,10 @@ it.each(viewports)('immediate New has one segmented agent row above workspace; f
  const peer = await peerForThread(join(app.root, 'codex-peer'), binding.nativeSession.sessionId), turn = await acceptedTurn(peer);
  expect(await countThreads(app.root)).toBe(1);
  const journal = await readObserved(peer); const start = journal.find(r => r.direction === 'client' && r.message.method === 'turn/start')!;
- expect(start.message.params.model).toBe('selected-model'); expect(journal.find(r => r.direction === 'client' && r.message.method === 'thread/start')!.message.params.cwd).toBe(selectedFolder);
+ expect(start.message.params.model).toBe('selected-model');
+ const thread = journal.find(r => r.direction === 'client' && r.message.method === 'thread/start')!;
+ expect(thread.message.params).toMatchObject({ cwd: selectedFolder, developerInstructions: webGuidance });
+ expect(start.message.params.input).toMatchObject([{ type: 'text', text: 'Keep my text while choosing agent and folder' }]);
  expect((await app.request('/api/prompt', body)).status).toBe(200); // duplicate client ID is a receipt read, never replay
  expect((await readObserved(peer)).filter(r => r.direction === 'client' && r.message.method === 'turn/start')).toHaveLength(1);
  expect((await app.request('/api/session/selection', { sessionId: draftId, harnessId: 'antigravity', cwd: app.cwd })).status).toBe(409);
@@ -149,6 +153,12 @@ it.each(['accepted', 'blocked'])('reload during first admission retains text/rec
  const piId = new URL(page.url()).searchParams.get('sessionId'); await page.locator('[data-agent="codex"]').click();
  await expect.poll(() => new URL(page.url()).searchParams.get('sessionId')).not.toBe(piId);
  const id = new URL(page.url()).searchParams.get('sessionId')!; const text = `Recover this ${outcome} first submission`;
+ // First sends must never be settled by the transient ordinary-send cache. A
+ // cache miss after a restart is not proof that the native agent refused work.
+ const receiptReads: string[] = [];
+ page.on('request', request => {
+  if (new URL(request.url()).pathname === '/api/prompt/receipt') receiptReads.push(request.url());
+ });
  await expectAgentSelectionReady(page);
  await page.locator('#prompt').fill(text); await page.locator('#primaryButton').click();
  await findPeer(join(app.root, 'codex-peer'), row => row.direction === 'client' && row.message.method === 'thread/start');
@@ -169,6 +179,7 @@ it.each(['accepted', 'blocked'])('reload during first admission retains text/rec
   expect(messages.filter((m: any) => m.role === 'user' && m.text === text)).toHaveLength(1);
  }
  expect(await countThreads(app.root)).toBe(1);
+ expect(receiptReads).toEqual([]);
 }, 30_000);
 
 it('remembered creation choices must still be available and enabled', () => {

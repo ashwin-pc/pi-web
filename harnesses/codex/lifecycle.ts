@@ -33,6 +33,8 @@ import { nextTranscriptRevision } from './transcript-revision.js';
 
 export { capabilities } from './session-state.js';
 export interface CodexAdapterOptions extends Omit<CodexLaunchOptions, 'cwd'> {
+  /** Trusted host guidance, appended only to new native threads when config is unambiguous. */
+  guidance?: string;
   interactionTimeoutMs?: number;
   questionTimeoutMs?: number;
   /** Metadata observation deadline; expiration quarantines, never admits another mutation. */

@@ -100,23 +100,20 @@ describe("mobile focus wiring", () => {
 
   it("collapses accepted touch prompts but refocuses desktop without changing failed drafts", () => {
     const composer = readFileSync(new URL("../src/composer/composer.ts", import.meta.url), "utf8");
-    const dispatch = composer.indexOf('const res = await fetch("/api/prompt"');
+    const dispatch = composer.indexOf('const post = () => fetch("/api/prompt"');
     expect(dispatch).toBeGreaterThan(-1);
     const promptSend = composer.slice(dispatch, composer.indexOf('elements.promptEl.addEventListener("keydown"'));
     const [accepted, failed] = promptSend.split("} catch (error) {");
 
     // Runtime coverage lives in composer-send-collapse.spec.ts; this wiring
     // guard keeps responsive success behavior out of the failure path.
-    expect(accepted).toContain("if (!res.ok) {");
-    expect(accepted).toContain("const text = await res.text();");
-    expect(accepted).toContain("if (notSubmitted) pendingSubmission.complete(sessionId, clientMessageId);");
-    expect(accepted).toContain("throw new Error(text);");
-    expect(accepted.indexOf("throw new Error(text);")).toBeLessThan(accepted.indexOf("promptRevision === clearedPromptRevision"));
+    expect(accepted).toContain("if (creationRevision !== undefined) {");
+    expect(accepted).toContain("await pendingSubmission.submit(sessionId, clientMessageId, post);");
+    expect(accepted).toContain("await sendRecovery.track(pendingSend, post);");
     expect(accepted).toContain("promptRevision === clearedPromptRevision");
     expect(accepted).toContain("setEditorExpanded(false);");
     expect(accepted).toContain("active.blur();");
     expect(accepted).toContain("applyCompactInactive(true);");
-    expect(failed).toContain("elements.promptEl.value = rawMessage;");
     expect(failed).not.toContain(".blur()");
     expect(failed).not.toContain("setEditorExpanded(false)");
     expect(accepted).toContain("if (shouldAvoidProgrammaticKeyboardFocus()) {");

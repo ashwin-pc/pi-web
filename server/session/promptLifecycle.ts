@@ -44,9 +44,12 @@ export class PromptLifecycle {
     let queuedCancellation = false;
     let reported = false;
     let finished = false;
+    let rejected = false;
     return {
       admission,
       get queuedCancellation() { return queuedCancellation; },
+      /** The prompt ended in an error without having been admitted. */
+      get rejected() { return rejected; },
       preflightResult: (disposition: PromptDisposition, queued: boolean) => {
         reported = true;
         if (disposition === "started" && epoch !== this.epoch) {
@@ -71,10 +74,11 @@ export class PromptLifecycle {
       finish: (error?: unknown) => {
         if (finished) return;
         finished = true;
-        if (!admission) return;
         // The SDK reports a disposition for every prompt it accepts, so an
         // error that arrives before any report is a rejection.
-        if (definitiveRejection || (error !== undefined && !reported)) reject(error ?? this.failure("Prompt rejected before admission", 409));
+        rejected = definitiveRejection || (error !== undefined && !reported);
+        if (!admission) return;
+        if (rejected) reject(error ?? this.failure("Prompt rejected before admission", 409));
         else accept("unknown");
       },
     };

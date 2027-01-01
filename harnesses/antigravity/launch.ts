@@ -16,6 +16,8 @@ import {
 } from 'node:fs';
 export interface AntigravityOptions {
   id?: string;
+  /** Trusted host instructions, not command-line or prompt text. */
+  guidance?: string;
   command?: string;
   args?: string[];
   geminiDir?: string;
