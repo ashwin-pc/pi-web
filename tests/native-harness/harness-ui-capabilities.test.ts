@@ -1,6 +1,7 @@
 import { afterEach, expect, it } from 'vitest';
 import { chromium, expect as browserExpect } from '@playwright/test';
 import { startAntigravityHostApp } from './fixtures/antigravityHostApp.js';
+import { expectAgentSelectionReady, expectComposerReady } from './fixtures/composerReady.js';
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
@@ -69,13 +70,50 @@ it.each([{ name: 'desktop', width: 1280, height: 900, touch: false }, { name: 'm
  await browserExpect(select).toHaveValue('pi');
 }, 40_000);
 
-it('extension health follows capabilities when switching from Codex back to Pi', async () => {
+async function codexAndPi() {
  const app = await startAntigravityHostApp({ PI_WEB_HARNESSES: '["codex","pi"]', PI_WEB_MOCK: '0' }); cleanups.push(app.stop);
  const browser = await chromium.launch({ headless: true }); cleanups.push(() => browser.close());
- const page = await browser.newPage({ extraHTTPHeaders: { 'x-ag-fixture-user': 'synthetic-owner' } });
+ const page = await browser.newPage({ extraHTTPHeaders: { 'x-ag-fixture-user': 'synthetic-owner' }, serviceWorkers: 'block' });
+ return { page, app };
+}
+
+it('an agent switch during initial model discovery leaves the new composer ready to send', async () => {
+ const { page, app } = await codexAndPi();
+ let release!: () => void, captured!: () => void;
+ const gate = new Promise<void>(resolve => { release = resolve; });
+ const held = new Promise<void>(resolve => { captured = resolve; });
+ const firstCatalog = page.waitForRequest('**/api/models?*');
+ await page.route('**/api/models?*', async route => {
+  const response = await route.fetch();
+  captured();
+  await gate;
+  await route.fulfill({ response });
+ }, { times: 1 });
+ try {
+  await page.goto(app.origin);
+  await held;
+  await browserExpect(page.locator('[data-agent="codex"]')).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('[data-agent="pi"]').click();
+  await browserExpect(page.locator('[data-agent="pi"]')).toHaveAttribute('aria-pressed', 'true');
+  await expectAgentSelectionReady(page);
+  await page.locator('#prompt').fill('Keep this unsent');
+  await expectComposerReady(page);
+  await browserExpect(page.locator('#primaryButton')).toBeEnabled();
+ } finally { release(); }
+ const original = await (await firstCatalog).response();
+ expect(original?.status()).toBe(200);
+ await original!.finished();
+ await browserExpect(page.locator('#primaryButton')).toBeEnabled();
+ await browserExpect(page.locator('#prompt')).toHaveValue('Keep this unsent');
+ await browserExpect(page.locator('#prompt')).toHaveAttribute('placeholder', 'Ask pi…');
+}, 40_000);
+
+it('extension health follows capabilities when switching from Codex back to Pi', async () => {
+ const { page, app } = await codexAndPi();
  const extensionRequests: string[] = [];
  page.on('request', req => { if (req.url().includes('/api/extensions/status')) extensionRequests.push(req.url()); });
  await page.goto(app.origin);
+ await expectComposerReady(page);
  await browserExpect(page.locator('[data-agent="codex"]')).toHaveAttribute('aria-pressed', 'true');
  await browserExpect(page.locator('#prompt')).toHaveAttribute('placeholder', 'Ask Codex…');
  await browserExpect(page.locator('#sessionDrawerInfoButton')).toHaveAttribute('data-status', 'connected');
