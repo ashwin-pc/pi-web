@@ -20,7 +20,18 @@
   border-left: 1px solid var(--border);
   background: var(--tree-panel-bg);
   box-shadow: -18px 0 60px rgba(0,0,0,.35);
-  padding: 16px;
+}
+
+/* Full-screen panels are vertically flush in browser mode, but the tree keeps
+   its normal horizontal gutter. Use the safe inset instead when it is larger. */
+.conversationTreePanel.appSidePanel {
+  padding: var(--safe-top) max(16px, var(--safe-right)) var(--safe-bottom) max(16px, var(--safe-left));
+}
+
+@media (min-width: 1025px) {
+  .conversationTreePanel.appSidePanel {
+    padding: max(16px, var(--safe-top)) max(16px, var(--safe-right)) max(16px, var(--safe-bottom)) max(16px, var(--safe-left));
+  }
 }
 
 .conversationTreePanel[hidden],
@@ -384,6 +395,11 @@
 }
 
 @media (max-width: 700px) {
+  .conversationTreePanel.appSidePanel {
+    padding-right: max(12px, var(--safe-right));
+    padding-left: max(12px, var(--safe-left));
+  }
+
   .conversationTreePanel {
     inset: auto 0 0 0;
     width: 100vw;
@@ -392,7 +408,6 @@
     border-top: 1px solid var(--border);
     border-radius: 22px 22px 0 0;
     box-shadow: 0 -18px 60px rgba(0,0,0,.42);
-    padding: 14px max(12px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
   }
 
   .conversationTreeControls {

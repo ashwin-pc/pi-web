@@ -5,9 +5,9 @@ body.zenMode:not([data-main-view="overview"]) .app > :is(#pendingMessages, #wait
 body.zenMode:not([data-main-view="overview"]) .app > #statusBar:not(:has(#connectionStatus:not([hidden]))) {
   display: none !important;
 }
-body.zenMode:not([data-main-view="overview"]) .app { padding-bottom: env(safe-area-inset-bottom); }
+body.zenMode:not([data-main-view="overview"]) .app { padding-bottom: var(--safe-bottom); }
 /* Its offset is measured from the composer, which is gone. */
-body.zenMode:not([data-main-view="overview"]) .jumpToLatestButton { bottom: max(12px, env(safe-area-inset-bottom)); }
+body.zenMode:not([data-main-view="overview"]) .jumpToLatestButton { bottom: max(12px, var(--safe-bottom)); }
 
 /* The way in: last in the header, so the way out can take the same corner. */
 body.zenMode #zenButton,

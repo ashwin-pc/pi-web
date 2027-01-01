@@ -1,4 +1,5 @@
 import { iconElement, type IconName } from "../app/icons.js";
+import { safeAreaBounds } from "../app/safeArea.js";
 
 export type MenuEntry = {
   label: string;
@@ -46,7 +47,8 @@ export function leftUnder(control: HTMLElement, width: number) {
     : region ? "start"
     : rect.left + rect.width / 2 < window.innerWidth / 2 ? "start" : "end";
   const left = align === "start" ? rect.left : align === "end" ? rect.right - width : rect.left + (rect.width - width) / 2;
-  return Math.round(Math.max(EDGE, Math.min(left, window.innerWidth - width - EDGE)));
+  const bounds = safeAreaBounds(EDGE);
+  return Math.round(Math.max(bounds.left, Math.min(left, bounds.right - width)));
 }
 
 /** The menu that is open, if any. */
@@ -140,10 +142,12 @@ export function openAnchoredMenu(control: HTMLElement, entries: MenuEntry[], opt
   function reposition() {
     if (!anchor.isConnected || !anchor.getClientRects().length) return close();
     // From a control in the title bar, the menu hangs from the bar's edge.
-    const top = Math.round((anchor.closest(".titleBar") ?? anchor).getBoundingClientRect().bottom + 4);
+    const bounds = safeAreaBounds(EDGE);
+    const top = Math.max(safeAreaBounds().top, Math.round((anchor.closest(".titleBar") ?? anchor).getBoundingClientRect().bottom + 4));
+    menu.style.maxWidth = `${Math.max(0, bounds.right - bounds.left)}px`;
     menu.style.top = `${top}px`;
     menu.style.left = `${leftUnder(anchor, menu.offsetWidth)}px`;
-    menu.style.maxHeight = `${Math.max(120, window.innerHeight - top - EDGE)}px`;
+    menu.style.maxHeight = `${Math.max(0, bounds.bottom - top)}px`;
   }
 
   function mark(control: HTMLElement, open: boolean) {

@@ -7,7 +7,7 @@ import { readQuoteSelection, type PendingSelection } from "./quoteSelection.js";
 import { releaseRetainedMarks, restoreMark } from "./quoteMarkRestoration.js";
 import type { AttachedImage, QuoteReplyAttachment } from "../app/types.js";
 import type { SessionDraftStore, StoredQuoteDraft } from "../drafts/sessionDraftStore.js";
-import { appTop } from "../app/elements.js";
+import { safeAreaBounds } from "../app/safeArea.js";
 
 export type QuoteReplySubmission = {
   sessionId: string;
@@ -143,6 +143,7 @@ export function createQuoteReplies(options: {
     toolbar.hidden = false;
     const actionRect = toolbar.getBoundingClientRect();
     const safeEdge = 8;
+    const bounds = safeAreaBounds(safeEdge);
     const blockRect = startBlock.getBoundingClientRect();
     const sameLine = (candidate: DOMRect) => candidate.bottom > rect.top + 1 && candidate.top < rect.bottom - 1;
     let occupiedLeft = rect.left;
@@ -162,9 +163,9 @@ export function createQuoteReplies(options: {
       // construct a range around generated markdown nodes.
     }
 
-    const lineTop = Math.max(appTop() + safeEdge, Math.min(innerHeight - actionRect.height - safeEdge, rect.top + (rect.height - actionRect.height) / 2));
-    const rightBoundary = Math.min(innerWidth - safeEdge, blockRect.right);
-    const leftBoundary = Math.max(safeEdge, blockRect.left);
+    const lineTop = Math.max(bounds.top, Math.min(bounds.bottom - actionRect.height, rect.top + (rect.height - actionRect.height) / 2));
+    const rightBoundary = Math.min(bounds.right, blockRect.right);
+    const leftBoundary = Math.max(bounds.left, blockRect.left);
     const maxSideTether = 112;
     if (occupiedRight - rect.right + 8 <= maxSideTether && occupiedRight + 8 + actionRect.width <= rightBoundary) {
       toolbar.dataset.placement = "right";
@@ -179,14 +180,14 @@ export function createQuoteReplies(options: {
       return;
     }
 
-    const anchorX = Math.max(safeEdge, Math.min(innerWidth - safeEdge, rect.right));
-    const left = Math.max(safeEdge, Math.min(innerWidth - actionRect.width - safeEdge, anchorX - actionRect.width + 12));
-    const viewportHeight = visualViewport?.height || innerHeight;
+    const anchorX = Math.max(bounds.left, Math.min(bounds.right, rect.right));
+    const left = Math.max(bounds.left, Math.min(bounds.right - actionRect.width, anchorX - actionRect.width + 12));
+    const viewportHeight = bounds.bottom;
     const above = rect.bottom + actionRect.height + 10 > viewportHeight;
     const top = above ? rect.top - actionRect.height - 8 : rect.bottom + 8;
     toolbar.dataset.placement = above ? "above" : "below";
     toolbar.style.left = `${Math.round(left)}px`;
-    toolbar.style.top = `${Math.round(top)}px`;
+    toolbar.style.top = `${Math.round(Math.max(bounds.top, Math.min(bounds.bottom - actionRect.height, top)))}px`;
     toolbar.style.setProperty("--quote-selection-tail-x", `${Math.round(Math.max(11, Math.min(actionRect.width - 11, anchorX - left)))}px`);
   }
 

@@ -582,22 +582,25 @@ test("everything about a file can be seen and clicked, however narrow the viewer
   }
 });
 
-test("room is kept for the system's bars only where a page reaches under them", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== "mobile", "Full-screen panels");
+test("viewport-fit=cover protects every edge of full-screen browser panels", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "mobile", "Full-screen Chromium panels");
+  const insets = { top: 32, right: 19, bottom: 14, left: 23 };
   const client = await page.context().newCDPSession(page);
-  await client.send("Emulation.setSafeAreaInsetsOverride" as never, { insets: { top: 32, bottom: 14 } } as never);
+  // Chromium's newer CDP override exercises real env() values, in addition to
+  // the cross-browser custom-property emulation in ios-safe-area.spec.ts.
+  await client.send("Emulation.setSafeAreaInsetsOverride" as never, { insets } as never);
   await routeFiles(page);
   await page.goto("/");
   await openFiles(page);
-  await expect(page.locator("#filesPanel")).toHaveCSS("padding-top", "0px");
-  // Chromium cannot pretend to be an installed app, so its rule is read instead.
-  const installed = await page.evaluate(() => [...document.styleSheets].flatMap((sheet) => { try { return [...sheet.cssRules]; } catch { return []; } })
-    .flatMap(function flatten(rule): string[] {
-      const nested = "cssRules" in rule ? [...(rule as CSSGroupingRule).cssRules].flatMap(flatten).map((text) => rule instanceof CSSMediaRule ? `${rule.conditionText} ${text}` : text) : [];
-      return [...(rule instanceof CSSStyleRule ? [rule.cssText] : []), ...nested];
-    }).filter((text) => text.includes(".appSidePanel") && text.includes("safe-area-inset-top")));
-  expect(installed).toHaveLength(1);
-  expect(installed[0]).toContain("display-mode: standalone");
+  await expect(page.locator('meta[name="viewport"]')).toHaveAttribute("content", /viewport-fit=cover/);
+  for (const [edge, size] of Object.entries(insets)) {
+    await expect(page.locator("#filesPanel")).toHaveCSS(`padding-${edge}`, `${size}px`);
+  }
+  const close = await page.locator("#filesCloseButton").boundingBox();
+  expect(close!.x).toBeGreaterThanOrEqual(insets.left);
+  expect(close!.y).toBeGreaterThanOrEqual(insets.top);
+  expect(close!.x + close!.width).toBeLessThanOrEqual(page.viewportSize()!.width - insets.right);
+  expect(close!.y + close!.height).toBeLessThanOrEqual(page.viewportSize()!.height - insets.bottom);
 });
 
 test("nothing is wider than the panel on the screens of a foldable", async ({ page }, testInfo) => {

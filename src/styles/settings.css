@@ -716,7 +716,7 @@
 .systemStatusCard .extensionStatusDetails { margin: 8px 0; }
 .systemStatusDragging { transition: none; }
 @media (pointer: coarse) { .systemStatusHeader { padding-top: 18px; } .systemStatusHeader small { display: block; position: absolute; top: 3px; left: 12px; color: var(--muted); font-size: 9px; } }
-@media (max-width: 640px) { .systemStatusCard { left: 0 !important; right: 0; bottom: 0 !important; width: 100%; max-height: calc(100dvh - var(--app-top) - 12px); border-radius: 14px 14px 0 0; padding-bottom: env(safe-area-inset-bottom); } }
+@media (max-width: 640px) { .systemStatusCard { left: 0 !important; right: 0; bottom: 0 !important; width: 100%; max-height: calc(100dvh - var(--app-top) - max(12px, var(--safe-top))); border-radius: 14px 14px 0 0; padding-right: var(--safe-right); padding-bottom: var(--safe-bottom); padding-left: var(--safe-left); } }
 @media (prefers-reduced-motion: reduce) { .systemStatusCard { transition: none; } }
 .settingsHint {
   margin: 0;
@@ -1005,6 +1005,11 @@
 }
 
 @media (max-width: 640px) {
+  .settingsAccentPopover {
+    left: max(11px, var(--safe-left));
+    right: max(11px, var(--safe-right));
+  }
+
   .settingsHeader {
     min-height: 56px;
     padding: 8px 12px;
@@ -1105,9 +1110,7 @@
   .settingsAccentPopover {
     position: fixed;
     top: auto;
-    right: 11px;
-    bottom: calc(12px + env(safe-area-inset-bottom));
-    left: 11px;
+    bottom: calc(12px + var(--safe-bottom));
     width: auto;
     max-height: calc(var(--app-height) - 80px);
     overflow-y: auto;

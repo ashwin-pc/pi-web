@@ -20,8 +20,12 @@
 
 /* Shortcut help: every shortcut at a glance, grouped, in as many columns as fit. */
 .shortcutHelp {
-  width: min(860px, calc(100vw - 16px));
-  max-height: min(680px, calc(100dvh - var(--app-top) - 16px));
+  width: min(860px, calc(100vw - max(8px, var(--safe-left)) - max(8px, var(--safe-right))));
+  max-height: min(680px, calc(100dvh - var(--app-top) - max(8px, var(--safe-top)) - max(8px, var(--safe-bottom))));
+  top: calc(var(--app-top) + var(--safe-top));
+  right: var(--safe-right);
+  bottom: var(--safe-bottom);
+  left: var(--safe-left);
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--border);
@@ -230,9 +234,9 @@
 
 /* Command palette: search every action and session, run with Enter. */
 .commandPalette {
-  width: min(600px, calc(100vw - 16px));
-  max-height: calc(100dvh - var(--app-top) - 16px);
-  margin-top: min(12dvh, 96px);
+  width: min(600px, calc(100vw - max(8px, var(--safe-left)) - max(8px, var(--safe-right))));
+  max-height: calc(100dvh - var(--app-top) - 16px - var(--safe-top) - var(--safe-bottom));
+  margin-top: max(var(--safe-top), min(12dvh, 96px));
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--border);
@@ -344,6 +348,11 @@
 }
 
 @media (pointer: coarse) {
+  .commandPalette {
+    /* Its top margin consumes space on a short, sideways phone too. */
+    max-height: calc(100dvh - var(--app-top) - max(var(--safe-top), min(12dvh, 96px)) - max(16px, var(--safe-bottom)));
+  }
+
   .commandPaletteHint {
     display: block;
     flex: none;

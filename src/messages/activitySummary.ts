@@ -2,7 +2,7 @@ import { minimalActivityLabel, planMinimalActivity, type MinimalActivityItem } f
 import { isMinimalDensity } from "../app/appearance.js";
 import { iconElement } from "../app/icons.js";
 import { createSessionRefChip, createSessionRefPresentation, maxSessionRefs, type SessionRef } from "../app/sessionRefs.js";
-import { appTop } from "../app/elements.js";
+import { safeAreaBounds } from "../app/safeArea.js";
 import { dropActivityActions, refreshActivityActions } from "./activityActions.js";
 
 /** Explicit render metadata, not a parser for tool output or referenced-session state. */
@@ -141,12 +141,14 @@ export function createActivitySummaries(options: {
   function positionMenu(group: Group) {
     if (!group.menu || !group.more) return;
     const anchor = group.more.getBoundingClientRect();
-    const width = Math.min(260, window.innerWidth - 24);
+    const bounds = safeAreaBounds(12);
+    const width = Math.min(260, bounds.right - bounds.left);
+    group.menu.style.maxHeight = `${Math.max(0, Math.min(360, window.innerHeight * .65, bounds.bottom - bounds.top))}px`;
     group.menu.style.width = `${width}px`;
-    group.menu.style.left = `${Math.max(12, Math.min(anchor.right - width, window.innerWidth - width - 12))}px`;
+    group.menu.style.left = `${Math.max(bounds.left, Math.min(anchor.right - width, bounds.right - width))}px`;
     const height = group.menu.getBoundingClientRect().height;
-    const top = anchor.bottom + 4 + height <= window.innerHeight - 12 ? anchor.bottom + 4 : anchor.top - height - 4;
-    group.menu.style.top = `${Math.max(appTop() + 12, top)}px`;
+    const top = anchor.bottom + 4 + height <= bounds.bottom ? anchor.bottom + 4 : anchor.top - height - 4;
+    group.menu.style.top = `${Math.max(bounds.top, Math.min(bounds.bottom - height, top))}px`;
   }
 
   function sessionLink(ref: SessionRef) {

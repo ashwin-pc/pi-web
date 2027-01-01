@@ -1,5 +1,6 @@
 import type { MarkdownRenderer } from "../markdown/render.js";
 import { leftUnder } from "./anchoredMenu.js";
+import { safeAreaBounds } from "../app/safeArea.js";
 
 /** What the popover shows. `html` is an extension's own markup, trusted like a panel's. */
 export type BarPopoverContent = { text: string } | { markdown: string } | { html: string };
@@ -95,13 +96,15 @@ export function createBarPopover(markdown: MarkdownRenderer): BarPopover {
 
   /** Under its control, lined up with it, and never past a window edge. */
   function place(popover: HTMLElement, control: HTMLElement) {
-    const width = Math.min(WIDTH, window.innerWidth - 2 * EDGE);
+    const bounds = safeAreaBounds(EDGE);
+    const width = Math.min(WIDTH, bounds.right - bounds.left);
+    popover.style.width = `${width}px`;
     // From a control in the title bar, the popover hangs from the bar's edge.
-    const top = Math.round((control.closest(".titleBar") ?? control).getBoundingClientRect().bottom + 4);
+    const top = Math.max(safeAreaBounds().top, Math.round((control.closest(".titleBar") ?? control).getBoundingClientRect().bottom + 4));
     popover.style.top = `${top}px`;
     popover.style.left = `${leftUnder(control, width)}px`;
     popover.style.right = "auto";
-    popover.style.maxHeight = `min(420px, calc(100dvh - ${top + EDGE}px))`;
+    popover.style.maxHeight = `${Math.max(0, Math.min(420, bounds.bottom - top))}px`;
   }
 
   function reposition() {

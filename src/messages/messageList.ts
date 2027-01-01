@@ -52,7 +52,7 @@ export type TranscriptTerminalFailure = {
 export { transcriptRuntimeState } from "../../server/shared/transcriptPresentation.js";
 export type { TranscriptIncomplete, TranscriptRuntimeState } from "../../server/shared/transcriptPresentation.js";
 import type { TranscriptRuntimeState } from "../../server/shared/transcriptPresentation.js";
-import { appTop } from "../app/elements.js";
+import { safeAreaBounds } from "../app/safeArea.js";
 
 export type MessageList = {
   addMessage: (role: Role, text: string, extraClass?: string, images?: AttachedImage[], metadata?: MessageMetadata) => HTMLDivElement;
@@ -520,18 +520,21 @@ export function createMessageList(options: {
 
   function positionActionMenu(anchor: HTMLElement, clientX?: number) {
     const anchorRect = anchor.getBoundingClientRect();
+    const bounds = safeAreaBounds(8);
+    actionMenu.style.maxHeight = `${Math.max(0, bounds.bottom - bounds.top)}px`;
+    actionMenu.style.overflowY = "auto";
     const menuRect = actionMenu.getBoundingClientRect();
     const safeGap = 8;
     const centerX = typeof clientX === "number" ? clientX : anchorRect.left + anchorRect.width / 2;
     const left = Math.min(
-      window.innerWidth - menuRect.width - safeGap,
-      Math.max(safeGap, centerX - menuRect.width / 2),
+      bounds.right - menuRect.width,
+      Math.max(bounds.left, centerX - menuRect.width / 2),
     );
     // Above the message when there is room below the app's top edge, else below it.
-    const highest = appTop() + safeGap;
+    const highest = bounds.top;
     let top = anchorRect.top - menuRect.height - safeGap;
-    if (top < highest) top = Math.min(window.innerHeight - menuRect.height - safeGap, anchorRect.bottom + safeGap);
-    actionMenu.style.left = `${Math.round(Math.max(safeGap, left))}px`;
+    if (top < highest) top = Math.min(bounds.bottom - menuRect.height, anchorRect.bottom + safeGap);
+    actionMenu.style.left = `${Math.round(Math.max(bounds.left, left))}px`;
     actionMenu.style.top = `${Math.round(Math.max(highest, top))}px`;
   }
 

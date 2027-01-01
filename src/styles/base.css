@@ -12,6 +12,11 @@
   --assistant: #101010;
   --tool: #161616;
   --app-height: 100vh;
+  /* Shared by CSS and floating-surface positioning; overridable in browser tests. */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
   /* Height of whatever pi-web puts above the app, such as the installed app's
      title bar row; 0 everywhere else. Every surface pinned to the top of the
      window, or sized by the window's height, starts from it:
@@ -84,7 +89,7 @@ body {
   height: var(--app-height);
   max-width: none;
   margin: 0 auto;
-  padding: 0 0 16px;
+  padding: var(--safe-top) var(--safe-right) max(16px, var(--safe-bottom)) var(--safe-left);
   gap: 0;
   overflow: hidden;
 }
@@ -157,4 +162,18 @@ body {
 
 :where(dialog:modal)::backdrop {
   top: var(--app-top);
+}
+
+/* The one global priority exception is a platform floor, not component styling:
+   iOS Safari zooms any focused field whose computed size is below 16px.
+   Component font: inherit shorthands would otherwise reset this floor.
+   Android and desktop keep their own sizes. */
+@supports (-webkit-touch-callout: none) {
+  @media (pointer: coarse) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="hidden"]),
+    textarea,
+    select {
+      font-size: 16px !important;
+    }
+  }
 }
