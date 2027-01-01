@@ -34,6 +34,7 @@ import type { PiWebSession } from "./server/types.js";
 import type { BaseSessionStateDto, SessionInfoDto } from "./server/session/dto.js";
 import { SessionActivity } from "./server/session/activity.js";
 import { createHostSessionEventHandler, decorateHostMessages, decorateHostSessionState, type DecoratedSessionState, type WireSessionState } from "./server/session/hostEvents.js";
+import { createPromptReceipts } from "./server/session/promptReceipts.js";
 import { SessionSettlementTracker } from "./server/session/settlement.js";
 import { RealtimeHub, SessionUnreadTracker } from "./server/realtime.js";
 import { ConnectedClients } from "./server/connectedClients.js";
@@ -390,6 +391,7 @@ const artifactBridges = new ArtifactBridges(
   async (id, selected, options) => (await sessionService.web.forSession(id)).connectArtifactPreview(id, selected, options),
 );
 
+const promptReceipts = createPromptReceipts();
 const mockPromptCorrelations = new Map<string, Array<{ clientMessageId: string; sourceClientId: string }>>();
 function broadcast(value: unknown) {
   if (value && typeof value === "object") {
@@ -1454,33 +1456,43 @@ const server = createServer(withAccessLog(async (req, res, url) => {
         return sendJson(res, 201, { ok: true, attachment });
       }
 
+      if (method === "GET" && url.pathname === "/api/prompt/receipt") {
+        const clientMessageId = cleanClientId(url.searchParams.get("clientMessageId"));
+        if (!clientMessageId) return sendJson(res, 400, { ok: false, error: "clientMessageId is required" });
+        return sendJson(res, 200, { ok: true, accepted: await promptReceipts.accepted(clientMessageId) });
+      }
+
       if (method === "POST" && url.pathname === "/api/prompt") {
         const body = await readBody(req) as { sessionId?: unknown; clientMessageId?: unknown; message?: unknown; mode?: unknown; attachments?: unknown; images?: unknown; waitFor?: unknown; commandEcho?: unknown; creationRevision?: unknown; expectedExecutionId?: unknown; editTarget?: unknown };
         // Never let a stale staged-edit client append a replacement as a new turn.
         if (body.editTarget !== undefined) throw new SessionServiceError("Earlier-message replacement is unavailable", 409);
         if (body.waitFor !== undefined && body.waitFor !== "admission") throw new SessionServiceError("waitFor must be admission");
         const message = String(body.message || "").trim();
-        const target = await sessionService.identity(resolveSessionId(body.sessionId));
-        const attachments = normalizeSubmittedAttachments(target.cwd, body.attachments);
-        if (!message && attachments.length === 0) return sendJson(res, 400, { ok: false, error: "message or attachment is required" });
         const clientMessageId = cleanClientId(body.clientMessageId);
-        const sourceClientId = clientIdFromRequest(req);
-        if (mockMode && clientMessageId && sourceClientId) {
-          const key = target.sessionFile || target.sessionId;
-          const pending = mockPromptCorrelations.get(key) || [];
-          pending.push({ clientMessageId, sourceClientId });
-          mockPromptCorrelations.set(key, pending);
-        }
-        const result = await sessionService.prompt(target.sessionId, {
-          message,
-          mode: body.mode === "followUp" ? "followUp" : "steer",
-          ...(typeof body.expectedExecutionId === 'string' ? { expectedExecutionId: body.expectedExecutionId } : {}),
-          attachments,
-          clientMessageId,
-          sourceClientId,
-          ...(typeof body.creationRevision === 'number' ? { creationRevision: body.creationRevision } : {}),
-          ...(body.waitFor === "admission" ? { waitFor: "admission" as const } : {}),
-          ...(body.commandEcho === true && message.startsWith("/") && attachments.length === 0 ? { commandEcho: true as const } : {}),
+        // Tracked from here on: opening a saved session can take long enough for the page to be reloaded.
+        const result = await promptReceipts.track(clientMessageId, async () => {
+          const target = await sessionService.identity(resolveSessionId(body.sessionId));
+          const attachments = normalizeSubmittedAttachments(target.cwd, body.attachments);
+          if (!message && attachments.length === 0) throw new SessionServiceError("message or attachment is required");
+          const sourceClientId = clientIdFromRequest(req);
+          if (mockMode && clientMessageId && sourceClientId) {
+            const key = target.sessionFile || target.sessionId;
+            const pending = mockPromptCorrelations.get(key) || [];
+            pending.push({ clientMessageId, sourceClientId });
+            mockPromptCorrelations.set(key, pending);
+          }
+          return sessionService.prompt(target.sessionId, {
+            message,
+            mode: body.mode === "followUp" ? "followUp" : "steer",
+            attachments,
+            clientMessageId,
+            sourceClientId,
+            onRejected: () => promptReceipts.reject(clientMessageId),
+            ...(typeof body.expectedExecutionId === 'string' ? { expectedExecutionId: body.expectedExecutionId } : {}),
+            ...(typeof body.creationRevision === 'number' ? { creationRevision: body.creationRevision } : {}),
+            ...(body.waitFor === "admission" ? { waitFor: "admission" as const } : {}),
+            ...(body.commandEcho === true && message.startsWith("/") && attachments.length === 0 ? { commandEcho: true as const } : {}),
+          });
         });
         return sendJson(res, result.admission === "confirmed" ? 200 : 202, { ok: true, ...result });
       }

@@ -59,6 +59,7 @@
   - A session without a name keeps its first message as the title after it is compacted. The header used to switch to the first message that was still in the model's context.
   - A first message that is only an image no longer gives the title "[image]". The next message with text is used.
   - The first session list after pi-web starts reads further into files whose first message lies beyond 32 KiB, up to 1 MiB each. On a corpus of 3,999 sessions that took 2.2 s where it took 1.3 s. Later lists are unchanged, because a file is read again only when it changes.
+- **A sent message no longer comes back in the message box after a reload.** Reloading right after sending, or losing the connection before the answer, put the text, files and quote replies back although the server had them, so they were easy to send twice. pi-web now asks the server first and restores only what did not arrive. If the server was restarted in between, it cannot tell, and the text is restored.
 
 ## New
 

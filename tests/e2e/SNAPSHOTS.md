@@ -1,9 +1,17 @@
 # Visual baselines
 
 Playwright screenshots use platform system fonts. The root snapshot files are
-macOS baselines, validated by the `test` job in `.github/workflows/pr.yml`.
-`linux/` contains separate Linux baselines; `playwright.config.ts` chooses the
-platform directory without changing comparator tolerances or skipping tests.
+macOS baselines, which the README and website also publish. `linux/` contains
+separate Linux baselines; `playwright.config.ts` chooses the platform directory
+without changing comparator tolerances or skipping tests.
+
+- **Linux** baselines are checked on every pull request by the `e2e` jobs in
+  `.github/workflows/pr.yml`.
+- **macOS** baselines are checked by `.github/workflows/macos-screenshots.yml`
+  after a change lands on `main`. A pull request that changes the UI should
+  update both sets. Run that workflow by hand on the branch to check the macOS
+  set before merging; its artifact contains the actual images.
+
 Windows has no maintained baseline yet (missing snapshots fail normally).
 
 The initial Linux baselines were captured from **unmodified upstream

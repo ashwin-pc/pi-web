@@ -1,5 +1,6 @@
 import type { AppState, FileAttachment } from "../app/types.js";
 import type { SessionDraftStore } from "../drafts/sessionDraftStore.js";
+import { PromptSubmissionError } from "../drafts/sendRecovery.js";
 
 /** First-send recovery is durable, session-owned, and never automatically replayed. */
 export function createPendingSubmission(options: {
@@ -8,6 +9,7 @@ export function createPendingSubmission(options: {
   prompt: () => { sessionId: string; text: string };
   clearPrompt: () => void;
   messageId: () => string;
+  confirm?: (sessionId: string, text: string, quoteIds: number[]) => void;
 }) {
   const { drafts, receipt } = options;
 
@@ -18,7 +20,14 @@ export function createPendingSubmission(options: {
     const accepted = receipt(prompt.sessionId);
     if (!pending || accepted?.id !== pending.id || accepted.status !== "accepted") return;
     const clearRecovered = pending.restored && draft.text === pending.text && prompt.text === pending.text;
-    drafts.update(prompt.sessionId, { pendingSubmission: undefined, ...(clearRecovered ? { text: "" } : {}) }, true);
+    drafts.update(prompt.sessionId, {
+      pendingSubmission: undefined,
+      ...(clearRecovered ? {
+        text: "",
+        attachments: draft.attachments.filter(({ id }) => !pending.attachments?.some((item) => item.id === id)),
+      } : {}),
+    }, true);
+    options.confirm?.(prompt.sessionId, pending.text, pending.quoteIds || []);
     if (clearRecovered) options.clearPrompt();
   }
 
@@ -29,17 +38,24 @@ export function createPendingSubmission(options: {
 
   function restore(sessionId: string) {
     const draft = drafts.get(sessionId);
-    if (draft.pendingSubmission && !draft.text && receipt(sessionId)?.status !== "accepted") {
-      drafts.update(sessionId, { text: draft.pendingSubmission.text, pendingSubmission: { ...draft.pendingSubmission, restored: true } }, true);
+    const pending = draft.pendingSubmission;
+    const accepted = receipt(sessionId);
+    if (pending && !draft.text && !(accepted?.id === pending.id && accepted.status === "accepted")) {
+      const attachments = [...(pending.attachments || []), ...draft.attachments.filter(({ id }) => !pending.attachments?.some((attachment) => attachment.id === id))];
+      drafts.update(sessionId, { text: pending.text, attachments, pendingSubmission: { ...pending, restored: true } }, true);
       return drafts.get(sessionId);
     }
     return draft;
   }
 
-  function begin(sessionId: string, text: string, creationRevision: number | undefined) {
+  function begin(sessionId: string, text: string, creationRevision: number | undefined, attachments: FileAttachment[] = [], quoteIds: number[] = []) {
+    if (creationRevision === undefined) return options.messageId();
     const recovery = drafts.get(sessionId).pendingSubmission;
-    const id = creationRevision !== undefined && recovery?.restored && recovery.text === text ? recovery.id : options.messageId();
-    if (creationRevision !== undefined) drafts.update(sessionId, { pendingSubmission: { id, text, restored: false } }, true);
+    const unchanged = recovery?.restored && recovery.text === text
+      && JSON.stringify((recovery.attachments || []).map(({ id }) => id)) === JSON.stringify(attachments.map(({ id }) => id))
+      && JSON.stringify(recovery.quoteIds || []) === JSON.stringify(quoteIds);
+    const id = unchanged ? recovery.id : options.messageId();
+    drafts.update(sessionId, { pendingSubmission: { id, text, attachments, quoteIds, restored: false } }, true);
     return id;
   }
 
@@ -50,7 +66,7 @@ export function createPendingSubmission(options: {
   function accepted(sessionId: string, id: string, creationRevision: number | undefined) {
     const submission = receipt(sessionId);
     if (creationRevision === undefined || submission?.id !== id || submission.status !== "accepted") return false;
-    drafts.update(sessionId, { pendingSubmission: undefined }, true);
+    complete(sessionId, id);
     return true;
   }
 
@@ -64,5 +80,15 @@ export function createPendingSubmission(options: {
     return restoredAttachments;
   }
 
-  return { reconcile, persistText, restore, begin, complete, accepted, recover };
+  async function submit(sessionId: string, id: string, post: () => Promise<Response>) {
+    const response = await post();
+    if (!response.ok) {
+      const error = new PromptSubmissionError(await response.text());
+      if (error.notSubmitted) complete(sessionId, id);
+      throw error;
+    }
+    complete(sessionId, id);
+  }
+
+  return { reconcile, persistText, restore, begin, complete, accepted, recover, submit };
 }

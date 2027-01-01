@@ -83,6 +83,38 @@ describe("first-send recovery", () => {
     expect(drafts.get("a")).toMatchObject({ text: "sent", pendingSubmission: { restored: true } });
   });
 
+  it("restores first-send attachments across reload even when an unrelated creation receipt is accepted", () => {
+    const { drafts, pending, receipts } = setup();
+    const id = pending.begin("a", "native", 1, [image], [17]);
+    receipts.a = { id: "another-submission", status: "accepted" };
+    expect(pending.restore("a")).toMatchObject({ text: "native", attachments: [image], pendingSubmission: { id, quoteIds: [17] } });
+    expect(drafts.get("a").pendingSubmission?.id).toBe(id);
+  });
+
+  it("does not delete a newer pending send when an older acceptance arrives", () => {
+    const { drafts, pending, receipts } = setup();
+    const old = pending.begin("a", "old", 1);
+    const newer = pending.begin("a", "new", 2);
+    receipts.a = { id: old, status: "accepted" };
+    expect(pending.accepted("a", old, 1)).toBe(true);
+    expect(drafts.get("a").pendingSubmission?.id).toBe(newer);
+  });
+
+  it("settles native dispatch only on success or explicit not-submitted, never on ambiguous responses", async () => {
+    for (const body of ['{"submitted":false}', '{"error":"uncertain"}', 'gateway failure']) {
+      const { drafts, pending } = setup();
+      const id = pending.begin("a", "native", 1);
+      await expect(pending.submit("a", id, async () => new Response(body, { status: 409 }))).rejects.toThrow(body);
+      expect(drafts.get("a").pendingSubmission?.id).toBe(body.includes('"submitted":false') ? undefined : id);
+    }
+    const { drafts, pending } = setup();
+    const id = pending.begin("a", "native", 1);
+    await expect(pending.submit("a", id, async () => { throw new Error("offline"); })).rejects.toThrow("offline");
+    expect(drafts.get("a").pendingSubmission?.id).toBe(id);
+    await pending.submit("a", id, async () => new Response("{}"));
+    expect(drafts.get("a").pendingSubmission).toBeUndefined();
+  });
+
   it("distinguishes a confirmed acceptance from uncertain or definitively rejected admission", () => {
     const { drafts, pending, receipts } = setup();
     const id = pending.begin("a", "sent", 1);

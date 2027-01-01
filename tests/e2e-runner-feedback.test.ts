@@ -58,6 +58,23 @@ it("partitions the exact canonical invocation multiset into three independent CI
   } finally { await rm(f.cwd, { recursive: true, force: true }); }
 });
 
+it.each([["mobile", 2], ["desktop", 3]] as const)("splits the %s group across %i machines without losing or repeating work", async (group, parts) => {
+  const f = await fixture();
+  try {
+    const starts = async () => (await f.records()).filter(r => r.event === "start").map(r => JSON.stringify(r.args)).sort();
+    await f.invoke([`--e2e-group=${group}`], { PI_WEB_E2E_SHARDS: String(parts * 2) });
+    const whole = await starts();
+    await writeFile(join(f.cwd, "tasks.jsonl"), "");
+    for (let part = 1; part <= parts; part += 1) await f.invoke([`--e2e-group=${group}`, `--e2e-part=${part}/${parts}`]);
+    expect(await starts()).toEqual(whole);
+    expect(whole).toHaveLength(parts * 2 + (group === "desktop" ? 2 : 0));
+    const records = await f.records();
+    expect(new Set(records.map(r => r.report)).size).toBe(whole.length);
+    // Desktop's auth and isolated fixtures run once, on the last machine.
+    if (group === "desktop") expect(records.slice(-2).every(r => r.args.includes("--project=isolated"))).toBe(true);
+  } finally { await rm(f.cwd, { recursive: true, force: true }); }
+}, 15_000);
+
 it("reports newline failures before child exit, drains output, and finishes in-flight peers without launching conditional work", async () => {
   const f = await fixture();
   let child: ReturnType<typeof spawn> | undefined;
@@ -92,7 +109,8 @@ it("reports newline failures before child exit, drains output, and finishes in-f
 it("rejects unknown, ambiguous or unsafe selectors before spawning work", async () => {
   const f = await fixture();
   try {
-    for (const args of [["--unknown"], ["--e2e-group=auth"], ["--e2e-group=mobile", "--e2e-group=tablet"]]) {
+    for (const args of [["--unknown"], ["--e2e-group=auth"], ["--e2e-group=mobile", "--e2e-group=tablet"],
+      ["--e2e-part=1/2"], ["--e2e-group=mobile", "--e2e-part=3/2"], ["--e2e-group=mobile", "--e2e-part=0/2"], ["--e2e-group=mobile", "--e2e-part=1/2", "--e2e-part=2/2"]]) {
       await expect(f.invoke(args)).rejects.toMatchObject({ code: 1 });
     }
     await expect(run(process.execPath, [runner, "--e2e-group=mobile"], { cwd: f.cwd })).rejects.toMatchObject({ code: 1 });

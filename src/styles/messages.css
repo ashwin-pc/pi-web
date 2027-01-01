@@ -37,6 +37,39 @@
   gap: 0;
 }
 
+/* Keep the transcript grid track stable. Move its lower clipping edge with
+   the dock so text can't show through the footer or between dock rows. */
+.chatKeyboardCapable {
+  --dock-motion: 145ms cubic-bezier(.12, .72, .22, 1);
+}
+.chatKeyboardOverlay {
+  --chat-lift: env(keyboard-inset-height, 0px);
+  --dock-translate: 0 calc(-1 * var(--chat-lift));
+}
+.chatKeyboardCapable .app > :is(.pendingMessages, .waitingSessions, #composerSuggestions, .composer:not(.expanded), .extensionFooter, .sessionBar),
+.chatKeyboardCapable .app::after {
+  /* Translate the painted layers instead of laying out each row every frame.
+     Restore `none` on blur for viewport-fixed popovers inside the composer. */
+  translate: var(--dock-translate, none);
+}
+.chatKeyboardCapable .app > .composer.expanded {
+  bottom: calc(16px + var(--chat-lift, 0px));
+}
+.chatKeyboardOverlay .app > .messages {
+  clip-path: inset(0 0 var(--chat-lift, 0px));
+  padding-bottom: calc(32px + var(--chat-lift, 0px));
+  scroll-padding-bottom: var(--chat-lift, 0px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chatKeyboardCapable .app > :is(.pendingMessages, .waitingSessions, #composerSuggestions, .composer:not(.restoringSessionDraft), .extensionFooter, .sessionBar),
+  .chatKeyboardCapable .app::after {
+    transition: translate var(--dock-motion), border-radius .16s ease;
+  }
+  .chatKeyboardCapable .app > .messages {
+    transition: clip-path var(--dock-motion);
+  }
+}
+
 .message {
   --message-inline-padding: 14px;
   position: relative;

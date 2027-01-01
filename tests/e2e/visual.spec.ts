@@ -485,7 +485,12 @@ test.describe("visual regression", () => {
         await mockGitApi(page); await openLauncherAction(page, "Session details"); await page.locator("#sessionInfoGit").click(); await page.locator(".gitExtensionTab", { hasText: "GitHub" }).click();
       }
       if (scene === "suggested-reply") {
+        // Reload only once the answer is saved: the suggestion is derived from
+        // it when the session opens.
+        const accepted = page.waitForResponse((response) => response.url().endsWith("/api/prompt") && response.request().method() === "POST");
         await sendPrompt(page, "Help me prepare the launch brief.");
+        expect((await accepted).ok()).toBe(true);
+        await expect(page.locator("#messages")).toContainText("Would you like me to check accessibility before we share it?");
         await expect(page.locator("#stopButton")).toBeHidden();
         // Suggested reply is offered when a session is opened. The mock runner
         // does not execute extension agent_end handlers, so reopen it here.
