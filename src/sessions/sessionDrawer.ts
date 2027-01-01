@@ -614,9 +614,10 @@ export function createSessions(options: {
     const view = sessionState.applySnapshot(data, { activate: true, request }); if (!view) return;
     writeActiveSessionIdToUrl(data.sessionId); rememberSessionCwd(data.cwd || cwd);
     if (data.sessionUiState) applySessionUiState(data.sessionUiState);
-    await refreshModels();
-    if (generation !== sessionOpenGeneration || state.currentSessionId !== data.sessionId) return;
-    await refreshMessages(); updateEmptyCwdChooser();
+    // This selection can supersede the initial load before Send becomes ready.
+    // Hydrate the new owner just like an opened tab, even if it reused the draft ID.
+    const ownsSelection = () => generation === sessionOpenGeneration && state.currentSessionId === data.sessionId;
+    if (await options.hydrateConversation(ownsSelection) && ownsSelection()) updateEmptyCwdChooser();
   }
 
   const creation = createSessionCreation({ api,

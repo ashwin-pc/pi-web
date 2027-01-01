@@ -247,18 +247,30 @@ for (const width of [390, 1280])
       await question.getByLabel('Trails').press('Meta+Enter');
     }
     if (mobile) {
-      for (const viewport of [
+      const actions = question.locator('.nativeInteractionActions button');
+      for (const { wideText, ...viewport } of [
         { width: 344, height: 590 },
+        // Exercise wider text on platforms where the default font fits on one row.
+        { width: 344, height: 590, wideText: true },
         { width: 390, height: 412 },
         { width: 390, height: 844 },
       ]) {
         await page.setViewportSize(viewport);
         await web(page.locator('.app')).toHaveCSS('height', `${viewport.height}px`);
-        await shot(`${viewport.height}-editing`);
+        await actions.evaluateAll((buttons, spacing) => {
+          for (const button of buttons) (button as HTMLElement).style.letterSpacing = spacing;
+        }, wideText ? '0.12em' : '');
+        await shot(`${viewport.height}-${wideText ? 'wide-text' : 'editing'}`);
         const submitPoint = await physicalTarget(page, submit);
         const cancelPoint = await physicalTarget(page, question.getByRole('button', { name: 'Cancel request' }));
         expect((await physicalTarget(page, back)).y).toBe(submitPoint.y);
         expect(cancelPoint.y).toBe(submitPoint.y);
+        const clipped = await actions.evaluateAll((buttons) =>
+          buttons
+            .filter((b) => b.scrollHeight > b.clientHeight || b.scrollWidth > b.clientWidth)
+            .map((b) => b.textContent),
+        );
+        expect(clipped).toEqual([]);
         await physicalTarget(page, page.locator('#stopButton'));
         expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
       }

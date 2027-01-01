@@ -167,9 +167,12 @@ textarea.questionText { display: block; min-height: 7em; resize: vertical; }
   .shortChoices .questionOption { padding: 8px 10px; gap: 7px; }
   .shortChoices .questionOption:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .questionRequest .questionLabel { display: inline; }
-  .questionRequest .nativeInteractionActions { gap: 4px; }
+  /* Wider system fonts can wrap a label, but should never move Submit to another row. */
+  .questionRequest .nativeInteractionActions { gap: 4px; flex-wrap: nowrap; }
+  .questionRequest .nativeInteractionActions button { height: auto; padding-block: 2px; }
+  .questionRequest .questionSubmit { flex-shrink: 0; max-width: 50%; }
   .questionRequest .questionCancel { padding-inline: 6px; min-width: 44px; }
-  .questionRequest .questionBack { padding-inline: 2px; min-width: 54px; }
+  .questionRequest .questionBack { padding-inline: 2px; min-width: 54px; flex-shrink: 0; }
 }
 @media (max-width: 360px) {
   .questionRequest .questionSubmit { padding-inline: 10px; }
