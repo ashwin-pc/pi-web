@@ -415,12 +415,14 @@ it('all harnesses share composer geometry and search-first phone pickers without
       if (stage === 'new') {
         const streaming = async () => (await app.request(`/api/state?sessionId=${created.body.sessionId}`)).body.isStreaming;
         const text = 'synthetic picker geometry only';
+        // Pi acknowledges scheduling (202), native first sends confirm admission (200).
+        const expectedStatus = harness === 'pi' ? 202 : 200;
         await submitWithHeldPrompt(page, text, async () => {
           // Neither the optimistic user bubble nor a pre-dispatch idle read proves completion.
           await browserExpect(page.locator('#messages')).toContainText(text);
           expect(await streaming(), `${harness}: pre-dispatch idle`).toBe(false);
           await browserExpect(page.locator('#stopButton'), `${harness}: optimistic Stop`).toBeVisible();
-        });
+        }, expectedStatus);
         // Native peers hold their turns. Confirm admission before asking them to complete.
         if (harness !== 'pi') {
           await expect.poll(streaming, { message: `${harness}: admitted active turn` }).toBe(true);
