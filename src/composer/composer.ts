@@ -531,10 +531,6 @@ export function createComposer(options: {
     focusIfKeyboardFriendly(elements.promptEl);
   }
 
-  function persistAttachmentDraft() {
-    drafts.update(ownedSessionId, { attachments: state.attachedImages });
-  }
-
   function switchSession(sessionId: string) {
     if (!sessionId || sessionId === ownedSessionId) return;
     attachmentPreviews.reset();
@@ -562,7 +558,6 @@ export function createComposer(options: {
 
   function renderAttachments() {
     attachmentPreviews.reconcile();
-    persistAttachmentDraft();
     elements.attachmentsEl.textContent = "";
     elements.attachmentsEl.hidden = state.attachedImages.length === 0 && contextAttachments.length === 0;
     contextAttachments.forEach((context, index) => {
@@ -620,6 +615,7 @@ export function createComposer(options: {
       remove.setAttribute("aria-label", remove.title);
       remove.addEventListener("click", () => {
         state.attachedImages.splice(index, 1);
+        drafts.update(ownedSessionId, { attachments: state.attachedImages }, true);
         renderAttachments();
         updatePrimaryAction();
       });
@@ -790,7 +786,9 @@ export function createComposer(options: {
       composerCapture.cancel();
       elements.promptEl.value = "";
       promptRevision += 1;
-      clearDraft();
+      // A second tab can read this draft before a debounced write would run.
+      // Remove the submitted text and files together, not during rendering.
+      drafts.discard(sessionId, ["text", "attachments"]);
       state.attachedImages = [];
       contextAttachments = [];
       hideSlashCommands();
@@ -1066,7 +1064,7 @@ export function createComposer(options: {
     renderAttachments,
     switchSession,
     hasSessionDraft: (sessionId) => {
-      const draft = pendingSubmission.restore(sessionId);
+      const draft = drafts.get(sessionId);
       return Boolean(draft.pendingSubmission || draft.text.trim() || draft.attachments.length || draft.quoteReplies.length
         || sessionContextAttachments.get(sessionId)?.length
         || (sessionId === ownedSessionId && (elements.promptEl.value.trim() || state.attachedImages.length || contextAttachments.length || quoteReplies.hasDrafts())));

@@ -9,6 +9,27 @@ export async function holdDraftCatalog(page: Page, sessionId: string) {
   return release;
 }
 
+/** Inspect optimistic UI before dispatch, then wait for the actual admission response. */
+export async function submitWithHeldPrompt(page: Page, text: string, whileHeld: () => Promise<void>) {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/prompt', async route => {
+    await gate;
+    await route.continue();
+  }, { times: 1 });
+  await page.locator('#prompt').fill(text);
+  const [request] = await Promise.all([
+    page.waitForRequest(req => req.method() === 'POST' && new URL(req.url()).pathname === '/api/prompt'),
+    page.locator('#primaryButton').click(),
+  ]);
+  try {
+    await whileHeld();
+  } finally {
+    release();
+  }
+  expect((await request.response())?.status()).toBe(200);
+}
+
 /** Agent selection updates the URL and placeholder before it finishes loading
  * models and messages. Chromium can silently drop a fill on the inert form. */
 export async function expectAgentSelectionReady(page: Page) {

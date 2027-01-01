@@ -50,12 +50,51 @@ describe("first-send recovery", () => {
     }
   });
 
+  it.each(["a", "b"])("clears only the restored first send on HTTP success while editing %s", async sessionId => {
+    const { drafts, pending, prompt, clearPrompt } = setup();
+    const id = pending.begin("a", "sent", 1, [image], [17]);
+    const recovered = pending.restore("a");
+    expect(recovered.text).toBe("sent");
+    prompt.sessionId = sessionId;
+    prompt.text = sessionId === "a" ? recovered.text : "other session";
+    const newer = { ...image, id: "next" };
+    drafts.update("a", { attachments: [...recovered.attachments, newer] }, true);
+    await pending.submit("a", id, async () => new Response("{}"));
+    expect(drafts.get("a")).toEqual({ text: "", attachments: [newer], quoteReplies: [] });
+    expect(clearPrompt).toHaveBeenCalledTimes(sessionId === "a" ? 1 : 0);
+    expect(prompt.text).toBe(sessionId === "a" ? "" : "other session");
+  });
+
+  it("does not put a first send back when switching to the session before the POST returns", async () => {
+    const { drafts, pending } = setup();
+    const id = pending.begin("a", "sent", 1, [image]);
+    let release!: (response: Response) => void;
+    const result = pending.submit("a", id, () => new Promise(resolve => { release = resolve; }));
+    const revisited = pending.restore("a");
+    release(new Response("{}"));
+    await result;
+    expect(revisited).toMatchObject({ text: "", attachments: [], pendingSubmission: { id, restored: false } });
+    expect(drafts.get("a")).toEqual({ text: "", attachments: [], quoteReplies: [] });
+  });
+
+  it("keeps a newly edited draft, even when edited back to the sent text before HTTP success", async () => {
+    const { drafts, pending, prompt, clearPrompt } = setup();
+    const id = pending.begin("a", "sent", 1);
+    prompt.text = pending.restore("a").text;
+    pending.persistText("a", "edited", true);
+    pending.persistText("a", "sent", true);
+    await pending.submit("a", id, async () => new Response("{}"));
+    expect(drafts.get("a").text).toBe("sent");
+    expect(drafts.get("a").pendingSubmission).toBeUndefined();
+    expect(clearPrompt).not.toHaveBeenCalled();
+  });
+
   it("does not apply another owner's receipt or stale async completion to the current send", () => {
     const { drafts, pending, receipts, prompt, clearPrompt } = setup();
     const oldId = pending.begin("a", "old", 1);
     const newId = pending.begin("a", "new", 2);
     receipts.a = { id: oldId, status: "accepted" };
-    pending.complete("a", oldId);
+    pending.complete("a", oldId, "accepted");
     pending.reconcile();
     expect(drafts.get("a").pendingSubmission?.id).toBe(newId);
     prompt.sessionId = "b";
@@ -64,7 +103,7 @@ describe("first-send recovery", () => {
     pending.reconcile();
     expect(clearPrompt).not.toHaveBeenCalled();
     expect(drafts.get("a").pendingSubmission?.id).toBe(newId);
-    pending.complete("a", newId);
+    pending.complete("a", newId, "accepted");
     expect(prompt.text).toBe("other owner");
     expect(drafts.get("a").pendingSubmission).toBeUndefined();
   });
@@ -111,6 +150,7 @@ describe("first-send recovery", () => {
     const id = pending.begin("a", "native", 1);
     await expect(pending.submit("a", id, async () => { throw new Error("offline"); })).rejects.toThrow("offline");
     expect(drafts.get("a").pendingSubmission?.id).toBe(id);
+    expect(pending.restore("a").text).toBe("native");
     await pending.submit("a", id, async () => new Response("{}"));
     expect(drafts.get("a").pendingSubmission).toBeUndefined();
   });
@@ -126,7 +166,7 @@ describe("first-send recovery", () => {
     expect(pending.accepted("a", id, 1)).toBe(true);
     expect(drafts.get("a").pendingSubmission).toBeUndefined();
     const rejected = pending.begin("a", "rejected", 2);
-    pending.complete("a", rejected);
+    pending.complete("a", rejected, "rejected");
     pending.recover("a", rejected, "rejected", []);
     expect(drafts.get("a")).toMatchObject({ text: "rejected" });
     expect(drafts.get("a").pendingSubmission).toBeUndefined();

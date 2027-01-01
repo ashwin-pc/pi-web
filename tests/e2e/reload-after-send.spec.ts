@@ -171,9 +171,17 @@ for (const locks of ["with", "without"]) {
     await sendWithAttachment(page);
     await sending;
 
+    // A second tab can load the shared draft before the normal input debounce
+    // fires. Submitted files must already be out of that draft at dispatch.
+    const draft = await page.evaluate(() => {
+      const record = JSON.parse(localStorage.getItem("pi-web-session-drafts-v1") || "{}");
+      return record.sessions?.["mock-current"];
+    });
+    expect(draft?.attachments ?? []).toEqual([]);
     const second = await context.newPage();
     await second.goto("/");
     await expect(second.locator("#connectionStatus")).toBeHidden();
+    await expect(second.locator("#attachments")).not.toContainText("notes.txt");
     release();
     await expect(second.locator(".message.user", { hasText: message })).toHaveCount(1);
     await expect(second.locator("#prompt")).toHaveValue("");
