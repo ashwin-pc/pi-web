@@ -2,8 +2,9 @@ import { NativeProcessLifecycle } from '../_shared/nativeProcessLifecycle.js';
 import { guarded, launchCodex, signalCodex } from './launch.js';
 import { codexProtocolGuidance, isSupportedCodexVersion } from './profiles.js';
 
-/** Startup hint only. A packaged CLI can append a numeric build revision to the
- * release. Never accept that suffix at initialize, or treat this probe as auth. */
+/** Startup hint only, not auth. The 0.180.0.1123 CLI banner includes a build
+ * suffix that initialize.userAgent omits (pi_web/0.180.0). Validate new
+ * protocol profiles against initialize, never against this banner. */
 export function cliVersionProblem(banner: string): string | undefined {
   const version = /^(?:codex(?:-cli)?[ \t]+)?(\d+\.\d+\.\d+(?:-[\w.-]+)?)(?:\.\d+)?$/.exec(
     banner.trim(),

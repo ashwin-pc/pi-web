@@ -94,6 +94,8 @@ export async function startAntigravityHostApp(overrides: NodeJS.ProcessEnv = {},
     // The installed supervisor still requires separate configured ports.
     const port = consumer ? await freePort() : 0;
     const childPort = consumer ? await freePort(port) : port;
+    // In source mode :0 is a placeholder: requests exercise trustedOrigin's
+    // same-host loopback rule, not an exact match to the configured origin.
     const authOrigin = `http://127.0.0.1:${port}`;
     const project = resolve(import.meta.dirname, '../../..');
     const args = consumer ? [join(consumer, 'node_modules/@ashwin-pc/pi-web/bin/pi-web.js')]

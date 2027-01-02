@@ -202,11 +202,25 @@ it('retires a late-created owner after timeout without prompting it', async () =
   await vi.waitFor(() => expect(f.handle.dispose).toHaveBeenCalledOnce());
   expect(f.handle.prompt).not.toHaveBeenCalled();
 });
-it('default mode neither discovers nor prompts', async () => {
+it('default mode creates one empty owner without discovery, preparation or a prompt', async () => {
   const f = fixture();
+  f.adapter.prepareDraft = vi.fn();
   await checkSessionAdapter(f.adapter, { cwd: '/isolated' });
+  expect(f.adapter.create).toHaveBeenCalledOnce();
   expect(f.adapter.modelCatalog).not.toHaveBeenCalled();
+  expect(f.adapter.prepareDraft).not.toHaveBeenCalled();
   expect(f.handle.prompt).not.toHaveBeenCalled();
+  expect(f.handle.dispose).toHaveBeenCalledOnce();
+});
+it('uses the validated fixture message even if the caller changes options during discovery', async () => {
+  const f = fixture();
+  const firstTurn = { ...options.firstTurn };
+  const checking = checkSessionAdapter(f.adapter, { cwd: options.cwd, firstTurn });
+  firstTurn.message = 'Replacement';
+  await checking;
+  expect(f.handle.prompt).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ message: options.firstTurn.message }),
+  );
 });
 it.each([
   {},
