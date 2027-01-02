@@ -154,7 +154,7 @@ export class CodexHandle implements SessionHandle {
           this.session.modelMutation === 'idle'
             ? 'supported'
             : 'unsupported',
-        reason: 'Native rewind requires idle, complete paginated Codex 0.166.0 history',
+        reason: 'Native rewind requires idle, complete paginated Codex public-profile history',
       },
     };
     return jsonRoundTrip({

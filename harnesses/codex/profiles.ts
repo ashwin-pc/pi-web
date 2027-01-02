@@ -1,30 +1,41 @@
 import { CodexRpcError, object, type NativeObject } from './transport.js';
 
-/** Exact peer-tested wire profiles; neither is a native inference/readiness claim. */
+/** Exact schema-pinned, peer-tested profiles; not native inference/readiness claims. */
 export interface CodexProtocolProfile {
-  readonly version: '0.155.0-alpha.16' | '0.166.0';
+  readonly version: CodexProtocolVersion;
+  /** Validated public envelope, paginated history, catalog and conservative approvals. */
+  readonly publicProtocol: boolean;
   readonly settingsMutation: boolean;
 }
+export type CodexProtocolVersion = '0.155.0-alpha.16' | '0.166.0' | '0.180.0';
+export const codexProtocolProfiles: Readonly<Record<CodexProtocolVersion, CodexProtocolProfile>> = {
+  '0.155.0-alpha.16': { version: '0.155.0-alpha.16', publicProtocol: false, settingsMutation: true },
+  '0.166.0': { version: '0.166.0', publicProtocol: true, settingsMutation: false },
+  // Independently pinned public AND experimental 0.180.0 schema, not a version alias.
+  '0.180.0': { version: '0.180.0', publicProtocol: true, settingsMutation: false },
+};
+export function isSupportedCodexVersion(version: string): version is CodexProtocolVersion {
+  return Object.hasOwn(codexProtocolProfiles, version);
+}
 export const codexProtocolGuidance =
-  'Validated Codex app-server protocol versions: this integration requires 0.155.0-alpha.16 exactly or 0.166.0 exactly. Configure a tested version or ask the administrator to validate a new protocol profile; do not retry mutations automatically.';
+  'Validated Codex app-server protocol versions: this integration requires 0.155.0-alpha.16 exactly, 0.166.0 exactly or 0.180.0 exactly. Configure a tested version or ask the administrator to validate a new protocol profile; do not retry mutations automatically.';
 export function codexProtocolProfile(result: NativeObject | undefined): CodexProtocolProfile {
   const version =
     typeof result?.userAgent === 'string'
-      ? /(?:^|\/)(0\.155\.0-alpha\.16|0\.166\.0)(?:\s|$)/.exec(result.userAgent)?.[1]
+      ? /^(?:[^/\s]+\/)?([^/\s]+)(?:\s|$)/.exec(result.userAgent)?.[1]
       : undefined;
-  if (!version) throw new CodexRpcError(codexProtocolGuidance, 'protocol');
+  if (!version || !isSupportedCodexVersion(version))
+    throw new CodexRpcError(codexProtocolGuidance, 'protocol');
+  const profile = codexProtocolProfiles[version];
   if (
-    version === '0.166.0' &&
+    profile.publicProtocol &&
     ['codexHome', 'platformFamily', 'platformOs'].some(
       (key) => typeof result?.[key] !== 'string' || !result[key],
     )
   ) {
     throw new CodexRpcError(`Invalid Codex initialize response. ${codexProtocolGuidance}`, 'protocol');
   }
-  return {
-    version: version as CodexProtocolProfile['version'],
-    settingsMutation: version === '0.155.0-alpha.16',
-  };
+  return profile;
 }
 
 /** Validate the public envelope fields consumed by the adapter, not every native variant. */

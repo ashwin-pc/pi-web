@@ -4,13 +4,13 @@ The unchanged composer picker uses the owning adapter's catalog. [External drive
 
 A draft's `current` means the model an untouched first turn will use in the same workspace and configuration. The [adapter checker](harness-authoring.md) can verify this against a controlled first turn, including the provider, native ID and display name. A pending choice is separate. If a driver cannot resolve a model, it omits `current`; the composer says **Default model** rather than naming a guess.
 
-## Codex 0.166.0
+## Codex 0.166.0 and 0.180.0
 
 The public app-server contract exposes `model/list` and `turn/start.model`, not `thread/settings/update`. Catalog reads do not start a thread. Selection stages the native `model` value (not catalog row `id`); the first/next real turn carries that override. The host promotes observed settings only after native turn acknowledgment. Rejection preserves the previous observed model and explicit intent, without replay or global default writes. Existing session-local `selectedModel` persistence and revalidation remain in place. The separately validated 0.155.0-alpha.16 metadata-update path is unchanged.
 
 Draft discovery reads `config/read` for that workspace and matches `config.model` to a single visible `model/list` selection value. The catalog's `isDefault` is not evidence of the effective configuration. Missing, ambiguous, profile-dependent or unlisted values leave the model unspecified; users can still select a listed model. No config text is returned. The preview is a snapshot, not a new stored preference or a lock on external configuration changes. Codex resolves the native default at creation; an explicit choice still wins.
 
-The picker uses `supportedReasoningEfforts` and `defaultReasoningEffort` for the selected model. An explicit level travels in `turn/start.effort`; the staged choice is not an observation from the native thread. The 0.166.0 installed-CLI loopback test checks the resulting Responses API reasoning effort both before and after tool execution.
+For an untouched draft the picker keeps the adapter’s effective reasoning level, not just the catalog recommendation. Codex uses a supported `config.model_reasoning_effort` for the resolved model, falling back to its `defaultReasoningEffort` only when no level is configured. An unknown model or unsupported value does not advertise a current level. Explicit model choices use that row’s `supportedReasoningEfforts` and `defaultReasoningEffort`. An explicit level travels in `turn/start.effort`; the staged choice is not an observation from the native thread. The 0.166.0 installed-CLI loopback test checks the resulting Responses API reasoning effort both before and after tool execution.
 
 ## Antigravity 1.5.14: retained first-message preparation
 

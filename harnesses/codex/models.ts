@@ -10,7 +10,7 @@ export class CodexModels {
   constructor(private readonly host: CodexLifecycleContext) {}
 
   async setApprovalMode(mode: string): Promise<void> {
-    if (this.host.profile?.version !== '0.166.0')
+    if (!this.host.profile?.publicProtocol)
       throw new Error('Approval policy selection is unsupported for this Codex profile');
     if (!approvalChoices.some((choice) => choice.id === mode))
       throw new Error('Unsupported Codex approval policy');
@@ -32,7 +32,7 @@ export class CodexModels {
   }
   readonly modelOperations: ModelOperations = {
     supportsSelection: () =>
-      this.host.profile?.settingsMutation === true || this.host.profile?.version === '0.166.0',
+      this.host.profile?.settingsMutation === true || this.host.profile?.publicProtocol === true,
     mutationState: () => this.host.modelMutation,
     list: async () => {
       const rpc = this.host.live();
@@ -40,12 +40,11 @@ export class CodexModels {
       const observed = this.host.snapshot.model;
       const current = models.find((row) => row.id === observed?.id);
       // Only decorate an observed native id. A staged override isn't effective yet.
-      if (observed && current && !this.host.profile?.settingsMutation) observed.name = current.name;
+      if (observed && current && this.host.profile?.publicProtocol) observed.name = current.name;
       const effective = this.host.nextTurnModel
         ? models.find((row) => row.id === this.host.nextTurnModel)
         : current;
-      const thinkingLevels =
-        this.host.profile?.version === '0.166.0' ? (effective?.thinkingLevels ?? []) : [];
+      const thinkingLevels = this.host.profile?.publicProtocol ? (effective?.thinkingLevels ?? []) : [];
       const thinkingLevel = thinkingLevels.length
         ? (this.host.nextTurnEffort ??
           (this.host.nextTurnModel
@@ -57,7 +56,8 @@ export class CodexModels {
       this.host.snapshot.thinkingLevels = thinkingLevels;
       this.host.snapshot.thinkingLevel = thinkingLevel;
       this.host.snapshot.capabilities.thinkingLevel =
-        this.host.profile?.version === '0.166.0' && models.some((row) => Boolean(row.thinkingLevels?.length));
+        this.host.profile?.publicProtocol === true &&
+        models.some((row) => Boolean(row.thinkingLevels?.length));
       return {
         cwd: this.host.snapshot.cwd,
         current: this.host.snapshot.model,
@@ -68,7 +68,7 @@ export class CodexModels {
       };
     },
     select: async (selection) => {
-      if (this.host.profile?.version === '0.166.0') {
+      if (this.host.profile?.publicProtocol) {
         if (selection.kind !== 'native') throw new Error('Codex requires a native model selection value');
         if (
           this.host.rewinding ||

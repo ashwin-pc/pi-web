@@ -68,21 +68,18 @@ export class CodexThread {
           : {
               cwd: this.host.cwd,
               ...(developerInstructions !== undefined ? { developerInstructions } : {}),
-              ...(profile.version === '0.166.0' ? { historyMode: 'paginated' } : {}),
+              ...(profile.publicProtocol ? { historyMode: 'paginated' } : {}),
               ...(input.persistence ? { ephemeral: input.persistence === 'ephemeral' } : {}),
             },
       );
       this.assertBootstrapLive(rpc);
       const thread = nativeThread(response);
-      if (this.host.profile.version === '0.166.0') validatePublicThreadEnvelope(thread, object(response)!);
+      if (this.host.profile.publicProtocol) validatePublicThreadEnvelope(thread, object(response)!);
       if (opening && thread.id !== input.nativeSession.sessionId)
         throw new CodexRpcError('Codex resumed a different native thread', 'protocol');
       this.host.paginatedHistory =
-        this.host.profile.version === '0.166.0' &&
-        thread.historyMode === 'paginated' &&
-        thread.ephemeral === false;
-      const paginated =
-        opening && this.host.profile.version === '0.166.0' && thread.historyMode === 'paginated';
+        this.host.profile.publicProtocol && thread.historyMode === 'paginated' && thread.ephemeral === false;
+      const paginated = opening && this.host.profile.publicProtocol && thread.historyMode === 'paginated';
       const hydratedThread = paginated
         ? await this.loadPaginatedHistory(
             rpc,
@@ -117,7 +114,7 @@ export class CodexThread {
           break;
         this.host.notification(message.method, message.params);
       }
-      if (this.host.profile.version === '0.166.0') await this.host.models().list();
+      if (this.host.profile.publicProtocol) await this.host.models().list();
       return;
     } catch (error) {
       if (this.host.rpc === rpc)
@@ -187,8 +184,8 @@ export class CodexThread {
   }
 
   async rewind(messageId: string): Promise<void> {
-    if (!this.host.paginatedHistory || this.host.profile?.version !== '0.166.0')
-      throw new Error('Codex rewind requires validated paginated 0.166.0 history');
+    if (!this.host.paginatedHistory || !this.host.profile?.publicProtocol)
+      throw new Error('Codex rewind requires validated paginated public-profile history');
     if (
       this.host.rewinding ||
       this.host.modelMutation !== 'idle' ||
@@ -315,7 +312,7 @@ export class CodexThread {
         : String(thread.modelProvider ?? 'codex');
     const effort = typeof settings.reasoningEffort === 'string' ? settings.reasoningEffort : undefined;
     if (typeof settings.cwd === 'string') this.host.snapshot.cwd = settings.cwd;
-    if (this.host.profile?.version === '0.166.0')
+    if (this.host.profile?.publicProtocol)
       this.host.snapshot.approvalMode = approvalMode(settings, this.host.nextTurnApproval);
     this.host.snapshot.nativeSettings = {
       ...(model ? { model } : {}),

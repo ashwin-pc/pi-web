@@ -1,5 +1,6 @@
 import { object, type NativeObject, type NativeRequest } from './transport.js';
 import { approvalContext, ownedApprovalResponse } from './approval-context.js';
+import { codexProtocolProfiles, type CodexProtocolVersion } from './profiles.js';
 import type { InteractionChoiceDto, InteractionPresentationDto } from '@ashwin-pc/pi-web/harnesses';
 
 export interface CodexApprovalChoice extends InteractionChoiceDto {}
@@ -185,15 +186,16 @@ function commandActions(value: unknown): boolean {
 export function codexApproval(
   request: NativeRequest,
   pendingItem?: NativeObject,
-  version: '0.155.0-alpha.16' | '0.166.0' = '0.155.0-alpha.16',
+  version: CodexProtocolVersion = '0.155.0-alpha.16',
 ): CodexApproval | undefined {
+  const { publicProtocol } = codexProtocolProfiles[version];
   const params = object(request.params);
   if (!params || (params.reason != null && typeof params.reason !== 'string')) return;
   const responses = new Map<string, NativeObject>();
   if (request.method === 'item/commandExecution/requestApproval') {
     // initialize negotiates experimentalApi: 0.166 sends availableDecisions even
     // though the public schema omits it. The list may narrow, never widen, consent.
-    if (version === '0.166.0' && params.additionalPermissions != null) return;
+    if (publicProtocol && params.additionalPermissions != null) return;
     if (
       !onlyKeys(params, [
         ...commonKeys,
@@ -222,7 +224,7 @@ export function codexApproval(
     const permissions =
       params.additionalPermissions == null
         ? undefined
-        : permissionProfile(params.additionalPermissions, version === '0.166.0' ? 1 : 0);
+        : permissionProfile(params.additionalPermissions, publicProtocol ? 1 : 0);
     if (params.additionalPermissions != null && !permissions) return;
     const network = object(params.networkApprovalContext);
     if (
@@ -457,7 +459,7 @@ export function codexApproval(
       !optionalString(params.environmentId)
     )
       return;
-    const permissions = permissionProfile(params.permissions, version === '0.166.0' ? 1 : 0);
+    const permissions = permissionProfile(params.permissions, publicProtocol ? 1 : 0);
     if (!permissions) return;
     const description = approvalContext({
       permissions,

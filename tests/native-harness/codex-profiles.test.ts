@@ -8,7 +8,7 @@ import { codexApproval } from '../../harnesses/codex/approvals.js';
 import { controlPeer, peerForThread, readObserved } from './fixtures/codex-peer-control.js';
 
 it('negotiates only exact tested versions, with required public initialize fields', () => {
-  for (const version of ['0.155.0-alpha.16', '0.166.0']) expect(codexProtocolProfile({ userAgent: `codex/${version} (test)`, codexHome: '/owned', platformFamily: 'unix', platformOs: 'linux' }).version).toBe(version);
+  for (const version of ['0.155.0-alpha.16', '0.166.0', '0.180.0']) expect(codexProtocolProfile({ userAgent: `codex/${version} (test)`, codexHome: '/owned', platformFamily: 'unix', platformOs: 'linux' }).version).toBe(version);
   for (const version of ['0.166.1', '0.166.0-alpha.1', '0.155.0', '0.166.0/extra', '1.0.0']) expect(() => codexProtocolProfile({ userAgent: `codex/${version}` })).toThrow(/Validated.*protocol versions/);
   expect(() => codexProtocolProfile({ userAgent: 'codex/0.166.0' })).toThrow(/Invalid.*initialize/);
 });
@@ -132,9 +132,9 @@ it('166 paginated loader bounds a no-reply page at the fixed deadline and dispos
   } finally { await resumed?.dispose(); await rm(root, { recursive: true, force: true }); }
 }, 15_000);
 
-it('166 invalid selection only reads catalog; paginated resume loads full history without a turn', async () => {
+it.each(['0.166.0', '0.180.0'])('%s invalid selection only reads catalog; paginated resume loads full history without a turn', async version => {
   const root = await mkdtemp(join(tmpdir(), 'piw-codex-profile-'));
-  const adapter = createCodexAdapter({ command: process.execPath, args: [join(import.meta.dirname, 'fixtures/codex-0166-app-server-peer.mjs')], env: { PATH: '', HOME: root, TMPDIR: root, PI_CODING_AGENT_DIR: join(root, 'agent'), CODEX_HOME: join(root, 'codex'), CLAUDE_CONFIG_DIR: join(root, 'claude'), PI_OFFLINE: '1', PI_WEB_CODEX_COMMAND: join(root, 'nonexistent'), PI_WEB_CODEX_PEER_DIR: root, PI_WEB_CODEX_PEER_RESUME_PARTIAL: '1' }, requestTimeoutMs: 2000 });
+  const adapter = createCodexAdapter({ command: process.execPath, args: [join(import.meta.dirname, 'fixtures/codex-0166-app-server-peer.mjs')], env: { PATH: '', HOME: root, TMPDIR: root, PI_CODING_AGENT_DIR: join(root, 'agent'), CODEX_HOME: join(root, 'codex'), CLAUDE_CONFIG_DIR: join(root, 'claude'), PI_OFFLINE: '1', PI_WEB_CODEX_COMMAND: join(root, 'nonexistent'), PI_WEB_CODEX_PEER_DIR: root, PI_WEB_CODEX_PEER_RESUME_PARTIAL: '1', PI_WEB_CODEX_PEER_VERSION: version }, requestTimeoutMs: 2000 });
   let handle; let resumed;
   try {
     handle = await adapter.create({ cwd: root });

@@ -58,19 +58,20 @@ export async function checkSessionAdapter(
   assert.equal(adapter.webIdentity, 'host', 'adapter.webIdentity must be host');
   assert.ok(adapter.harness.id, 'descriptor must have an id');
   const sessionId = 'harness-contract-check';
-  const currentModel = (value: ModelDto | undefined): ModelDto | undefined => {
-    if (value === undefined) return undefined;
+  const previews: ModelDto[] = [];
+  const rememberPreview = (value: ModelDto | undefined) => {
+    if (value === undefined) return;
     for (const key of ['provider', 'id', 'name'] as const)
       assert.ok(
         value && typeof value[key] === 'string' && value[key].trim(),
         `draft current.${key} must be nonblank`,
       );
-    return { ...value };
+    // Snapshot the identity even when the driver updates DTOs in place.
+    previews.push({ ...value });
   };
-  let draftModel: ModelDto | undefined;
-  if (firstTurn && !adapter.prepareDraft) {
-    const catalog = await bounded(Promise.resolve().then(() => adapter.modelCatalog?.(cwd)));
-    draftModel = currentModel(catalog?.current);
+  if (firstTurn && adapter.modelCatalog) {
+    const catalog = await bounded(adapter.modelCatalog(cwd));
+    rememberPreview(catalog.current);
   }
   const creation = Promise.resolve().then(() =>
     firstTurn && adapter.prepareDraft
@@ -88,7 +89,9 @@ export async function checkSessionAdapter(
   let unsubscribe: (() => void) | undefined;
   try {
     assert.equal(handle.sessionId, sessionId, 'handle.sessionId must retain the injected web identity');
-    const state = validateHandle(handle, { sessionId, harnessId: adapter.harness.id, cwd });
+    const identity = { sessionId, harnessId: adapter.harness.id, cwd };
+    const state = validateHandle(handle, identity);
+    const nativeId = state.nativeSession.sessionId;
     assert.equal(state.phase, 'idle', 'new session must have an idle phase');
     assert.equal(state.activity, 'idle', 'empty session must be idle');
     assert.equal(state.isStreaming, false, 'empty session must not be streaming');
@@ -100,8 +103,8 @@ export async function checkSessionAdapter(
     unsubscribe = subscription;
     if (firstTurn) {
       if (adapter.prepareDraft) {
-        const catalog = await bounded(handle.modelOperations?.list() ?? Promise.resolve(undefined));
-        draftModel = currentModel(handle.modelOperations ? catalog?.current : state.model);
+        rememberPreview(state.model);
+        if (handle.modelOperations) rememberPreview((await bounded(handle.modelOperations.list())).current);
       }
       const executionId = 'harness-contract-first-turn';
       const receipt = await bounded(
@@ -116,8 +119,8 @@ export async function checkSessionAdapter(
       assert.equal(receipt.sessionId, sessionId, 'first-turn receipt must match sessionId');
       assert.equal(receipt.executionId, executionId, 'first-turn receipt must match executionId');
       assert.equal(receipt.acknowledgement, 'accepted', 'first turn must have confirmed native admission');
-      if (draftModel) {
-        const observed = handle.state().model;
+      const observed = validateHandle(handle, { ...identity, nativeId }).model;
+      for (const draftModel of previews) {
         for (const key of ['provider', 'id', 'name'] as const)
           assert.equal(
             observed?.[key],

@@ -51,10 +51,13 @@ try {
     assert.deepEqual(Object.keys(sdk).sort(), ['DEFAULT_APPROVAL_TIMEOUT_MS', 'NativePromptRejectedError', 'validQuestionResponse']);
     import { checkSessionAdapter } from '@ashwin-pc/pi-web/harnesses/testing';
     import plugin from './external-harness.mjs';
-    await plugin({ sessions: driver => {
+    await plugin({ sessions: async driver => {
       assert.ok(Object.isFrozen(driver), 'The external driver must support immutable registration');
       assert.ok(Object.isFrozen(driver.harness), 'The external descriptor must remain immutable');
-      return checkSessionAdapter(driver, { cwd: process.cwd() });
+      const cwd = process.cwd();
+      await checkSessionAdapter(driver, { cwd });
+      await checkSessionAdapter(driver, { cwd, firstTurn: { message: 'Synthetic installed SDK check' } });
+      assert.deepEqual((await driver.list(cwd)).map(row => row.messageCount).sort(), [0, 2]);
     } });
   `], { cwd: dir, stdio: 'inherit' });
   execFileSync(process.execPath, [resolve('node_modules/vitest/vitest.mjs'), 'run', 'tests/native-harness/harness-host.test.ts'], {

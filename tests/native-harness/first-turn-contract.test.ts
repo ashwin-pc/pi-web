@@ -11,18 +11,39 @@ import type {
 
 const model: ModelDto = { provider: 'fake', id: 'effective', name: 'Effective', reasoning: false };
 function fixture(current: ModelDto | undefined = model) {
-  const state = {
+  const state: SessionSnapshotDto = {
     sessionId: 'harness-contract-check',
+    sessionTitle: 'Contract fixture',
     harnessId: 'fake',
     cwd: '/isolated',
-    nativeSession: { harnessId: 'fake', sessionId: 'native' },
-    capabilities: { harness: 'fake' },
+    nativeSession: {
+      harnessId: 'fake',
+      sessionId: 'native',
+      persistence: 'persistent',
+      status: 'unmaterialized',
+    },
+    capabilities: {
+      harness: 'fake',
+      queue: false,
+      steering: false,
+      followUp: false,
+      thinkingLevel: false,
+      tree: false,
+      compaction: false,
+      retry: false,
+      bash: false,
+      extensions: false,
+      interactions: false,
+    },
+    isRetrying: false,
+    isCompacting: false,
+    stats: { userMessages: 0, assistantMessages: 0, toolResults: 0, totalMessages: 0 },
     phase: 'idle',
     activity: 'idle',
     isStreaming: false,
     pendingInteractions: [],
     model: { ...model },
-  } as SessionSnapshotDto;
+  };
   const unsubscribe = vi.fn();
   const handle = {
     sessionId: state.sessionId,
@@ -83,14 +104,22 @@ it('allows an unknown draft current to resolve at admission', async () => {
   });
   await checkSessionAdapter(f.adapter, options);
 });
-it('reuses the prepared owner without catalog discovery or create', async () => {
+it('reuses the prepared owner when there is no standalone catalog', async () => {
   const f = fixture();
+  delete f.adapter.modelCatalog;
   f.adapter.prepareDraft = vi.fn(async () => f.handle as unknown as SessionHandle);
   await checkSessionAdapter(f.adapter, options);
   expect(f.adapter.prepareDraft).toHaveBeenCalledOnce();
   expect(f.adapter.create).not.toHaveBeenCalled();
-  expect(f.adapter.modelCatalog).not.toHaveBeenCalled();
   expect(f.handle.prompt).toHaveBeenCalledOnce();
+});
+it('checks the initial preview even when the adapter also prepares a retained draft', async () => {
+  const f = fixture({ ...model, id: 'catalog-default' });
+  f.adapter.prepareDraft = vi.fn(async () => f.handle as unknown as SessionHandle);
+  await expect(checkSessionAdapter(f.adapter, options)).rejects.toThrow('model.id');
+  expect(f.adapter.modelCatalog).toHaveBeenCalledOnce();
+  expect(f.adapter.create).not.toHaveBeenCalled();
+  expect(f.handle.dispose).toHaveBeenCalledOnce();
 });
 it('checks the prepared catalog current rather than silently trusting state', async () => {
   const f = fixture();

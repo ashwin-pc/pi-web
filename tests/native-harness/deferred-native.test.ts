@@ -15,6 +15,25 @@ async function fixture(extra: NodeJS.ProcessEnv = {}) {
  const requests = async (method: string) => (await Promise.all((await readdir(join(root, 'peers')).catch(() => [])).map(async pid => { const directory = join(root, 'peers', pid); return readObserved({ pid: Number(pid), directory }); }))).flat().filter(r => r.direction === 'client' && r.message.method === method);
  return { root, folder, file, adapter, registry, requests };
 }
+it('keeps the effective workspace model and effort together through an untouched first send', async () => {
+  const f = await fixture({
+    PI_WEB_CODEX_PEER_ALT_MODEL: '1',
+    PI_WEB_CODEX_GUIDANCE_CONFIG: JSON.stringify({ config: { model: 'alternate-model', model_reasoning_effort: 'medium' }, origins: {} }),
+  });
+  const { sessionId, creationRevision } = await f.registry.createDraft('codex', f.folder);
+  const preview = await f.registry.models(sessionId);
+  expect(preview.current).toMatchObject({ provider: 'codex', id: 'alternate-model', name: 'Alternate model', defaultThinkingLevel: 'low' });
+  expect(preview.thinkingLevel).toBe('medium');
+  expect(await f.requests('thread/start')).toEqual([]);
+  await f.registry.prompt(sessionId, { message: 'first', attachments: [], clientMessageId: 'first', creationRevision });
+  const observed = await f.registry.state(sessionId);
+  expect(observed.model).toMatchObject({ provider: preview.current!.provider, id: preview.current!.id, name: preview.current!.name });
+  expect(observed.thinkingLevel).toBe(preview.thinkingLevel);
+  const turns = await f.requests('turn/start');
+  expect(turns).toHaveLength(1);
+  expect(turns[0].message.params).not.toHaveProperty('model');
+  expect(turns[0].message.params).not.toHaveProperty('effort');
+});
 it('empty configuration/catalog create zero native threads; first submit uses exact cwd/model once across double send and reload', async () => {
  const f = await fixture(); const empty = await f.registry.createDraft('codex', f.root);
  expect(empty.isCreationDraft).toBe(true); expect(empty.model).toBeUndefined(); expect(await f.requests('thread/start')).toHaveLength(0);

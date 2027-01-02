@@ -43,7 +43,7 @@ if (consumer) {
     // No ../server, source aliases, or Pi packages in the consumer project.
     execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '--eval', `
       import assert from 'node:assert/strict';
-      const env = Object.freeze({ PI_WEB_CODEX_COMMAND: process.execPath, PI_WEB_ANTIGRAVITY_COMMAND: process.execPath });
+      const env = Object.freeze({ PI_WEB_CODEX_COMMAND: process.execPath, PI_WEB_CODEX_ARGS: '["bridge.mjs","app-server"]', PI_WEB_ANTIGRAVITY_COMMAND: process.execPath });
       for (const id of ['codex', 'antigravity']) {
         const { default: plugin } = await import('./standalone/' + id + '/plugin.ts');
         const receipt = Symbol();

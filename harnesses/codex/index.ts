@@ -45,22 +45,25 @@ export function createCodexAdapter(inputOptions: CodexAdapterOptions = {}): Sess
       );
       try {
         const profile = await initialize(rpc);
-        const configured = (await workspaceConfig(rpc, cwd))?.model;
+        const config = await workspaceConfig(rpc, cwd);
         const models = await modelCatalog(rpc, registrationId);
         // isDefault is a recommendation, not the effective workspace setting.
         // Do not surface arbitrary config text or guess an unlisted selection.
-        const matches = models.filter((row) => row.id === configured);
+        const matches = models.filter((row) => row.id === config?.model);
         const resolved = matches.length === 1 ? matches[0] : undefined;
         // Legacy handles expose only the native id as their model label.
-        const current = resolved && profile.settingsMutation ? { ...resolved, name: resolved.id } : resolved;
-        const thinkingLevels = profile.version === '0.166.0' ? (current?.thinkingLevels ?? []) : [];
+        const current = resolved && !profile.publicProtocol ? { ...resolved, name: resolved.id } : resolved;
+        const thinkingLevels = profile.publicProtocol ? (current?.thinkingLevels ?? []) : [];
+        const effort = config?.model_reasoning_effort ?? current?.defaultThinkingLevel;
+        const thinkingLevel = typeof effort === 'string' && thinkingLevels.includes(effort) ? effort : '';
         return {
           cwd,
           ...(current ? { current } : {}),
-          ...(profile.version === '0.166.0' ? { approvalMode: approvalMode({}) } : {}),
+          ...(profile.publicProtocol ? { approvalMode: approvalMode({}) } : {}),
           models,
-          thinkingLevel: thinkingLevels.length ? (current?.defaultThinkingLevel ?? '') : '',
-          thinkingLevels,
+          thinkingLevel,
+          // A select with no matching value would display its first option as current.
+          thinkingLevels: thinkingLevel ? thinkingLevels : [],
         };
       } finally {
         await rpc.dispose();

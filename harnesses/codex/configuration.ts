@@ -19,7 +19,7 @@ export async function workspaceConfig(rpc: CodexTransport, cwd: string) {
   if (response.layers !== undefined && response.layers !== null && !Array.isArray(response.layers))
     return undefined;
   // Unknown profile layering must not override instructions or suggest a false default.
-  if (config.profile !== undefined && config.profile !== null) return undefined;
+  if (config.profile != null || config.default_profile != null) return undefined;
   if (config.profiles !== undefined && config.profiles !== null) {
     const profiles = object(config.profiles);
     if (!profiles || Object.keys(profiles).length) return undefined;

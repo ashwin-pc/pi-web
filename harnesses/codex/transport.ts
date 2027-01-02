@@ -1,8 +1,6 @@
-import { nativeChildEnvironment } from '../_shared/nativeEnvironment.js';
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import crossSpawn from 'cross-spawn';
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
-import { processGuardian } from '../_shared/nativeProcessGuardian.js';
+import { guarded, launchCodex, signalCodex } from './launch.js';
 import { NativeProcessLifecycle } from '../_shared/nativeProcessLifecycle.js';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -87,7 +85,6 @@ export class CodexTransport {
   private disposing?: Promise<void>;
   private readonly exited: Promise<void>;
   private readonly lifecycle?: NativeProcessLifecycle;
-  private leaderClosed = false;
 
   constructor(
     options: CodexLaunchOptions,
@@ -95,30 +92,13 @@ export class CodexTransport {
   ) {
     this.maxFrameBytes = options.maxFrameBytes ?? 8 * 1024 * 1024;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 45_000;
-    const guarded = process.platform !== 'win32';
-    const command = options.command ?? 'codex';
-    const args = options.args ?? ['app-server', '--listen', 'stdio://'];
-    // cross-spawn safely resolves/quotes Windows .cmd/.bat wrappers; Unix keeps
-    // the existing anchored guardian and never adds a shell to native launch.
-    const launch = guarded ? spawn : crossSpawn;
-    this.child = launch(
-      guarded ? process.execPath : command,
-      guarded ? ['-e', processGuardian, command, JSON.stringify(args)] : args,
-      {
-        cwd: options.cwd,
-        // Preserve native auth/config and explicit-env semantics, not the host control token.
-        env: nativeChildEnvironment(options.env ?? process.env),
-        stdio: guarded ? ['pipe', 'pipe', 'pipe', 'ipc'] : ['pipe', 'pipe', 'pipe'],
-        // Own a process group so a wrapper's children cannot outlive explicit disposal.
-        detached: process.platform !== 'win32',
-      },
-    ) as ChildProcessWithoutNullStreams;
-    this.exited = new Promise((resolve) =>
-      this.child.once('close', () => {
-        this.leaderClosed = true;
-        resolve();
-      }),
+    this.child = launchCodex(
+      options.command ?? 'codex',
+      options.args ?? ['app-server', '--listen', 'stdio://'],
+      options.env ?? process.env,
+      options.cwd,
     );
+    this.exited = new Promise((resolve) => this.child.once('close', () => resolve()));
     if (guarded) {
       this.lifecycle = new NativeProcessLifecycle(this.child, {
         drained: ({ launchError, signal, code }) => {
@@ -147,7 +127,6 @@ export class CodexTransport {
       this.lifecycle?.afterRead();
     });
     this.child.stdout.on('error', () => this.fail(new CodexRpcError('Codex stdout failed', 'closed', true)));
-    this.child.stderr.resume(); // Native stderr may contain private diagnostics; do not forward it.
     this.child.stdin.on('error', () => {
       if (!this.lifecycle?.exiting) this.fail(new CodexRpcError('Codex input closed', 'closed', true));
     });
@@ -159,9 +138,6 @@ export class CodexTransport {
         ),
       ),
     );
-    this.child.once('exit', () => {
-      this.leaderClosed = true;
-    });
     this.child.once('close', (code, signal) => {
       this.fail(
         new CodexRpcError(`Codex app-server exited (${signal ?? code ?? 'unknown'})`, 'closed', true),
@@ -325,20 +301,9 @@ export class CodexTransport {
     this.child.stdin.end();
     await Promise.race([this.lifecycle?.exitObserved ?? this.exited, this.exited, delay(1_000)]);
     this.lifecycle?.dispose();
-    this.signal('SIGTERM');
+    signalCodex(this.child, 'SIGTERM');
     await delay(100);
-    this.signal('SIGKILL');
+    signalCodex(this.child, 'SIGKILL');
     await this.exited;
-  }
-
-  private signal(signal: NodeJS.Signals): void {
-    // Never signal a PGID after the owned anchor has been reaped/recycled.
-    if (!this.child.pid || this.leaderClosed) return;
-    try {
-      if (process.platform === 'win32') this.child.kill(signal);
-      else process.kill(-this.child.pid, signal);
-    } catch {
-      /* Already exited. Only this connection's process group is targeted. */
-    }
   }
 }
