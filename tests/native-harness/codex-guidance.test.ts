@@ -169,13 +169,14 @@ describe('Codex shared guidance native wire', () => {
         .trim()
         .split('\n')
         .map((line) => JSON.parse(line));
-      expect(
-        discoveryWire.some(
-          (row) =>
-            row.direction === 'client' &&
-            ['config/read', 'thread/start', 'thread/resume', 'turn/start'].includes(row.message.method),
-        ),
-      ).toBe(false);
+      const methods = discoveryWire
+        .filter((row) => row.direction === 'client')
+        .map((row) => row.message.method);
+      expect(methods).toEqual(
+        methods.includes('model/list')
+          ? ['initialize', 'initialized', 'config/read', 'model/list']
+          : ['initialize', 'initialized', 'thread/list'],
+      );
     }
   });
 });

@@ -93,10 +93,11 @@ export class CodexNotifications {
           ? { sandboxMode: String(object(settings.sandboxPolicy)!.type) }
           : {}),
       };
+      const observed = this.host.snapshot.model;
       this.host.snapshot.model = {
         id: model,
         provider: this.host.harnessId,
-        name: model,
+        name: observed?.id === model ? observed.name : model,
         reasoning: Boolean(effort),
       };
       this.host.emitState();

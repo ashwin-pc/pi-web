@@ -41,11 +41,7 @@ export async function initialize(rpc: CodexTransport): Promise<CodexProtocolProf
   return profile;
 }
 
-export async function modelCatalog(
-  rpc: CodexTransport,
-  harnessId: string,
-  onDefault?: (model: ModelDto) => void,
-): Promise<ModelDto[]> {
+export async function modelCatalog(rpc: CodexTransport, harnessId: string): Promise<ModelDto[]> {
   const models: ModelDto[] = [],
     cursors = new Set<string>();
   let cursor: string | undefined;
@@ -81,7 +77,6 @@ export async function modelCatalog(
         reasoning:
           Array.isArray(model.supportedReasoningEfforts) && model.supportedReasoningEfforts.length > 0,
       });
-      if (model.isDefault === true) onDefault?.(models[models.length - 1]);
     }
     cursor = response.nextCursor == null ? undefined : requiredString(response.nextCursor, 'model cursor');
     if (cursor && cursors.has(cursor)) throw new CodexRpcError('Repeated Codex model cursor', 'protocol');

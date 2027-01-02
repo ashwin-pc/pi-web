@@ -1,6 +1,7 @@
 import { findNativeExecutable } from '../_shared/nativeExecutable.js';
 import { randomUUID } from 'node:crypto';
-import { type AdapterSessionInfo, type ModelDto, type SessionAdapter } from '@ashwin-pc/pi-web/harnesses';
+import type { AdapterSessionInfo, SessionAdapter } from '@ashwin-pc/pi-web/harnesses';
+import { workspaceConfig } from './configuration.js';
 import { approvalMode } from './approval-mode.js';
 import { capabilities, CodexHandle, type CodexAdapterOptions } from './lifecycle.js';
 import { initialize, modelCatalog, requiredString } from './protocol.js';
@@ -44,10 +45,14 @@ export function createCodexAdapter(inputOptions: CodexAdapterOptions = {}): Sess
       );
       try {
         const profile = await initialize(rpc);
-        let current: ModelDto | undefined;
-        const models = await modelCatalog(rpc, registrationId, (model) => {
-          current = model;
-        });
+        const configured = (await workspaceConfig(rpc, cwd))?.model;
+        const models = await modelCatalog(rpc, registrationId);
+        // isDefault is a recommendation, not the effective workspace setting.
+        // Do not surface arbitrary config text or guess an unlisted selection.
+        const matches = models.filter((row) => row.id === configured);
+        const resolved = matches.length === 1 ? matches[0] : undefined;
+        // Legacy handles expose only the native id as their model label.
+        const current = resolved && profile.settingsMutation ? { ...resolved, name: resolved.id } : resolved;
         const thinkingLevels = profile.version === '0.166.0' ? (current?.thinkingLevels ?? []) : [];
         return {
           cwd,

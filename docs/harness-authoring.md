@@ -79,6 +79,8 @@ Use a stable registration ID matching `^[a-z][a-z0-9_-]{0,63}$`, a display name,
 
 Advertise only observed capabilities. Setting a boolean cannot install a host route or grant Pi extension support, branching, compaction, steering or attachments. Optional native rewind methods likewise do not create an earlier-message Edit route. A catalog should read metadata without creating a dummy session or sending a dummy prompt; `prepareDraft` is explicit preparation of the **eventual** retained session, not discovery. See [model selection](native-model-selection.md).
 
+A draft catalog's optional `current` must identify the model the first accepted turn will use **without a selection**, in the same workspace and configuration context. Its `provider`, opaque `id` and display `name` must agree with the accepted handle's `state().model`; reasoning/capability metadata may be enriched separately. For prepared drafts, the host reads the retained owner's `modelOperations.list().current`. Never substitute the first catalog row or a built-in default for effective user/profile/project configuration. Omit `current` when unresolved. An automatic routing option does not prove a concrete underlying model; preserve that distinction rather than inventing one. If configuration changes before send, revalidate/invalidate the preview or retain its effective selection without changing unrelated approval, sandbox or project settings. Explicit pending selections remain separate from the observed model.
+
 ## Questions and approvals
 
 With `capabilities.interactions`, keep the owning execution active and publish each request in `pendingInteractions` **before** emitting `interaction`. Retain the native RPC/request/execution mapping privately. Remove the request before emitting `interaction_resolved`; a browser refresh must not answer or cancel it.
@@ -89,5 +91,16 @@ With `capabilities.interactions`, keep the owning execution active and publish e
 ## Prove the integration
 
 Use `checkSessionAdapter` from the testing export against a controlled peer and disposable workspace. It creates and disposes **one session** to check identity, idle/empty state, JSON reads, subscription and cleanup. It sends no prompt and proves neither inference nor recovery; do not run it against a real provider as a harmless metadata probe.
+
+To additionally check a no-selection first turn, explicitly opt in **only with a controlled synthetic peer and disposable workspace**:
+
+```ts
+await checkSessionAdapter(adapter, {
+  cwd: isolatedWorkspace,
+  firstTurn: { message: 'Scripted contract input', timeoutMs: 5000 },
+});
+```
+
+A nonblank message is required; invalid opt-in options fail before adapter calls. This mode reads `modelCatalog(cwd)` then creates one owner, or uses `prepareDraft` instead of creation and reuses that owner's catalog. It sends exactly one prompt without model selection or permission grants. It requires an exact session/execution receipt with `acknowledgement: 'accepted'`; `pending` and `not-exposed` are not confirmed admission. When draft `current` is supplied, it checks provider/id/name against the accepted snapshot; omitted current may resolve later. It does not wait for or prove completion, inference, recovery, or consistency after subsequent configuration changes. Discovery, asynchronous reads, creation, dispatch and disposal have bounded waits (default 5000 ms each, configurable from 1 to 60000). A timeout is uncertainty, not cancellation or permission to retry; cleanup is attempted, including retirement of a late-created owner. Never use this mode as a live-provider probe. The default invocation above still discovers nothing and sends no prompt.
 
 Then test real protocol behavior with a synthetic peer: first dispatch and refusal, uncertain admission, duplicate/missing history, exact-ID Stop, interaction expiry, transport loss and disposal. For claimed cold-open support, restart over the same storage, restore the same nonempty transcript and verify the next request carries the original context without replay. Exercise your independent module against the **packed package**, not source aliases. The external fixture and installed-consumer test above establish that packaging boundary, not compatibility with any real provider.

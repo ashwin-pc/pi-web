@@ -37,9 +37,13 @@ export class CodexModels {
     list: async () => {
       const rpc = this.host.live();
       const models = await modelCatalog(rpc, this.host.harnessId);
-      const effective = models.find(
-        (row) => row.id === (this.host.nextTurnModel ?? this.host.snapshot.model?.id),
-      );
+      const observed = this.host.snapshot.model;
+      const current = models.find((row) => row.id === observed?.id);
+      // Only decorate an observed native id. A staged override isn't effective yet.
+      if (observed && current && !this.host.profile?.settingsMutation) observed.name = current.name;
+      const effective = this.host.nextTurnModel
+        ? models.find((row) => row.id === this.host.nextTurnModel)
+        : current;
       const thinkingLevels =
         this.host.profile?.version === '0.166.0' ? (effective?.thinkingLevels ?? []) : [];
       const thinkingLevel = thinkingLevels.length

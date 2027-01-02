@@ -3,7 +3,7 @@ import { type TranscriptMessageDto } from '@ashwin-pc/pi-web/harnesses';
 import { randomUUID } from 'node:crypto';
 import { approvalMode } from './approval-mode.js';
 import { loadPaginatedHistory } from './history.js';
-import { newThreadGuidance } from './guidance.js';
+import { newThreadGuidance } from './configuration.js';
 import { incompleteHistory, validatePublicThreadEnvelope } from './profiles.js';
 import { itemMessageId } from './projection.js';
 import { CodexRpcError, CodexTransport, object, type NativeObject } from './transport.js';
