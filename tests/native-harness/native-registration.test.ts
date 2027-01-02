@@ -19,7 +19,7 @@ import { permission } from '../../harnesses/antigravity/permissions.js';
 it('selects the ordered sample drivers with no profile or native process on catalog construction', async () => {
  const root = await realpath(await mkdtemp(join(tmpdir(), 'agy-catalog-')));
  try {
-  const env = { PI_WEB_HARNESSES: '["codex","antigravity"]', PI_WEB_CODEX_COMMAND: process.execPath, PI_WEB_ANTIGRAVITY_COMMAND: process.execPath, PI_WEB_ANTIGRAVITY_GEMINI_DIR: join(root, 'managed-profile') };
+  const env = { PI_WEB_HARNESSES: '["codex","antigravity"]', PI_WEB_CODEX_COMMAND: process.execPath, PI_WEB_CODEX_ARGS: JSON.stringify([join(import.meta.dirname, 'fixtures/codex-0166-app-server-peer.mjs')]), PI_WEB_CODEX_PEER_DIR: root, PI_WEB_ANTIGRAVITY_COMMAND: process.execPath, PI_WEB_ANTIGRAVITY_GEMINI_DIR: join(root, 'managed-profile') };
   expect((await configured({ ...env, PI_WEB_HARNESSES: '["codex"]' })).map(a => a.harness.id)).toEqual(['codex']);
   expect((await configured({ ...env, PI_WEB_HARNESSES: '["antigravity"]' })).map(a => a.harness.id)).toEqual(['antigravity']);
   const all = await configured(env); expect(all.map(a => a.harness.id)).toEqual(['codex', 'antigravity']);

@@ -99,9 +99,16 @@ export interface InterruptedRecoveryEvidence {
 export interface SessionAdapter {
   webIdentity: 'host';
   harness: HarnessDescriptorDto;
-  /** Read the installed native catalog and optional preselectable policies without creating a session. */
+  /** Read the installed native catalog and optional preselectable policies without creating a session.
+   * current, when supplied, is the authoritative model the first accepted turn will use
+   * without a selection in this workspace/configuration context (provider, id and name).
+   * Omit it when unresolved; catalog order or a built-in default is not effective configuration.
+   * Automatic routing must not pretend to identify an unobserved concrete model.
+   * If configuration changes before send, revalidate/invalidate the preview or retain its
+   * effective selection without changing unrelated policies; never silently substitute. */
   modelCatalog?(cwd: string): Promise<ModelsResultDto & { approvalMode?: ApprovalModeDto }>;
-  /** Explicit pre-prompt setup retains the eventual session; never discovery by dummy prompt. */
+  /** Explicit pre-prompt setup retains the eventual session; never discovery by dummy prompt.
+   * Its observed state().model carries the same effective-current contract as modelCatalog. */
   prepareDraft?(input: AdapterCreateInput): Promise<SessionHandle>;
   create(input: AdapterCreateInput): Promise<SessionHandle>;
   open(input: AdapterOpenInput): Promise<SessionHandle>;

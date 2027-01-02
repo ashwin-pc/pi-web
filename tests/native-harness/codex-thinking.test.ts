@@ -7,7 +7,7 @@ import { createCodexAdapter } from '../../harnesses/codex/index.js';
 
 it('166 exposes per-model efforts and stages selection without changing observed native settings', async () => {
  const root = await mkdtemp(join(tmpdir(), 'piw-effort-'));
- const adapter = createCodexAdapter({ command: process.execPath, args: [join(import.meta.dirname, 'fixtures/codex-0166-app-server-peer.mjs')], env: { PATH: '', HOME: root, TMPDIR: root, CODEX_HOME: join(root, 'codex'), PI_WEB_CODEX_PEER_DIR: root, PI_WEB_CODEX_PEER_ALT_MODEL: '1' } });
+ const adapter = createCodexAdapter({ command: process.execPath, args: [join(import.meta.dirname, 'fixtures/codex-0166-app-server-peer.mjs')], env: { PATH: '', HOME: root, TMPDIR: root, CODEX_HOME: join(root, 'codex'), PI_WEB_CODEX_PEER_DIR: root, PI_WEB_CODEX_PEER_ALT_MODEL: '1', PI_WEB_CODEX_GUIDANCE_CONFIG: JSON.stringify({ config: { model: 'selected-model' }, origins: {} }) } });
  const draft = await adapter.modelCatalog!(root);
  expect(draft.current?.id).toBe('selected-model');
  expect(draft.thinkingLevel).toBe('medium');

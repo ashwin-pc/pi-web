@@ -144,10 +144,13 @@ export class NativeSettings {
         const selected = b.selectedModel
           ? catalog?.models.find((row) => row.id === b.selectedModel)
           : catalog?.current;
-        const thinkingLevels = prepared ? catalog?.thinkingLevels : selected?.thinkingLevels;
-        const thinkingLevel = prepared
-          ? catalog?.thinkingLevel
-          : (b.selectedThinkingLevel ?? selected?.defaultThinkingLevel);
+        // Without a staged selection the adapter owns the effective model and
+        // effort together. A catalog recommendation need not match this workspace.
+        const staged = !prepared && !!b.selectedModel;
+        const thinkingLevels = staged ? selected?.thinkingLevels : catalog?.thinkingLevels;
+        const thinkingLevel = staged
+          ? (b.selectedThinkingLevel ?? selected?.defaultThinkingLevel)
+          : catalog?.thinkingLevel;
         return {
           cwd: b.cwd,
           creationRevision: b.revision || 0,

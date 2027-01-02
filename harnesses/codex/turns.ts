@@ -17,7 +17,7 @@ export class CodexTurns {
 
   async findAdmission(clientMessageId: string): Promise<CodexAdmission | undefined> {
     if (
-      this.host.profile?.version !== '0.166.0' ||
+      !this.host.profile?.publicProtocol ||
       this.host.bootstrapPending ||
       this.host.rewinding ||
       this.host.submitting ||

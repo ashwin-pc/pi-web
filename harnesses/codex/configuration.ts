@@ -1,16 +1,8 @@
 import { CodexRpcError, object, type CodexTransport } from './transport.js';
 
-/** Optional read only: never replace native instructions unless their effective value is known.
- * ConfigReadResponse (0.155/0.166) requires config + origins; Config is open-ended.
- * In particular profile/profile(s) are not typed by that schema, so a profile selection
- * cannot establish that the returned developer_instructions is the effective value.
- */
-export async function newThreadGuidance(
-  rpc: CodexTransport,
-  cwd: string,
-  guidance: string | undefined,
-): Promise<string | undefined> {
-  if (!guidance?.trim()) return undefined;
+/** Read the workspace's effective configuration only when the profile layers are
+ * unambiguous. Never expose the raw response to clients or cache it across sessions. */
+export async function workspaceConfig(rpc: CodexTransport, cwd: string) {
   let result: unknown;
   try {
     result = await rpc.request('config/read', { cwd, includeLayers: false });
@@ -26,12 +18,23 @@ export async function newThreadGuidance(
   if (!response || !config || !object(response.origins)) return undefined;
   if (response.layers !== undefined && response.layers !== null && !Array.isArray(response.layers))
     return undefined;
-  // Unknown profile layering must not silently overwrite operator instructions.
-  if (config.profile !== undefined && config.profile !== null) return undefined;
+  // Unknown profile layering must not override instructions or suggest a false default.
+  if (config.profile != null || config.default_profile != null) return undefined;
   if (config.profiles !== undefined && config.profiles !== null) {
     const profiles = object(config.profiles);
     if (!profiles || Object.keys(profiles).length) return undefined;
   }
+  return config;
+}
+
+export async function newThreadGuidance(
+  rpc: CodexTransport,
+  cwd: string,
+  guidance: string | undefined,
+): Promise<string | undefined> {
+  if (!guidance?.trim()) return undefined;
+  const config = await workspaceConfig(rpc, cwd);
+  if (!config) return undefined;
   const operator = config.developer_instructions;
   if (operator !== undefined && operator !== null && typeof operator !== 'string') return undefined;
   if (typeof operator !== 'string') return guidance;

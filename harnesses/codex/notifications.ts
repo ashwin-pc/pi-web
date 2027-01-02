@@ -78,7 +78,7 @@ export class CodexNotifications {
       const model = requiredString(settings.model, 'effective model');
       const provider = requiredString(settings.modelProvider, 'effective model provider');
       const effort = typeof settings.effort === 'string' ? settings.effort : undefined;
-      if (this.host.profile?.version === '0.166.0')
+      if (this.host.profile?.publicProtocol)
         this.host.snapshot.approvalMode = approvalMode(settings, this.host.nextTurnApproval);
       this.host.snapshot.nativeSettings = {
         model,
@@ -93,10 +93,11 @@ export class CodexNotifications {
           ? { sandboxMode: String(object(settings.sandboxPolicy)!.type) }
           : {}),
       };
+      const observed = this.host.snapshot.model;
       this.host.snapshot.model = {
         id: model,
         provider: this.host.harnessId,
-        name: model,
+        name: observed?.id === model ? observed.name : model,
         reasoning: Boolean(effort),
       };
       this.host.emitState();

@@ -26,8 +26,9 @@ const reject = (id, message) => send({ id, error: { code: -32600, message } });
 const notify = (method, params) => send({ method, params });
 let thread; let turn; let initialized = false;
 const save = () => { if (thread && !thread.ephemeral) writeFileSync(join(root, 'threads', thread.id + '.json'), JSON.stringify(thread)); };
+const configRead = JSON.parse(process.env.PI_WEB_CODEX_GUIDANCE_CONFIG ?? '{"config":{},"origins":{}}');
 const envelope = () => ({ thread, model: thread.model, modelProvider: thread.modelProvider, cwd: thread.cwd,
-  reasoningEffort: 'medium', approvalPolicy: { granular: { sandbox_approval: true, rules: false, skill_approval: false, request_permissions: false, mcp_elicitations: false } }, approvalsReviewer: 'user', sandbox: { type: 'readOnly' } });
+  reasoningEffort: thread.reasoningEffort ?? configRead?.config?.model_reasoning_effort ?? (thread.model === 'alternate-model' ? 'low' : 'medium'), approvalPolicy: { granular: { sandbox_approval: true, rules: false, skill_approval: false, request_permissions: false, mcp_elicitations: false } }, approvalsReviewer: 'user', sandbox: { type: 'readOnly' } });
 const terminal = (status = 'interrupted') => {
   turn.status = status;
   if (process.env.PI_WEB_CODEX_PEER_COMPLETE_HISTORY_TOOL === '1') turn.items.push(
@@ -73,12 +74,12 @@ function client(message) {
   if (!initialized) return reject(id, 'Not initialized');
   if (method === 'initialized') return;
   if (method === 'thread/list') return reply(id, { data: [], nextCursor: null, backwardsCursor: null });
-  if (method === 'config/read') return reply(id, JSON.parse(process.env.PI_WEB_CODEX_GUIDANCE_CONFIG ?? '{"config":{},"origins":{}}'));
+  if (method === 'config/read') return reply(id, configRead);
   if (method === 'thread/start') {
     const create = () => {
       if (process.env.PI_WEB_CODEX_PEER_START_FAILURE === '1') return reject(id, 'Synthetic native configuration blocked');
       thread = { id: randomUUID(), sessionId: randomUUID(), ephemeral: !!params.ephemeral, cwd: params.cwd,
-        cliVersion: '0.166.0', createdAt: 1, updatedAt: 1, modelProvider: 'native-fixture', model: 'observed-model', preview: '', projectId: null,
+        cliVersion: process.env.PI_WEB_CODEX_PEER_VERSION ?? '0.166.0', createdAt: 1, updatedAt: 1, modelProvider: 'native-fixture', model: params.model ?? configRead?.config?.model ?? 'observed-model', preview: '', projectId: null,
         source: 'appServer', status: { type: 'idle' }, historyMode: params.historyMode ?? 'legacy', turns: [] };
       save(); if (bootstrap(id)) return; reply(id, envelope()); notify('thread/started', { thread });
     };

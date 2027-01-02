@@ -134,7 +134,7 @@ export class CodexControls {
       turnId && typeof params?.itemId === 'string'
         ? this.host.items.get(itemMessageId(turnId, params.itemId))
         : undefined;
-    const question = matches && this.host.profile.version === '0.166.0' ? codexQuestions(native) : undefined;
+    const question = matches && this.host.profile.publicProtocol ? codexQuestions(native) : undefined;
     if (question && turnId) {
       const id = randomUUID();
       const timeout = this.host.options.questionTimeoutMs ?? 600_000;

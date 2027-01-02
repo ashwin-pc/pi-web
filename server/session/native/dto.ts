@@ -439,6 +439,10 @@ export interface ModelsResultDto {
   pendingModel?: ModelDto | null;
   modelMutation?: BaseSessionStateDto["modelMutation"];
   cwd: string;
+  /** Observed effective model, not the first/default catalog row. In a draft, when
+   * known, provider/id/name must match the first accepted turn without selection
+   * under the same configuration. Omit unresolved models; automatic routing is
+   * not evidence of a concrete underlying model. */
   current?: ModelDto;
   thinkingLevel: string;
   thinkingLevels: string[];
