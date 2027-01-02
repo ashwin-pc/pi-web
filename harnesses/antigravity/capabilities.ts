@@ -21,6 +21,7 @@ export function capabilities(id: string): HarnessCapabilitiesDto {
     bash: false,
     extensions: false,
     interactions: true,
+    approvalModes: true,
     executionPhases: true,
     cwdChange: false,
     historyRemoval: 'binding',

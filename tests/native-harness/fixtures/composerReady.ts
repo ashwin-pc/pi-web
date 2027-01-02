@@ -10,7 +10,9 @@ export async function holdDraftCatalog(page: Page, sessionId: string) {
 }
 
 /** Inspect optimistic UI before dispatch, then wait for the actual admission response. */
-export async function submitWithHeldPrompt(page: Page, text: string, whileHeld: () => Promise<void>) {
+export async function submitWithHeldPrompt(
+  page: Page, text: string, whileHeld: () => Promise<void>, expectedStatus: 200 | 202 = 200,
+) {
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   await page.route('**/api/prompt', async route => {
@@ -27,7 +29,7 @@ export async function submitWithHeldPrompt(page: Page, text: string, whileHeld: 
   } finally {
     release();
   }
-  expect((await request.response())?.status()).toBe(200);
+  expect((await request.response())?.status()).toBe(expectedStatus);
 }
 
 /** Agent selection updates the URL and placeholder before it finishes loading

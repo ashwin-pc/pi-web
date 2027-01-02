@@ -1,4 +1,4 @@
-import { AppWindow, Archive, ArrowLeft, Bell, Bookmark, BookOpen, Brain, Bug, Check, CheckCircle, ChevronRight, ChevronsUpDown, Clock, Code, Columns3, Copy, CornerDownRight, createElement, Ellipsis, Expand, Flag, FlaskConical, Folder, FolderOpen, FolderTree, Funnel, GitBranch, GitFork, Heart, Hourglass, Inbox, Info, Keyboard, KeyRound, Laptop, Layers, LayoutGrid, Lightbulb, List, LoaderCircle, LogOut, Maximize2, Menu, MessageCircle, Mic, Minimize2, MoreVertical, NotebookPen, Paperclip, Pause, Pencil, Pin, Plus, Rocket, RotateCcw, Route, ScrollText, Search, SendHorizontal, Server, Settings, Shrink, Smartphone, Sparkles, Square, SquarePen, Star, StickyNote, Tablet, Terminal, Trash2, TriangleAlert, WifiOff, Wrench, X, Zap } from "lucide";
+import { AppWindow, Archive, ArrowLeft, Bell, Bookmark, BookOpen, Brain, Bug, Check, CheckCircle, ChevronRight, ChevronsUpDown, Clock, Code, Columns3, Copy, CornerDownRight, createElement, Ellipsis, Expand, Flag, FlaskConical, Folder, FolderOpen, FolderTree, Funnel, GitBranch, GitFork, Heart, Hourglass, Inbox, Info, Keyboard, KeyRound, Laptop, Layers, LayoutGrid, Lightbulb, List, LoaderCircle, LogOut, Maximize2, Menu, MessageCircle, Mic, Minimize2, MoreVertical, NotebookPen, Paperclip, Pause, Pencil, Pin, Plus, RefreshCw, Rocket, RotateCcw, Route, ScrollText, Search, SendHorizontal, Server, Settings, ShieldCheck, Shrink, Smartphone, Sparkles, Square, SquarePen, Star, StickyNote, Tablet, Terminal, Trash2, TriangleAlert, WifiOff, Wrench, X, Zap } from "lucide";
 import { isIconName, type IconName } from "../../server/shared/iconNames.js";
 
 const iconNodes = {
@@ -59,6 +59,7 @@ const iconNodes = {
   pencil: Pencil,
   pin: Pin,
   plus: Plus,
+  "refresh-cw": RefreshCw,
   "rotate-ccw": RotateCcw,
   route: Route,
   "scroll-text": ScrollText,
@@ -66,6 +67,7 @@ const iconNodes = {
   "send-horizontal": SendHorizontal,
   server: Server,
   settings: Settings,
+  "shield-check": ShieldCheck,
   shrink: Shrink,
   square: Square,
   "square-pen": SquarePen,

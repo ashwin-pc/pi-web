@@ -1,5 +1,4 @@
 .composer { margin-right: 16px; }
-.composer.compactInactive:not(.expanded) { margin-right: 72px; }
 .pendingMessages { margin-right: 16px; }
 
 #statusBar > #newSessionHeaderButton,
@@ -136,9 +135,8 @@
 
 @media (max-width: 640px) {
   .composer { margin-right: 8px; }
-  .composer.compactInactive:not(.expanded) { margin-right: 62px; }
   .pendingMessages { margin-right: 8px; }
-  .actionLauncher { right: -54px; }
+  .actionLauncher { right: -48px; }
   .composer:not(.compactInactive):not(.expanded) .actionLauncher { right: 10px; }
   .actionLauncherToggle { width: 44px; height: 44px; }
 }

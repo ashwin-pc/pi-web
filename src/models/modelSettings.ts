@@ -117,6 +117,8 @@ export function createModelSettings(options: {
   const { state, elements, api, sessionState, addMessage } = options;
   let picker: ReturnType<typeof createModelPicker> | undefined;
   let pickerContext = '';
+  let approvalDiscoveryError = '';
+  let approvalDiscoveryKey = '';
   const pendingOperations = new Map<string, number>();
   const pendingSelections = new Map<string, number>();
   const preparations = new Map<string, Promise<void>>();
@@ -164,27 +166,53 @@ export function createModelSettings(options: {
     return !view || view.creationLocked === true || Boolean(view.activeExecution || view.runtime?.isRunning || view.runtime?.pendingMessageCount || view.queue?.steering.length || view.queue?.followUp.length) || (pendingOperations.get(operationKey()) || 0) > 0;
   }
 
+  function supportsApprovals() {
+    const view = activeSessionState(state);
+    return Boolean(view?.approvalMode || (view?.isCreationDraft && view.capabilities?.approvalModes));
+  }
+
   function renderApprovalMode() {
     const popover = elements.modelSettingsPopover;
     if (!popover?.querySelector) return;
     const mode = activeSessionState(state)?.approvalMode;
     let section = popover.querySelector<HTMLElement>('.modelApproval');
-    if (!mode) { section?.remove(); return; }
+    if (approvalDiscoveryKey !== operationKey()) { approvalDiscoveryKey = operationKey(); approvalDiscoveryError = ''; }
+    if (!supportsApprovals()) { section?.remove(); return; }
     if (!section) {
       section = document.createElement('section');
       section.className = 'modelApproval';
       const label = document.createElement('label');
-      label.htmlFor = 'approvalModeSelect'; label.textContent = 'Approval mode';
+      label.htmlFor = 'approvalModeSelect'; label.textContent = 'Approval profile';
       const select = document.createElement('select');
       select.id = 'approvalModeSelect'; select.setAttribute('aria-describedby', 'approvalModeDescription approvalModeContext');
+      const field = document.createElement('div'); field.className = 'modelApprovalField';
+      field.append(label, select);
       const description = document.createElement('p'); description.id = 'approvalModeDescription';
       const context = document.createElement('p'); context.id = 'approvalModeContext';
-      context.setAttribute('aria-live', 'polite');
-      section.append(label, select, description, context);
+      const timing = document.createElement('span'); timing.className = 'approvalTiming';
+      timing.setAttribute('aria-live', 'polite');
+      const details = document.createElement('details');
+      const summary = document.createElement('summary'); summary.append('Policy details', timing);
+      details.append(summary, description, context);
+      section.append(field, details);
       const content = popover.querySelector('.modelSettingsContent') || popover;
-      content.insertBefore(section, content.querySelector('.modelPicker'));
+      content.append(section);
     }
     const select = section.querySelector('select')!;
+    const details = section.querySelector('details')!;
+    const description = section.querySelector<HTMLElement>('#approvalModeDescription')!;
+    if (!mode) {
+      select.hidden = details.hidden = true;
+      if (description.parentElement !== section) section.append(description);
+      section.querySelector('label')!.removeAttribute('for');
+      // Discovery starts after the picker transition. Absence of a catalog
+      // before that request finishes is not evidence of unavailable profiles.
+      description.textContent = approvalDiscoveryError || 'Loading approval profiles…';
+      return;
+    }
+    select.hidden = details.hidden = false;
+    if (description.parentElement !== details) details.querySelector('summary')!.after(description);
+    section.querySelector('label')!.setAttribute('for', 'approvalModeSelect');
     const sessionId = state.currentSessionId, key = operationKey(), revision = mode.revision;
     const selected = mode.pending ?? mode.current;
     select.replaceChildren();
@@ -195,15 +223,19 @@ export function createModelSettings(options: {
     for (const choice of mode.choices) select.append(new Option(choice.label, choice.id));
     select.value = mode.choices.some(choice => choice.id === selected) ? selected! : '';
     select.disabled = approvalModeBlocked() || !mode.choices.length;
-    section.querySelector('#approvalModeDescription')!.textContent = mode.choices.find(choice => choice.id === selected)?.description || (selected ? 'The current mode is not an editable choice.' : 'Using the session’s inherited approval policy.');
-    section.querySelector('#approvalModeContext')!.textContent = [mode.pending ? `Effective: ${mode.choices.find(choice => choice.id === mode.current)?.label || mode.current || 'Inherited default'}. Selected for next turn.` : mode.timing === 'next-turn' ? 'Changes apply next turn.' : 'Changes apply immediately.', mode.sandbox ? `Sandbox: ${mode.sandbox} (unchanged).` : '', mode.reviewer ? `Reviewer: ${mode.reviewer}.` : ''].filter(Boolean).join(' ');
+    description.textContent = !mode.choices.length ? 'This session does not advertise editable approval profiles.' : mode.choices.find(choice => choice.id === selected)?.description || (selected ? 'The current approval profile is not an editable choice.' : 'Using the session’s inherited approval policy.');
+    const current = mode.choices.find(choice => choice.id === mode.current)?.label || mode.current || 'Inherited default';
+    const pending = mode.choices.find(choice => choice.id === mode.pending)?.label;
+    const timing = pending ? `Current: ${current}\nNext turn: ${pending}` : !mode.choices.length ? 'Read only' : mode.timing === 'next-turn' ? 'Applies next turn' : 'Applies immediately';
+    section.querySelector('.approvalTiming')!.textContent = timing;
+    section.querySelector('#approvalModeContext')!.textContent = [mode.sandbox ? `Sandbox: ${mode.sandbox} (unchanged).` : '', mode.reviewer ? `Reviewer: ${mode.reviewer}.` : ''].filter(Boolean).join(' ') || 'This profile applies only to this session.';
     select.onchange = async () => {
       const choice = select.value;
       if (state.currentSessionId !== sessionId || operationKey() !== key || activeSessionState(state)?.approvalMode?.revision !== revision || approvalModeBlocked() || !mode.choices.some(item => item.id === choice)) { renderApprovalMode(); return; }
       const finish = beginMutation(sessionId), request = sessionState.captureSnapshotRequest(sessionId);
       try {
         const res = await fetch('/api/session/approval-mode', { method: 'POST', headers: api.headers(), body: JSON.stringify({ sessionId, revision, mode: choice }) });
-        if (!res.ok) throw new Error(await responseErrorMessage(res, 'Unable to change approval mode'));
+        if (!res.ok) throw new Error(await responseErrorMessage(res, 'Unable to change approval profile'));
         const data = await res.json();
         if (state.currentSessionId !== sessionId || operationKey() !== key) return;
         sessionState.applySnapshot(data, { request });
@@ -236,6 +268,13 @@ export function createModelSettings(options: {
       item.append(itemLabel, value);
       summary.append(item);
     }
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'modelPickerClose';
+    close.setAttribute('aria-label', 'Close model settings');
+    close.append(iconElement('x'));
+    close.onclick = () => { setModelSettingsOpen(false); elements.modelSettingsButton.focus({ preventScroll: true }); };
+    summary.append(close);
     (popover.querySelector(".modelSettingsContent") || popover).prepend(summary);
     return summary;
   }
@@ -303,9 +342,22 @@ export function createModelSettings(options: {
       elements.modelSettingsButton.title = description;
       elements.modelSettingsButton.setAttribute('aria-label', description);
     }
-    if (view?.approvalMode) {
-      elements.modelSettingsButton.title += ' · Approval mode';
-      elements.modelSettingsButton.setAttribute('aria-label', `${elements.modelSettingsButton.getAttribute('aria-label')}, approval mode`);
+    const supported = supportsApprovals();
+    elements.modelSettingsButton.dataset.approvals = String(supported);
+    if (supported) {
+      const mode = view?.approvalMode;
+      const selected = mode?.pending ?? mode?.current;
+      const label = mode?.choices.find(choice => choice.id === selected)?.label || (selected ? 'Custom' : mode ? 'Inherited default' : 'Approvals');
+      const line = document.createElement('span');
+      line.className = 'modelSettingsApproval';
+      const text = document.createElement('span');
+      text.textContent = mode?.pending ? `Next: ${label}` : mode && !selected ? 'Inherited' : label;
+      if (!mode?.pending) line.append(iconElement('shield-check'));
+      line.append(text);
+      elements.modelSettingsLabel.append(line);
+      const detail = mode ? `Approval profile: ${label}${mode.pending ? ', next turn' : ''}` : 'Approval profiles';
+      elements.modelSettingsButton.title += ` · ${detail}`;
+      elements.modelSettingsButton.setAttribute('aria-label', `${elements.modelSettingsButton.getAttribute('aria-label')}, ${detail}`);
     }
     renderMutationState();
   }
@@ -318,6 +370,8 @@ export function createModelSettings(options: {
     modelSettingsOpen = open;
     if (open) {
       blurActiveEditableOnMobile();
+      approvalDiscoveryError = '';
+      elements.modelSettingsPopover.scrollTop = 0;
       renderApprovalMode();
       picker?.open();
     }
@@ -478,7 +532,19 @@ export function createModelSettings(options: {
     content.className = "modelSettingsContent";
     content.append(...Array.from(elements.modelSettingsPopover.childNodes));
     elements.modelSettingsPopover.append(content);
-    picker = createModelPicker(elements.modelSelectEl, () => setModelSettingsOpen(false), (force) => refreshModels(true, force), () => activeSessionState(state)?.isCreationDraft === true && activeSessionState(state)?.capabilities?.modelScopedThinking === true);
+    picker = createModelPicker(elements.modelSelectEl, () => setModelSettingsOpen(false), async (force) => {
+      const key = operationKey();
+      approvalDiscoveryError = '';
+      try {
+        await refreshModels(true, force);
+        if (operationKey() === key && !activeSessionState(state)?.approvalMode) {
+          approvalDiscoveryError = 'No approval profiles available. Reopen model settings to check again.';
+        }
+      } catch (error) {
+        if (operationKey() === key) approvalDiscoveryError = error instanceof Error ? error.message : String(error);
+        throw error;
+      } finally { renderApprovalMode(); }
+    }, () => activeSessionState(state)?.isCreationDraft === true && activeSessionState(state)?.capabilities?.modelScopedThinking === true);
     picker.render();
     const consumeCompactSettingsClick = bindCompactInactiveAction(elements.modelSettingsButton, elements.formEl, () => {
       setModelSettingsOpen(!modelSettingsOpen);

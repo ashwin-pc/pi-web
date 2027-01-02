@@ -239,7 +239,7 @@ Windows form a persistent session workspace; Pinned, Parked, and Bookmarks are t
 
 ### Conversation tree
 
-**Answer agent questions** in the composer. [Submit a choice or an allowed text answer](docs/native-harnesses.md#answer-an-agent-question) to the waiting turn without sending another prompt. Your draft stays separate. Pi extensions use the same answer form instead of browser pop-ups. [Pending approvals](docs/native-harnesses.md#return-to-an-approval) wait up to seven days by default, even if the last tab closes.
+**Answer agent questions** in the composer. [Submit a choice or an allowed text answer](docs/native-harnesses.md#answer-an-agent-question) to the waiting turn without sending another prompt. Your draft stays separate. Pi extensions use the same answer form instead of browser pop-ups. [Pending approvals](docs/native-harnesses.md#return-to-an-approval) wait up to seven days by default, even if the last tab closes. On supported Codex and Antigravity sessions, the model pill also shows the approval profile. Tap it to review **Approval profile** without granting permission.
 
 In Pi, **Edit** an earlier question immediately moves the conversation to before that prompt and loads it into the composer. Send creates a new branch; the original remains in the tree. Codex and Antigravity do not expose earlier-message Edit. File changes are not undone. [Editing and recovery limits](docs/native-harnesses.md#correct-an-earlier-message).
 

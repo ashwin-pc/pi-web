@@ -20,6 +20,7 @@ The shared tests run through the ordinary authenticated app. Pi uses the actual 
 | Allow or deny a reviewed action once | SDK bash and file effect | Peer decision receipt | Peer decision receipt |
 | Recover pending approval after last viewer leaves; use in-page Stop while pending | Yes | Yes | Yes |
 | Answer a question within the current turn | SDK select, input and editor | Non-secret user input on 0.166.0 and 0.180.0 (installed test on 0.166.0 only) | ACP forms, including multi-select and Other |
+| Discover approval profiles next to the model | No native profile control | Next turn | Immediate, when advertised |
 | Rename and keep name after reload | Yes | Host metadata | Host metadata |
 | Queue plain-text follow-ups through browser reload | Yes | In-memory host FIFO | In-memory host FIFO |
 | Reopen nonempty history after actual server restart and complete follow-up | Yes | Yes, also installed CLI | Verified text, selected completed tools and narrowly corroborated interrupted first turns |

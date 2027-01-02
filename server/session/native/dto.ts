@@ -119,6 +119,8 @@ export interface HarnessCapabilitiesDto {
   bash: boolean;
   extensions: boolean;
   interactions: boolean;
+  /** An explicit settings request can discover the harness's approval profiles. */
+  approvalModes?: boolean;
   /** Execution phases, not inferred transcript events, are authoritative for activity. */
   executionPhases?: boolean;
   cwdChange?: boolean;

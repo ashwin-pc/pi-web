@@ -43,7 +43,8 @@ async function prepare(page: Page) {
   });
   await page.goto("/");
   await expect(page.getByRole("button", { name: contribution.title })).toBeVisible();
-  await page.addStyleTag({ content: "#promptForm { --composer-footer-height: 44px; --composer-action-size: 44px; }" });
+  // Use a non-default size so hard-coded 44px handoff targets still fail.
+  await page.addStyleTag({ content: "#promptForm { --composer-footer-height: 48px; --composer-action-size: 48px; }" });
 }
 
 const fulfillUpload = (route: Route) => route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({ ok: true, captureId: "layout-capture" }) });
@@ -74,7 +75,7 @@ async function rects(page: Page) {
   });
 }
 
-test("a 44px CSS chrome contract drives the real resolving handoff and final layout", async ({ page }, testInfo) => {
+test("a 48px CSS chrome contract drives the real resolving handoff and final layout", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "mobile", "Frame geometry is sampled once in the touch layout");
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
@@ -86,10 +87,10 @@ test("a 44px CSS chrome contract drives the real resolving handoff and final lay
   });
 
   const before = await rects(page);
-  expect(before.token).toBe("44px");
-  expect(before.actionToken).toBe("44px");
-  // Compact geometry remains its canonical 38px override despite the expanded token.
-  expect(before.footer.height).toBe(38);
+  expect(before.token).toBe("48px");
+  expect(before.actionToken).toBe("48px");
+  // Compact targets stay 44px even when the expanded chrome is larger.
+  expect(before.footer.height).toBe(44);
   await expect(page.locator("#contextMeter")).toHaveCSS("height", "5px");
   expect(await hitTarget(page, ".composerCaptureButton")).toBe(true);
 
@@ -133,9 +134,9 @@ test("a 44px CSS chrome contract drives the real resolving handoff and final lay
   const first = await firstResolving;
   expect(Math.abs(first.model.width - handoff.model.width)).toBeLessThanOrEqual(.5);
   expect(Math.abs(first.model.x - handoff.model.x)).toBeLessThanOrEqual(1);
-  expect(first.actionWidth).toBe("44px");
+  expect(first.actionWidth).toBe("48px");
   expect(first.queueWidthFrames).toContain("0px");
-  expect(first.queueWidthFrames).toContain("44px");
+  expect(first.queueWidthFrames).toContain("48px");
   expect(first.queue.width).toBeLessThanOrEqual(2);
   // With no draft content, compact Send is hidden and enters from zero width.
   expect(first.send.width).toBeLessThanOrEqual(2);
@@ -143,10 +144,10 @@ test("a 44px CSS chrome contract drives the real resolving handoff and final lay
   await expect(page.locator("#promptForm")).toHaveAttribute("data-capture-phase", "idle");
   await expect(page.locator("#promptForm")).not.toHaveAttribute("data-capture-chrome", /.+/, { timeout: 2_000 });
   const final = await rects(page);
-  expect(final.footer.height).toBe(44);
-  expect(final.queue.width).toBe(44);
-  expect(final.send.width).toBe(44);
-  expect(final.inputs.width).toBe(44);
+  expect(final.footer.height).toBe(48);
+  expect(final.queue.width).toBe(48);
+  expect(final.send.width).toBe(48);
+  expect(final.inputs.width).toBe(48);
   expect(final.footerPosition).toBe("static");
   expect(final.footerInlineHeight).toBe("");
   expect(final.form.height).toBeGreaterThanOrEqual(98);

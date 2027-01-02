@@ -21,7 +21,7 @@ export function createCodexAdapter(inputOptions: CodexAdapterOptions = {}): Sess
       name: 'Codex',
       enabled: true,
       available,
-      capabilities: { ...capabilities, harness: registrationId },
+      capabilities: { ...capabilities, harness: registrationId, approvalModes: true },
       icon: {
         path: 'M10.25 2.8a3.6 3.6 0 0 1 3.5 0l6.1 3.5a3.5 3.5 0 0 1 1.65 3V15a3.5 3.5 0 0 1-1.75 3l-6 3.35a3.6 3.6 0 0 1-3.5 0L4.2 18a3.5 3.5 0 0 1-1.7-3V9.3a3.5 3.5 0 0 1 1.7-3ZM7.3 9l3.35 3-3.35 3m5 .1h4.3',
       },
