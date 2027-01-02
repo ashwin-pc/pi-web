@@ -2,7 +2,8 @@ import { nativeChildEnvironment } from '../_shared/nativeEnvironment.js';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import crossSpawn from 'cross-spawn';
 import { StringDecoder } from 'node:string_decoder';
-import { processGuardian } from './processGuardian.js';
+import { processGuardian } from '../_shared/nativeProcessGuardian.js';
+import { NativeProcessLifecycle } from '../_shared/nativeProcessLifecycle.js';
 import { setTimeout as delay } from 'node:timers/promises';
 
 export type RpcId = string | number;
@@ -85,7 +86,7 @@ export class CodexTransport {
   private ended = false;
   private disposing?: Promise<void>;
   private readonly exited: Promise<void>;
-  private readonly nativeExited: Promise<void>;
+  private readonly lifecycle?: NativeProcessLifecycle;
   private leaderClosed = false;
 
   constructor(
@@ -118,27 +119,38 @@ export class CodexTransport {
         resolve();
       }),
     );
-    this.nativeExited = guarded
-      ? new Promise((resolve) =>
-          this.child.on('message', (value: unknown) => {
-            const message = object(value);
-            if (message?.type !== 'native-exit') return;
-            resolve();
-            this.fail(
-              new CodexRpcError(
-                message.launchError
-                  ? 'Could not launch Codex app-server; check the configured executable and native setup'
-                  : `Codex app-server exited (${message.signal ?? message.code ?? 'unknown'})`,
-                'closed',
-                true,
-              ),
-            );
-          }),
-        )
-      : this.exited;
-    this.child.stdout.on('data', (chunk: Buffer) => this.receive(this.decoder.write(chunk)));
+    if (guarded) {
+      this.lifecycle = new NativeProcessLifecycle(this.child, {
+        drained: ({ launchError, signal, code }) => {
+          if (this.ended) return;
+          const tail = this.buffer + this.decoder.end();
+          if (tail) return this.invalidFrame(Buffer.byteLength(tail));
+          this.fail(
+            new CodexRpcError(
+              launchError
+                ? 'Could not launch Codex app-server; check the configured executable and native setup'
+                : `Codex app-server exited (${signal ?? code ?? 'unknown'})`,
+              'closed',
+              true,
+            ),
+          );
+        },
+        failed: () => this.fail(new CodexRpcError('Codex stdout drain unconfirmed', 'closed', true)),
+      });
+    }
+    this.child.stdout.on('data', (chunk: Buffer) => {
+      if (this.ended) return;
+      // IPC can outrun stdout. Count raw bytes, then synchronously dispatch all
+      // complete JSONL frames before allowing native exit to close the channel.
+      this.lifecycle?.received(chunk.length);
+      this.receive(this.decoder.write(chunk));
+      this.lifecycle?.afterRead();
+    });
+    this.child.stdout.on('error', () => this.fail(new CodexRpcError('Codex stdout failed', 'closed', true)));
     this.child.stderr.resume(); // Native stderr may contain private diagnostics; do not forward it.
-    this.child.stdin.on('error', () => this.fail(new CodexRpcError('Codex input closed', 'closed', true)));
+    this.child.stdin.on('error', () => {
+      if (!this.lifecycle?.exiting) this.fail(new CodexRpcError('Codex input closed', 'closed', true));
+    });
     this.child.once('error', () =>
       this.fail(
         new CodexRpcError(
@@ -162,7 +174,8 @@ export class CodexTransport {
   }
 
   request(method: string, params: unknown = {}): Promise<unknown> {
-    if (this.ended) return Promise.reject(new CodexRpcError('Codex app-server is closed', 'closed'));
+    if (this.ended || this.lifecycle?.exiting)
+      return Promise.reject(new CodexRpcError('Codex app-server is closed', 'closed'));
     const id = ++this.nextId;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -197,7 +210,8 @@ export class CodexTransport {
   }
 
   private send(message: unknown): void {
-    if (this.ended) throw new CodexRpcError('Codex app-server is closed', 'closed');
+    if (this.ended || this.lifecycle?.exiting)
+      throw new CodexRpcError('Codex app-server is closed', 'closed');
     this.child.stdin.write(`${JSON.stringify(message)}\n`);
   }
 
@@ -309,7 +323,8 @@ export class CodexTransport {
   private async stop(): Promise<void> {
     this.finish(new CodexRpcError('Codex connection disposed', 'closed'));
     this.child.stdin.end();
-    await Promise.race([this.nativeExited, this.exited, delay(1_000)]);
+    await Promise.race([this.lifecycle?.exitObserved ?? this.exited, this.exited, delay(1_000)]);
+    this.lifecycle?.dispose();
     this.signal('SIGTERM');
     await delay(100);
     this.signal('SIGKILL');
