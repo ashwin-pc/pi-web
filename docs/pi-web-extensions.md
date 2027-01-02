@@ -16,6 +16,12 @@ Both styles run through pi's existing extension runtime. pi-web does not have a 
 
 Use a regular pi extension when the extension should behave the same in terminal pi and pi-web. Use a pi-web extension when it depends on browser UI or HTML rendering.
 
+## Adding a session owner instead of a Pi extension
+
+To run another agent that owns its own conversation, use the [harness driver guide](./harness-authoring.md). This is a separate, trusted server plugin, not a Pi extension. Import the `HarnessPlugin` type from `@ashwin-pc/pi-web/harnesses` and return `host.sessions(driver)`. A `SessionAdapter` supplies `SessionHandle`s for host-assigned web IDs. An `IndexedAdapter` supplies its own existing web IDs and a read-only ownership lookup. Either way, the driver owns history and execution; the default never claims unknown IDs. Indexed providers can name their view contracts with the type-only exports `IndexedSessionStateDto`, `IndexedSessionInfoDto`, `IndexedMessageDto` and `IndexedSessionPromptInput`; these do not change the native-driver `MessageDto`. Import all of them from the public `/harnesses` entry point, never a private host path. Runtime exports remain `NativePromptRejectedError`, `DEFAULT_APPROVAL_TIMEOUT_MS` and `validQuestionResponse`. `/harnesses/testing` provides driver checks. Register trusted drivers in default-first order with `PI_WEB_HARNESSES`; authenticated `GET /api/harnesses` lists their advertised capabilities. See [configuration and compatibility](./native-harnesses.md) before changing registrations. Existing Pi extensions do not need to change and are not automatically loaded into other agents.
+
+`HarnessHost.guidance` is a read-only installation string for the driver's additive system-instruction channel. Typed hosts and test doubles must supply it. It grants no permissions and must not be sent as a user message.
+
 ## Regular pi extension in pi-web
 
 Regular pi extensions continue to work in pi-web:
@@ -31,6 +37,12 @@ export default function (pi: ExtensionAPI) {
 ```
 
 Put that in `.pi/extensions/example.ts` or `~/.pi/agent/extensions/example.ts`.
+
+### Asking for input
+
+Ordinary Pi extension calls to `await ctx.ui.select(title, choices)`, `input(title, placeholder)` and `editor(title, prefill)` put the composer into answer mode. A selection offers only the supplied choices; text fields are separate from the parked chat draft. The extension receives the selected label or entered text, or `undefined` on cancellation. `confirm(title, message)` and a permission-marked `select` use separate decision buttons. Cancellation is not confirmation. The default wait is seven days for these decisions and two minutes for ordinary questions. Previously all dialogs used a two-minute default and losing the last browser cancelled them. Extensions that require a short wait should set `timeout` explicitly (milliseconds, e.g. `{ timeout: 120_000 }`) or supply an abort signal. Waiting holds a work lease. If no browser is connected when the extension asks, the call returns its default immediately (`false` for confirmation). Reloading the last browser no longer dismisses an already pending request: the session owns it until response, abort, disposal or expiry. The original `interaction_request` event and legacy extension replies remain supported.
+
+There is no new model tool. A terminal-only `ctx.ui.custom()` widget is not a browser form. Use the standard methods for portable questions, not for secrets or credentials.
 
 ### What `ctx.ui.notify()` does in pi-web
 

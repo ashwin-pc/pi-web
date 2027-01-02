@@ -10,6 +10,8 @@
     "resolveJsonModule": true,
     "noEmit": true,
     "paths": {
+      "@ashwin-pc/pi-web/harnesses": ["./server/harnesses/index.ts"],
+      "@ashwin-pc/pi-web/harnesses/testing": ["./server/harnesses/testing.ts"],
       "@ashwin-pc/pi-web/extensions": [
         "./src/extensions.ts"
       ]
@@ -17,6 +19,8 @@
   },
   "include": [
     "server.ts",
+    "server/bundled/**/*.ts",
+    "harnesses/**/*.ts",
     "supervisor.ts",
     "vite.config.ts",
     "src/**/*.ts",

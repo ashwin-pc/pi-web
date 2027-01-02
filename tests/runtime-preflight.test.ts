@@ -1,11 +1,11 @@
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { runtimeFingerprint, runtimePreflight, supervisorDependencyFiles } from "../server/runtimePreflight.js";
 
 const roots: string[] = [];
-afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+afterEach(async () => { vi.unstubAllEnvs(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "runtime-preflight-"));
   roots.push(root);
@@ -49,5 +49,32 @@ it("fails closed on incomplete installation or missing startup identity", async 
   expect((await runtimePreflight(root, undefined)).ok).toBe(false);
   const loaded = await runtimeFingerprint(root);
   await rm(join(root, "server/auth/kernel.ts"));
+  expect((await runtimePreflight(root, loaded)).ok).toBe(false);
+});
+
+it("does not require Pi identity for an explicit non-Pi harness selection", async () => {
+  vi.stubEnv("PI_WEB_HARNESSES", '["/trusted/adapter.ts"]');
+  const root = await fixture();
+  await rm(join(root, "node_modules/@earendil-works/pi-coding-agent"), { recursive: true });
+  expect(await runtimePreflight(root, await runtimeFingerprint(root))).toEqual({ ok: true });
+});
+it.each([undefined, '["pi"]', '["codex","pi"]'])("requires Pi identity when enabled: %s", async selection => {
+  vi.stubEnv("PI_WEB_HARNESSES", selection);
+  const root = await fixture();
+  await rm(join(root, "node_modules/@earendil-works/pi-coding-agent"), { recursive: true });
+  await expect(runtimeFingerprint(root)).rejects.toThrow("Missing dependency identity");
+});
+
+it("requires a full restart if the enabled harness selection changes", async () => {
+  vi.stubEnv("PI_WEB_HARNESSES", '["codex"]');
+  const root = await fixture();
+  const loaded = await runtimeFingerprint(root);
+  vi.stubEnv("PI_WEB_HARNESSES", '["/trusted/adapter.ts"]');
+  expect((await runtimePreflight(root, loaded)).ok).toBe(false);
+});
+it("fails closed for malformed harness selection", async () => {
+  const root = await fixture();
+  const loaded = await runtimeFingerprint(root);
+  vi.stubEnv("PI_WEB_HARNESSES", '{invalid');
   expect((await runtimePreflight(root, loaded)).ok).toBe(false);
 });

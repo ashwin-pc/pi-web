@@ -105,6 +105,18 @@ describe("send recovery", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it.each([['{"submitted":false}', true], ['{"submitted":"false"}', false], ['Gateway error', false]] as const)(
+    "restores later sends without losing the distinction between refusal and uncertainty: %s",
+    async (body, notSubmitted) => {
+      const tabs = browser();
+      const page = tabs.openPage();
+      const sent = page.recovery.track(message, async () => new Response(body, { status: 409 }));
+      await expect(sent).rejects.toMatchObject({ message: body, notSubmitted });
+      expect(page.drafts.get("a")).toMatchObject({ text: "hello", attachments: [file] });
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([[true, ""], [false, "hello"]])("asks when only the answer was lost: accepted=%s", async (accepted, text) => {
     const tabs = browser();
     tabs.serverSays(accepted);

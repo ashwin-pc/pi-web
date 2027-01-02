@@ -253,12 +253,14 @@
         <div class="emptyCwdInner">
           <span class="emptyCwdLabel">Working directory</span>
           <div class="emptyWorkspaceControls">
-            <button type="button" class="emptyCwdButton" aria-label="Change working directory" title="Change working directory">
+            <button id="emptyCwdButton" type="button" class="emptyCwdButton" aria-label="Change working directory" title="Change working directory">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h6l2 2h10v10H3z"></path></svg>
               <span class="emptyCwdPath"></span>
               <span class="emptyControlChevron" aria-hidden="true">⌄</span>
             </button>
+            <select id="harnessSelect" class="emptyHarnessSelect" aria-label="Session agent" title="Choose agent before the first prompt" hidden><option value="pi">Pi</option></select>
           </div>
+          <div id="harnessLifetime" role="status" hidden>This conversation can’t be reopened after a server restart.</div>
         </div>
       </div>
 
@@ -576,7 +578,9 @@
 
       <section id="pendingMessages" class="pendingMessages" aria-label="Pending messages" aria-live="polite" hidden></section>
       <section id="waitingSessions" class="waitingSessions" aria-label="Running spawned sessions" aria-live="polite" hidden></section>
+      <section id="harnessInteractions" aria-label="Agent questions and approvals" aria-live="polite" hidden></section>
       <form id="promptForm" class="composer">
+        <span id="answerTitle" aria-live="polite" hidden></span>
         <button id="contextMeter" class="contextMeter unknown" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="contextMeterPopover" title="Context usage unavailable">
           <span class="contextMeterTrack" aria-hidden="true"><span id="contextMeterFill" class="contextMeterFill"></span></span>
           <span id="runtimeStatus" class="runtimeStatus" hidden></span>
@@ -619,7 +623,7 @@
           <button id="attachButton" class="iconButton" type="button" aria-label="Attach files" title="Attach files">
             <span data-icon="paperclip"></span>
           </button>
-          <button id="stopButton" class="iconButton dangerAction" type="button" aria-label="Stop streaming" title="Stop streaming" style="display:none">
+          <button id="stopButton" class="iconButton dangerAction" type="button" aria-label="Stop streaming" title="Stop the current turn" style="display:none">
             <span data-icon="square"></span>
           </button>
           <button id="primaryButton" class="iconButton primaryAction" type="submit" aria-label="Send" title="Send">

@@ -9,7 +9,7 @@ import { reconnectDelayMs } from "../app/types.js";
 import type { ComposerController } from "../composer/composer.js";
 import { messageText } from "../messages/content.js";
 import type { MessageList, TranscriptRuntimeState, TranscriptIncomplete } from "../messages/messageList.js";
-import type { ModelSettings } from "../models/modelSettings.js";
+import { modelKey, type ModelSettings } from "../models/modelSettings.js";
 import type { SessionsController } from "../sessions/sessionDrawer.js";
 import type { SettingsController } from "../settings/settings.js";
 import type { StatusBar } from "../status/statusBar.js";
@@ -19,6 +19,7 @@ import { assistantErrorBody, normalizeAssistantError } from "../messages/content
 import { terminalFailurePresentation } from "../../server/shared/runtimePresentation.js";
 export { terminalFailureDetails, terminalFailurePresentation } from "../../server/shared/runtimePresentation.js";
 import { playCompletionAlerts } from "../app/completionAlerts.js";
+import { createInteractionChoices } from './interactionChoices.js';
 
 export function shouldRefreshSessionsForPiEvent(event: PiEvent | undefined) {
   // A run can emit many persisted message_end events (assistant/tool rounds).
@@ -30,6 +31,7 @@ export function shouldRefreshSessionsForPiEvent(event: PiEvent | undefined) {
 }
 
 export type RealtimeController = {
+  refreshInteractions: () => void;
   connect: () => void;
   handlePiEvent: (event: PiEvent, isReplay?: boolean) => void;
   applyTranscriptRuntimeState: (transcriptState: TranscriptRuntimeState) => void;
@@ -66,6 +68,13 @@ export function createRealtime(options: {
   addMessage: (role: "system", text: string, extraClass?: string) => HTMLDivElement;
 }): RealtimeController {
   const { state, elements, api, composer, messages, models, sessions, settings, status, tools, conversationTree, sessionState, refreshMessages, refreshState, updateWebContribution, applySettlementDependencies, onSettlementDependenciesChanged, addMessage } = options;
+  const interactionChoices = createInteractionChoices(api, () => state.currentSessionId,
+    error => addMessage('system', error, 'error'), (sessionId, kind) => {
+      if (kind === 'clarify') models.close();
+      composer.setAnswering(kind === 'clarify');
+      status.showPendingInteraction(sessionId, kind);
+    });
+  let harnessTranscriptTimer: number | undefined;
   let compactionMessage: HTMLDivElement | null = null;
   let retryErrorCard: HTMLDivElement | null = null;
   let terminalFailureCard: HTMLDivElement | null = null;
@@ -178,29 +187,8 @@ export function createRealtime(options: {
     }
   }
 
-  async function respondInteraction(id: string, response: Record<string, unknown>) {
-    const res = await fetch("/api/interactions/respond", {
-      method: "POST",
-      headers: api.headers(),
-      body: JSON.stringify({ id, ...response }),
-    });
-    if (!res.ok) throw new Error(await res.text());
-  }
-
-  function promptForSelect(title: string, options: string[]) {
-    const answer = window.prompt(
-      `${title}\n\n${options.map((option, index) => `${index + 1}. ${option}`).join("\n")}\n\nEnter a number or exact value:`,
-      options[0] || "",
-    );
-    if (answer === null) return undefined;
-    const numeric = Number(answer.trim());
-    if (Number.isInteger(numeric) && numeric >= 1 && numeric <= options.length) return options[numeric - 1];
-    return options.find((option) => option === answer) || answer;
-  }
-
   function handleInteractionRequest(envelope: any) {
     if (envelope.sessionId && envelope.sessionId !== state.currentSessionId) return;
-    const id = String(envelope.id || "");
     const data = { ...(envelope.payload || {}), method: envelope.kind };
 
     switch (data.method) {
@@ -215,27 +203,14 @@ export function createRealtime(options: {
       case "setTitle":
         document.title = String(data.title || "pi web");
         return;
-      case "select": {
-        const options = Array.isArray(data.options) ? data.options.map(String) : [];
-        const value = promptForSelect(String(data.title || "Select"), options);
-        respondInteraction(id, value === undefined ? { cancelled: true } : { value }).catch((error) => addMessage("system", error instanceof Error ? error.message : String(error), "error"));
+      case "select":
+      case "confirm":
+      case "input":
+      case "editor":
+        // The legacy event can also arrive by replay. Only the current owner's
+        // pending snapshot may put an actionable request on screen.
+        void interactionChoices.refresh(state.currentSessionId);
         return;
-      }
-      case "confirm": {
-        const confirmed = window.confirm(`${String(data.title || "Confirm")}\n\n${String(data.message || "")}`);
-        respondInteraction(id, { confirmed }).catch((error) => addMessage("system", error instanceof Error ? error.message : String(error), "error"));
-        return;
-      }
-      case "input": {
-        const value = window.prompt(String(data.title || "Input"), String(data.placeholder || ""));
-        respondInteraction(id, value === null ? { cancelled: true } : { value }).catch((error) => addMessage("system", error instanceof Error ? error.message : String(error), "error"));
-        return;
-      }
-      case "editor": {
-        const value = window.prompt(String(data.title || "Edit"), String(data.prefill || ""));
-        respondInteraction(id, value === null ? { cancelled: true } : { value }).catch((error) => addMessage("system", error instanceof Error ? error.message : String(error), "error"));
-        return;
-      }
     }
   }
 
@@ -290,7 +265,7 @@ export function createRealtime(options: {
     const role = String(message?.raw?.role || message?.role || "");
     const raw = String(message?.raw?.errorMessage || message?.errorMessage || "").trim();
     const stopReason = String(message?.raw?.stopReason || message?.stopReason || "").trim();
-    if (role && role !== "assistant") return null;
+    if (message?.stopped || (role && role !== "assistant")) return null;
     if (!raw && stopReason !== "error") return null;
     const text = normalizeAssistantError(raw || stopReason) || "Assistant error";
     return {
@@ -499,7 +474,7 @@ export function createRealtime(options: {
     const actions = document.createElement("div");
     actions.className = "runtimeErrorActions";
     if (activeSessionState(state)?.capabilities?.retry !== false) appendTerminalFailureAction(actions, "Retry", "Retry the failed model request without adding a user message", (button) => resumeFromTerminalCard(button, "Retrying…"));
-    appendTerminalFailureAction(actions, "Switch model", "Use /model to switch providers or models", () => focusComposerWith("/model "));
+    if (activeSessionState(state)?.capabilities?.models !== false) appendTerminalFailureAction(actions, "Switch model", "Choose a model", () => activeSessionState(state)?.capabilities?.executionPhases ? elements.modelSettingsButton.click() : focusComposerWith("/model "));
     terminalFailureCard.append(actions);
     messages.scrollToBottom();
   }
@@ -514,7 +489,7 @@ export function createRealtime(options: {
     const actions = document.createElement("div");
     actions.className = "runtimeErrorActions";
     if (activeSessionState(state)?.capabilities?.retry !== false) appendTerminalFailureAction(actions, "Continue", "Continue the incomplete turn without adding a user message", (button) => resumeFromTerminalCard(button, "Continuing…"));
-    appendTerminalFailureAction(actions, "Switch model", "Use /model to switch providers or models", () => focusComposerWith("/model "));
+    if (activeSessionState(state)?.capabilities?.models !== false) appendTerminalFailureAction(actions, "Switch model", "Choose a model", () => activeSessionState(state)?.capabilities?.executionPhases ? elements.modelSettingsButton.click() : focusComposerWith("/model "));
     incompleteResponseCard.append(actions);
     messages.scrollToBottom();
   }
@@ -779,11 +754,24 @@ export function createRealtime(options: {
         sessions.previewWire(data, rawFrame);
       }
       if (data.type === "artifact_bridge_event") { receiveArtifactBridgeEvent(data); return; }
+      if (data.type === 'session_transcript_changed') {
+        if (data.sessionId === state.currentSessionId && sessionRuntime(state).isRunning) status.markActivityProgress('working');
+        if (data.sessionId === state.currentSessionId && harnessTranscriptTimer === undefined) harnessTranscriptTimer = window.setTimeout(() => { harnessTranscriptTimer = undefined; void refreshMessages().catch(error => addMessage('system', String(error), 'error')); }, 50);
+        scheduleSessionRefresh();
+        return;
+      }
+      if (data.type === 'interactions_changed') {
+        if (data.sessionId === state.currentSessionId && activeSessionState(state)?.capabilities?.interactionChoices) void interactionChoices.refresh(data.sessionId);
+        return;
+      }
       if (data.type === "hello" || data.type === "state_changed") {
         sessionState.applySnapshot(data, { activate: state.mainView.kind === "conversation" && data.type === "hello" && !state.currentSessionId });
         if (state.mainView.kind === "overview" || !state.currentSessionId || (data.sessionId && data.sessionId !== state.currentSessionId)) return;
+        if (data.type === 'hello' && activeSessionState(state)?.capabilities?.interactionChoices) void interactionChoices.refresh(state.currentSessionId);
         if (data.thinkingLevels) models.updateThinkingOptions(data.thinkingLevels);
-        if (elements.modelSelectEl.options.length) elements.modelSelectEl.value = state.currentModelKey;
+        // Native selections belong to the next turn until admission. Keep the
+        // editable control on that pending model, not the last observed one.
+        if (elements.modelSelectEl.options.length) elements.modelSelectEl.value = modelKey(activeSessionState(state)?.pendingModel) || state.currentModelKey;
         if (data.type === "state_changed" && !isReplay && data.sourceClientId !== api.clientId) {
           refreshMessages()
             .then(() => {
@@ -816,7 +804,7 @@ export function createRealtime(options: {
         return;
       }
       if (data.type === "models_updated") {
-        if (state.mainView.kind === "conversation" && state.currentSessionId && (!data.sessionId || data.sessionId === state.currentSessionId)) models.populateModelSelect(data.models || [], state.currentModelKey);
+        if (state.mainView.kind === "conversation" && state.currentSessionId && (!data.sessionId || data.sessionId === state.currentSessionId)) models.populateModelSelect(data.models || [], modelKey(activeSessionState(state)?.pendingModel) || state.currentModelKey);
         return;
       }
       if (data.type === "session_stats_changed") {
@@ -933,5 +921,8 @@ export function createRealtime(options: {
     });
   }
 
-  return { connect, handlePiEvent, applyTranscriptRuntimeState };
+  return { connect, handlePiEvent, applyTranscriptRuntimeState, refreshInteractions() {
+    if (activeSessionState(state)?.capabilities?.interactionChoices) interactionChoices.activate(state.currentSessionId);
+    else interactionChoices.clear();
+  } };
 }

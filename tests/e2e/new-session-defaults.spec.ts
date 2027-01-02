@@ -596,7 +596,8 @@ test.describe("new-session defaults", () => {
 
   test("drafts and worker/parked tabs are not reused; explicit unpin stays unpinned", async ({ page }) => {
     await setPinNewSessions(page, true);
-    const firstId = await createNewSession(page);
+    // A second New during setup would join the first request instead of testing draft exclusion.
+    const firstId = await createSettledSetupSession(page);
     await page.locator("#prompt").fill("keep this draft");
     const draftSafeId = await createNewSession(page);
     await page.locator(`.sessionBarTab[data-session-id="${firstId}"]`).click();

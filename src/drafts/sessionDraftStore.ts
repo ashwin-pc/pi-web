@@ -11,6 +11,8 @@ export type StoredQuoteDraft = {
 };
 
 export type SessionDraft = {
+  /** Recovery only; never automatically submitted. */
+  pendingSubmission?: { id: string; text: string; restored?: boolean; attachments?: FileAttachment[]; quoteIds?: number[] };
   text: string;
   attachments: FileAttachment[];
   quoteReplies: StoredQuoteDraft[];
@@ -46,7 +48,8 @@ function validQuote(item: unknown): item is StoredQuoteDraft {
 
 export type SessionDraftStore = ReturnType<typeof createSessionDraftStore>;
 
-export function createSessionDraftStore(storage: Pick<Storage, "getItem" | "setItem" | "removeItem"> = localStorage) {
+type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+export function createSessionDraftStore(storage: DraftStorage = localStorage) {
   const sessions = new Map<string, SessionDraft>();
   const dirtyFields = new Map<string, Set<keyof SessionDraft>>();
   let timer: number | undefined;
@@ -66,10 +69,20 @@ export function createSessionDraftStore(storage: Pick<Storage, "getItem" | "setI
   }
 
   function normalize(value: Partial<SessionDraft> | undefined): SessionDraft {
+    const pending = value?.pendingSubmission;
     return {
       text: typeof value?.text === "string" ? value.text : "",
       attachments: Array.isArray(value?.attachments) ? value.attachments.filter(validAttachment) : [],
       quoteReplies: Array.isArray(value?.quoteReplies) ? value.quoteReplies.filter(validQuote) : [],
+      ...(pending && typeof pending.id === "string" && pending.id.length <= 128 && typeof pending.text === "string" ? {
+        pendingSubmission: {
+          id: pending.id,
+          text: pending.text,
+          restored: pending.restored === true,
+          attachments: Array.isArray(pending.attachments) ? pending.attachments.filter(validAttachment) : [],
+          quoteIds: Array.isArray(pending.quoteIds) ? pending.quoteIds.filter(Number.isSafeInteger) : [],
+        },
+      } : {}),
     };
   }
 
@@ -126,7 +139,7 @@ export function createSessionDraftStore(storage: Pick<Storage, "getItem" | "setI
     initialSessionAttached = true;
     if (legacyText) {
       const draft = sessions.get(sessionId) || emptyDraft();
-      if (!draft.text) draft.text = legacyText;
+      if (!draft.text && !draft.pendingSubmission) draft.text = legacyText;
       sessions.set(sessionId, draft);
       const fields = dirtyFields.get(sessionId) || new Set<keyof SessionDraft>();
       fields.add("text");
@@ -168,14 +181,12 @@ export function createSessionDraftStore(storage: Pick<Storage, "getItem" | "setI
     const draft = get(sessionId);
     for (const field of fields) {
       if (field === "text") draft.text = "";
+      else if (field === 'pendingSubmission') delete draft.pendingSubmission;
       else draft[field] = [];
     }
-    sessions.set(sessionId, draft);
-    const dirty = dirtyFields.get(sessionId) || new Set<keyof SessionDraft>();
-    for (const field of fields) dirty.add(field);
-    dirtyFields.set(sessionId, dirty);
-    flush();
-    changeListener?.(sessionId);
+    const patch: Partial<SessionDraft> = {};
+    for (const field of fields) Object.assign(patch, { [field]: draft[field] });
+    update(sessionId, patch, true);
   }
 
   function schedule() {
@@ -201,10 +212,11 @@ export function createSessionDraftStore(storage: Pick<Storage, "getItem" | "setI
         for (const field of fields) {
           if (field === "text") merged.text = current.text;
           else if (field === "attachments") merged.attachments = current.attachments;
-          else merged.quoteReplies = current.quoteReplies;
+          else if (field === 'pendingSubmission') { if (current.pendingSubmission) merged.pendingSubmission = current.pendingSubmission; else delete merged.pendingSubmission; }
+          else if (field === "quoteReplies") merged.quoteReplies = current.quoteReplies;
         }
         // Drop fully-empty drafts so sent/discarded sessions do not accumulate forever.
-        if (!merged.text && !merged.attachments.length && !merged.quoteReplies.length) delete record[id];
+        if (!merged.text && !merged.attachments.length && !merged.quoteReplies.length && !merged.pendingSubmission) delete record[id];
         else record[id] = merged;
       }
       if (malformedStoredState) {

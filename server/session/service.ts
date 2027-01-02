@@ -18,6 +18,7 @@ import { EphemeralCaptureStore } from "../extensions/captureStore.js";
 import { mapPiEvent } from "./piEventMap.js";
 import { ResponsePreviewReader } from "./responsePreview.js";
 import { PiSessionHandle } from "./piHandle.js";
+import { PromptNotSubmittedError } from "./promptNotSubmitted.js";
 import { PromptLifecycle, withSettleTimeout } from "./promptLifecycle.js";
 import { SessionNoticeBook, type SessionNoticeDto } from "./notices.js";
 import { randomUUID } from "node:crypto";
@@ -52,6 +53,7 @@ import {
   entryMessage,
   getSessionSlashCommands,
   isAssistantAbortedMessage,
+  markStoppedMessage,
   isAssistantFailureMessage,
   isIncompleteToolResultMessage,
   projectCommittedMessage,
@@ -69,9 +71,8 @@ function isMissingPath(error: unknown): boolean {
   return code === "ENOENT" || code === "ENOTDIR";
 }
 
-export class SessionServiceError extends Error {
-  constructor(message: string, readonly status = 400) { super(message); }
-}
+import { SessionServiceError } from './errors.js';
+export { SessionServiceError } from './errors.js';
 
 export interface SessionDefaults {
   model?: { provider: string; id: string };
@@ -80,11 +81,14 @@ export interface SessionDefaults {
 
 /** Only box-external configuration is injected; lifecycle and operations live here. */
 export interface LocalSessionConfiguration {
+  /** The host owns its settings regardless of which harness is the default. */
+  settingsStore?: Pick<ReturnType<typeof createSettingsStore>, 'read' | 'patchExtension'>;
   defaultsFor(cwd: string): Promise<SessionDefaults>;
   finalizeCreatedSession(sessionId: string): Promise<unknown>;
 }
 
 export interface LocalSessionServiceDependencies {
+  guidance?: string;
   invalidateArtifactPreview?(sessionId: string, key?: string): void;
   extensionHttp?: Pick<import("../auth/extensionHttp.js").ExtensionHttpRegistry, "createClient" | "revokeOwner">;
   modelRuntime: ModelRuntime;
@@ -308,6 +312,7 @@ function projectPromptProvenance(prompt: string, candidates: ProvenanceCandidate
 export class LocalSessionService implements SessionService {
   private readonly listeners = new Set<(event: SessionServiceEvent) => void>();
   private readonly liveSessions = new Map<string, LiveSessionEntry>();
+  private readonly stopRequests = new WeakSet<PiWebSession>();
   private readonly piHandles = new WeakMap<PiWebSession, PiSessionHandle>();
   private readonly liveById = new Map<string, PiWebSession>();
   /** Names learned from fully loaded sessions remain authoritative after their live session is disposed. */
@@ -323,7 +328,7 @@ export class LocalSessionService implements SessionService {
   private readonly knownSessionCwds = new Set<string>();
   private readonly protectedSessionIds = new Set<string>();
   private nextWorkLeaseId = 1;
-  readonly settingsStore = createSettingsStore(resolveWebHomePath("pi-web-settings.json", join(getAgentDir(), "pi-web-settings.json"), process.env.PI_WEB_SETTINGS_FILE));
+  private readonly settingsStore: NonNullable<LocalSessionConfiguration['settingsStore']>;
   private readonly noSession = process.env.PI_WEB_NO_SESSION === "1";
   private readonly idleGraceMs = envMs("PI_WEB_SESSION_IDLE_GRACE_MS", 24 * 60 * 60 * 1000);
   private readonly viewerGraceMs = envMs("PI_WEB_VIEWER_LEASE_GRACE_MS", Math.min(30_000, this.idleGraceMs));
@@ -348,8 +353,10 @@ export class LocalSessionService implements SessionService {
   private readonly artifactIndex = new ArtifactIndex();
 
   constructor(private readonly deps: LocalSessionServiceDependencies) {
+    this.settingsStore = deps.sessionConfig.settingsStore ?? createSettingsStore(resolveWebHomePath("pi-web-settings.json", join(getAgentDir(), "pi-web-settings.json"), process.env.PI_WEB_SETTINGS_FILE));
     this.knownSessionCwds.add(resolve(deps.globalCwd()));
     this.productionFactory = new PiSessionFactory({
+      guidance: deps.guidance,
       noSession: this.noSession,
       modelRuntime: deps.modelRuntime,
       additionalExtensionPaths: (cwd, projectTrusted) => deps.additionalExtensionPaths(cwd, projectTrusted),
@@ -435,10 +442,13 @@ export class LocalSessionService implements SessionService {
   hasActiveRetryForPath(path: string) { return Array.from(this.liveSessions.get(path)?.workLeases.values() || []).some((lease) => lease.kind === "retry"); }
   sessionForId(id: string) { return this.liveById.get(id); }
   cwdForSession(value: PiWebSession) { return this.sessionCwd(value); }
-  async cwdForSessionId(id: string) {
+  async locate(id: string, cwd?: string) {
     const live = this.liveById.get(id);
-    if (live) return this.sessionCwd(live);
-    const info = await this.findSessionLocationById(id);
+    if (live) return { cwd: this.sessionCwd(live) };
+    return this.findSessionLocationById(id, cwd);
+  }
+  async cwdForSessionId(id: string) {
+    const info = await this.locate(id);
     if (!info) throw new SessionServiceError("Session not found", 404);
     return info.cwd || this.deps.globalCwd();
   }
@@ -549,7 +559,7 @@ export class LocalSessionService implements SessionService {
     const appendSources = loader?.getAppendSystemPromptSources?.() || [];
     appendValues.forEach((text, index) => {
       const path = appendSources[index]?.path;
-      const isWeb = !path && (text.includes("pi-web extension documentation") || text.includes("pi-web-attachments-v2"));
+      const isWeb = !path && text === this.deps.guidance;
       addCandidate(text, isWeb ? "pi-web" : "append-prompt", isWeb ? "pi-web injected context" : path || `Append prompt ${index + 1}`, path);
     });
     const provenance = projectPromptProvenance(value.systemPrompt, candidates);
@@ -650,7 +660,7 @@ export class LocalSessionService implements SessionService {
     return folderArtifacts({ index: this.artifactIndex, sessionId, cwd, sessions, query, cwdFor: (id) => this.cwdForSessionId(id) });
   }
 
-  private async artifactMentions(sessionId: string, cwd: string) {
+  async artifactMentions(sessionId: string, cwd: string) {
     const live = this.liveById.get(sessionId);
     const file = live?.sessionFile || (await this.findSessionLocationById(sessionId))?.path;
     try { if (file) return await this.artifactIndex.read(file, cwd); }
@@ -768,14 +778,22 @@ export class LocalSessionService implements SessionService {
     this.emit({ type: "wire", value: { ...wire, payload: { ...payload, ...(notice ? { noticeId: notice.id } : {}) } } as JsonValue });
   }
 
+  private checkBranchAdmission(value: PiWebSession) {
+    const entry = this.liveSessions.get(sessionPathKey(value));
+    if (!entry || entry.disposing) throw new PromptNotSubmittedError('Wait for the current history change to finish.');
+    return entry;
+  }
+
   async prompt(sessionId: string, input: SessionPromptInput) {
     const value = await this.require(sessionId);
+    this.checkBranchAdmission(value);
     const admission = await this.startSessionPrompt(value, input);
     return { sessionId: value.sessionId, ...(admission ? { admission } : {}) };
   }
 
   async sendAgentMessage(sessionId: string, senderSessionId: string, input: AgentMessageInput) {
     const value = await this.require(sessionId);
+    this.checkBranchAdmission(value);
     if (!value.sendCustomMessage) throw new SessionServiceError("Typed agent messages are unavailable", 501);
     if (value.isCompacting) throw new SessionServiceError("Recipient is compacting; no message submitted", 409);
     // The extension owns durable intent, replay and saved-record confirmation.
@@ -795,6 +813,7 @@ export class LocalSessionService implements SessionService {
 
   async abort(sessionId: string, waitFor?: "idle") {
     const value = await this.require(sessionId);
+    this.webUiBridge.cancelPendingInteractions(sessionId);
     if (waitFor === "idle") {
       await this.waitForSettlement(this.abortSession(value, true).then(async () => {
         const entry = this.liveSessions.get(sessionPathKey(value));
@@ -829,15 +848,18 @@ export class LocalSessionService implements SessionService {
 
   async navigate(sessionId: string, targetId: string, options: Record<string, unknown>): Promise<NavigationResult> {
     const value = await this.require(sessionId);
+    this.checkBranchAdmission(value);
     if (value.isStreaming) throw new SessionServiceError("Wait for the current response to finish before navigating the tree", 409);
     if (value.isCompacting) throw new SessionServiceError("Wait for the current compaction to finish before navigating the tree", 409);
+    return this.withWorkLease(value, "navigate", "general", () => this.navigatePi(value, targetId, options));
+  }
+
+  private async navigatePi(value: PiWebSession, targetId: string, options: Record<string, unknown>) {
     if (!value.navigateTree) throw new SessionServiceError("Tree navigation is not available");
-    return this.withWorkLease(value, "navigate", "general", async () => {
-      const result = await value.navigateTree!(targetId, options as any);
-      const state = this.projectState(value);
-      this.emit({ type: "state", state, includeThinkingLevels: true });
-      return { ...jsonSafe(result as Record<string, JsonValue>), leafId: value.sessionManager.getLeafId?.() || null, state };
-    });
+    const result = await value.navigateTree(targetId, options);
+    const state = this.projectState(value);
+    this.emit({ type: "state", state, includeThinkingLevels: true });
+    return { ...jsonSafe(result), leafId: value.sessionManager.getLeafId?.() || null, state };
   }
 
   async storeCapture(sessionId: string | undefined, key: unknown, registrationId: unknown, input: { mimeType: string; durationMs: number; bytes: Uint8Array }) {
@@ -885,8 +907,8 @@ export class LocalSessionService implements SessionService {
     return this.require(sessionId).then((value) => this.webUiBridge.invokePanel(value, input));
   }
 
+  interactions(sessionId: string): InteractionRequestDto[] { return this.webUiBridge.interactions(sessionId); }
   respondInteraction(response: InteractionResponseDto) { return this.webUiBridge.respond(response.id, response); }
-  cancelInteractions() { this.webUiBridge.cancelPendingInteractions(); }
 
   private extensionStatusFor(value: PiWebSession, status: ReturnType<NonNullable<NonNullable<PiWebSession["resourceLoader"]>["getStatus"]>>) {
     const loadedExtensions = (value.resourceLoader?.getExtensions?.().extensions || []).flatMap(extension => {
@@ -1169,6 +1191,13 @@ export class LocalSessionService implements SessionService {
       if (mapped.entryKind === "usage") this.emit({ type: "stats", sessionId, sessionFile, stats: sessionStats(value) });
       return;
     }
+    if (e.type === "agent_start" || e.type === "agent_end") this.stopRequests.delete(value);
+    if (e.type === "message_end" && mapped.event.type === "message_end" &&
+        isAssistantAbortedMessage(e.message) && this.stopRequests.delete(value)) {
+      markStoppedMessage(e.message);
+      const message = mapped.event.message;
+      if (message && typeof message === "object" && !Array.isArray(message)) mapped.event.message = { ...message, stopped: true };
+    }
     const correlation = this.takePromptCorrelation(sessionPathKey(value), e);
     this.emit({
       type: "agent",
@@ -1357,6 +1386,7 @@ export class LocalSessionService implements SessionService {
     }
     this.responsePreviews.disposeSession(entry.session.sessionId);
     await entry.handle.dispose(reason);
+    this.webUiBridge.cancelPendingInteractions(value.sessionId);
     this.webUiBridge.releaseSessionSettings(value);
     this.liveSessions.delete(key);
     this.pendingPromptCorrelations.delete(key);
@@ -1570,7 +1600,9 @@ export class LocalSessionService implements SessionService {
     const entry = this.liveSessions.get(sessionPathKey(value));
     entry?.prompts.stop();
     const wasSdkActive = Boolean(value.isStreaming || value.isCompacting);
+    if (value.isStreaming) this.stopRequests.add(value);
     const aborting = this.runtimeFor(value).interrupt().catch((error) => {
+      this.stopRequests.delete(value);
       this.emitError(value, error);
       if (propagateError) throw error;
     });

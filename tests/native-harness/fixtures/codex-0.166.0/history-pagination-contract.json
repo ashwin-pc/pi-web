@@ -1,0 +1,10 @@
+{
+  "version": "0.166.0",
+  "schemaSha256": {
+    "ThreadResumeParams": "8dceca415b2c16693b55658ea629cba5ffc82ac300dcd403db0ba7455e491496",
+    "ThreadTurnsListParams": "2a8b93d7d4437cc25e16a1dde16d8db3c338d39e16c5eece2a56e943a21577d7",
+    "ThreadTurnsListResponse": "7953d842384fbc572c0b33f03c0fb1c6b746d3a3cc9c25302e6a03f9dce6d46a"
+  },
+  "resume": { "required": ["threadId"], "preservesLegacyTurns": true },
+  "turnsList": { "required": ["threadId"], "keys": ["cursor", "limit", "sortDirection", "itemsView"], "fullItemsView": "full", "sortDirections": ["asc", "desc"], "completion": "nextCursor-null" }
+}

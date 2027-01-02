@@ -1,0 +1,101 @@
+{
+  "provenance": "Exact generated notification roots; definitions reused byte-verified from authorized ThreadResumeResponse fixture. No native invocation.",
+  "definitionsSource": "ThreadResumeResponse.json",
+  "definitionsSourceSha256": "2f8aa868ca008731622673d518b12f70ea8920eaf00fa5e80bfeb49cd8f2a77c",
+  "events": {
+    "turn/started": {
+      "source": "v2/TurnStartedNotification.json",
+      "sha256": "f5b0ea97eea0d28c8b009a82b9ede7bba5c194dc5bbf91b8e268b2874e0d9eee",
+      "schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          },
+          "turn": {
+            "$ref": "#/definitions/Turn"
+          }
+        },
+        "required": [
+          "threadId",
+          "turn"
+        ],
+        "title": "TurnStartedNotification",
+        "type": "object"
+      }
+    },
+    "turn/completed": {
+      "source": "v2/TurnCompletedNotification.json",
+      "sha256": "e9a5e3bcddaeee04afc60abafbbdcb5b0a531b5578db573fcacdd1477565bd0a",
+      "schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          },
+          "turn": {
+            "$ref": "#/definitions/Turn"
+          }
+        },
+        "required": [
+          "threadId",
+          "turn"
+        ],
+        "title": "TurnCompletedNotification",
+        "type": "object"
+      }
+    },
+    "thread/status/changed": {
+      "source": "v2/ThreadStatusChangedNotification.json",
+      "sha256": "26f3c60c1b73f7fa2d31c74429cdc36f8746c76c33e3d314b3fb61d3661f05f6",
+      "schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "status": {
+            "$ref": "#/definitions/ThreadStatus"
+          },
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "threadId"
+        ],
+        "title": "ThreadStatusChangedNotification",
+        "type": "object"
+      }
+    },
+    "item/completed": {
+      "source": "v2/ItemCompletedNotification.json",
+      "sha256": "f12a69b4f26a7fd2accadd87db4edd5e96e67ff78a1cac203dd12b91462031d7",
+      "schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "completedAtMs": {
+            "description": "Unix timestamp (in milliseconds) when this item lifecycle completed.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "item": {
+            "$ref": "#/definitions/ThreadItem"
+          },
+          "threadId": {
+            "type": "string"
+          },
+          "turnId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "completedAtMs",
+          "item",
+          "threadId",
+          "turnId"
+        ],
+        "title": "ItemCompletedNotification",
+        "type": "object"
+      }
+    }
+  }
+}

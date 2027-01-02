@@ -160,6 +160,13 @@ export function createSystemStatus(options: {
     setValue("extensions", `${status.extensionCount} loaded · ${status.state === "ready" ? "Ready" : status.state === "degraded" ? "Degraded" : "Loading"}`);
   }
 
+  function renderExtensionsUnsupported() {
+    renderExtensions({ state: "ready", attempt: 0, extensionCount: 0, errors: [], loadedExtensions: [], message: "This agent does not support extensions." });
+    extensionStatusBadge.textContent = "Not supported";
+    extensionReloadButton.setAttribute("aria-disabled", "true");
+    setValue("extensions", "Not supported by this agent");
+  }
+
   function renderExtensionsError(error: unknown) {
     extensionHealth = "degraded";
     updateSummary();
@@ -372,6 +379,7 @@ export function createSystemStatus(options: {
     open,
     close,
     renderExtensions,
+    renderExtensionsUnsupported,
     renderExtensionsError,
     setConnection,
     setSettingsLinks,

@@ -296,19 +296,22 @@ async function walkArtifacts(root: string, directory = ""): Promise<string[]> {
 }
 
 export async function folderArtifacts(options: {
-  index: ArtifactIndex;
   sessionId: string;
   cwd: string;
   sessions: Array<{ id: string; path: string; title: string; modified: string }>;
   cwdFor: CwdForSession;
   query?: string;
-}): Promise<FolderArtifacts> {
-  const { index, sessionId, cwd, cwdFor } = options;
+} & ({ index: ArtifactIndex; readMentions?: never } | {
+  index?: never;
+  /** Host-owned lookup for mixed harnesses; must not start cold agent processes. */
+  readMentions: (sessionId: string, cwd: string) => Promise<ArtifactMentions>;
+})): Promise<FolderArtifacts> {
+  const { sessionId, cwd, cwdFor } = options;
   const query = (options.query || "").trim().toLowerCase();
   const matches = (name: string) => !query || name.toLowerCase().includes(query);
   const linkedPaths = new Set<string>();
   const groups = await mapConcurrent(options.sessions, 8, async (session) => {
-    const found = await index.read(session.path, cwd).catch(() => undefined);
+    const found = await (options.readMentions ? options.readMentions(session.id, cwd) : options.index.read(session.path, cwd)).catch(() => undefined);
     if (!found) return undefined;
     const files = (await existingFiles(found, session.id, cwd, cwdFor, true)).map(({ file }) => file).reverse();
     for (const file of files) linkedPaths.add(file.path);

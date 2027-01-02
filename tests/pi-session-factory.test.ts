@@ -35,9 +35,11 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+const guidance = "# pi-web UI context\nSynthetic host addendum\ndocs/pi-web-extensions.md";
 function factory(noSession = false, rememberCwd = vi.fn()) {
   return new PiSessionFactory({
     noSession,
+    guidance,
     modelRuntime: {} as LocalSessionServiceDependencies["modelRuntime"],
     additionalExtensionPaths: (workspace) => [join(workspace, "extension.ts")],
     sessionCwd: (manager) => String(manager.getCwd() || cwd),
@@ -75,10 +77,11 @@ describe("PiSessionFactory resource lifecycle", () => {
     expect(await loaderOptions.resolveProjectTrust()).toBe(true);
     expect(options.settingsManager).toBe(input.settingsManager);
     expect(options.settingsManager.isProjectTrusted()).toBe(false);
-    const prompt = options.appendSystemPromptOverride(["existing"]).join("\n");
-    expect(prompt).toContain("existing");
-    expect(prompt).toContain("pi-web UI context");
-    expect(prompt).toContain("docs/pi-web-extensions.md");
+    const base = ["existing", "  preserve whitespace\n"];
+    const prompt = options.appendSystemPromptOverride(base);
+    expect(prompt).toEqual(["existing", "  preserve whitespace\n", guidance]);
+    expect(options.appendSystemPromptOverride(prompt)).toEqual(prompt);
+    expect(base).toEqual(["existing", "  preserve whitespace\n"]);
     expect(await readFile(join(cwd, ".pi/web/.gitignore"), "utf8")).toBe("*\n");
   });
 
@@ -104,6 +107,7 @@ describe("PiSessionFactory resource lifecycle", () => {
     const input = vi.mocked(createAgentSession).mock.calls[0][0]!;
     expect(input.cwd).toBe(other);
     expect(input.sessionManager!.getSessionId()).toBe("saved");
+    expect(loaderState.options[0].loaderOptions.appendSystemPromptOverride(["existing"])).toEqual(["existing", guidance]);
     expect(await readFile(path, "utf8")).toBe(before);
   });
 

@@ -1,5 +1,6 @@
+import type { ToolDiffDto } from '../../server/session/dto.js';
 import { Columns2, createElement, Rows2 } from "lucide";
-import { diffHunkLineCount, renderDiffHunks, renderNumberedDiff, setDiffLayout } from "./diff.js";
+import { diffHunkLineCount, renderDiffHunks, renderNumberedDiff, renderUnifiedPatch, setDiffLayout } from "./diff.js";
 
 const editArgsByCard = new WeakMap<HTMLDivElement, Record<string, unknown>>();
 
@@ -45,21 +46,29 @@ function updateCollapseToggle(button: HTMLButtonElement, collapsed: boolean) {
 
 export function renderEditDiff(card: HTMLDivElement, args: Record<string, unknown>, result?: unknown) {
   if (Object.keys(args).length > 0) editArgsByCard.set(card, args);
-  const edits = normalizeEditHunks(editArgsByCard.get(card) || args);
-  const numberedDiff = resultDiff(result);
-  if (edits.length === 0 && !numberedDiff) return;
+  const toolDiff = (result as { toolDiff?: ToolDiffDto } | undefined)?.toolDiff;
+  if (toolDiff?.format === 'edit') {
+    // Entire-file ACP snapshots can be much larger than an individual edit.
+    // Keep the original text instead of allocating an unbounded LCS table.
+    const { oldText, newText } = toolDiff.change;
+    if (((oldText?.length ?? 0) + 1) * (newText.length + 1) > 2_000_000) return;
+  }
+  const edits = normalizeEditHunks(toolDiff?.format === 'edit' ? toolDiff.change : editArgsByCard.get(card) || args);
+  const diff = toolDiff?.format === 'edit' ? undefined : resultDiff(result);
+  if (edits.length === 0 && !diff) return;
 
   card.querySelectorAll(":scope > .diffToolbar, :scope > .diffContainer, :scope > .toolCardCollapseToggle").forEach((element) => element.remove());
   const toolbar = document.createElement("div");
   toolbar.className = "diffToolbar";
   const label = document.createElement("span");
-  label.textContent = `${edits.length} edit${edits.length === 1 ? "" : "s"}`;
+  label.textContent = edits.length ? `${edits.length} edit${edits.length === 1 ? "" : "s"}` : 'Changes';
   const layout = document.createElement("button");
   layout.type = "button";
   layout.className = "diffLayoutToggle";
 
   let stacked = window.matchMedia("(max-width: 700px)").matches;
-  const container = numberedDiff ? renderNumberedDiff(numberedDiff, { stacked }) : renderDiffHunks(edits, { stacked });
+  const renderDiff = toolDiff?.format === 'unified' ? renderUnifiedPatch : renderNumberedDiff;
+  const container = diff ? renderDiff(diff, { stacked }) : renderDiffHunks(edits, { stacked });
   updateLayoutToggle(layout, stacked);
   layout.addEventListener("click", () => {
     stacked = !stacked;
@@ -68,7 +77,7 @@ export function renderEditDiff(card: HTMLDivElement, args: Record<string, unknow
   });
   toolbar.append(label, layout);
 
-  const collapsible = numberedDiff ? numberedDiff.split("\n").length > 20 : diffHunkLineCount(edits) > 20;
+  const collapsible = diff ? diff.split("\n").length > 20 : diffHunkLineCount(edits) > 20;
   if (collapsible) container.classList.add("collapsed");
   card.append(toolbar, container);
 

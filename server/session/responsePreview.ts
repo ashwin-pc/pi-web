@@ -16,9 +16,8 @@ export interface PreviewSequence {
   interval(id: string, start: number): "clean" | "changed" | "gap";
   context?(value: PiWebSession): TranscriptRuntimeContext;
 }
-export class PreviewRequestError extends Error {
-  constructor(message: string, readonly status = 400) { super(message); }
-}
+import { PreviewRequestError } from './errors.js';
+export { PreviewRequestError } from './errors.js';
 
 // One process-wide admission bound covers locate AND scan, including queued jobs.
 let reading = 0;

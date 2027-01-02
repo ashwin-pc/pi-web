@@ -20,6 +20,32 @@ const noDraft = () => false;
 const emptySessionCandidates = (value: State, folder: string, hasDraft: (id: string) => boolean, window = "pinned") => candidatesIn(value, folder, hasDraft, window);
 const reusableEmptySession = (value: State, folder: string, hasDraft: (id: string) => boolean, window = "pinned") => reusableIn(value, folder, hasDraft, window);
 
+it('never infers an owner for legacy tabs when a harness is explicitly selected', () => {
+  const legacy = empty('legacy-pi');
+  const native = { ...empty('codex-draft'), harnessId: 'codex', isCreationDraft: true };
+  const app = state(legacy, native);
+  expect(reusableIn(app, cwd, noDraft, 'pinned', 'codex')?.id).toBe(native.id);
+  expect(reusableIn(app, cwd, noDraft, 'pinned', 'pi')).toBeUndefined();
+  expect(reusableIn(app, cwd, noDraft, 'pinned')?.id).toBe(legacy.id);
+  legacy.capabilities = { harness: 'pi' } as SessionViewState['capabilities'];
+  expect(reusableIn(app, cwd, noDraft, 'pinned', 'pi')?.id).toBe(legacy.id);
+  expect(reusableIn(app, cwd, noDraft, 'pinned', 'external')).toBeUndefined();
+});
+
+it('requires both the selected harness and the front window when reusing a draft', () => {
+  const legacy = empty('legacy-pi');
+  const native = { ...empty('codex-draft'), harnessId: 'codex', isCreationDraft: true };
+  const app = state(legacy, native);
+  app.lanes = [{ sessionId: native.id, lane: 'other-window', since: '2026-01-01T00:00:00Z' }];
+  expect(reusableIn(app, cwd, noDraft, 'pinned', 'codex')).toBeUndefined();
+  expect(reusableIn(app, cwd, noDraft, 'other-window', 'codex')?.id).toBe(native.id);
+});
+
+it('does not reuse locked host-owned drafts even for the same harness', () => {
+  const draft = { ...empty('draft'), harnessId: 'external', isCreationDraft: true, creationLocked: true };
+  expect(reusableIn(state(draft), cwd, noDraft, 'pinned', 'external')).toBeUndefined();
+});
+
 function gate() {
   let release!: () => void;
   const promise = new Promise<void>((resolve) => { release = resolve; });

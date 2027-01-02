@@ -497,6 +497,10 @@ export function createConversationTree(options: {
     summary.textContent = parts.join(" · ");
   }
 
+  function editsPrompt(node: ConversationTreeNode) {
+    return node.role === "user" || node.type === "custom_message";
+  }
+
   function renderSelection(visibleIds?: Set<string>) {
     const node = selectedNode();
     selection.hidden = !node || Boolean(visibleIds && !visibleIds.has(node.id));
@@ -507,7 +511,7 @@ export function createConversationTree(options: {
     const meta = [formatTimestamp(node.timestamp), node.label ? `#${node.label}` : "", node.isCurrentLeaf ? "current position" : ""].filter(Boolean).join(" · ");
     selectionMeta.textContent = meta;
 
-    const actionText = node.role === "user" || node.role === "custom" ? "Edit from here" : "Continue from here";
+    const actionText = editsPrompt(node) ? "Edit from here" : "Continue from here";
     jumpButton.textContent = node.isCurrentLeaf ? "Current position" : actionText;
     const streaming = sessionRuntime(state).isStreaming;
     jumpButton.disabled = loading || streaming || node.isCurrentLeaf;
@@ -754,7 +758,7 @@ export function createConversationTree(options: {
     const node = selectedNode();
     if (!node || loading || node.isCurrentLeaf) return;
     const scope = captureConversationNavigation(state, options.navigationGeneration);
-    if (!scope.owns()) return;
+    if (!scope.owns() || treeData?.sessionId !== scope.sessionId) return;
     statusPolicy.beginAction();
     setLoading(true);
     setStatus(navigateOptions.summarize ? "Summarizing branch and navigating…" : "Navigating…");

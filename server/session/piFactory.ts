@@ -1,9 +1,8 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, resolve } from "node:path";
 import {
   createAgentSession, createCodemodeExtension, createMcpExtension, createToolSearchExtension, getAgentDir, SessionManager, SettingsManager,
   type InlineExtension, type ModelRuntime, type SessionStartEvent,
@@ -78,6 +77,7 @@ function piBuiltInExtensions(): InlineExtension[] {
 }
 
 type ProductionFactoryOptions = {
+  guidance?: string;
   noSession: boolean;
   modelRuntime: ModelRuntime;
   additionalExtensionPaths(cwd: string, projectTrusted?: boolean): string[];
@@ -113,17 +113,7 @@ export class PiSessionFactory implements LocalSessionFactory<LocalSessionInfo> {
     const settingsManager = SettingsManager.create(resolvedCwd, agentDir, { projectTrusted: false });
     keepIdleCacheWarmingOptIn(settingsManager);
     const projectTrust = new WorkspaceExtensionTrust(agentDir);
-    const contextPath = fileURLToPath(new URL("../../contexts/web-ui.md", import.meta.url));
-    const appDir = dirname(dirname(contextPath));
-    const extensionAuthoringContext = [
-      "pi-web extension documentation (read when asked to build pi-web extensions or browser UI):",
-      `- API + slots: ${join(appDir, "docs/pi-web-extensions.md")}`,
-      `- Examples: ${join(appDir, "examples/pi-web-extensions")} (notepad.ts shows the current contribute() API)`,
-    ].join("\n");
-    const webUiContext = [
-      existsSync(contextPath) ? readFileSync(contextPath, "utf8") : "",
-      extensionAuthoringContext,
-    ].filter(Boolean).join("\n\n");
+    const { guidance } = this.options;
     const loader = new ResilientResourceLoader({
       loadTimeoutMs: envMs("PI_WEB_EXTENSION_LOAD_TIMEOUT_MS", 8_000),
       fetchTimeoutMs: envMs("PI_WEB_EXTENSION_FETCH_TIMEOUT_MS", 3_000),
@@ -135,7 +125,7 @@ export class PiSessionFactory implements LocalSessionFactory<LocalSessionInfo> {
         settingsManager,
         additionalExtensionPaths: [],
         extensionFactories: piBuiltInExtensions(),
-        appendSystemPromptOverride: (base) => [...base, webUiContext].filter(Boolean),
+        appendSystemPromptOverride: (base) => guidance && !base.includes(guidance) ? [...base, guidance] : base,
       },
     });
     await loader.reload();

@@ -39,17 +39,19 @@ export function emptySessionCandidates(
   hasDraft: (sessionId: string) => boolean,
   /** The window in front. A blank tab in any other window is not a candidate. */
   window: SessionLaneId,
+  harnessId?: string,
 ): SessionViewState[] {
   const candidates = Array.from(new Set([
     state.currentSessionId,
     ...state.lanes.filter((entry) => entry.lane === window).map((entry) => entry.sessionId),
   ]), (id) => state.sessionsById[id]);
   return candidates.filter((session): session is SessionViewState => {
-    if (!session || session.cwd !== cwd || session.name || session.firstMessage?.trim()) return false;
+    if (!session || (session.harnessId || session.capabilities?.harness) !== harnessId || session.cwd !== cwd || session.name || session.firstMessage?.trim()) return false;
     if (state.sessionOrigins.some((origin) => origin.sessionId === session.id)) return false;
     const lane = state.lanes.find((entry) => entry.sessionId === session.id)?.lane;
     if (lane && lane !== window) return false;
     const runtime = session.runtime;
+    if (session.creationLocked || (session.capabilities && 'cwdChange' in session.capabilities && session.capabilities.cwdChange === false && !session.isCreationDraft)) return false;
     if (runtime?.isRunning || runtime?.isStreaming || runtime?.isRetrying || runtime?.isCompacting || runtime?.pendingMessageCount) return false;
     if (session.queue?.steering.length || session.queue?.followUp.length) return false;
     // conversationMessages is refreshed with every stats event. totalMessages

@@ -1,0 +1,6 @@
+{
+  "mock": true,
+  "onboarding": true,
+  "dependencies": ["@earendil-works/pi-coding-agent"],
+  "instance": { "forwardEnv": [], "seedFiles": ["auth.json", "models.json"] }
+}

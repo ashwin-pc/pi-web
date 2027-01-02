@@ -24,10 +24,16 @@ export function bindCompactInactiveAction(
   }
 
   function handlePress(event: Event) {
+    // A previous press may have had no click (touch cancellation/view capture).
+    // Suppression belongs to one physical gesture, not the next expanded press.
+    suppressNextClick = false;
     if (!isCompactInactiveComposer(formEl)) return;
 
     const now = Date.now();
-    if (now - lastHandledAt < (options.minIntervalMs ?? 700)) return;
+    if (now - lastHandledAt < (options.minIntervalMs ?? 700)) {
+      suppressEvent(event); suppressNextClick = true;
+      return;
+    }
     lastHandledAt = now;
 
     suppressEvent(event);

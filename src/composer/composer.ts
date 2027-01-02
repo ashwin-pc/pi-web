@@ -7,11 +7,12 @@ import { iconElement, setIcon } from "../app/icons.js";
 import { focusIfKeyboardFriendly, shouldAvoidProgrammaticKeyboardFocus } from "../app/focus.js";
 import { recordDebugEvent } from "../app/debugDiagnostics.js";
 import { openImagePreview } from "../components/imageActions.js";
+import { createPendingSubmission } from "./pendingSubmission.js";
 import { createAttachmentPreviews } from "./attachmentPreviews.js";
 import { bindCompactInactiveAction, isCompactInactiveComposer } from "./compactInteractions.js";
 import type { QuoteRepliesController, QuoteReplySubmission } from "../quotes/quoteReplies.js";
 import { createPendingSends, type PendingSend } from "../drafts/pendingSends.js";
-import { createSendRecovery, putInFront } from "../drafts/sendRecovery.js";
+import { createSendRecovery, PromptSubmissionError, putInFront } from "../drafts/sendRecovery.js";
 import type { SessionDraftStore } from "../drafts/sessionDraftStore.js";
 import { capturedTextInsertion, createComposerCapture, type ComposerCaptureDescriptor } from "./composerCapture.js";
 
@@ -33,6 +34,8 @@ export type ComposerController = {
   startDictation: (key: string) => void;
   /** Whether the Send button would accept a submission right now. */
   canSubmit: () => boolean;
+  /** Park the chat editor while a live request owns the reply surface. */
+  setAnswering: (answering: boolean) => void;
   syncCompactState: () => void;
   stopStreaming: () => Promise<void>;
   updatePrimaryAction: () => void;
@@ -170,20 +173,60 @@ export function createComposer(options: {
     return true;
   }
 
+  const pendingSubmission = createPendingSubmission({
+    drafts,
+    receipt: (sessionId) => state.sessionsById[sessionId]?.creationSubmission,
+    prompt: () => ({ sessionId: ownedSessionId, text: elements.promptEl.value }),
+    clearPrompt: () => {
+      composerCapture.cancel();
+      elements.promptEl.value = '';
+      state.attachedImages = drafts.get(ownedSessionId).attachments;
+      promptRevision += 1;
+      renderAttachments();
+    },
+    confirm: (sessionId, text, quoteIds) => {
+      if (quoteIds.length) quoteReplies.commitSubmission({ sessionId, message: text, attachments: [], referenceIds: quoteIds });
+    },
+    messageId: () => crypto.randomUUID?.() || `message-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+  });
+
+  let answering = false;
+  function setAnswering(active: boolean) {
+    if (answering === active) return;
+    answering = active;
+    // Keep the original editor, draft and attachments intact.
+    // Request fields belong to their live row, never to the chat draft store.
+    if (active) {
+      composerCapture.cancel();
+      hideSlashCommands();
+      setDragOver(false);
+      drafts.flush();
+    }
+    elements.formEl.classList.toggle('answering', active);
+    updatePrimaryAction();
+    updateCompactInactive();
+  }
+
   function updatePrimaryAction() {
+    pendingSubmission.reconcile();
+    elements.promptEl.disabled = answering;
+    const capabilities = activeSessionState(state)?.capabilities;
+    // The shortcut registry reads these same controls; CSS alone cannot block it.
+    elements.attachButton.hidden = answering || capabilities?.attachments === false;
+    elements.queueToggle.hidden = answering || capabilities?.queue === false;
     const hasInput = !!elements.promptEl.value.trim() || state.attachedImages.length > 0 || contextAttachments.length > 0 || quoteReplies.hasDrafts();
     const initialRealtimeReady = state.initialSyncComplete && state.wsHasOpened;
     const runtime = sessionRuntime(state);
-    const canSendWhileRunning = activeSessionState(state)?.capabilities?.queue !== false;
-    elements.primaryButton.disabled = !hasInput || !initialRealtimeReady || runtime.isRunning && !canSendWhileRunning;
+    const canSendWhileRunning = capabilities?.queue !== false;
+    elements.primaryButton.disabled = elements.promptEl.disabled || !hasInput || !initialRealtimeReady || activeSessionState(state)?.creationLocked === true || activeSessionState(state)?.modelSelectionInvalid === true || elements.formEl.dataset?.modelSelectionPending === 'true' || runtime.isRunning && !canSendWhileRunning;
     elements.primaryButton.title = initialRealtimeReady ? "Send" : "Connecting live updates…";
     elements.stopButton.style.display = runtime.isStreaming || runtime.isRetrying ? "" : "none";
   }
 
   function updateQueueToggle() {
     const capabilities = activeSessionState(state)?.capabilities;
-    elements.queueToggle.hidden = capabilities?.queue === false;
-    const isSteer = state.queueMode === "steer";
+    elements.queueToggle.disabled = capabilities?.steering === false;
+    const isSteer = !elements.queueToggle.disabled && state.queueMode === "steer";
     elements.queueToggle.setAttribute("aria-pressed", String(isSteer));
     elements.queueToggle.title = isSteer ? "Queue mode: steer while running" : "Queue mode: follow up after running";
     elements.queueToggle.setAttribute("aria-label", elements.queueToggle.title);
@@ -191,7 +234,7 @@ export function createComposer(options: {
   }
 
   function applyCompactInactive(compact: boolean) {
-    elements.formEl.classList.toggle("compactInactive", compact);
+    elements.formEl.classList.toggle("compactInactive", !answering && compact);
   }
 
   function updateCompactInactive() {
@@ -203,11 +246,18 @@ export function createComposer(options: {
 
   async function stopStreaming() {
     if (!state.currentSessionId) return;
-    await fetch("/api/abort", { method: "POST", headers: api.headers(), body: JSON.stringify({ sessionId: state.currentSessionId }) });
+    const sessionId = state.currentSessionId, executionId = activeSessionState(state)?.activeExecution?.id;
+    try {
+      const res = await fetch('/api/abort', { method: 'POST', headers: api.headers(), body: JSON.stringify({ sessionId, ...(executionId ? { expectedExecutionId: executionId } : {}) }) });
+      if (!res.ok) throw new Error(await res.text());
+    } catch (error) {
+      await refreshState().catch(() => {});
+      addMessage('system', error instanceof Error ? error.message : String(error), 'error');
+    }
   }
 
   function persistDraft(immediate = false) {
-    drafts.update(ownedSessionId, { text: elements.promptEl.value }, immediate);
+    pendingSubmission.persistText(ownedSessionId, elements.promptEl.value, immediate);
   }
 
   async function persistComposerSettings(patch: { queueMode?: AppState["queueMode"] }) {
@@ -284,6 +334,7 @@ export function createComposer(options: {
 
   function slashCommandQuery() {
     const value = elements.promptEl.value;
+    if (answering) return undefined;
     if (!value.startsWith("/") || state.attachedImages.length > 0 || contextAttachments.length > 0) return undefined;
     const withoutSlash = value.slice(1);
     if (/\s/.test(withoutSlash) || withoutSlash.includes("\n")) return undefined;
@@ -416,6 +467,7 @@ export function createComposer(options: {
 
   async function attachFiles(files: File[]) {
     if (!files.length) return;
+    if (activeSessionState(state)?.capabilities?.attachments === false) { addMessage('system', 'Attachments are not supported by this session.', 'error'); return; }
     const uploadSessionId = ownedSessionId;
     recordDebugEvent("attachment-upload-start", { files: files.map(({ name, size, type }) => ({ name, size, type })) });
     try {
@@ -479,10 +531,6 @@ export function createComposer(options: {
     focusIfKeyboardFriendly(elements.promptEl);
   }
 
-  function persistAttachmentDraft() {
-    drafts.update(ownedSessionId, { attachments: state.attachedImages });
-  }
-
   function switchSession(sessionId: string) {
     if (!sessionId || sessionId === ownedSessionId) return;
     attachmentPreviews.reset();
@@ -497,7 +545,7 @@ export function createComposer(options: {
       drafts.update(sessionId, { text: elements.promptEl.value, attachments: state.attachedImages }, true);
     }
     ownedSessionId = sessionId;
-    const draft = drafts.get(sessionId);
+    const draft = pendingSubmission.restore(sessionId);
     elements.promptEl.value = draft.text;
     state.attachedImages = draft.attachments;
     contextAttachments = [...(sessionContextAttachments.get(sessionId) || [])];
@@ -510,7 +558,6 @@ export function createComposer(options: {
 
   function renderAttachments() {
     attachmentPreviews.reconcile();
-    persistAttachmentDraft();
     elements.attachmentsEl.textContent = "";
     elements.attachmentsEl.hidden = state.attachedImages.length === 0 && contextAttachments.length === 0;
     contextAttachments.forEach((context, index) => {
@@ -568,6 +615,7 @@ export function createComposer(options: {
       remove.setAttribute("aria-label", remove.title);
       remove.addEventListener("click", () => {
         state.attachedImages.splice(index, 1);
+        drafts.update(ownedSessionId, { attachments: state.attachedImages }, true);
         renderAttachments();
         updatePrimaryAction();
       });
@@ -651,11 +699,16 @@ export function createComposer(options: {
 
     elements.formEl.addEventListener("submit", async (event) => {
       event.preventDefault();
+      if (answering) return;
+      pendingSubmission.reconcile();
       const activeRuntime = sessionRuntime(state);
+      if (activeSessionState(state)?.creationLocked || activeSessionState(state)?.modelSelectionInvalid || elements.formEl.dataset?.modelSelectionPending === 'true') return;
       if ((activeRuntime.isStreaming || activeRuntime.isRetrying) && !elements.promptEl.value.trim() && state.attachedImages.length === 0 && contextAttachments.length === 0 && !quoteReplies.hasDrafts()) return;
 
+      const submissionRevision = promptRevision;
       const rawMessage = elements.promptEl.value;
       const sessionId = ownedSessionId;
+      const creationRevision = activeSessionState(state)?.isCreationDraft ? activeSessionState(state)?.creationRevision : undefined;
       const promptMessage = rawMessage.trim();
       const contexts = [...contextAttachments];
       let quoteSubmission: QuoteReplySubmission | undefined;
@@ -704,6 +757,8 @@ export function createComposer(options: {
             : undefined;
         }
 
+        // A question can arrive while the command catalog is loading.
+        if (answering || sessionId !== ownedSessionId || promptRevision !== submissionRevision) return;
         if (!commandInfo || commandInfo.source === "web") {
           composerCapture.cancel();
           elements.promptEl.value = "";
@@ -726,36 +781,50 @@ export function createComposer(options: {
         extensionCommand = commandInfo.source === "extension";
       }
 
+      const quoteIds = quoteSubmission?.referenceIds || [];
+      const clientMessageId = pendingSubmission.begin(sessionId, rawMessage, creationRevision, submittedAttachments, quoteIds);
       composerCapture.cancel();
       elements.promptEl.value = "";
       promptRevision += 1;
-      clearDraft();
-      hideSlashCommands();
+      // A second tab can read this draft before a debounced write would run.
+      // Remove the submitted text and files together, not during rendering.
+      drafts.discard(sessionId, ["text", "attachments"]);
       state.attachedImages = [];
       contextAttachments = [];
+      hideSlashCommands();
       rememberContextAttachments(sessionId);
       renderAttachments();
       const clearedPromptRevision = promptRevision;
       const submittedWhileRunning = activeRuntime.isStreaming || activeRuntime.isRetrying;
+      const session = state.sessionsById[sessionId];
+      const mode = session?.capabilities?.steering === false ? 'followUp' : state.queueMode;
+      const expectedExecutionId = submittedWhileRunning ? session?.activeExecution?.id : undefined;
       const runtimeTransition = sessionState.patchRuntime(sessionId, {
         loaded: true,
         isStreaming: true,
         isRetrying: false,
       }, { kind: "start", label: "starting" });
       beginStreamFollow?.();
-      const clientMessageId = crypto.randomUUID?.() || `message-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      updatePrimaryAction();
       if (!submittedWhileRunning && !extensionCommand) {
         optimisticUserMessages.add(clientMessageId);
         addMessage("user", message || "", "", attachments);
       }
 
-      const pendingSend = { clientMessageId, sessionId, text: rawMessage, attachments: submittedAttachments, quoteIds: quoteSubmission?.referenceIds || [] };
       try {
-        await sendRecovery.track(pendingSend, () => fetch("/api/prompt", {
+        const post = () => fetch("/api/prompt", {
           method: "POST",
           headers: api.headers(),
-          body: JSON.stringify({ sessionId, clientMessageId, message, mode: state.queueMode, attachments, ...(extensionCommand ? { commandEcho: true } : {}) }),
-        }));
+          body: JSON.stringify({ sessionId, clientMessageId, message, mode, expectedExecutionId, attachments, creationRevision, ...(extensionCommand ? { commandEcho: true } : {}) }),
+        });
+        if (creationRevision !== undefined) {
+          // Native creation owns a durable, correlated submission until explicit
+          // rejection or acceptance. Ordinary receipt misses cannot settle it.
+          await pendingSubmission.submit(sessionId, clientMessageId, post);
+        } else {
+          const pendingSend = { clientMessageId, sessionId, text: rawMessage, attachments: submittedAttachments, quoteIds };
+          await sendRecovery.track(pendingSend, post);
+        }
         if (quoteSubmission) quoteReplies.commitSubmission(quoteSubmission);
         updatePrimaryAction();
         // Only collapse the draft that was sent, never a new draft (or another
@@ -775,7 +844,21 @@ export function createComposer(options: {
           }
         }
       } catch (error) {
-        // The text and files are back in the composer by now.
+        const notSubmitted = error instanceof PromptSubmissionError && error.notSubmitted;
+        if (pendingSubmission.accepted(sessionId, clientMessageId, creationRevision)) {
+          if (quoteSubmission) quoteReplies.commitSubmission(quoteSubmission);
+          updatePrimaryAction();
+          return;
+        }
+        if (creationRevision !== undefined) {
+          const restored = pendingSubmission.recover(sessionId, clientMessageId, rawMessage, submittedAttachments);
+          if (ownedSessionId === sessionId) {
+            state.attachedImages = restored;
+            const recovered = drafts.get(sessionId).text;
+            if (elements.promptEl.value !== recovered) { composerCapture.cancel(); elements.promptEl.value = recovered; promptRevision += 1; }
+          }
+        }
+        // Ordinary recovery has already restored this session's unsent material.
         optimisticUserMessages.delete(clientMessageId);
         sessionState.replaceRuntime(sessionId, runtimeTransition.previous);
         if (ownedSessionId === sessionId) {
@@ -786,7 +869,14 @@ export function createComposer(options: {
         } else {
           sessionContextAttachments.set(sessionId, contexts);
         }
+        if (notSubmitted && sessionId !== state.currentSessionId) return;
         endStreamFollow?.();
+        if (notSubmitted) {
+          await refreshState().catch(() => {});
+          if (sessionId !== state.currentSessionId) return;
+          await refreshMessages().catch(() => {});
+          if (sessionId !== state.currentSessionId) return;
+        }
         addMessage("system", error instanceof Error ? error.message : String(error), "error");
       }
     });
@@ -893,12 +983,14 @@ export function createComposer(options: {
     elements.formEl.addEventListener("dragenter", (event) => {
       if (!hasDraggedFiles(event)) return;
       event.preventDefault();
+      if (answering) return;
       dragDepth += 1;
       setDragOver(true);
     });
     elements.formEl.addEventListener("dragover", (event) => {
       if (!hasDraggedFiles(event)) return;
       event.preventDefault();
+      if (answering) return;
       if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
       setDragOver(true);
     });
@@ -912,7 +1004,7 @@ export function createComposer(options: {
       event.preventDefault();
       dragDepth = 0;
       setDragOver(false);
-      void attachFiles(Array.from(event.dataTransfer?.files || []));
+      if (!answering) void attachFiles(Array.from(event.dataTransfer?.files || []));
     });
 
     const consumeCompactStopClick = bindCompactInactiveAction(elements.stopButton, elements.formEl, () => {
@@ -958,20 +1050,22 @@ export function createComposer(options: {
     init,
     addContextAttachment,
     setCaptureContributions: (contributions) => composerCapture.setContributions(contributions, ownedSessionId),
-    canDictate: () => composerCapture.hasContributions(),
+    canDictate: () => !answering && composerCapture.hasContributions(),
     startDictation: (key) => {
+      if (answering) return;
       reveal();
       // The capture controls live in the footer, which a compact composer hides.
       applyCompactInactive(false);
       composerCapture.startKey(key);
     },
     canSubmit: () => { updatePrimaryAction(); return !elements.primaryButton.disabled; },
+    setAnswering,
     syncCompactState: updateCompactInactive,
     renderAttachments,
     switchSession,
     hasSessionDraft: (sessionId) => {
       const draft = drafts.get(sessionId);
-      return Boolean(draft.text.trim() || draft.attachments.length || draft.quoteReplies.length
+      return Boolean(draft.pendingSubmission || draft.text.trim() || draft.attachments.length || draft.quoteReplies.length
         || sessionContextAttachments.get(sessionId)?.length
         || (sessionId === ownedSessionId && (elements.promptEl.value.trim() || state.attachedImages.length || contextAttachments.length || quoteReplies.hasDrafts())));
     },

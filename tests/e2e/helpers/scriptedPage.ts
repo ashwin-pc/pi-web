@@ -28,10 +28,7 @@ export async function openScriptedPage(
   settings?: Record<string, unknown>,
   existingId?: string,
 ): Promise<{ sessionId: string; input: string }> {
-  await page.context().setExtraHTTPHeaders({
-    "x-scripted-fixture-user": "synthetic-owner",
-    "x-pi-web-test-client-intent": "playwright-test",
-  });
+  await page.context().setExtraHTTPHeaders(host.browserHeaders);
   if (settings) {
     const response = await page.request.patch(host.origin + "/api/settings", {
       headers: host.headers,

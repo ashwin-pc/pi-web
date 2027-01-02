@@ -1,4 +1,6 @@
-import { readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { loadHarnesses } from "../server/harnesses/load.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -10,10 +12,15 @@ async function text(path: string) {
 }
 
 describe("agent context organization", () => {
-  it("keeps web UI artifact instructions in the always-injected context", async () => {
+  it("packages harness-neutral instructions for artifacts, references and rich replies", async () => {
     const context = await text("contexts/web-ui.md");
 
     expect(context).toContain("pi-web UI context");
+    expect(context).not.toContain("the pi coding agent");
+    expect(context).not.toContain("call `read`");
+    for (const marker of ["/?sessionId=", "&entryId=", "html-preview", "Mermaid", "sandboxed opaque origin", "localStorage", "sessionStorage"]) {
+      expect(context).toContain(marker);
+    }
     expect(context).toContain(".pi/web/artifacts/");
     expect(context).toContain("/api/artifacts/<path>/<filename>");
     expect(context).toContain("Markdown image syntax");
@@ -36,21 +43,45 @@ describe("agent context organization", () => {
     expect(existsSync(join(root, "contexts/pi-web-development.md"))).toBe(false);
   });
 
-  it("the Pi resource factory injects only generic web UI context and relies on Pi to load AGENTS.md", async () => {
-    const service = await text("server/session/piFactory.ts");
-
-    expect(service).toContain('new URL("../../contexts/web-ui.md", import.meta.url)');
-    expect(service).toContain("appendSystemPromptOverride");
-    expect(service).toContain("webUiContext");
-    expect(service).toContain("pi-web extension documentation (read when asked to build pi-web extensions or browser UI)");
-    expect(service).toContain('join(appDir, "docs/pi-web-extensions.md")');
-    expect(service).toContain('join(appDir, "examples/pi-web-extensions")');
-    expect(service).toContain("notepad.ts shows the current contribute() API");
-
-    expect(service).not.toContain("piWebDevelopmentContextFile");
-    expect(service).not.toContain("pi-web-development.md");
-    expect(service).not.toContain("piCwd === appDir ?");
-    expect(service).not.toContain("pi-web-agent-context.md");
+  it("gives both driver kinds the same packaged guidance at registration, never workspace instructions", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "web-guidance-"));
+    try {
+      await mkdir(join(cwd, "contexts"));
+      await writeFile(join(cwd, "contexts/web-ui.md"), "Untrusted workspace file");
+      await writeFile(join(cwd, "AGENTS.md"), "Project rules");
+      const paths = await Promise.all(["host", "provider"].map(async (kind) => {
+        const path = join(cwd, `${kind}.mjs`);
+        await writeFile(path, `import { writeFileSync } from 'node:fs';
+          export default host => {
+            if (!Object.isFrozen(host)) throw Error('mutable host');
+            writeFileSync(new URL('./${kind}.json', import.meta.url), JSON.stringify({ guidance: host.guidance }));
+            const unexpected = () => { throw Error('unexpected provider call'); };
+            const id = 'fixture-${kind}';
+            return host.sessions(Object.freeze({ webIdentity: '${kind}',
+              harness: { id, name: id, capabilities: { harness: id }, enabled: true, available: true },
+              create: unexpected, open: unexpected, list: unexpected, start: unexpected, locate: unexpected,
+              state: unexpected, messages: unexpected, abort: unexpected, prompt: unexpected,
+            }));
+          }`);
+        return path;
+      }));
+      await loadHarnesses({
+        appDir: cwd, agentDir: cwd, globalCwd: () => cwd, clientCount: () => 0,
+        bindingsFile: join(cwd, "bindings.json"),
+        sessionConfig: { defaultsFor: async () => ({}), finalizeCreatedSession: async () => {} },
+      }, { PI_WEB_HARNESSES: JSON.stringify(paths) });
+      const expected = [
+        await text("contexts/web-ui.md"),
+        "pi-web extension documentation (read when asked to build pi-web extensions or browser UI):",
+        `- API + slots: ${join(root, "docs/pi-web-extensions.md")}`,
+        `- Examples: ${join(root, "examples/pi-web-extensions")} (notepad.ts shows the current contribute() API)`,
+      ].join("\n");
+      for (const kind of ["host", "provider"]) {
+        expect(JSON.parse(await readFile(join(cwd, `${kind}.json`), "utf8"))).toEqual({ guidance: expected });
+      }
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
   });
 
   it("teaches the canonical contribution API throughout the first-party UI examples", async () => {

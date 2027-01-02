@@ -1527,9 +1527,11 @@ test.describe("session quick bar", () => {
 
     await page.goto("/");
     const tab = page.locator(".sessionBarTab").filter({ hasText: "Current mock session" });
-    await tab.evaluate((element) => element.classList.add("running"));
-
-    const layout = await tab.evaluate((element) => {
+    // Initial state can replace the tab. Apply the style and measure the same
+    // connected element in one browser task, not two separate DOM snapshots.
+    await expect(tab.locator(".sessionBarNoteIndicator")).toBeVisible();
+    const layout = await tab.evaluateAll(([element]) => {
+      element.classList.add("running");
       const note = element.querySelector<HTMLElement>(".sessionBarTabOpen > .sessionBarNoteIndicator")!;
       const style = getComputedStyle(note);
       const tabRect = element.getBoundingClientRect();

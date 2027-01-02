@@ -31,6 +31,14 @@ async function main() {
   }
   const session = `pi-web-${name}`, target = `=${session}`;
   if (args.includes('--stop')) { await run('tmux', ['kill-session', '-t', target]); return; }
+  const { tsImport } = await import('tsx/esm/api');
+  const { harnessSpecifiers, installedHarnesses } = await tsImport('../server/harnesses/config.ts', import.meta.url);
+  const selectedHarnesses = harnessSpecifiers(process.env);
+  // Forward only documented operator startup configuration, never arbitrary
+  // PI_WEB_* credentials or another instance's routing/storage overrides.
+  const harnessEnvKeys = ['PI_WEB_HARNESSES', ...new Set(
+    [...installedHarnesses.values()].flatMap(entry => entry.instance?.forwardEnv ?? []),
+  )];
   await run('tmux', ['-V']); // Fail before creating state if tmux is unavailable.
   const exists = () => run('tmux', ['has-session', '-t', target]).then(() => true, () => false);
   if (await exists()) throw new Error(`Instance ${name} is already running; stop it first.`);
@@ -51,7 +59,7 @@ async function main() {
   }
   if (!args.includes('--mock')) {
     const source = process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent');
-    for (const file of ['auth.json', 'models.json']) {
+    for (const file of new Set(selectedHarnesses.flatMap(name => installedHarnesses.get(name)?.instance?.seedFiles ?? []))) {
       // Seed once; never overwrite credentials refreshed by this instance.
       try { await copyFile(join(source, file), join(agentHome, file), constants.COPYFILE_EXCL); }
       catch (error) { if (error.code !== 'ENOENT' && error.code !== 'EEXIST') throw error; }
@@ -64,6 +72,7 @@ async function main() {
   // Drop inherited routing/auth/file overrides, including the parent's token.
   const env = { ...process.env };
   for (const key of Object.keys(env)) if (key.startsWith('PI_WEB_')) delete env[key];
+  for (const key of harnessEnvKeys) if (process.env[key] !== undefined) env[key] = process.env[key];
   Object.assign(env, {
     HOST: '127.0.0.1', PORT: String(port), PI_WEB_HOME: webHome,
     PI_CODING_AGENT_DIR: agentHome, PI_WEB_CWD: cwd, PI_WEB_DEV: '1',

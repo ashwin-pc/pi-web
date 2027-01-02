@@ -1,0 +1,1 @@
+{"extends":"../../tsconfig.json","compilerOptions":{"lib":["ES2023","DOM","DOM.Iterable"]},"include":["../../harnesses/**/*.ts","../../server/session/harness*.ts","../../server/session/native/**/*.ts","./**/*.ts"],"exclude":[]}

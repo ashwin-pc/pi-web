@@ -77,6 +77,9 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
   const canCyclePinnedSessions = () => sessions.focusedLaneSessionCount() > 1
     && !elements.formEl.classList.contains("expanded");
   const inConversation = () => state.mainView.kind === "conversation";
+  const canCompose = () => inConversation() && !elements.promptEl.disabled;
+  // The palette and direct keys must honor the same session controls as taps.
+  const actionable = (button: HTMLButtonElement) => !button.hidden && !button.disabled;
   const isResponding = () => {
     const runtime = sessionRuntime(state);
     return runtime.isStreaming || runtime.isRetrying;
@@ -87,6 +90,9 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
   /** True unless the user is typing somewhere other than the composer or a comment. */
   const focusAllowsComposerAction = (event?: KeyboardEvent) => {
     const target = focusTarget(event);
+    // Radio buttons, checkboxes and review buttons are not text editors,
+    // but a shortcut in their panel must never send a separate chat draft.
+    if (target instanceof Element && target.closest('#harnessInteractions')) return false;
     return !isEditableTarget(target) || target === elements.promptEl || inCommentEditor(target);
   };
   const captureIdle = () => !activeCapturePhase();
@@ -123,7 +129,7 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       key: ".",
       description: "Focus composer",
       group: shortcutGroups.composer,
-      when: () => inConversation() && document.activeElement !== elements.promptEl && !quoteReplies.hasReplyableSelection(),
+      when: () => canCompose() && document.activeElement !== elements.promptEl && !quoteReplies.hasReplyableSelection(),
       run: () => { revealComposer(); elements.promptEl.focus(); },
     },
     {
@@ -131,7 +137,7 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       key: "/",
       description: "Start a slash command",
       group: shortcutGroups.composer,
-      when: () => inConversation(),
+      when: canCompose,
       run: startSlashCommand,
     },
     {
@@ -186,7 +192,7 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       group: shortcutGroups.composer,
       mod: true,
       allowInEditable: true,
-      when: ({ event }) => inConversation() && focusAllowsComposerAction(event),
+      when: ({ event }) => inConversation() && actionable(elements.attachButton) && focusAllowsComposerAction(event),
       run: () => elements.imageInput.click(),
     },
     {
@@ -197,7 +203,7 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       mod: true,
       shift: true,
       allowInEditable: true,
-      when: ({ event }) => inConversation() && focusAllowsComposerAction(event),
+      when: ({ event }) => canCompose() && focusAllowsComposerAction(event),
       run: () => elements.expandButton.click(),
     },
     {
@@ -208,7 +214,7 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       mod: true,
       shift: true,
       allowInEditable: true,
-      when: () => inConversation() && !elements.modelSettingsButton.disabled,
+      when: () => canCompose() && !elements.modelSettingsButton.disabled,
       run: (event) => {
         elements.modelSettingsButton.click();
         // The popover may open inside a view transition; put the caret in its search once it shows.
@@ -232,14 +238,14 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       shift: true,
       allowInEditable: true,
       // The select is hidden for a session whose harness has no reasoning levels.
-      when: () => inConversation() && !elements.thinkingSelectEl.hidden && !elements.thinkingSelectEl.disabled && thinkingLevels().length > 1,
+      when: () => canCompose() && !elements.thinkingSelectEl.hidden && !elements.thinkingSelectEl.disabled && thinkingLevels().length > 1,
       run: cycleThinkingLevel,
     },
     {
       id: "composer.toggleQueueMode",
       description: "Switch queue mode (steer or follow up)",
       group: shortcutGroups.composer,
-      when: () => inConversation() && !elements.queueToggle.hidden,
+      when: () => inConversation() && actionable(elements.queueToggle),
       run: () => elements.queueToggle.click(),
     },
 
@@ -277,7 +283,7 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       group: shortcutGroups.sessions,
       mod: true,
       allowInEditable: true,
-      when: () => !elements.emptyCwdChooserEl.hidden,
+      when: () => !elements.emptyCwdChooserEl.hidden && actionable(elements.emptyCwdButton),
       run: (event) => sessions.changeNewSessionFolder(Boolean(event)),
     },
     {
@@ -363,7 +369,7 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       id: "session.copyLink",
       description: "Copy session link",
       group: shortcutGroups.sessions,
-      when: () => inConversation() && !elements.copySessionLinkButton.hidden && !elements.copySessionLinkButton.disabled,
+      when: () => inConversation() && actionable(elements.copySessionLinkButton),
       run: () => elements.copySessionLinkButton.click(),
     },
 
@@ -390,7 +396,7 @@ export function createKeyboardActions(deps: KeyboardActionDeps) {
       description: "Conversation tree",
       group: shortcutGroups.panels,
       // Hidden for a session whose harness has no tree; the key and the search follow the button.
-      when: () => inConversation() && !elements.conversationTreeButton.hidden,
+      when: () => inConversation() && actionable(elements.conversationTreeButton),
       run: () => elements.conversationTreeButton.click(),
     },
     {

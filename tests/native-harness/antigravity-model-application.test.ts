@@ -1,0 +1,145 @@
+import { afterEach, expect, it } from 'vitest';
+import { chromium, expect as browserExpect } from '@playwright/test';
+import { dirname, join } from 'node:path';
+import { readdir } from 'node:fs/promises';
+import { startAntigravityHostApp } from './fixtures/antigravityHostApp.js';
+import { antigravityPeerPath, commandAntigravityPeer, readAntigravityPeerJournal, waitAntigravityPeerJournal, waitAntigravityPeerReady } from './fixtures/antigravityPeerControl.js';
+import { object } from '../../harnesses/antigravity/protocol.js';
+import { openLauncherAction } from '../e2e/helpers/actionLauncher.js';
+
+const cleanup:Array<()=>Promise<void>>=[];
+afterEach(async()=>{for(const stop of cleanup.splice(0).reverse())await stop();});
+async function modelApp(mode?:string){
+ const overrides:NodeJS.ProcessEnv={};
+ const app=await startAntigravityHostApp(overrides,async home=>{
+  overrides.PI_WEB_ANTIGRAVITY_ARGS=JSON.stringify([antigravityPeerPath,`--control-dir=${join(dirname(home),'peers')}`,'--mode=controlHold',...(mode?[`--model-options=${mode}`]:[])]);
+ });cleanup.push(app.stop);return app;
+}
+for(const mobile of [false,true])it(`${mobile?'mobile':'desktop'} normal composer prepares advertised AG models before first send, ACKs on the retained session, and isolates sessions`,async()=>{
+ const app=await modelApp('ack');
+ const initial=(await app.request('/api/state')).body;
+ const browser=await chromium.launch({headless:true});cleanup.push(()=>browser.close());
+ const page=await browser.newPage({extraHTTPHeaders:{'x-ag-fixture-user':'synthetic-owner'},serviceWorkers:'block',viewport:mobile?{width:390,height:844}:{width:1280,height:800},isMobile:mobile,hasTouch:mobile});
+ await page.goto(`${app.origin}/?sessionId=${initial.sessionId}`);
+ await openLauncherAction(page,'New session');
+ await page.locator('#sessionAgents').waitFor({state:'visible'});
+ const emptyId=new URL(page.url()).searchParams.get('sessionId');
+ await page.locator('[data-agent="antigravity"]').click();
+ await expect.poll(()=>new URL(page.url()).searchParams.get('sessionId')).not.toBe(emptyId);
+ const first=new URL(page.url()).searchParams.get('sessionId')!;
+ await browserExpect(page.locator('#modelSettingsButton')).toBeEnabled();
+ expect((await app.request(`/api/state?sessionId=${first}`)).body.capabilities.modelPreparation).toBe(true);
+ expect((await app.request(`/api/models?sessionId=${first}`)).body.models).toEqual([]);
+ expect(await readdir(app.peers)).toEqual([]);
+ // The first-ever picker explicitly authorizes metadata setup, not a dummy prompt.
+ await page.locator('#modelSettingsButton').click();
+ const peer=await waitAntigravityPeerReady(app.peers);
+ await browserExpect(page.locator('#modelSettingsLabel')).toContainText('Model A');
+ expect((await readAntigravityPeerJournal(peer.directory)).filter(row=>row.event==='prompt_received')).toHaveLength(0);
+ await browserExpect(page.locator('.modelPickerChoice[data-model-key="antigravity/synthetic-model-a"]')).toBeVisible();
+ await browserExpect(page.locator('.modelPickerChoice[data-model-key="antigravity/synthetic-model-b"]')).toBeVisible();
+ // Even explicitly choosing the current native default is durable intent,
+ // not a no-op that could disappear when idle preparation is reclaimed.
+ const confirmed=page.waitForResponse(response=>response.url().endsWith('/api/model')&&response.request().method()==='POST');
+ await page.locator('.modelPickerChoice[data-model-key="antigravity/synthetic-model-a"]').click();expect((await confirmed).status()).toBe(200);
+ await browserExpect(page.locator('#modelSettingsButton')).toBeEnabled();await page.locator('#modelSettingsButton').click();
+ const selected=page.waitForResponse(response=>response.url().endsWith('/api/model')&&response.request().method()==='POST');
+ await page.locator('.modelPickerChoice[data-model-key="antigravity/synthetic-model-b"]').click();
+ expect((await selected).ok()).toBe(true);
+ await waitAntigravityPeerJournal(peer.directory,row=>row.event==='frame_received'&&object(row.frame)?.method==='session/set_config_option');
+ const requests=(await readAntigravityPeerJournal(peer.directory)).filter(row=>row.event==='frame_received'&&object(row.frame)?.method==='session/set_config_option');
+ expect(requests.map(row=>object(row.frame)?.params)).toEqual([{sessionId:`synthetic-acp-${peer.pid}`,configId:'model',value:'synthetic-model-a'},{sessionId:`synthetic-acp-${peer.pid}`,configId:'model',value:'synthetic-model-b'}]);
+ await browserExpect(page.locator('#modelSettingsLabel')).toContainText('Model B');
+ expect((await app.request(`/api/state?sessionId=${first}`)).body.model.id).toBe('synthetic-model-b');
+ expect((await app.request(`/api/models?sessionId=${first}`)).body.current.id).toBe('synthetic-model-b');
+ expect(await page.locator('#messages').innerText()).not.toContain('Model selected for subsequent prompts');
+ expect((await app.request(`/api/state?sessionId=${first}`)).body.isCreationDraft).toBe(true);
+ expect((await readAntigravityPeerJournal(peer.directory)).filter(row=>row.event==='prompt_received')).toHaveLength(0);
+ await page.locator('#prompt').fill('first synthetic AG model session');await page.locator('#primaryButton').click();
+ await waitAntigravityPeerJournal(peer.directory,row=>row.event==='prompt_received');
+ const beforeTerminal=await readAntigravityPeerJournal(peer.directory);
+ const selectedIndex=beforeTerminal.findIndex(row=>row.event==='frame_received'&&object(row.frame)?.method==='session/set_config_option');
+ const promptIndex=beforeTerminal.findIndex(row=>row.event==='prompt_received');
+ expect(selectedIndex).toBeGreaterThan(-1);expect(promptIndex).toBeGreaterThan(selectedIndex);
+ expect(beforeTerminal.filter(row=>row.event==='session_new')).toHaveLength(1);
+ expect(beforeTerminal.find(row=>row.event==='prompt_received')?.sessionId).toBe(`synthetic-acp-${peer.pid}`);
+ expect(await readdir(join(app.peers,'peers'))).toHaveLength(1);
+ await commandAntigravityPeer(peer.directory,{action:'respondPrompt',stopReason:'end_turn'});
+ await expect.poll(async()=>(await app.request(`/api/state?sessionId=${first}`)).body.isStreaming).toBe(false);
+ // A second live AG process starts with its own advertised current value, not the first session's choice.
+ const second=(await app.request('/api/sessions/new',{sessionId:first,cwd:app.cwd,harnessId:'antigravity',deferred:true})).body.sessionId;
+ expect((await app.request(`/api/state?sessionId=${second}`)).body.capabilities.models).toBe(true);
+ const secondPrompt=await app.request('/api/prompt',{sessionId:second,message:'second synthetic AG model session',clientMessageId:'second-first-send',creationRevision:0});
+ expect(secondPrompt.status,JSON.stringify(secondPrompt.body)).toBe(200);
+ const other=await waitAntigravityPeerReady(app.peers,{excludePids:[peer.pid]});
+ await waitAntigravityPeerJournal(other.directory,row=>row.event==='prompt_received');
+ await commandAntigravityPeer(other.directory,{action:'respondPrompt',stopReason:'end_turn'});
+ await expect.poll(async()=>(await app.request(`/api/state?sessionId=${second}`)).body.isStreaming).toBe(false);
+ await page.goto(`${app.origin}/?sessionId=${second}`);
+ await browserExpect(page.locator('#modelSettingsLabel')).toContainText('Model A');
+ expect((await app.request(`/api/state?sessionId=${first}`)).body.model.id).toBe('synthetic-model-b');
+ expect((await readAntigravityPeerJournal(other.directory)).some(row=>row.event==='frame_received'&&object(row.frame)?.method==='session/set_config_option')).toBe(false);
+ await page.goto(`${app.origin}/?sessionId=${first}`);
+ await browserExpect(page.locator('#modelSettingsLabel')).toContainText('Model B');
+ // Native removal of the option disables this picker without affecting the second session.
+ await commandAntigravityPeer(peer.directory,{action:'emitUpdate',update:{sessionUpdate:'config_option_update',configOptions:[]}});
+ await browserExpect(page.locator('#modelSettingsButton')).toBeDisabled();
+ expect((await app.request(`/api/state?sessionId=${second}`)).body.capabilities.models).toBe(true);
+},30000);
+it('regular pre-message picker reports a missing native catalog without inventing choices or sending a prompt',async()=>{
+ const app=await modelApp();const initial=(await app.request('/api/state')).body;
+ const draft=(await app.request('/api/sessions/new',{sessionId:initial.sessionId,cwd:app.cwd,harnessId:'antigravity',deferred:true})).body;
+ const body=JSON.stringify({sessionId:draft.sessionId,creationRevision:0});
+ expect((await fetch(`${app.origin}/api/session/prepare-models`,{method:'POST',headers:{'content-type':'application/json','x-pi-web-test-client-intent':'playwright-test'},body})).status).toBe(401);
+ expect((await fetch(`${app.origin}/api/session/prepare-models`,{method:'POST',headers:{'content-type':'application/json','x-ag-fixture-user':'synthetic-owner'},body})).status).toBe(403);
+ expect(await readdir(app.peers)).toEqual([]);
+ const browser=await chromium.launch({headless:true});cleanup.push(()=>browser.close());
+ const page=await browser.newPage({extraHTTPHeaders:{'x-ag-fixture-user':'synthetic-owner'},serviceWorkers:'block'});
+ await page.goto(`${app.origin}/?sessionId=${draft.sessionId}`);await browserExpect(page.locator('#modelSettingsButton')).toBeEnabled();
+ expect(await readdir(app.peers)).toEqual([]);
+ const setup=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/session/prepare-models');
+ await page.locator('#modelSettingsButton').click();expect((await setup).status()).toBe(409);
+ await browserExpect(page.locator('.modelPickerChoice')).toHaveCount(0);await browserExpect(page.locator('#messages')).toContainText('model catalog');
+ const peer=await waitAntigravityPeerReady(app.peers);await waitAntigravityPeerJournal(peer.directory,row=>row.event==='session_closed');
+ expect((await readAntigravityPeerJournal(peer.directory)).filter(row=>row.event==='prompt_received')).toHaveLength(0);
+ const models=(await app.request(`/api/models?sessionId=${draft.sessionId}`)).body;expect(models.models).toEqual([]);expect(models.current).toBeUndefined();
+ await browserExpect(page.locator('#modelSettingsButton')).toBeEnabled();
+},30000);
+it('a pre-admission model refusal restores the first message and allows explicit repair without default or duplicate send',async()=>{
+ const app=await modelApp('ack');const initial=(await app.request('/api/state')).body;
+ const draft=(await app.request('/api/sessions/new',{sessionId:initial.sessionId,cwd:app.cwd,harnessId:'antigravity',deferred:true})).body;
+ const browser=await chromium.launch({headless:true});cleanup.push(()=>browser.close());
+ const page=await browser.newPage({extraHTTPHeaders:{'x-ag-fixture-user':'synthetic-owner'},serviceWorkers:'block'});
+ await page.goto(`${app.origin}/?sessionId=${draft.sessionId}`);await page.locator('#modelSettingsButton').click();
+ await browserExpect(page.locator('.modelPickerChoice[data-model-key="antigravity/synthetic-model-b"]')).toBeVisible();
+ const selected=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/model');await page.locator('.modelPickerChoice[data-model-key="antigravity/synthetic-model-b"]').click();expect((await selected).status()).toBe(200);
+ await browserExpect(page.locator('#modelSettingsButton')).toBeEnabled();const peer=await waitAntigravityPeerReady(app.peers);
+ await commandAntigravityPeer(peer.directory,{action:'emitUpdate',update:{sessionUpdate:'config_option_update',configOptions:[{id:'model',name:'Model',type:'select',currentValue:'synthetic-model-a',options:[{value:'synthetic-model-a',name:'Model A'}]}]}});
+ await page.locator('#prompt').fill('keep this exact first message');
+ const refused=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/prompt');await page.locator('#primaryButton').click();expect((await refused).status()).toBe(409);
+ await browserExpect(page.locator('#prompt')).toHaveValue('keep this exact first message');await browserExpect(page.locator('#primaryButton')).toBeDisabled();
+ await browserExpect(page.locator('#messages .message.user')).toHaveCount(0);
+ expect((await readAntigravityPeerJournal(peer.directory)).filter(row=>row.event==='prompt_received')).toHaveLength(0);
+ await page.locator('#modelSettingsButton').click();await browserExpect(page.locator('.modelPickerChoice[data-model-key="antigravity/synthetic-model-a"]')).toBeVisible();
+ await browserExpect(page.locator('.modelPickerChoice[data-model-key="antigravity/synthetic-model-b"]')).toHaveCount(0);
+ const repaired=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/model');await page.locator('.modelPickerChoice[data-model-key="antigravity/synthetic-model-a"]').click();expect((await repaired).status()).toBe(200);
+ await browserExpect(page.locator('#primaryButton')).toBeEnabled();await page.locator('#primaryButton').click();
+ const delivered=await waitAntigravityPeerJournal(peer.directory,row=>row.event==='prompt_received');expect(delivered.model).toBe('synthetic-model-a');
+ const journal=await readAntigravityPeerJournal(peer.directory);expect(journal.filter(row=>row.event==='session_new')).toHaveLength(1);expect(journal.filter(row=>row.event==='prompt_received')).toHaveLength(1);
+},30000);
+it('changing the harness from the regular empty screen cancels retained preparation and reaps its owned process',async()=>{
+ const app=await modelApp('ack');const initial=(await app.request('/api/state')).body;
+ const draft=(await app.request('/api/sessions/new',{sessionId:initial.sessionId,cwd:app.cwd,harnessId:'antigravity',deferred:true})).body;
+ const browser=await chromium.launch({headless:true});cleanup.push(()=>browser.close());
+ const page=await browser.newPage({extraHTTPHeaders:{'x-ag-fixture-user':'synthetic-owner'},serviceWorkers:'block'});
+ await page.goto(`${app.origin}/?sessionId=${draft.sessionId}`);await page.locator('#modelSettingsButton').click();
+ await browserExpect(page.locator('.modelPickerChoice[data-model-key="antigravity/synthetic-model-b"]')).toBeVisible();
+ const peer=await waitAntigravityPeerReady(app.peers);await page.keyboard.press('Escape');
+ await browserExpect(page.locator('#modelSettingsPopover')).toBeHidden();await browserExpect(page.locator('[data-agent="pi"]')).toBeEnabled();
+ await page.locator('[data-agent="pi"]').click();
+ await browserExpect.poll(()=>new URL(page.url()).searchParams.get('sessionId')).not.toBe(draft.sessionId);
+ await waitAntigravityPeerJournal(peer.directory,row=>row.event==='session_closed');
+ await expect.poll(()=>{try{process.kill(peer.pid,0);return true;}catch(error){if((error as NodeJS.ErrnoException).code==='ESRCH')return false;throw error;}}).toBe(false);
+ expect((await readAntigravityPeerJournal(peer.directory)).filter(row=>row.event==='prompt_received')).toHaveLength(0);
+ expect((await app.request(`/api/state?sessionId=${draft.sessionId}`)).status).toBe(404);
+},30000);

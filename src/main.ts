@@ -1,5 +1,6 @@
 import "./style.css";
 import "./styles/resizeHandle.css";
+import { responseErrorMessage } from "./app/apiErrors.js";
 import "./components/diff.css";
 import "./git/git.css";
 import "./files/files.css";
@@ -415,6 +416,7 @@ messages = createMessageList({
   apiHeaders: api.headers,
   quoteReplies,
   onMessageAction: handleMessageAction,
+  canUseHistoryActions: () => activeSessionState(state)?.capabilities?.tree !== false,
   getSessionName: (sessionId) => state.sessionsById[sessionId]?.name,
   getSessionId: () => state.currentSessionId,
   citationHref: absoluteSessionCitationHref,
@@ -505,6 +507,10 @@ function renderActiveSessionRuntime(
 
 function renderActiveSessionMetadata() {
   const view = activeSessionState(state);
+  elements.conversationTreeButton.hidden = view?.capabilities?.tree === false;
+  elements.conversationTreeButton.disabled = view?.capabilities?.tree === false;
+  elements.modelSettingsButton.disabled = (view?.capabilities?.models === false && !view?.approvalMode) || view?.creationLocked === true;
+  realtime?.refreshInteractions();
   state.currentModelKey = modelKey(view?.model);
   state.currentModelDisplay = view?.model ? modelLabel(view.model) : "";
   state.currentThinkingLevel = view?.thinkingLevel || "off";
@@ -537,7 +543,6 @@ function renderActiveSessionMetadata() {
   applyContributedShortcuts();
   statusBar?.setStatusTitle(view?.title || "New session");
   elements.statusPathEl.textContent = state.currentCwd;
-  elements.conversationTreeButton.hidden = view?.capabilities?.tree === false;
   sessionInfo?.update();
   modelSettings?.updateSummary();
   sessions?.renderSessionBar();
@@ -572,13 +577,13 @@ function restoreComposerSession(sessionId: string) {
 }
 
 function presentMainView(view: MainView, sessionId = "") {
-  workspaceTrust?.activate(sessionId);
+  workspaceTrust?.activate(state.sessionsById[sessionId]?.capabilities?.extensions === false ? '' : sessionId);
   restoreComposerSession(sessionId);
   sessionDrafts.flush();
   selectSession(state, sessionId);
   state.mainView = view;
   document.body.dataset.mainView = view.kind;
-  for (const id of ["messages", "emptyCwdChooser", "pendingMessages", "waitingSessions", "composerSuggestions", "promptForm", "statusTitle", "statusPath", "copySessionLinkButton", "headerActions"]) {
+  for (const id of ["messages", "emptyCwdChooser", "pendingMessages", "waitingSessions", "composerSuggestions", "harnessInteractions", "promptForm", "statusTitle", "statusPath", "copySessionLinkButton", "headerActions"]) {
     const node = document.getElementById(id);
     if (node) node.inert = view.kind === "overview";
   }
@@ -611,7 +616,7 @@ function applySessionSnapshot(value: unknown, options: ApplySessionSnapshotOptio
 
   const activatesSession = state.mainView.kind === "conversation" && Boolean(options.activate || !state.currentSessionId);
   if (activatesSession) {
-    workspaceTrust?.activate(view.id);
+    workspaceTrust?.activate(view.capabilities?.extensions === false ? '' : view.id);
     restoreComposerSession(view.id);
     selectSession(state, view.id);
   }
@@ -632,7 +637,7 @@ function applySessionSnapshot(value: unknown, options: ApplySessionSnapshotOptio
   if (activatesSession || includesMetadataView) renderActiveSessionMetadata();
   if (activatesSession || includesRuntimeView) {
     renderActiveSessionRuntime(options.activity || (includesRuntime ? { kind: "sync" } : { kind: "preserve" }), previous);
-  }
+  } else if (includesMetadataView) composer?.updatePrimaryAction();
   return view;
 }
 
@@ -686,6 +691,7 @@ async function refreshMessages({ afterObservedRun = false }: { afterObservedRun?
     addRuntimeErrorCard: tools.addRuntimeErrorCard,
     clearActiveToolCards: tools.clearActiveToolCards,
     isStreaming: runtime.isStreaming || runtime.isRetrying,
+    inferIncomplete: activeSessionState(state)?.capabilities?.executionPhases !== true,
     updateEmptyCwdChooser: () => sessions.finishTranscriptLoading(),
     onTranscriptLoaded: (id, transcript) => composerSuggestions?.transcript(id, transcript, afterObservedRun),
     onTranscriptRuntimeState: recovery ? (transcriptState) => recovery.applyTranscriptRuntimeState(transcriptState) : undefined,
@@ -713,7 +719,7 @@ async function hydrateConversation(ownsNavigation: () => boolean) {
     && state.mainView.kind === "conversation" && state.currentSessionId === sessionId;
   if (!ownsConversation()) return;
   const [settingsResult, modelsResult, messagesResult, workspaceTrustResult] = await Promise.allSettled([
-    settings.refreshSettings(), modelSettings.refreshModels(), refreshMessages(), workspaceTrust.refresh(sessionId),
+    settings.refreshSettings(), modelSettings.refreshModels(), refreshMessages(), activeSessionState(state)?.capabilities?.extensions === false ? Promise.resolve() : workspaceTrust.refresh(sessionId),
   ]);
   if (!ownsConversation()) return;
   return { ownsConversation, settingsResult, modelsResult, messagesResult, workspaceTrustResult };
@@ -752,7 +758,7 @@ async function refreshState() {
     const request = sessionState.captureSnapshotRequest(requestedSessionId);
     const res = await fetch(`/api/state${query}`, { headers: api.headers() });
     if (await redirectUnauthorized(res)) return;
-    if (!res.ok) throw new Error(await res.text());
+    if (!res.ok) throw new Error(await responseErrorMessage(res, "Unable to load session"));
     const data = await res.json();
     const preferencesWarning = sessionUiUnavailableWarning(data);
     if (preferencesWarning) handleSessionUiStateWarning(preferencesWarning);
@@ -814,6 +820,7 @@ modelSettings = createModelSettings({
   api,
   sessionState,
   addMessage: messages.addMessage,
+  onSelectionSettled: () => composer?.updatePrimaryAction(),
 });
 
 statusBar = createStatusBar({
@@ -871,7 +878,7 @@ sessions = createSessions({
   rightPanels,
   sessionState,
   updateThinkingOptions: (levels) => modelSettings.updateThinkingOptions(levels),
-  refreshModels: () => modelSettings.refreshModels(),
+  refreshModels: async () => { await Promise.all([modelSettings.refreshModels(), settings.refreshExtensionStatus()]); },
   refreshMessages,
   refreshState,
   hydrateConversation: async (ownsNavigation) => {
@@ -919,6 +926,14 @@ sessions = createSessions({
   },
   addMessage: messages.addMessage,
   hasSessionDraft: (sessionId) => composer?.hasSessionDraft(sessionId) ?? false,
+  copySessionDraft: (sourceId, targetId) => {
+    sessionDrafts.flush();
+    const target = sessionDrafts.get(targetId);
+    if (target.text || target.attachments.length || target.quoteReplies.length || target.pendingSubmission) throw new Error('The destination already has a draft; no draft was overwritten.');
+    const source = sessionDrafts.get(sourceId);
+    const { pendingSubmission: _recovery, ...draft } = source;
+    sessionDrafts.update(targetId, draft, true);
+  },
 });
 
 // Typing in the open session never changes the bar: its draft is in the composer, not on its tab.
@@ -1017,6 +1032,7 @@ actionLauncher = initActionLauncher(elements, {
 });
 statusBar.init();
 sessions.init();
+sessions.initializeCreation();
 sessionInfo.init();
 contextMeter.init();
 composer.init();

@@ -17,6 +17,7 @@ import type { UiIntent } from "../sessions/sessionUiSync.js";
 export type SettingsController = {
   init: () => void;
   refreshSettings: () => Promise<void>;
+  refreshExtensionStatus: () => Promise<void>;
   applySettings: (settings: PiWebSettings) => void;
   applyWebSettingsSchemas: (schemas: WebSettingsSchema[]) => void;
 };
@@ -314,17 +315,30 @@ export function createSettings(options: {
     systemStatus.renderExtensionsError(error);
   }
 
+  let extensionStatusGeneration = 0;
+  const supportsExtensions = () => state.sessionsById[state.currentSessionId]?.capabilities?.extensions !== false;
+
   async function refreshExtensionStatus() {
+    const generation = ++extensionStatusGeneration, sessionId = state.currentSessionId;
+    if (!supportsExtensions()) { systemStatus.renderExtensionsUnsupported(); return; }
+    const owns = () => generation === extensionStatusGeneration && sessionId === state.currentSessionId && supportsExtensions();
+    systemStatus.renderExtensions({ state: "loading", attempt: 0, extensionCount: 0, errors: [], message: "Checking extension status…" });
     const params = new URLSearchParams();
-    if (state.currentSessionId) params.set("sessionId", state.currentSessionId);
-    const res = await fetch(`/api/extensions/status?${params}`, { headers: api.headers() });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || data.ok === false) throw new Error(data.error || `Unable to read extension status (${res.status})`);
-    renderExtensionStatus(data.status as ExtensionLoadStatus);
+    if (sessionId) params.set("sessionId", sessionId);
+    try {
+      const res = await fetch(`/api/extensions/status?${params}`, { headers: api.headers() });
+      const data = await res.json().catch(() => ({}));
+      if (!owns()) return;
+      if (!res.ok || data.ok === false) throw new Error(data.error || `Unable to read extension status (${res.status})`);
+      renderExtensionStatus(data.status as ExtensionLoadStatus);
+    } catch (error) { if (owns()) renderExtensionStatusError(error); }
   }
 
   async function reloadExtensions() {
+    if (!supportsExtensions()) { systemStatus.renderExtensionsUnsupported(); return; }
     if (elements.extensionReloadButton.getAttribute("aria-disabled") === "true") return;
+    const generation = ++extensionStatusGeneration, sessionId = state.currentSessionId;
+    const owns = () => generation === extensionStatusGeneration && sessionId === state.currentSessionId && supportsExtensions();
     elements.extensionStatusBadge.className = "extensionStatusBadge loading";
     elements.extensionStatusBadge.textContent = "Retrying…";
     elements.extensionStatusMessage.textContent = "Reloading extensions and models without restarting pi-web…";
@@ -335,13 +349,15 @@ export function createSettings(options: {
       const res = await fetch("/api/extensions/reload", {
         method: "POST",
         headers: api.headers(),
-        body: JSON.stringify({ sessionId: state.currentSessionId }),
+        body: JSON.stringify({ sessionId }),
       });
       const data = await res.json().catch(() => ({}));
+      if (!owns()) return;
       if (!res.ok || data.ok === false) throw new Error(data.error || `Unable to reload extensions (${res.status})`);
       renderExtensionStatus(data.status as ExtensionLoadStatus);
       setSettingsStatus(data.status?.state === "ready" ? "Extensions reloaded" : "Extension reload completed with errors", data.status?.state !== "ready");
     } catch (error) {
+      if (!owns()) return;
       renderExtensionStatusError(error);
       setSettingsStatus(error instanceof Error ? error.message : String(error), true);
     }
@@ -682,5 +698,5 @@ export function createSettings(options: {
     renderExtensionLinks();
   }
 
-  return { init, refreshSettings, applySettings, applyWebSettingsSchemas };
+  return { init, refreshSettings, refreshExtensionStatus, applySettings, applyWebSettingsSchemas };
 }

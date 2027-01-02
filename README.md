@@ -20,6 +20,7 @@ Existing per-file overrides take precedence. With `PI_WEB_HOME` unset (or empty)
 | Pins, markers and UI history | `pi-web-session-ui-state.json` (and sidecars) | `PI_WEB_SESSION_UI_STATE_FILE` |
 | Push subscriptions | `pi-web-push.json` | `PI_WEB_PUSH_FILE` |
 | Settings | `pi-web-settings.json` | `PI_WEB_SETTINGS_FILE` |
+| Managed session ownership and drafts | `pi-web-native-bindings.json` | `PI_WEB_NATIVE_BINDINGS_FILE` |
 | Global web extensions | `extensions/` | — |
 | Example notepad | `notepad.json`, `notepad-archive.jsonl`, legacy `notepad.md` | `PI_WEB_NOTEPAD_FILE` (archive/markdown follow its location) |
 | Example session orchestrator | `orchestrator-state/` | `PI_WEB_ORCHESTRATOR_STATE_DIR` |
@@ -33,13 +34,13 @@ npm run instance -- my-instance --mock
 npm run instance -- my-instance --stop
 ```
 
-`npm run instance -- <name> [--mock] [--worktree]` creates private state folders in `~/.pi/web-instances/<name>/{web,pi}`, chooses a free public/child port pair, and starts `pi-web-<name>` in tmux. It clears inherited `PI_WEB_*` configuration, mints an internal named API token for its readiness check, and prints a single-use password/passkey setup URL plus the stop command. Logs are in `~/.pi/web-instances/<name>/server.log`. Duplicate launches fail without stopping the existing session.
+`npm run instance -- <name> [--mock] [--worktree]` creates private state folders in `~/.pi/web-instances/<name>/{web,pi}`, chooses a free public/child port pair, and starts `pi-web-<name>` in tmux. It preserves the trusted [harness configuration](docs/native-harnesses.md), clears unrelated inherited `PI_WEB_*` overrides, mints an internal named API token for its readiness check, and prints a single-use password/passkey setup URL plus the stop command. Logs are in `~/.pi/web-instances/<name>/server.log`. Duplicate launches fail without stopping the existing session.
 
-Without `--mock`, the launcher seeds missing `auth.json` and `models.json` from the current `PI_CODING_AGENT_DIR` (or `~/.pi/agent`); it never overwrites existing instance files or copies settings or sessions. **OAuth caveat:** copied credentials can share rotating refresh tokens with the source install; refreshing in either instance can invalidate the other's login. Use API keys or log in separately in the instance to avoid sharing OAuth credentials. `--mock` skips that copy and uses the mock harness.
+When Pi is selected and `--mock` is absent, the launcher seeds missing `auth.json` and `models.json` from the current `PI_CODING_AGENT_DIR` (or `~/.pi/agent`); it never overwrites existing instance files or copies settings or sessions. **OAuth caveat:** copied credentials can share rotating refresh tokens with the source install; refreshing in either instance can invalidate the other's login. Use API keys or log in separately in the instance to avoid sharing OAuth credentials. `--mock` skips that copy and mocks Pi only; it does not replace external agents.
 
 `--worktree` creates a detached Git worktree at `~/.pi/web-instances/<name>/worktree` from the **current committed HEAD**, reuses it on subsequent launches, and runs both server and agent there. It shares the source checkout's `node_modules` installation via a symlink; uncommitted source changes are not copied. Without the flag, the current checkout is used. `--stop` stops the tmux session and its server, but preserves state and the worktree for reuse.
 
-pi-web is a focused browser workspace for substantial, inspectable agent work across mobile, desktop, and tablet. [`pi`](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) is its current default and full-capability reference harness; the architecture is being designed to support additional harnesses without reducing what pi can do.
+pi-web is a focused browser workspace for substantial, inspectable agent work across mobile, desktop, and tablet. [`pi`](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) is the default and full-capability reference harness. You can [run Pi, Codex, Antigravity or a combination](docs/native-harnesses.md), or [add your own harness](docs/harness-authoring.md) without rebuilding the app. Pi is optional. See the [compatibility matrix](docs/harness-compatibility.md) before choosing. Antigravity can reopen verified text, some tool histories and certain interrupted first turns. See [recovery limits](docs/antigravity.md#verified-restart-recovery) and [native approval modes](docs/native-harnesses.md#change-approval-mode).
 
 It keeps the surrounding work visible—sessions, rich artifacts, files, diagrams, tool output, diffs, and extension-built workflow UI—without trying to become a full IDE.
 
@@ -51,7 +52,7 @@ It keeps the surrounding work visible—sessions, rich artifacts, files, diagram
 
 - Every-device UI: a responsive experience for phone, tablet, and desktop browsers
 - Minimal by design: a focused agent UI, not a full IDE replacement
-- Self-aware: pi-web injects web UI context so sessions understand artifacts, images, restarts, and browser-specific behavior
+- Shared UI guidance: every harness receives the same conventions for artifacts, links, attachments and rich replies
 - Code-review friendly: inspect tool output, edits, Git status, commits, and diffs
 - Session-oriented: organize ongoing work with reorderable pinned tabs, drawers, colors, filters, metadata, and conversation navigation
 - Rich output: preview artifacts and open Mermaid diagrams in a full-screen viewer
@@ -64,7 +65,7 @@ See the [0.6.1 release notes](docs/releases/0.6.1.md). For the preceding feature
 
 ## Install
 
-Requires Node.js 24 or newer and Git 2.44 or newer. pi-web currently uses [`pi`](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) as its agent harness; pi-web 0.6.1 bundles Pi 0.87.1, so a separate global Pi install is not required.
+Requires Node.js 24 or newer and Git 2.44 or newer. A normal npm installation includes Pi. The bundled Codex and Antigravity drivers need their respective CLIs. For an [installation without Pi](docs/native-harnesses.md#configure-the-host), omit optional dependencies and select a non-Pi harness.
 
 Install and run pi-web from npm:
 
@@ -87,9 +88,9 @@ npm install -g ./ashwin-pc-pi-web-*.tgz
 pi-web
 ```
 
-`pi-web` starts on `http://127.0.0.1:8787` and runs Pi in the directory where you invoke it; override that workspace with `PI_WEB_CWD=/path/to/project pi-web`. On a genuinely unconfigured installation, the terminal prints a single-use, ten-minute setup URL for enrolling a browser password or passkey.
+By default, `pi-web` starts on `http://127.0.0.1:8787` and runs Pi in the directory where you invoke it; override that workspace with `PI_WEB_CWD=/path/to/project pi-web`. On a genuinely unconfigured installation, the terminal prints a single-use, ten-minute setup URL for enrolling a browser password or passkey.
 
-Provider credentials and pi-web login serve different purposes. Configure model-provider credentials locally through Pi. For interactive provider login, install and launch the Pi terminal CLI:
+Provider credentials and pi-web login serve different purposes. Configure agent credentials locally through the selected harness. For Pi, configure model-provider credentials through Pi. For interactive provider login, install and launch the Pi terminal CLI:
 
 ```bash
 npm install -g @earendil-works/pi-coding-agent
@@ -112,8 +113,8 @@ npm run dev
 This starts a stable TypeScript supervisor on `8787` and a restartable child server on `8788`. The public URL still serves:
 
 - Vite frontend with HMR
-- Pi API routes under `/api/*`
-- Pi WebSocket at `/ws`
+- Authenticated app routes under `/api/*`
+- Realtime WebSocket at `/ws`
 
 The supervisor also exposes:
 
@@ -184,9 +185,11 @@ The **Changes** view of the Files panel (`G`) shows repo status, commit history,
 
 Existing Sync can execute a child repository's clean filter in some submodule layouts. That risk predates this PR. PR #266 implements workspace trust, but does not gate Git Sync. A separate follow-up can use its trust model so untrusted workspaces refuse Sync or neutralize their filters, while trusted workspaces retain normal Sync behavior. PR #258 does not add that integration.
 
-### Self-aware pi context
+### Shared web UI guidance
 
-`contexts/web-ui.md` is injected into agent sessions so pi understands pi-web behavior such as artifact links, image rendering, and supervised restarts. Bundled pi extensions add pi-web defaults, including automatic session naming from the first prompt.
+Every [harness](docs/harness-authoring.md) receives the same [web guidance](contexts/web-ui.md). For example, an agent can save `.pi/web/artifacts/demo.html` in the conversation folder and reply with `[Open demo](/api/artifacts/demo.html)` to show an interactive preview. Ordinary workspace links are not automatically converted. [Instruction support varies by agent](docs/native-harnesses.md#shared-web-guidance); start a new conversation to pick up changes on agents that keep their original instructions.
+
+Bundled Pi extensions add Pi-specific defaults, including automatic session naming from the first prompt.
 
 ### pi-web extensions
 
@@ -235,6 +238,10 @@ Windows form a persistent session workspace; Pinned, Parked, and Bookmarks are t
 | ![pi-web Git commit diff viewer desktop](tests/e2e/visual.spec.ts-snapshots/git-diff-viewer-desktop.png) | ![pi-web Git commit diff viewer mobile](tests/e2e/visual.spec.ts-snapshots/git-diff-viewer-mobile.png) |
 
 ### Conversation tree
+
+**Answer agent questions** in the composer. [Submit a choice or an allowed text answer](docs/native-harnesses.md#answer-an-agent-question) to the waiting turn without sending another prompt. Your draft stays separate. Pi extensions use the same answer form instead of browser pop-ups. [Pending approvals](docs/native-harnesses.md#return-to-an-approval) wait up to seven days by default, even if the last tab closes.
+
+In Pi, **Edit** an earlier question immediately moves the conversation to before that prompt and loads it into the composer. Send creates a new branch; the original remains in the tree. Codex and Antigravity do not expose earlier-message Edit. File changes are not undone. [Editing and recovery limits](docs/native-harnesses.md#correct-an-earlier-message).
 
 Navigate even elaborate, nested pi session branches with a compact tree drawer. Alternate paths stay grouped beside their fork, globally packed graph lanes keep nested branch fans from colliding, and the highlighted current path remains easy to follow. The default view keeps tool noise hidden, while the full session structure remains available from the filter.
 
@@ -286,7 +293,8 @@ Open the configured HTTPS origin. On a new installation, follow the random, shor
 - `PI_WEB_AUTH_STORE` - authentication database path (default `~/.pi/agent/web/auth.json`); independent dev/production instances must use different paths, otherwise policy and revocation changes are shared live
 - `PI_WEB_ALLOWED_HOSTS` - extra hostnames (comma-separated; a leading dot allows subdomains) that may receive open-policy access, trusted-header identity and Vite development requests. IP addresses, `localhost`, the `PI_WEB_AUTH_ORIGIN` hostname and this machine's hostname are always allowed; `*` disables the check. See [development server security](docs/dev-server-security.md)
 - `PI_WEB_AUTH_PROXY_PEERS` - exact socket IPs trusted to supply one strictly parsed `X-Forwarded-Host` and a sanitized single-IP `X-Forwarded-For`; the proxy must overwrite caller headers and backend access must be restricted (unset by default)
-- `PI_WEB_CWD` - project directory Pi should operate in, default current directory
+- `PI_WEB_CWD` - project directory for the agent, default current directory
+- `PI_WEB_HARNESSES` - ordered JSON list of bundled names or trusted absolute module paths, first entry is the default for New, never for an existing conversation (see [configuration](docs/native-harnesses.md) and [upgrade and rollback](docs/native-harnesses.md#upgrade-and-rollback))
 - `PI_WEB_NO_SESSION=1` - use in-memory sessions only
 - `PI_WEB_CHILD_HOST` - supervised child bind host, default `127.0.0.1`
 - `PI_WEB_CHILD_PORT` - supervised child port, default `PORT + 1` (for example `8788` when `PORT=8787`)
@@ -297,7 +305,7 @@ Open the configured HTTPS origin. On a new installation, follow the random, shor
 The app is TypeScript end-to-end:
 
 - `supervisor.ts` is a small stable dev supervisor that owns the public port and restarts the app server safely
-- `server.ts` is the restartable Pi API/WebSocket server, run directly with `tsx`
+- `server.ts` is the restartable app API/WebSocket server, run directly with `tsx`
 - `src/main.ts` bootstraps the modular Vite frontend with HMR; see [docs/frontend-architecture.md](docs/frontend-architecture.md)
 - in dev, `server.ts` embeds Vite middleware while `supervisor.ts` proxies API, WebSocket, and HMR traffic; Vite has no listener of its own, only authenticated requests reach it, and production never loads it ([development server security](docs/dev-server-security.md))
 - `AGENTS.md` provides normal project-specific pi instructions when the target cwd is this repo

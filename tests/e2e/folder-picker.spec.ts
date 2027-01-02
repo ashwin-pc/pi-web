@@ -13,6 +13,23 @@ async function openPicker(page: import("@playwright/test").Page) {
 }
 
 test.describe("folder picker", () => {
+  test("folder focus follows navigation before the first animation frame", async ({ page }) => {
+    await seedSessionUiState(page, { favoriteFolders: [`${process.cwd()}/src`] });
+    await page.goto("/");
+    await page.locator("#prompt").fill("/clear");
+    await page.locator("#primaryButton").click();
+    const trigger = page.getByRole("button", { name: "Change working directory" });
+    await expect(trigger).toBeVisible();
+    await trigger.evaluate((button: HTMLButtonElement) => {
+      button.click();
+      const search = document.querySelector<HTMLInputElement>(".folderPickerSearch input")!;
+      search.focus();
+      search.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+      return new Promise<void>(done => requestAnimationFrame(() => done()));
+    });
+    await expect(page.getByRole("button", { name: "Use src", exact: true })).toBeFocused();
+  });
+
   test("search then Enter takes the first match, and arrows walk the saved folders", async ({ page }) => {
     const root = process.cwd();
     await seedSessionUiState(page, { favoriteFolders: [`${root}/src`, `${root}/tests`] });

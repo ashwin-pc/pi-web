@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "outDir": "dist/sdk",
+    "rootDir": "server"
+  },
+  "include": ["server/harnesses/index.ts", "server/harnesses/testing.ts"]
+}

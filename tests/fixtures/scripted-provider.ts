@@ -87,6 +87,15 @@ export default function scriptedProvider(pi: ExtensionAPI): void {
         maxTokens: 1024,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       },
+      {
+        id: "finite-v2",
+        name: "Local alternate scripted model",
+        reasoning: true,
+        input: ["text"],
+        contextWindow: 200000,
+        maxTokens: 1024,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      },
     ],
     streamSimple(
       model: Model<Api>,
@@ -321,8 +330,27 @@ export default function scriptedProvider(pi: ExtensionAPI): void {
   });
   pi.on("tool_call", async (event, ctx) => {
     log({ ...event }, ctx);
-    const milliseconds = scriptFor(ctx.sessionManager.getSessionId())
-      ?.toolDelays?.[event.toolName];
+    const script = scriptFor(ctx.sessionManager.getSessionId());
+    if (script?.uiQuestions) {
+      if (!ctx.hasUI || ctx.signal?.aborted) return { block: true, reason: 'Question fixture unavailable' };
+      const selected = await ctx.ui.select('Choose a fixture option', ['First option', 'Second option'], { signal: ctx.signal });
+      const input = await ctx.ui.input('Enter fixture text', 'Fixture placeholder', { signal: ctx.signal });
+      const edited = await ctx.ui.editor('Edit fixture text', 'prefilled first\nprefilled second');
+      const empty = await ctx.ui.editor('Empty fixture editor', 'erase me');
+      const cancelled = await ctx.ui.input('Cancel fixture input', 'Do not submit', { signal: ctx.signal });
+      log({ type: 'ui_questions_response', selected, input, edited, empty, cancelled: cancelled === undefined }, ctx);
+      return { block: true, reason: 'Question-only fixture: no tool execution' };
+    }
+    if (event.toolName === 'bash' && script?.reviewBash !== undefined) {
+      const signal = ctx.signal;
+      if (!ctx.hasUI || signal?.aborted || event.input.command !== script.reviewBash) {
+        return { block: true, reason: 'Bash review unavailable or command mismatch' };
+      }
+      const confirmed = await ctx.ui.confirm('Allow bash command?', script.reviewBash, { signal });
+      log({ type: 'review_response', confirmed, cancelled: signal?.aborted === true }, ctx);
+      if (!confirmed || signal?.aborted) return { block: true, reason: 'Bash command not approved' };
+    }
+    const milliseconds = script?.toolDelays?.[event.toolName];
     if (milliseconds) await delay(milliseconds);
   });
   pi.on("tool_execution_start", (event, ctx) => log({ ...event }, ctx));

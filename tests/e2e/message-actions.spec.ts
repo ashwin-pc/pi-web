@@ -46,6 +46,22 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.describe("message actions", () => {
+  test("rejects stale replacement routes without changing the conversation", async ({ page }) => {
+    await page.goto("/?sessionId=mock-current");
+    await expect(page.locator("#messages")).toContainText("Can you add image attachments?");
+    const snapshot = async () => (await page.request.get("/api/session/tree?sessionId=mock-current")).json();
+    const before = await snapshot();
+    const replacement = { sessionId: "mock-current", clientMessageId: "stale-edit", message: "Must not append", editTarget: { sessionId: "mock-current", reference: "stale", effect: "branch" } };
+    expect((await page.request.post("/api/prompt/edit", { data: replacement })).status()).toBe(404);
+    expect((await page.request.get("/api/session/tree/edit?sessionId=mock-current&entryId=stale")).status()).toBe(404);
+    expect((await page.request.post("/api/prompt", { data: replacement })).status()).toBe(409);
+    expect(await snapshot()).toEqual(before);
+    const messages = await (await page.request.get("/api/messages?sessionId=mock-current")).json();
+    expect(messages.editTargets).toBeUndefined();
+    expect(messages.messages.every((row: Record<string, unknown>) => row.editTarget === undefined)).toBe(true);
+    await expect(page.locator(".composerEditNotice")).toHaveCount(0);
+    await expect(page.locator("#messages")).not.toContainText("Must not append");
+  });
   test("copies user and assistant messages", async ({ page }) => {
     await page.addInitScript(() => {
       let copied = "";

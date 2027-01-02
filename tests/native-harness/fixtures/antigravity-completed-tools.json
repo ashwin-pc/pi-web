@@ -1,0 +1,238 @@
+{
+  "source": "Installed agy 1.5.14 sanitized extension-receipts.json; sequential read_file then approved run_command. No replay effects or permission requests.",
+  "turns": [
+    {
+      "jsonrpc": "2.0",
+      "result": {
+        "stopReason": "end_turn"
+      },
+      "id": 4
+    },
+    {
+      "jsonrpc": "2.0",
+      "result": {
+        "stopReason": "end_turn"
+      },
+      "id": 5
+    }
+  ],
+  "live": [
+    {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "486b62ee-4ef0-41c8-b98b-785fd81b044e",
+      "name": "read_file",
+      "args": {
+        "Path": "<DISPOSABLE_ROOT>/workspace/sentinel.txt"
+      },
+      "status": "in_progress",
+      "kind": "read",
+      "title": "File sentinel.txt",
+      "locations": [
+        {
+          "path": "<DISPOSABLE_ROOT>/workspace/sentinel.txt"
+        }
+      ],
+      "rawInput": {
+        "Path": "<DISPOSABLE_ROOT>/workspace/sentinel.txt"
+      }
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "486b62ee-4ef0-41c8-b98b-785fd81b044e",
+      "name": "read_file",
+      "args": {
+        "Path": "<DISPOSABLE_ROOT>/workspace/sentinel.txt"
+      },
+      "status": "completed",
+      "kind": "read",
+      "title": "File sentinel.txt",
+      "locations": [
+        {
+          "path": "<DISPOSABLE_ROOT>/workspace/sentinel.txt"
+        }
+      ],
+      "rawInput": {
+        "Path": "<DISPOSABLE_ROOT>/workspace/sentinel.txt"
+      }
+    },
+    {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+        "type": "text",
+        "text": "SYNTHETIC_DONE"
+      }
+    },
+    {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "03904457-3951-480e-9669-f1c3dafae904",
+      "name": "run_command",
+      "args": {
+        "CommandLine": "printf SYNTHETIC_EFFECT >> effect.txt; printf SYNTHETIC_VISIBLE_STDOUT",
+        "WaitMsBeforeAsync": 1000,
+        "toolSummary": "Synthetic marker"
+      },
+      "status": "in_progress",
+      "kind": "execute",
+      "title": "printf SYNTHETIC_EFFECT >> effect.txt; printf SYNTHETIC_VISIBLE_STDOUT",
+      "rawInput": {
+        "CommandLine": "printf SYNTHETIC_EFFECT >> effect.txt; printf SYNTHETIC_VISIBLE_STDOUT",
+        "WaitMsBeforeAsync": 1000,
+        "toolSummary": "Synthetic marker"
+      }
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "03904457-3951-480e-9669-f1c3dafae904",
+      "name": "run_command",
+      "args": {
+        "CommandLine": "printf SYNTHETIC_EFFECT >> effect.txt; printf SYNTHETIC_VISIBLE_STDOUT",
+        "WaitMsBeforeAsync": 1000,
+        "toolSummary": "Synthetic marker"
+      },
+      "status": "pending",
+      "kind": "execute",
+      "title": "printf SYNTHETIC_EFFECT >> effect.txt; printf SYNTHETIC_VISIBLE_STDOUT",
+      "rawInput": {
+        "CommandLine": "printf SYNTHETIC_EFFECT >> effect.txt; printf SYNTHETIC_VISIBLE_STDOUT",
+        "WaitMsBeforeAsync": 1000,
+        "toolSummary": "Synthetic marker"
+      }
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "03904457-3951-480e-9669-f1c3dafae904",
+      "name": "run_command",
+      "args": {
+        "CommandLine": "printf SYNTHETIC_EFFECT >> effect.txt; printf SYNTHETIC_VISIBLE_STDOUT",
+        "WaitMsBeforeAsync": 1000,
+        "toolSummary": "Synthetic marker"
+      },
+      "status": "in_progress",
+      "kind": "execute",
+      "title": "printf SYNTHETIC_EFFECT >> effect.txt; printf SYNTHETIC_VISIBLE_STDOUT",
+      "rawInput": {
+        "CommandLine": "printf SYNTHETIC_EFFECT >> effect.txt; printf SYNTHETIC_VISIBLE_STDOUT",
+        "WaitMsBeforeAsync": 1000,
+        "toolSummary": "Synthetic marker"
+      }
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "03904457-3951-480e-9669-f1c3dafae904",
+      "name": "run_command",
+      "args": {
+        "CommandLine": "printf SYNTHETIC_EFFECT >> effect.txt; printf SYNTHETIC_VISIBLE_STDOUT",
+        "WaitMsBeforeAsync": 1000,
+        "toolSummary": "Synthetic marker"
+      },
+      "status": "completed",
+      "kind": "execute",
+      "title": "printf SYNTHETIC_EFFECT >> effect.txt; printf SYNTHETIC_VISIBLE_STDOUT",
+      "rawInput": {
+        "CommandLine": "printf SYNTHETIC_EFFECT >> effect.txt; printf SYNTHETIC_VISIBLE_STDOUT",
+        "WaitMsBeforeAsync": 1000,
+        "toolSummary": "Synthetic marker"
+      },
+      "rawOutput": {
+        "output": "Created At: 2026-12-26T03:54:35-08:00\nCompleted At: 2026-12-26T03:54:35-08:00\nCommand exited with code 0.\n\nCommand output:\nSYNTHETIC_VISIBLE_STDOUT",
+        "exit_code": 0
+      },
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "Created At: 2026-12-26T03:54:35-08:00\nCompleted At: 2026-12-26T03:54:35-08:00\nCommand exited with code 0.\n\nCommand output:\nSYNTHETIC_VISIBLE_STDOUT"
+          }
+        }
+      ]
+    },
+    {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+        "type": "text",
+        "text": "SYNTHETIC_DONE"
+      }
+    }
+  ],
+  "replay": [
+    {
+      "sessionUpdate": "user_message_chunk",
+      "content": {
+        "type": "text",
+        "text": "SYNTHETIC_TOOL_FIRST read"
+      }
+    },
+    {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "486b62ee-4ef0-41c8-b98b-785fd81b044e",
+      "name": "read_file",
+      "args": {
+        "Path": "<DISPOSABLE_ROOT>/workspace/sentinel.txt"
+      },
+      "status": "completed",
+      "kind": "read",
+      "title": "File sentinel.txt",
+      "locations": [
+        {
+          "path": "<DISPOSABLE_ROOT>/workspace/sentinel.txt"
+        }
+      ],
+      "rawInput": {
+        "Path": "<DISPOSABLE_ROOT>/workspace/sentinel.txt"
+      }
+    },
+    {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+        "type": "text",
+        "text": "SYNTHETIC_DONE"
+      }
+    },
+    {
+      "sessionUpdate": "user_message_chunk",
+      "content": {
+        "type": "text",
+        "text": "SYNTHETIC_TOOL_FIRST approve"
+      }
+    },
+    {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "03904457-3951-480e-9669-f1c3dafae904",
+      "name": "run_command",
+      "args": {
+        "CommandLine": "printf SYNTHETIC_EFFECT >> effect.txt; printf SYNTHETIC_VISIBLE_STDOUT",
+        "WaitMsBeforeAsync": 1000,
+        "toolSummary": "Synthetic marker"
+      },
+      "status": "completed",
+      "kind": "execute",
+      "title": "printf SYNTHETIC_EFFECT >> effect.txt; printf SYNTHETIC_VISIBLE_STDOUT",
+      "rawInput": {
+        "CommandLine": "printf SYNTHETIC_EFFECT >> effect.txt; printf SYNTHETIC_VISIBLE_STDOUT",
+        "WaitMsBeforeAsync": 1000,
+        "toolSummary": "Synthetic marker"
+      },
+      "rawOutput": {
+        "output": "Created At: 2026-12-26T03:54:35-08:00\nCompleted At: 2026-12-26T03:54:35-08:00\nCommand exited with code 0.\n\nCommand output:\nSYNTHETIC_VISIBLE_STDOUT",
+        "exit_code": 0
+      },
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "Created At: 2026-12-26T03:54:35-08:00\nCompleted At: 2026-12-26T03:54:35-08:00\nCommand exited with code 0.\n\nCommand output:\nSYNTHETIC_VISIBLE_STDOUT"
+          }
+        }
+      ]
+    },
+    {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+        "type": "text",
+        "text": "SYNTHETIC_DONE"
+      }
+    }
+  ]
+}

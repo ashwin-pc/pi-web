@@ -1,0 +1,17 @@
+.modelApproval {
+  border-top: 1px solid var(--border, #ffffff24);
+  margin-top: 12px;
+  padding-top: 12px;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.modelApproval label { font-size: 12px; font-weight: 600; }
+.modelApproval select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  font: inherit;
+}
+.modelApproval p { margin: 0; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; opacity: .75; }
+.modelApproval select:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

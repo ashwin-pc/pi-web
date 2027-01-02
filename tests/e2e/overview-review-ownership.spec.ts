@@ -15,7 +15,9 @@ for(const filter of ["read","search","bucket"] as const)test(`keyboard reorder u
  await expect.poll(async()=> (await (await page.request.get("/api/session-ui-state")).json()).sessionUiState.lanes.map((entry:{sessionId:string})=>entry.sessionId)).toEqual(["hidden-entry","mock-older","mock-current"]);
  await expect(handle).toBeFocused();await expect(page.locator(".sessionLaneDrawer")).toBeVisible();
 });
-for(const superseded of [false,true])test(`rejected empty-overview creation ${superseded?"cannot overwrite newer navigation":"restores overview and shows an owned error"}`,async({page})=>{
+for(const delayedCatalog of [false,true])for(const superseded of [false,true])test(`rejected empty-overview creation ${superseded?"cannot overwrite newer navigation":"restores overview and shows an owned error"}${delayedCatalog?" with pending harness catalog":""}`,async({page})=>{
+ let releaseCatalog=()=>{};
+ if(delayedCatalog){const catalogGate=new Promise<void>(resolve=>{releaseCatalog=resolve;});await page.route("**/api/harnesses",async route=>{await catalogGate;await route.continue();});}
  await page.request.post("/api/mock/reset");await seedSessionUiState(page,{lanes:[{sessionId:"mock-current",lane:"pinned",since}]});
  await seedOverviewHistory(page,{lane:"pinned",layout:"list",showRead:true},"");
  await page.route(/\/api\/sessions(?:\?|$)/,route=>route.fulfill({json:{ok:true,sessions:[]}}));
@@ -23,13 +25,13 @@ for(const superseded of [false,true])test(`rejected empty-overview creation ${su
  await page.route(/\/api\/state(?:\?|$)/,async route=>{if(route.request().url().includes("mock-current"))return route.continue();entered();await gate;await route.fulfill({status:500,body:"owned create hydration failure"});});
  const errors:string[]=[];page.on("pageerror",error=>errors.push(error.message));
  try {
-  await page.goto("/");await expect(page.locator(".sessionLaneDrawer")).toBeVisible();await page.getByRole("button",{name:"Close session overview",exact:true}).click();await held;
+  await page.goto("/");await expect(page.locator(".sessionLaneDrawer")).toBeVisible();await page.getByRole("button",{name:"Close session overview",exact:true}).click();releaseCatalog();await held;
   if(superseded){await page.locator('.sessionBarTab[data-session-id="mock-current"] .sessionBarTabOpen').click();await expect(page.locator("#statusTitle")).toHaveText("Current mock session");}
   release();
   if(superseded){await expect(page.locator(".sessionLaneDrawer")).toHaveCount(0);await expect(page.locator("#statusTitle")).toHaveText("Current mock session");}
   else {await expect(page.locator(".sessionLaneDrawer")).toBeVisible();await expect(page.getByRole("alert")).toContainText("owned create hydration failure");expect(await page.evaluate(()=>history.state.piWebMainView.kind)).toBe("overview");await expect(page.locator(".sessionBarTab.active")).toHaveCount(0);}
   expect(errors).toEqual([]);
- } finally {release();}
+ } finally {releaseCatalog();release();}
 });
 test("session unassignment is immediate and non-destructive without native confirmation",async({page})=>{
  await page.request.post("/api/mock/reset");await seedSessionUiState(page,{lanes:[{sessionId:"mock-current",lane:"pinned",since}]});await page.goto("/");await openAllLaneOverview(page);

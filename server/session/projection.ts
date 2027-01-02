@@ -1,5 +1,6 @@
 import type { SessionProjection } from "@earendil-works/pi-coding-agent";
 import { agentMessageView } from "./agentMessages.js";
+import { assistantStopReasonText } from '../shared/transcriptContent.js';
 import { parseAttachmentMarkup } from "../shared/attachments.js";
 import type { PiWebSession } from "../types.js";
 import { jsonRoundTrip, type BaseSessionStateDto, type ConversationTreeDto, type MessageDto, type ModelDto, type SessionStatsDto, type SlashCommandDto } from "./dto.js";
@@ -103,6 +104,11 @@ export function isVisibleTranscriptMessage(message: unknown): message is Record<
   return value.role !== "custom" || value.display !== false;
 }
 
+// Pi's `aborted` alone does not distinguish Stop from an unexpected interruption.
+// Keep provenance on the exact live message without modifying SDK history or model input.
+const stoppedMessages = new WeakSet<object>();
+export function markStoppedMessage(message: object) { stoppedMessages.add(message); }
+
 export function simplifyMessage(
   message: unknown,
   options: { toolCallArgs?: Map<string, Record<string, unknown>>; decorateContent?: ContentDecorator; entryId?: string; parentEntryId?: string } = {},
@@ -192,6 +198,7 @@ export function simplifyMessage(
     ...entry,
     role: m.role,
     text: attachmentProjection.text,
+    ...(stoppedMessages.has(m) ? { stopped: true } : {}),
     ...(attachmentProjection.attachments.length ? { attachments: attachmentProjection.attachments } : {}),
     toolCalls,
     isError: Boolean(m.errorMessage || m.stopReason === "error" || stopReasonText),
@@ -227,10 +234,19 @@ export function lastTranscriptEntryId(targetSession: PiWebSession): string | und
 
 export function projectMessages(targetSession: PiWebSession): MessageDto[] {
   const { toolCallArgs, refs } = messageProjectionContext(targetSession);
-  return targetSession.messages.flatMap((message, index) => {
+  const messages = targetSession.messages.flatMap((message, index) => {
     const projected = simplifyMessage(message, { toolCallArgs, ...refs[index] });
     return projected ? [projected] : [];
   });
+  // The SDK does not commit a partial assistant to messages until message_end.
+  // Reconnecting viewers still need its authoritative, non-persisted snapshot.
+  const streaming = targetSession.agent.state.streamingMessage;
+  if (targetSession.isStreaming && streaming && typeof streaming === 'object' && 'role' in streaming
+    && streaming.role === 'assistant' && !targetSession.messages.includes(streaming)) {
+    const projected = simplifyMessage(streaming, { toolCallArgs });
+    if (projected) messages.push({ ...projected, provisional: true });
+  }
+  return messages;
 }
 
 export function projectCommittedMessage(targetSession: PiWebSession, committed: unknown): MessageDto | undefined {
@@ -359,11 +375,7 @@ export function assistantErrorPreview(message: any) {
 }
 
 export function assistantStopReasonPreview(message: any) {
-  const reason = String(message?.stopReason || "").trim();
-  if (!reason || reason === "stop" || reason === "toolUse") return "";
-  if (reason === "length") return "Response stopped because the model hit its output length limit.";
-  if (reason === "aborted") return "Response was aborted.";
-  return `Response stopped unexpectedly: ${reason}`;
+  return assistantStopReasonText(message?.stopReason);
 }
 
 export function entryRole(entry: any) {
@@ -613,6 +625,7 @@ export function projectSessionState(targetSession: PiWebSession, cwd: string): B
       bash: true,
       extensions: true,
       interactions: true,
+      interactionChoices: true,
     },
     isStreaming: targetSession.isStreaming,
     isRetrying: sessionIsRetrying(targetSession),

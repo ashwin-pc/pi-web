@@ -21,6 +21,8 @@ import { copyTextToClipboard } from "../app/clipboard.js";
 import { parseNotices, placeNotices, type SessionNotice } from "./notices.js";
 import { createNoticeView } from "./noticeView.js";
 
+
+
 export type AddToolHistoryCard = (toolName: string, isError: boolean, result: unknown, args?: Record<string, unknown>) => void;
 export type AddPendingToolCard = (toolCallId: string | undefined, toolName: string, args: Record<string, unknown>, startedAt?: string | number | Date) => void;
 export type AddRuntimeErrorCard = (presentation: RuntimeErrorPresentation) => HTMLDivElement;
@@ -67,6 +69,7 @@ export type MessageList = {
   beginStreamFollow: (options?: { preserveUserIntent?: boolean }) => void;
   endStreamFollow: () => void;
   refreshMessages: (options: {
+    inferIncomplete?: boolean;
     sessionId: string;
     headers: ApiHeaders;
     addToolHistoryCard: AddToolHistoryCard;
@@ -167,6 +170,7 @@ export function createMessageList(options: {
   /** Open a Markdown citation; structured session chips keep openSession. */
   openCitation?: (reference: SessionCitation) => void | Promise<void>;
   getSessionId?: () => string;
+  canUseHistoryActions?: () => boolean;
   citationHref?: (reference: SessionCitation) => string;
   /** Open an extension panel from a transcript deep link. */
   openPanel?: (key: string, initialEvent: PiWebPanelEvent) => void;
@@ -670,7 +674,7 @@ export function createMessageList(options: {
     const actionText = () => copyText || body.textContent || "";
     const entryId = metadata.entryId?.trim();
     if (entryId) messageEl.dataset.entryId = entryId;
-    if (entryId && onMessageAction) {
+    if (entryId && onMessageAction && options.canUseHistoryActions?.() !== false) {
       const runAction = (action: MessageActionKind) => {
         void onMessageAction({ action, entryId, parentEntryId: metadata.parentEntryId?.trim(), role, text: actionText() });
       };
@@ -690,7 +694,7 @@ export function createMessageList(options: {
       );
     });
     const sessionId = getSessionId().trim();
-    if (entryId && sessionId && citationHref) {
+    if (entryId && sessionId && citationHref && options.canUseHistoryActions?.() !== false) {
       const copyLinkButton = appendMessageActionButton(actions, "copy", "Copy link to this message", "Copy link", () => {
         void copyCitation({ sessionId, entryId }).then(
           () => flashActionButton(copyLinkButton, "check", "Copied link"),
@@ -1253,9 +1257,13 @@ export function createMessageList(options: {
 
     for (const part of assistantParts(message)) {
       if (part.kind === "thinking") {
-        addThinkingCard(part.text);
+        if (message.provisional && isStreaming) { startStreamingThinking(part.sourceIndex); appendStreamingThinkingDelta(part.text, part.sourceIndex); }
+        else addThinkingCard(part.text);
       } else if (part.kind === "text") {
-        if (renderText) renderText(part.text, part.key);
+        if (message.provisional && isStreaming) {
+          const index = part.key.startsWith('part:') ? part.key.slice(5) : undefined;
+          startStreamingText(index); appendStreamingDelta(part.text, index);
+        } else if (renderText) renderText(part.text, part.key);
         else addMessage("assistant", part.text, "", [], { entryId: message.entryId });
       } else {
         const { call } = part;
@@ -1263,6 +1271,10 @@ export function createMessageList(options: {
         if (result) {
           renderToolResultMessage(result, addToolHistoryCard, call.args);
           renderedToolResultIds.add(call.id || "");
+        } else if (call.status === 'completed') {
+          // ACP can confirm the call without reporting its output. Keep the
+          // original arguments visible; there is no synthetic transcript result.
+          addToolHistoryCard(call.toolName, false, { toolCallId: call.id, text: '' }, call.args);
         } else if (isStreaming) {
           addPendingToolCard(call.id, call.toolName, call.args, call.startedAt);
         }
@@ -1300,6 +1312,8 @@ export function createMessageList(options: {
       }
       case "assistant":
         renderAssistantMessageParts(message, { addToolHistoryCard, addPendingToolCard, addRuntimeErrorCard, completedToolResults, renderedToolResultIds, isStreaming, renderText });
+        if (message.interrupted) addMessage('system', 'Interrupted before a final reply. Some tool output may be missing.');
+        else if (message.stopped) addMessage("system", "Stopped");
         return;
       case "user": {
         if (presentation.kind !== "prose") return;
@@ -1352,7 +1366,8 @@ export function createMessageList(options: {
     }
   }
 
-  async function refreshMessages({ sessionId, headers, addToolHistoryCard, addPendingToolCard, addRuntimeErrorCard, clearActiveToolCards, isStreaming: historyIsStreaming, updateEmptyCwdChooser, onTranscriptRuntimeState, onTranscriptLoaded }: {
+  async function refreshMessages({ sessionId, headers, addToolHistoryCard, addPendingToolCard, addRuntimeErrorCard, clearActiveToolCards, isStreaming: historyIsStreaming, inferIncomplete, updateEmptyCwdChooser, onTranscriptRuntimeState, onTranscriptLoaded }: {
+    inferIncomplete?: boolean;
     sessionId: string;
     headers: ApiHeaders;
     addToolHistoryCard: AddToolHistoryCard;
@@ -1388,7 +1403,7 @@ export function createMessageList(options: {
       clearActiveToolCards();
       artifactOwners = nextRegistry;
       const orderedNodes: HTMLElement[] = [];
-      const runtimeState = transcriptRuntimeState(allMessages, historyIsStreaming);
+      const runtimeState = transcriptRuntimeState(allMessages, { streaming: !!historyIsStreaming, retrying: false, settled: !historyIsStreaming, inferIncomplete });
       bulkRendering = true;
       const completedToolResults = new Map<string, MessageDto>();
       const renderedToolResultIds = new Set<string>();

@@ -11,6 +11,20 @@ const separator = "\n\n";
 type Outcome = "accepted" | "refused" | "unknown";
 type Locks = Pick<LockManager, "request">;
 
+/** Only an explicit HTTP refusal can release a native admission checkpoint. */
+export class PromptSubmissionError extends Error {
+  readonly notSubmitted: boolean;
+
+  constructor(text: string) {
+    super(text);
+    try {
+      this.notSubmitted = JSON.parse(text)?.submitted === false;
+    } catch {
+      this.notSubmitted = false;
+    }
+  }
+}
+
 /**
  * Decides what happens to a message when its page is reloaded, or loses its
  * connection, before the server has answered the send. A cancelled request does
@@ -67,7 +81,7 @@ export function createSendRecovery(options: {
       pendingSends.remove(send.clientMessageId);
       return;
     }
-    if (!response.ok) return giveBack("refused", new Error(await response.text().catch(() => response.statusText)));
+    if (!response.ok) return giveBack("refused", new PromptSubmissionError(await response.text().catch(() => response.statusText)));
     pendingSends.remove(send.clientMessageId);
   }
 
