@@ -39,6 +39,7 @@ it('negotiates exact 0.180.0 initialize identity, never CLI build suffixes or un
   });
   for (const version of [
     '0.180.0.1123',
+    '0.180.0.1123 (stable)',
     '0.180.1',
     '0.180.0-alpha.1',
     '0.180.0+build',

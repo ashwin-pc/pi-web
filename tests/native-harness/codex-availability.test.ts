@@ -6,13 +6,27 @@ import { startAntigravityHostApp } from './fixtures/antigravityHostApp.js';
 import { cliVersionProblem, probeCodexCli } from '../../harnesses/codex/availability.js';
 
 it('accepts only recognized CLI banners and known releases, not arbitrary build strings or diagnostics', () => {
-  for (const value of ['codex-cli 0.155.0-alpha.16', 'codex-cli 0.166.0\n', '0.180.0.1123', 'codex 0.180.0'])
-    expect(cliVersionProblem(value)).toBeUndefined();
+  for (const value of [
+    'codex-cli 0.155.0-alpha.16',
+    'codex-cli 0.166.0\n',
+    '0.180.0.1123',
+    'codex 0.180.0',
+    '0.180.0.1123 (stable)',
+    'codex-cli 0.180.0\t(stable)\r\n',
+  ])
+    expect(cliVersionProblem(value), value).toBeUndefined();
+  expect(cliVersionProblem('0.181.0 (stable)')).toMatch(/^Unsupported Codex CLI/);
   for (const value of [
     '',
     'codex-cli 0.180.1',
     'codex-cli 0.180.0-dev',
     'codex-cli 0.180.0.1.2',
+    '0.180.0 (stable) extra',
+    '0.180.0.1123 (stable) (other)',
+    '0.180.0.1123 (two words)',
+    '0.180.0.1123\n(stable)',
+    '0.180.0.1123 ()',
+    '0.180.0.1123 (0.181.0)',
     'noise\ncodex-cli 0.166.0',
     'codex-cli\n0.180.0',
     'some-wrapper 0.166.0',
@@ -42,6 +56,8 @@ it.skipIf(process.platform === 'win32').each([
 // including an accidental native launch when reading the catalog or selecting New.
 it.skipIf(process.platform === 'win32').each([
   ['codex-cli 0.180.0.1123', true],
+  ['0.180.0.1123 (stable)', true],
+  ['0.181.0 (stable)', false],
   ['codex-cli 0.180.1', false],
   ['codex-cli 0.180.0-alpha.1', false],
   ['unrecognized private text', false],
