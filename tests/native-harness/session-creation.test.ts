@@ -125,6 +125,74 @@ it.each(viewports)('immediate New has one segmented agent row above workspace; f
  await browserExpect(page.locator('[data-agent="codex"]')).toHaveAttribute('aria-pressed', 'true'); expect(await countThreads(app.root)).toBe(1);
 }, 40_000);
 
+it.each([344, 411])('New switches all four agents in one tap without clipping at %ipx', async (width) => {
+  const external = join(import.meta.dirname, 'fixtures/external-harness.mjs');
+  const app = await startAntigravityHostApp({
+    PI_WEB_HARNESSES: JSON.stringify(['pi', 'codex', 'antigravity', external]),
+  });
+  cleanups.push(app.stop);
+  const browser = await chromium.launch();
+  cleanups.push(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width, height: width === 344 ? 590 : 850 },
+    isMobile: true,
+    hasTouch: true,
+    extraHTTPHeaders: { 'x-ag-fixture-user': 'synthetic-owner' },
+    serviceWorkers: 'block',
+  });
+  // Use real registered fixtures and representative external display names.
+  const agents: Record<string, string> = {
+    codex: 'Codex', antigravity: 'Claude Code', 'external-example': 'Kiro', pi: 'Pi',
+  };
+  await page.route('**/api/harnesses', async (route) => {
+    const response = await route.fetch();
+    const catalog = await response.json();
+    for (const agent of catalog.harnesses) agent.name = agents[agent.id];
+    if (width === 411) catalog.harnesses.splice(1, 0, { id: 'missing', name: 'Missing', available: false });
+    await route.fulfill({ response, json: catalog });
+  });
+  const initial = (await app.request('/api/state')).body;
+  await page.goto(`${app.origin}/?sessionId=${initial.sessionId}`);
+  await openLauncherAction(page, 'New session');
+  const rail = page.getByRole('group', { name: 'Session agent' });
+  await browserExpect(rail.getByRole('button')).toHaveCount(4);
+  await browserExpect(page.locator('#harnessSelect')).toBeHidden();
+  await browserExpect(rail.getByRole('button', { name: 'Pi', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  const prompt = page.locator('#prompt');
+  await prompt.fill('Keep this draft');
+  await prompt.blur();
+  for (const [id, name] of Object.entries(agents)) {
+    const tab = rail.getByRole('button', { name, exact: true });
+    await tab.tap();
+    await browserExpect(tab).toHaveAttribute('aria-pressed', 'true');
+    await expectAgentSelectionReady(page);
+    await browserExpect(rail.locator('[aria-pressed=true]')).toHaveCount(1);
+    await browserExpect(prompt).toHaveValue('Keep this draft');
+    await browserExpect(prompt).not.toBeFocused();
+    const sessionId = new URL(page.url()).searchParams.get('sessionId');
+    const state = (await app.request(`/api/state?sessionId=${sessionId}`)).body;
+    expect(state).toMatchObject({ capabilities: { harness: id }, cwd: app.cwd });
+    const boxes = await rail.evaluate((row) =>
+      Array.from(row.querySelectorAll('button'), (button) => {
+        const { left, right, top, width, height } = button.getBoundingClientRect();
+        const label = button.querySelector('span')!;
+        const clipped = label.scrollWidth > label.clientWidth || !label.clientWidth;
+        return { left, right, top, width, height, clipped };
+      }),
+    );
+    for (const box of boxes) {
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.top).toBe(boxes[0].top);
+      expect(box.left).toBeGreaterThanOrEqual(0);
+      expect(box.right).toBeLessThanOrEqual(width);
+      expect(box.clipped).toBe(false);
+    }
+    expect(await rail.evaluate((row) => row.scrollWidth <= row.clientWidth)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+}, 40_000);
+
 it.each(viewports)('Pi-only New stays immediate and folder selection preserves text on $name', async viewport => {
  const app = await startAntigravityHostApp({ PI_WEB_HARNESSES: '["pi"]' }); cleanups.push(app.stop); const chosen = join(app.cwd, 'pi-folder'); await mkdir(chosen);
  const initial = (await app.request('/api/state')).body;

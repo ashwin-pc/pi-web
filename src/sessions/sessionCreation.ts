@@ -19,6 +19,7 @@ export interface CreationHarness {
  capabilities?: { lifecycle?: { coldOpen?: { status: 'supported' | 'deferred' | 'unsupported'; reason?: string } } };
 }
 const choiceKey = 'pi-web.creation-harness.v1';
+const maxAgentTabs = 4;
 const selectable = (h: CreationHarness) => h.available && h.enabled !== false;
 export function validCreationHarness(harnesses: readonly CreationHarness[], remembered?: string, defaultHarnessId?: string): string | undefined {
  const available = harnesses.filter(selectable);
@@ -32,6 +33,7 @@ export function createSessionCreation(options: {
  onError(error: string): void;
 }) {
  let harnesses: CreationHarness[] = [], catalog: Promise<void> | undefined, initialized = false, busy = false;
+ let choices: CreationHarness[] = [];
  let remembered: string | undefined, defaultHarnessId: string | undefined;
  try { remembered = localStorage.getItem(choiceKey) || undefined; } catch {}
  const node = () => typeof document === 'undefined' ? undefined : document.getElementById?.('harnessSelect') as HTMLSelectElement | null;
@@ -50,7 +52,7 @@ export function createSessionCreation(options: {
   const prompt = document.getElementById('prompt');
   if (prompt) focusIfKeyboardFriendly(prompt, { preventScroll: true });
  }
- function createPicker(select: HTMLSelectElement) {
+ function createPicker(select: HTMLSelectElement, tabs: CreationHarness[]) {
   const workspace = document.getElementById('emptyCwdChooser')?.querySelector('.emptyWorkspaceControls');
   if (!workspace || rail) return;
   rail = document.createElement('div'); rail.id = 'sessionAgents';
@@ -58,7 +60,7 @@ export function createSessionCreation(options: {
   workspace.before(rail, select);
   // Options and buttons are two presentations of the same catalog and change event.
   // The select remains the canonical value and the only configuration handler.
-  for (const harness of harnesses) {
+  for (const harness of tabs) {
    const button = document.createElement('button'); button.type = 'button'; button.dataset.agent = harness.id;
    button.title = harness.unavailableReason || select.title || harness.name;
    const icon = creationIcon(harness.icon);
@@ -81,8 +83,8 @@ export function createSessionCreation(options: {
   const promptName = descriptor?.promptName;
   const agent = typeof promptName === 'string' && promptName.length <= 2000 ? promptName.trim() || descriptor?.name : descriptor?.name;
   if (prompt) prompt.placeholder = agent ? `Ask ${agent}…` : !initialized ? legacySessionCreation.promptPlaceholder : 'Ask…';
-  const canEdit = editable(view), show = canEdit && harnesses.filter(selectable).length >= 2;
-  const segmented = !!rail && show && harnesses.length <= 3;
+  const canEdit = editable(view), show = canEdit && choices.length >= 2;
+  const segmented = !!rail && show && choices.length <= maxAgentTabs;
   select.hidden = !show || segmented;
   select.disabled = busy || !canEdit; select.value = id || '';
   if (rail) rail.hidden = !segmented;
@@ -114,6 +116,7 @@ export function createSessionCreation(options: {
    if (!res.ok) throw new Error('Could not load available agents. No session was created.');
    const data = await res.json(); if (!Array.isArray(data.harnesses) || !data.harnesses.length) throw new Error('No session agents are available.');
    harnesses = data.harnesses;
+   choices = harnesses.filter(selectable);
    defaultHarnessId = typeof data.defaultHarnessId === 'string' ? data.defaultHarnessId : harnesses[0]?.id;
    remembered = validCreationHarness(harnesses, remembered, defaultHarnessId);
    const select = node();
@@ -129,7 +132,9 @@ export function createSessionCreation(options: {
       if (returnFocus) focusPrompt(); returnFocus = false;
      });
     };
-    createPicker(select);
+    // Keep unavailable agents discoverable when they fit, but never displace a
+    // selectable agent. The canonical select retains every registration.
+    createPicker(select, harnesses.length <= maxAgentTabs ? harnesses : choices);
    }
    refresh();
   })().catch(error => { catalog = undefined; throw error; });

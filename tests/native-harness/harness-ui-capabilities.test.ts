@@ -50,7 +50,12 @@ it.each([{ name: 'desktop', width: 1280, height: 900, touch: false }, { name: 'm
  const page = await browser.newPage({ viewport, isMobile: viewport.touch, hasTouch: viewport.touch, extraHTTPHeaders: { 'x-ag-fixture-user': 'synthetic-owner' }, serviceWorkers: 'block' });
  await page.route('**/api/harnesses', async route => {
   const response = await route.fetch(); const catalog = await response.json();
-  catalog.harnesses.push({ id: 'research', name: 'Research', available: true, deferred: true }, { id: 'workshop', name: 'Workshop', available: false, unavailableReason: 'Install Workshop first' });
+  catalog.harnesses.push(
+    { id: 'research', name: 'Research', available: true, deferred: true },
+    { id: 'studio', name: 'Studio', available: true, deferred: true },
+    { id: 'labs', name: 'Labs', available: true, deferred: true },
+    { id: 'workshop', name: 'Workshop', available: false, unavailableReason: 'Install Workshop first' },
+  );
   await route.fulfill({ response, json: catalog });
  });
  await page.goto(app.origin);
