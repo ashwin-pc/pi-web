@@ -33,6 +33,32 @@ const prompt = (handle: SessionHandle, executionId = "guard-1") => handle.prompt
 const tools = async (handle: SessionHandle): Promise<ToolCallPartDto[]> => (await handle.messages()).flatMap((message) => message.parts ?? []).filter((part): part is ToolCallPartDto => part.type === "toolCall");
 const clientRequests = async (peer: CodexPeer, method: string) => (await readObserved(peer)).filter((record) => record.direction === "client" && record.message.method === method);
 
+// The peer's control journal can advance before its stdout reaches the adapter.
+async function pendingApproval(handle: SessionHandle) {
+  await expect.poll(() => handle.state().pendingInteractions).toHaveLength(1);
+  const request = handle.state().pendingInteractions[0]!;
+  expect(request.kind).toBe('approval');
+  return request;
+}
+
+async function expireApproval(timeout: number) {
+  await vi.advanceTimersByTimeAsync(timeout);
+  vi.useRealTimers();
+}
+
+async function expectResolution(
+  events: SessionServiceEvent[],
+  request: { sessionId: string; id: string },
+  reason: 'expired' | 'cancelled' | 'native',
+) {
+  await expect.poll(() => events).toContainEqual({
+    type: 'interaction_resolved',
+    sessionId: request.sessionId,
+    id: request.id,
+    reason,
+  });
+}
+
 describe("Codex production adapter through native process ingress", () => {
   it.each(["settingsNoNotification", "settingsNoAck", "settingsHold"])("quarantines ambiguous model mutation %s and never admits a later request consuming its late notification", async (flag) => {
     // Freeze only adapter deadlines; native process I/O and peer polling remain real.
@@ -246,7 +272,7 @@ describe("Codex production adapter through native process ingress", () => {
       expect.objectContaining({ type: "image", mediaType: "image/png", data: codexFixturePng }),
     ]);
     await controlPeer(peer, { action: "approval", kind: "file", changes: [{ path: "hello.ts", kind: { type: "update" }, diff: "@@ -1 +1 @@\n-old\n+new" }] });
-    const approval = handle.state().pendingInteractions[0]!;
+    const approval = await pendingApproval(handle);
     expect(approval.body).toContain("hello.ts");
     expect(JSON.parse(approval.body!).changes[0].diff).toBe("@@ -1 +1 @@\n-old\n+new");
     expect((await tools(handle)).at(-1)?.result?.details).toEqual({ diff: "@@ -1 +1 @@\n-old\n+new" });
@@ -471,7 +497,7 @@ describe("Codex production adapter through native process ingress", () => {
     const { handle, peer, events } = await fixture();
     await prompt(handle);
     await controlPeer(peer, { action: "approval", decisions: ["accept", "acceptForSession", "decline", "cancel"], requestId: 0 });
-    const pending = handle.state().pendingInteractions[0]!;
+    const pending = await pendingApproval(handle);
     expect(pending.id).not.toBe("0");
     expect(pending.choices).toEqual(expect.arrayContaining([expect.objectContaining({ id: "acceptForSession", meaning: "accept", scope: "session", persistence: "session" })]));
     expect(handle.respondInteraction({ id: pending.id, sessionId: "other", choiceID: "accept" })).toBe(false);
@@ -496,7 +522,7 @@ describe("Codex production adapter through native process ingress", () => {
     const { handle, peer } = await fixture();
     await prompt(handle);
     await controlPeer(peer, { action: "approval", decisions: ["decline", decision, "accept"], requestId: "durable" });
-    const pending = handle.state().pendingInteractions[0]!;
+    const pending = await pendingApproval(handle);
     expect(pending.choices!.map((choice) => choice.id)).toEqual(["decline", "policy-1", "accept"]);
     expect(pending.choices![1]).toMatchObject({ meaning: "submit", persistence: "durable" });
     const base = { id: pending.id, sessionId: handle.sessionId, choiceID: "policy-1" };
@@ -534,7 +560,7 @@ describe("Codex production adapter through native process ingress", () => {
     await prompt(handle);
     const changes = [{ path: "exact.ts", kind: { type: "update", move_path: "renamed.ts" }, diff: "@@\n-old\n+EXACT_DIFF_TAIL" }];
     await controlPeer(peer, { action: "approval", kind: "file", requestId: "file-session", changes });
-    const pending = handle.state().pendingInteractions[0]!;
+    const pending = await pendingApproval(handle);
     expect(pending.presentation).toMatchObject({ operation: "file-change", resources: [{ label: "exact.ts", kind: "file" }] });
     expect(pending.body).toContain("EXACT_DIFF_TAIL");
     expect(pending.body).toContain("renamed.ts");
@@ -548,7 +574,7 @@ describe("Codex production adapter through native process ingress", () => {
     const { handle, peer } = await fixture();
     await prompt(handle);
     await controlPeer(peer, { action: "approval", kind: "file", requestId: "root-request", params: { grantRoot: "/exact/requested-root" } });
-    const pending = handle.state().pendingInteractions[0]!;
+    const pending = await pendingApproval(handle);
     expect(pending.choices!.map((choice) => choice.id)).toEqual(["decline", "cancel"]);
     expect(pending.presentation!.summary).toContain("Approval unavailable");
     expect(pending.body).toContain("/exact/requested-root");
@@ -563,13 +589,16 @@ describe("Codex production adapter through native process ingress", () => {
   });
 
   it.each(["expired", "completed"])("does not apply a confirmed durable rule after request becomes %s", async (mode) => {
-    const { handle, peer } = await fixture(mode === "expired" ? { interactionTimeoutMs: 150 } : {});
+    const { handle, peer, events } = await fixture();
     await prompt(handle);
     const decision = { applyNetworkPolicyAmendment: { network_policy_amendment: { host: "exact.invalid", action: "allow" } } };
+    if (mode === 'expired') vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await controlPeer(peer, { action: "approval", requestId: "retired-rule", decisions: [decision, "cancel"] });
-    const pending = handle.state().pendingInteractions[0]!;
-    if (mode === "expired") await expect.poll(() => handle.state().pendingInteractions.length).toBe(0);
+    const pending = await pendingApproval(handle);
+    if (mode === 'expired') await expireApproval(pending.timeout);
     else await controlPeer(peer, { action: "complete" });
+    await expectResolution(events, pending, mode === 'expired' ? 'expired' : 'native');
+    expect(handle.state().pendingInteractions).toEqual([]);
     expect(handle.respondInteraction({ id: pending.id, sessionId: handle.sessionId, choiceID: "policy-0", confirmation: { choiceID: "policy-0" } })).toBe(false);
     expect((await readObserved(peer)).filter((record) => record.direction === "client" && record.message.id === "retired-rule" && record.message.result?.decision?.applyNetworkPolicyAmendment)).toEqual([]);
   });
@@ -578,7 +607,7 @@ describe("Codex production adapter through native process ingress", () => {
     const { handle, peer } = await fixture();
     await prompt(handle);
     await controlPeer(peer, { action: "approval" });
-    const pending = handle.state().pendingInteractions[0]!;
+    const pending = await pendingApproval(handle);
     expect(handle.respondInteraction({ id: pending.id, sessionId: handle.sessionId, choiceID })).toBe(true);
     await expect.poll(async () => (await tools(handle))[0]?.status).toBe(choiceID === "cancel" ? "cancelled" : "error");
     await expect.poll(() => handle.state().phase).toBe(choiceID === "cancel" ? "idle" : "running");
@@ -589,7 +618,7 @@ describe("Codex production adapter through native process ingress", () => {
     const { handle, peer } = await fixture();
     await prompt(handle);
     await controlPeer(peer, { action: "approval", kind: "permissions", requestId: "permissions", params: { environmentId: null, cwd: "/synthetic", reason: "Native request", permissions: { network: { enabled: true }, fileSystem: null } } });
-    const pending = handle.state().pendingInteractions[0]!;
+    const pending = await pendingApproval(handle);
     expect(handle.respondInteraction({ id: pending.id, sessionId: handle.sessionId, choiceID, permissions: { network: { enabled: true } } })).toBe(false);
     expect(handle.respondInteraction({ id: pending.id, sessionId: handle.sessionId, choiceID })).toBe(true);
     const result = await waitObserved(peer, (record) => record.direction === "client" && record.message.id === "permissions" && !!record.message.result);
@@ -612,7 +641,7 @@ describe("Codex production adapter through native process ingress", () => {
       ...(sample.kind === "permissions" ? { permissions } : { kind: "command", command: "printf native-context-only", additionalPermissions: permissions, availableDecisions: ["accept", "decline", "cancel"] }) };
     const id = `request-${sample.name}`;
     await controlPeer(peer, { action: "emit", message: { id, method: sample.kind === "permissions" ? "item/permissions/requestApproval" : "item/commandExecution/requestApproval", params } });
-    const pending = handle.state().pendingInteractions[0]!;
+    const pending = await pendingApproval(handle);
     expect(pending).toBeDefined();
     expect(handle.state().error).toBeUndefined();
     expect(pending.choices?.some((choice) => choice.meaning === "accept")).toBe(true);
@@ -633,7 +662,7 @@ describe("Codex production adapter through native process ingress", () => {
     await controlPeer(peer, { action: "emit", message: { id: "full-context", method: "item/commandExecution/requestApproval",
       params: { threadId, turnId, itemId: "unstarted", startedAtMs: Date.now(), kind: "command", environmentId: null,
         command, cwd, reason, availableDecisions: ["accept", "decline", "cancel"] } } });
-    const pending = handle.state().pendingInteractions[0]!;
+    const pending = await pendingApproval(handle);
     expect(JSON.parse(pending.body!)).toMatchObject({ command, cwd, reason });
     expect(pending.choices?.some((choice) => choice.meaning === "accept")).toBe(true);
     expect(pending.payload).not.toHaveProperty("messageId"); // Full request context is sufficient without a tool row.
@@ -684,8 +713,7 @@ describe("Codex production adapter through native process ingress", () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       await controlPeer(peer, { action: 'approval', requestId: 'week' });
-      await expect.poll(() => handle.state().pendingInteractions.length).toBe(1);
-      const pending = handle.state().pendingInteractions[0]!;
+      const pending = await pendingApproval(handle);
       expect(pending.timeout).toBe(7 * day);
       await vi.advanceTimersByTimeAsync(6 * day);
       expect(handle.state().pendingInteractions).toEqual([pending]);
@@ -702,23 +730,54 @@ describe("Codex production adapter through native process ingress", () => {
   });
 
   it("expires/disconnects controls without approval, rejects late/native-resolved responses", async () => {
-    const { handle, peer } = await fixture({ interactionTimeoutMs: 100 });
+    const { handle, peer, events } = await fixture();
+    const expectCancelled = async (requestId: string) => {
+      const reply = await waitObserved(peer, row => row.direction === 'client' && row.message.id === requestId);
+      expect(reply.message.result).toEqual({ decision: 'cancel' });
+      await expect.poll(() => handle.state().phase).toBe('idle');
+    };
+    const lateApproval = (id: string) =>
+      handle.respondInteraction({ id, sessionId: handle.sessionId, choiceID: 'accept' });
     await prompt(handle);
-    await controlPeer(peer, { action: "approval", requestId: "expiring" });
-    const pending = handle.state().pendingInteractions[0]!;
-    await waitObserved(peer, (record) => record.direction === "client" && record.message.id === "expiring" && record.message.result?.decision === "cancel");
-    expect(handle.respondInteraction({ id: pending.id, sessionId: handle.sessionId, choiceID: "accept" })).toBe(false);
-    await expect.poll(() => handle.state().phase).toBe("idle");
-    await prompt(handle, "second");
-    await controlPeer(peer, { action: "approval", requestId: "disconnecting" });
-    handle.cancelInteractions("disconnect");
-    await waitObserved(peer, (record) => record.direction === "client" && record.message.id === "disconnecting" && record.message.result?.decision === "cancel");
-    await expect.poll(() => handle.state().phase).toBe("idle");
-    await prompt(handle, "third");
-    await controlPeer(peer, { action: "approval", requestId: "resolved" });
-    const resolved = handle.state().pendingInteractions[0]!;
-    await controlPeer(peer, { action: "emit", message: { method: "serverRequest/resolved", params: { threadId: handle.state().nativeSession.sessionId, requestId: "resolved" } } });
-    expect(handle.respondInteraction({ id: resolved.id, sessionId: handle.sessionId, choiceID: "accept" })).toBe(false);
+    // Only the first request should time out, regardless of native I/O latency.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await controlPeer(peer, { action: 'approval', requestId: 'expiring' });
+    const pending = await pendingApproval(handle);
+    await expireApproval(pending.timeout);
+    await expectResolution(events, pending, 'expired');
+    expect(lateApproval(pending.id)).toBe(false);
+    await expectCancelled('expiring');
+
+    await prompt(handle, 'second');
+    await controlPeer(peer, { action: 'approval', requestId: 'disconnecting' });
+    const disconnected = await pendingApproval(handle);
+    handle.cancelInteractions('disconnect');
+    await expectResolution(events, disconnected, 'cancelled');
+    expect(lateApproval(disconnected.id)).toBe(false);
+    await expectCancelled('disconnecting');
+
+    const third = await prompt(handle, 'third');
+    await controlPeer(peer, { action: 'approval', requestId: 'resolved' });
+    const resolved = await pendingApproval(handle);
+    await controlPeer(peer, {
+      action: 'emit',
+      message: {
+        method: 'serverRequest/resolved',
+        params: { threadId: handle.state().nativeSession.sessionId, requestId: 'resolved' },
+      },
+    });
+    await expectResolution(events, resolved, 'native');
+    expect(handle.state().pendingInteractions).toEqual([]);
+    expect(lateApproval(resolved.id)).toBe(false);
+    // A later round trip on the same stream proves no late reply reached the peer.
+    await handle.interrupt(third.executionId);
+    const replies = (await readObserved(peer))
+      .filter(row => row.direction === 'client' && ['expiring', 'disconnecting', 'resolved'].includes(row.message.id))
+      .map(row => [row.message.id, row.message.result]);
+    expect(replies).toEqual([
+      ['expiring', { decision: 'cancel' }],
+      ['disconnecting', { decision: 'cancel' }],
+    ]);
   });
 
   it("fails closed at native ingress for unknown required controls and unsupported permission scopes", async () => {

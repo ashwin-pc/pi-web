@@ -76,7 +76,8 @@ export function peerForThread(root: string, threadId: string, timeoutMs?: number
     || (record.direction === "client" && record.message.method === "thread/resume" && record.message.params?.threadId === threadId), timeoutMs);
 }
 
-/** Atomic numbered command files avoid partial reads and do not require a control server. */
+/** Atomic command files avoid partial reads. The journal acknowledges the peer's command,
+ * not delivery of its stdout: wait for adapter state/events before acting on a notification. */
 export async function controlPeer(peer: CodexPeer, command: PeerControl): Promise<void> {
   const directory = join(peer.directory, "commands");
   await mkdir(directory, { recursive: true });
