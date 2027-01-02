@@ -1738,7 +1738,9 @@ startEventLoopTelemetry();
 extensionHttpServer = server;
 server.headersTimeout = 30_000;
 server.listen(port, host, () => {
-  console.log(`pi-web listening on http://${host}:${port}`);
+  const address = server.address();
+  const listeningPort = address && typeof address === "object" ? address.port : port;
+  console.log(`pi-web listening on http://${host}:${listeningPort}`);
   console.log(`Workspace: ${piCwd}`);
   console.log(isDev ? "Mode: development (Vite HMR enabled)" : "Mode: production");
   console.log(`Auth policy: ${authKernel.policy}; methods: ${[...authKernel.methods].join(", ") || "none configured"}`);
