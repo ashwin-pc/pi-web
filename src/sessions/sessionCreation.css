@@ -5,6 +5,9 @@
 #sessionAgents button span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #sessionAgents button[aria-pressed=true] { background:linear-gradient(155deg,color-mix(in srgb,var(--accent) 25%,var(--panel-2)),color-mix(in srgb,var(--accent) 9%,var(--panel))); color:color-mix(in srgb,var(--accent) 65%,var(--text)); font-weight:600; box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 40%,transparent),inset 0 2px #ffe6b71a,0 1px 3px #0004; }
 #sessionAgents button[aria-pressed=true] svg { color:var(--accent); }
+/* Share spare space after sizing each label. A long name gets more room than Pi. */
+#sessionAgents:has(> :nth-child(4)) { width:min(100%,460px); }
+#sessionAgents:has(> :nth-child(4)) button { flex:1 1 auto; padding-inline:4px; gap:clamp(4px,1.3cqw,8px); }
 #sessionAgents button:disabled { cursor:default; }
 #sessionAgents button:disabled:not([aria-pressed=true]) { opacity:.5; }
 #sessionAgents button:focus-visible, .emptyHarnessSelect:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }

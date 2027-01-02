@@ -7,6 +7,8 @@ import { validCreationIcon } from '../src/sessions/sessionCreationIcon.js';
 afterEach(() => vi.unstubAllGlobals());
 const pi = { id: 'pi', name: 'Pi', promptName: 'pi', available: true, deferred: false, legacyDefaultRequest: true };
 const codex = { id: 'codex', name: 'Codex', available: true, deferred: true };
+const fourAgents = [pi, codex, { ...codex, id: 'research', name: 'Research' }, { ...codex, id: 'workshop', name: 'Workshop' }];
+const fifth = { ...codex, id: 'studio', name: 'Studio' };
 
 it('uses catalog order instead of preferring Pi when no valid choice remains', () => {
  expect(validCreationHarness([codex, pi])).toBe('codex');
@@ -88,7 +90,10 @@ it.each([
  { name: 'one harness', catalog: [pi], hidden: true, segmented: false },
  { name: 'two harnesses', catalog: [pi, codex], hidden: false, segmented: true },
  { name: 'three harnesses', catalog: [pi, codex, { ...codex, id: 'external' }], hidden: false, segmented: true },
- { name: 'four harnesses', catalog: [pi, codex, { ...codex, id: 'external' }, { ...codex, id: 'fourth' }], hidden: false, segmented: false },
+ { name: 'four harnesses', catalog: fourAgents, hidden: false, segmented: true },
+ { name: 'five harnesses', catalog: [...fourAgents, fifth], hidden: false, segmented: false },
+ { name: 'four enabled and one disabled', catalog: [...fourAgents, { ...fifth, enabled: false }], hidden: false, segmented: true },
+ { name: 'four available and one missing', catalog: [...fourAgents, { ...fifth, available: false }], hidden: false, segmented: true },
  { name: 'unavailable second harness', catalog: [pi, { ...codex, available: false }], hidden: true, segmented: false },
  { name: 'disabled second harness', catalog: [pi, { ...codex, enabled: false }], hidden: true, segmented: false },
 ])('uses a single visible picker for $name', async ({ catalog, hidden, segmented }) => {
@@ -142,10 +147,16 @@ it.each(['deferred', 'supported', 'unsupported'] as const)('only warns accessibl
  if (status === 'unsupported') expect(notice.textContent).toBe(reason);
 });
 
-it('uses the same configuration handler for the generic four-agent select', async () => {
- const { select, rail, configure, view, creation } = await setupPicker([pi, codex, { ...codex, id: 'research', name: 'Research' }, { ...codex, id: 'workshop', name: 'Workshop' }]);
+it('never lets an unavailable registration displace a selectable tab', async () => {
+ const { select, rail } = await setupPicker([{ ...fifth, available: false }, ...fourAgents]);
+ expect(rail()!.children.map(button => button.dataset.agent)).toEqual(fourAgents.map(agent => agent.id));
+ expect(select.children[0].disabled).toBe(true);
+});
+
+it('uses the same configuration handler for the generic five-agent select', async () => {
+ const { select, rail, configure, view, creation } = await setupPicker([...fourAgents, fifth]);
  expect(select.hidden).toBe(false); expect(rail()!.hidden).toBe(true);
- expect(select.children.map(option => option.value)).toEqual(['pi', 'codex', 'research', 'workshop']);
+ expect(select.children.map(option => option.value)).toEqual(['pi', 'codex', 'research', 'workshop', 'studio']);
  select.value = 'research'; select.onchange!();
  await vi.waitFor(() => expect(select.disabled).toBe(false));
  expect(configure).toHaveBeenCalledExactlyOnceWith('research', '/workspace');

@@ -63,6 +63,17 @@ async function freePort(except?: number): Promise<number> {
   return port === except ? freePort(except) : port;
 }
 
+/** A concurrent fixture can answer the same HTTP probe. Only probe the origin
+ * announced by our own process, and never accept a partially written port. */
+export function listeningOrigin(stdout: string, publicPort: number, childPort: number) {
+  const match = /^(?:\[server\] )?pi-web listening on http:\/\/127\.0\.0\.1:(\d+)\r?\n/m.exec(stdout);
+  const bound = Number(match?.[1]);
+  if (!Number.isInteger(bound) || bound < 1 || bound > 65535) return;
+  if (publicPort === 0) return `http://127.0.0.1:${bound}`;
+  const origin = `http://127.0.0.1:${publicPort}`;
+  if (bound === childPort && stdout.includes(`[supervisor] listening on ${origin}\n`)) return origin;
+}
+
 /** Normal application composition. Only the trusted native executable is synthetic. */
 export async function startAntigravityHostApp(overrides: NodeJS.ProcessEnv = {}, setup?: (home: string) => Promise<void>,
   { retainedRoot, consumer, replay = false }: { retainedRoot?: string; consumer?: string; replay?: boolean } = {}) {
@@ -79,8 +90,12 @@ export async function startAntigravityHostApp(overrides: NodeJS.ProcessEnv = {},
   try {
     const root = await realpath(allocatedRoot);
     const home = join(root, 'home'), cwd = join(root, 'workspace'), peers = join(root, 'peers');
-    const port = await freePort();
-    const origin = `http://127.0.0.1:${port}`, project = resolve(import.meta.dirname, '../../..');
+    // Source servers let the kernel allocate and retain the listening socket.
+    // The installed supervisor still requires separate configured ports.
+    const port = consumer ? await freePort() : 0;
+    const childPort = consumer ? await freePort(port) : port;
+    const authOrigin = `http://127.0.0.1:${port}`;
+    const project = resolve(import.meta.dirname, '../../..');
     const args = consumer ? [join(consumer, 'node_modules/@ashwin-pc/pi-web/bin/pi-web.js')]
       : ['--import', join(project, 'node_modules/tsx/dist/loader.mjs'), join(project, 'server.ts')];
     await mkdir(home, { recursive: true }); await mkdir(cwd, { recursive: true }); await mkdir(peers, { recursive: true });
@@ -88,7 +103,7 @@ export async function startAntigravityHostApp(overrides: NodeJS.ProcessEnv = {},
     child = spawn(process.execPath, args, {
       cwd: consumer ?? project, stdio: ['ignore', 'pipe', 'pipe'],
       env: { PATH: process.env.PATH, HOME: home, NODE_ENV: 'test', HOST: '127.0.0.1', PORT: String(port),
-        PI_WEB_DEV: '0', PI_WEB_MOCK: '1', PI_WEB_AUTH_MODE: 'external', PI_WEB_AUTH_TRUSTED_HEADER: 'x-ag-fixture-user', PI_WEB_AUTH_ORIGIN: origin, PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1',
+        PI_WEB_DEV: '0', PI_WEB_MOCK: '1', PI_WEB_AUTH_MODE: 'external', PI_WEB_AUTH_TRUSTED_HEADER: 'x-ag-fixture-user', PI_WEB_AUTH_ORIGIN: authOrigin, PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1',
         PI_WEB_HOME: home, PI_CODING_AGENT_DIR: join(root, 'agent'), PI_WEB_CWD: cwd,
         PI_WEB_AUTH_STORE: join(root, 'auth.json'), PI_WEB_SETTINGS_FILE: join(root, 'settings.json'),
         PI_WEB_SESSION_UI_STATE_FILE: join(root, 'ui.json'), PI_WEB_PUSH_FILE: join(root, 'push.json'),
@@ -97,23 +112,30 @@ export async function startAntigravityHostApp(overrides: NodeJS.ProcessEnv = {},
         PI_WEB_ANTIGRAVITY_COMMAND: process.execPath,
         PI_WEB_ANTIGRAVITY_ARGS: JSON.stringify([antigravityPeerPath, `--control-dir=${peers}`, '--mode=controlHold', '--cancel-behavior=hold', ...(replay ? ['--replay'] : [])]),
         PI_WEB_ANTIGRAVITY_GEMINI_DIR: join(root, 'gemini'), ...overrides,
-        ...(consumer ? { PATH: '', PI_WEB_CHILD_PORT: String(await freePort(port)) } : {}) },
+        ...(consumer ? { PATH: '', PI_WEB_CHILD_PORT: String(childPort) } : {}) },
     });
     // Attach ownership receipts immediately, before any await or readiness polling.
     hasClosed = false;
     closed = new Promise<void>(done => child!.once('close', () => { hasClosed = true; done(); }));
     child.once('error', error => { spawnError = error; });
     let output = '';
-    child.stdout!.on('data', chunk => { output = (output + chunk).slice(-8000); });
+    let startup = '', announced: string | undefined;
+    child.stdout!.on('data', chunk => {
+      output = (output + chunk).slice(-8000);
+      if (announced) return;
+      startup = (startup + chunk).slice(-8000);
+      announced = listeningOrigin(startup, port, childPort);
+    });
     child.stderr!.on('data', chunk => { output = (output + chunk).slice(-8000); });
     const deadline = Date.now() + 20000;
     for (;;) {
       if (spawnError) throw spawnError;
       if (hasClosed || child.exitCode !== null) throw Error(`Owned AG app exited: ${output}`);
-      try { if ((await fetch(origin + '/api/state', { headers: { 'x-ag-fixture-user': 'synthetic-owner' } })).ok) break; } catch {}
+      try { if (announced && (await fetch(announced + '/api/state', { headers: { 'x-ag-fixture-user': 'synthetic-owner' } })).ok) break; } catch {}
       if (Date.now() > deadline) throw Error(`Owned AG app startup deadline: ${output}`);
       await new Promise(done => setTimeout(done, 25));
     }
+    const origin = announced;
     const request = async (path: string, body?: unknown) => {
       const response = await fetch(origin + path, { method: body === undefined ? 'GET' : 'POST',
         headers: { origin, 'content-type': 'application/json', 'x-pi-web-client-id': 'ag-composition', 'x-ag-fixture-user': 'synthetic-owner', 'x-pi-web-test-client-intent': 'playwright-test' },
